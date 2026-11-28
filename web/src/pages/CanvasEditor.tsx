@@ -2578,8 +2578,10 @@ function CanvasEditorInner({
     // 删除后右上角给撤销（规格 2.1）：撤销回到删除前那一步。
     const announce = (snapshot: CanvasDocument | null) => {
       if (!snapshot) return;
+      // 按删除前后实际少了多少个节点计数：删收起的结果组封面会连带成员，只数选中的会少报。
+      const removed = Math.max(nodeIds.size, snapshot.nodes.length - (latestDocument.current?.nodes.length ?? snapshot.nodes.length));
       const message = nodeIds.size
-        ? nodeIds.size === 1 ? '已删除节点' : `已删除 ${nodeIds.size} 个节点`
+        ? removed === 1 ? '已删除节点' : `已删除 ${removed} 个节点`
         : connectionIds.size === 1 ? '已删除连线' : `已删除 ${connectionIds.size} 条连线`;
       notify.undo(message, () => undoToRef.current(snapshot));
     };

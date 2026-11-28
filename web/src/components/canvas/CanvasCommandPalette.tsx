@@ -155,14 +155,15 @@ export function CanvasCommandPalette({
       kind: 'command' as const,
       id: command.id,
       icon: command.icon,
-      label: command.label,
+      // 顺序与可用性在打开时定下；标签（例如「选中所有图片节点（N）」的数量）跟随最新文档。
+      label: commands.find(candidate => candidate.id === command.id)?.label ?? command.label,
       shortcut: command.shortcut,
       run: () => {
         const current = latest.current.commands.find(candidate => candidate.id === command.id);
         if (current && (current.available?.() ?? true)) current.run();
       },
     })),
-  ], [commandResults, nodeResults, onJumpToNode]);
+  ], [commandResults, commands, nodeResults, onJumpToNode]);
 
   const activeIndex = items.length ? Math.min(active, items.length - 1) : -1;
   const optionId = (index: number) => `${listId}-option-${index}`;
