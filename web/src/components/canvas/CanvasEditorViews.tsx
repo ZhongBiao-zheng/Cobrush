@@ -2678,7 +2678,8 @@ export function CanvasGenerationComposer({
     }
     void context.submitRun(node.id).then(outcome => {
       const status = (outcome as { status?: string } | undefined)?.status;
-      if (status && status !== 'submitted') shakeOnError(submitButtonRef.current);
+      // 用户自己停掉的（withdrawn）不算失败，不抖。
+      if (status && status !== 'submitted' && status !== 'withdrawn') shakeOnError(submitButtonRef.current);
     });
   }
 

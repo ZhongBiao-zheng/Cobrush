@@ -29,10 +29,13 @@ function planShots(api: HostPluginApi, nodeId: string, shotIds: readonly string[
   }) : null;
 }
 
-/** 应用确认过的计划，再一镜一镜提交；每镜是一次独立的 Canvas Run，某一镜失败不影响后面的。 */
+/** 应用确认过的计划，再一镜一镜提交；每镜是一次独立的 Canvas Run，某一镜失败不影响后面的。
+ *  用户停止（撤回某一镜，或点了「全部停止」）则整批作罢：不重试、不进下一镜。 */
 async function runShots(api: HostPluginApi, plan: ShotGenerationPlan) {
   const current = api.currentDocument();
   if (!current) return;
+  const stopsAtStart = api.generationStops?.() ?? 0;
+  const stopped = () => (api.generationStops?.() ?? 0) !== stopsAtStart;
   const { nodeIds } = applyShotGenerationPlan(current, plan);
   if (nodeIds.length === 0) return;
   api.commitDocument(document => applyShotGenerationPlan(document, plan).document, true);
@@ -45,11 +48,14 @@ async function runShots(api: HostPluginApi, plan: ShotGenerationPlan) {
     const versionBefore = before && isContentNode(before) ? before.data.current_version_id : null;
     // 保存没完成、或服务端版本刚被上一镜的结果推进（409）时，这一镜确定没有发出去：等一下再提交。
     // 其它错误结果不明，不再提交，继续下一镜。
+    if (stopped()) return;
     let outcome = await api.submitRun(nodeId);
     for (let attempt = 0; attempt < 3 && (outcome.status === 'not_sent' || outcome.status === 'conflict'); attempt += 1) {
       await new Promise(resolve => window.setTimeout(resolve, 600));
+      if (stopped()) return;
       outcome = await api.submitRun(nodeId);
     }
+    if (outcome.status === 'withdrawn') return;
     if (outcome.status !== 'submitted') continue;
     api.clearError();
     const resultId = outcome.resultNodeId ?? nodeId;
