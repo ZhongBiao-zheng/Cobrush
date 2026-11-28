@@ -16,11 +16,14 @@ interface Span {
 /**
  * 一条轴的交叉轴区间索引：spans 按 b0 升序，maxEnd 是其上的最大 b1 线段树（叶子从 size 起）。
  * 查「交叉轴与某区间重叠」时，b0 前缀二分截断，再只下探 maxEnd 超过下界的子树。
+ * beforeOf / afterOf 缓存静态节点自己那一行的前后邻居：候选在一次拖动里不变，查过一次就复用。
  */
 interface AxisIndex {
   spans: Span[];
   size: number;
   maxEnd: Float64Array;
+  beforeOf: Map<Span, Span | null>;
+  afterOf: Map<Span, Span | null>;
 }
 
 export interface SpacingCandidates {
@@ -50,8 +53,8 @@ interface RowNeighbors {
 
 /** 已有间距判相等的容差，画布坐标。 */
 const SPACING_EPSILON = 0.5;
-/** 沿邻居链向外标注的最多段数。 */
-const MAX_CHAIN = 64;
+/** 被拖外框每一侧最多标出的段数，超出的不画，逐帧开销与链长无关。 */
+const MAX_SIDE_MARKS = 6;
 
 function spanOf(rect: SnapRect, axis: SnapSpacing['axis']): Span {
   return axis === 'x'
@@ -79,7 +82,7 @@ function buildAxis(rects: readonly SnapRect[], axis: SnapSpacing['axis']): AxisI
   const maxEnd = new Float64Array(size * 2).fill(-Infinity);
   spans.forEach((span, index) => { maxEnd[size + index] = span.b1; });
   for (let node = size - 1; node >= 1; node -= 1) maxEnd[node] = Math.max(maxEnd[node * 2], maxEnd[node * 2 + 1]);
-  return { spans, size, maxEnd };
+  return { spans, size, maxEnd, beforeOf: new Map(), afterOf: new Map() };
 }
 
 export function buildSpacingCandidates(rects: readonly SnapRect[]): SpacingCandidates {
@@ -114,6 +117,50 @@ function rowNeighbors(index: AxisIndex, span: Span): RowNeighbors {
   return { before, after };
 }
 
+/** 静态节点在自己那一行主轴前（或后）最近的邻居，拖动会话内缓存。 */
+function staticNeighbor(index: AxisIndex, span: Span, side: keyof RowNeighbors): Span | null {
+  const cache = side === 'before' ? index.beforeOf : index.afterOf;
+  let neighbor = cache.get(span);
+  if (neighbor === undefined) {
+    neighbor = rowNeighbors(index, span)[side];
+    cache.set(span, neighbor);
+  }
+  return neighbor;
+}
+
+/** 链上交叉轴的共同重叠区间；为空（长度 <= 0）返回 null。 */
+function commonCross(band: Pick<Span, 'b0' | 'b1'>, span: Span): Pick<Span, 'b0' | 'b1'> | null {
+  const b0 = Math.max(band.b0, span.b0);
+  const b1 = Math.min(band.b1, span.b1);
+  return b1 > b0 ? { b0, b1 } : null;
+}
+
+/**
+ * 外框与邻居起，沿一侧逐个取静态邻居，直到间距不等、交叉轴失去整条链的共同重叠、或达到段数上限。
+ * 返回链上依次的节点（不含被拖外框）。
+ */
+function chainFrom(
+  index: AxisIndex,
+  moving: Span,
+  first: Span,
+  side: keyof RowNeighbors,
+  limit: number,
+  accepts: (gap: number) => boolean,
+): Span[] {
+  const chain = [first];
+  let band = commonCross(moving, first);
+  while (band && chain.length < limit) {
+    const current = chain[chain.length - 1];
+    const next = staticNeighbor(index, current, side);
+    if (!next) break;
+    const nextBand = commonCross(band, next);
+    if (!nextBand || !accepts(side === 'before' ? current.a0 - next.a1 : next.a0 - current.a1)) break;
+    chain.push(next);
+    band = nextBand;
+  }
+  return chain;
+}
+
 /**
  * 被拖外框在一条轴上的等距吸附：两侧等距、延续前邻居左侧的间距、延续后邻居右侧的间距，取位移最小的。
  * 最多三次行查询，O(log m + k log m)。
@@ -133,12 +180,12 @@ export function snapSpacing(
   if (gapBefore !== null && gapAfter !== null) {
     hits.push({ offset: (gapAfter - gapBefore) / 2, gap: (gapBefore + gapAfter) / 2 });
   }
-  const outer = before && rowNeighbors(index, before).before;
+  const outer = before && chainFrom(index, moving, before, 'before', 2, () => true)[1];
   if (before && outer && gapBefore !== null) {
     const gap = before.a0 - outer.a1;
     hits.push({ offset: gap - gapBefore, gap });
   }
-  const far = after && rowNeighbors(index, after).after;
+  const far = after && chainFrom(index, moving, after, 'after', 2, () => true)[1];
   if (after && far && gapAfter !== null) {
     const gap = far.a0 - after.a1;
     hits.push({ offset: gapAfter - gap, gap });
@@ -159,8 +206,9 @@ function mark(axis: SnapSpacing['axis'], first: Span, second: Span): SnapSpacing
 
 /**
  * 按吸附后的最终外框（两条轴的位移都已套上）重新取同一行的邻居，标出所有等于 gap 的间距：
- * 外框两侧，再沿邻居链向外延伸。少于两段不算等距，返回空——调用方据此放弃这次等距吸附。
- * 每段一次行查询，O(j (log m + k log m))，j 为标出的段数。
+ * 外框两侧，再沿邻居链向外延伸，每侧最多 MAX_SIDE_MARKS 段，链上节点须有共同的交叉轴重叠。
+ * 少于两段不算等距，返回空——调用方据此放弃这次等距吸附。
+ * 一次行查询加至多 2 × MAX_SIDE_MARKS 次缓存查找，O(log m + k log m)。
  */
 export function spacingMarks(
   candidates: SpacingCandidates,
@@ -174,24 +222,14 @@ export function spacingMarks(
   const { before, after } = rowNeighbors(index, moving);
   const marks: SnapSpacing[] = [];
   if (before && equal(moving.a0 - before.a1)) {
+    const chain = chainFrom(index, moving, before, 'before', MAX_SIDE_MARKS, equal);
     marks.push(mark(axis, before, moving));
-    let current = before;
-    for (let step = 0; step < MAX_CHAIN; step += 1) {
-      const next = rowNeighbors(index, current).before;
-      if (!next || !equal(current.a0 - next.a1)) break;
-      marks.push(mark(axis, next, current));
-      current = next;
-    }
+    for (let step = 1; step < chain.length; step += 1) marks.push(mark(axis, chain[step], chain[step - 1]));
   }
   if (after && equal(after.a0 - moving.a1)) {
+    const chain = chainFrom(index, moving, after, 'after', MAX_SIDE_MARKS, equal);
     marks.push(mark(axis, moving, after));
-    let current = after;
-    for (let step = 0; step < MAX_CHAIN; step += 1) {
-      const next = rowNeighbors(index, current).after;
-      if (!next || !equal(next.a0 - current.a1)) break;
-      marks.push(mark(axis, current, next));
-      current = next;
-    }
+    for (let step = 1; step < chain.length; step += 1) marks.push(mark(axis, chain[step - 1], chain[step]));
   }
   return marks.length >= 2 ? marks : [];
 }
