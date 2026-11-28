@@ -3327,6 +3327,8 @@ def prepare_canvas_media_archive(
         raise HTTPException(400, detail=str(error)) from error
     except archives.CanvasArchiveTooLarge as error:
         raise HTTPException(413, detail=str(error)) from error
+    except archives.CanvasArchiveBusy as error:
+        raise HTTPException(409, detail=str(error)) from error
     except KeyError:
         raise HTTPException(404, detail="找不到这个画布项目（可能已被删除）") from None
     except archives.CanvasArchiveMissingFile as error:

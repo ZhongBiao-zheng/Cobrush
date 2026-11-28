@@ -315,6 +315,16 @@ async def normal_lifespan(app: FastAPI):
 
     maintenance_task = asyncio.create_task(
         _repeat_forever(6 * 60 * 60, maintain_canvas_package_lifecycle, "画布包定期维护"))
+    from character_workflow.lib import canvas_media_archive
+    from viewer_server.pid import _is_alive
+
+    # 画布打包下载的暂存：启动回收已退出进程的残留，运行中每分钟清过期未领取的包。
+    try:
+        await asyncio.to_thread(canvas_media_archive.reclaim_orphan_canvas_archives, _is_alive)
+    except OSError as error:
+        logging.getLogger(__name__).warning("canvas archive cleanup failed: %s", error)
+    archive_sweep_task = asyncio.create_task(_repeat_forever(
+        60, canvas_media_archive.sweep_expired_canvas_archives, "画布打包暂存清理"))
 
     async def resume_canvas_job(job_id: str) -> None:
         try:
@@ -367,6 +377,7 @@ async def normal_lifespan(app: FastAPI):
             logging.getLogger(__name__).warning("host lifecycle stop not recorded: %s", error)
         _stop_studio_recovery_workers()
         maintenance_task.cancel()
+        archive_sweep_task.cancel()
         for task in resume_tasks:
             task.cancel()
         gateway_live.listeners.remove(gateway_listener)
