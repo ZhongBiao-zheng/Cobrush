@@ -13,16 +13,17 @@ import { notify } from '@/lib/notify';
 import { LibraryPanel } from './LibraryPanel';
 import { OPEN_FOLDER } from '@/api/library';
 import { HistoryPanel } from './HistoryPanel';
+import { TemplatesPanel } from './TemplatesPanel';
 
-type Tab = 'history' | 'library';
+type Tab = 'history' | 'library' | 'templates';
 /** 本次运行里上次选中的页签：再打开面板首帧就对，不先闪一下「历史」。偏好本身仍存在 ui-prefs。 */
 let lastTab: Tab | null = null;
 
-export function AssetPanel(props: CreationAssetPanelProps) {
+export function AssetPanel(props: CreationAssetPanelProps & { openTemplates?: boolean; onAddTemplate?: (id: string) => Promise<void> }) {
   const directed = Boolean(props.saveRequest || props.openLibrary);
   // 还没读到偏好时为 null：内容区先空着，读到后直接落到对的页签。
-  const [tab, setTab] = useState<Tab | null>(directed ? 'library' : lastTab);
-  const interacted = useRef(directed);
+  const [tab, setTab] = useState<Tab | null>(directed ? 'library' : props.openTemplates ? 'templates' : lastTab);
+  const interacted = useRef(directed || Boolean(props.openTemplates));
   // 有缓存时首帧用缓存，偏好照样读一次（别处改过就跟上）。
   const shownOnce = useRef(tab !== null);
   useEffect(() => { if (tab) shownOnce.current = true; }, [tab]);
@@ -54,7 +55,8 @@ export function AssetPanel(props: CreationAssetPanelProps) {
       if (!active || interacted.current) return;
       // 读取失败（null）沿用有效缓存，不把「素材库」改回「历史」。
       if (!prefs) { setTab(current => current ?? lastTab ?? 'history'); return; }
-      const saved: Tab = prefs['asset-panel'] === 'library' ? 'library' : 'history';
+      const pref = prefs['asset-panel'];
+      const saved: Tab = pref === 'library' || pref === 'templates' ? pref : 'history';
       lastTab = saved;
       setTab(saved);
     });
@@ -64,14 +66,14 @@ export function AssetPanel(props: CreationAssetPanelProps) {
     if (directed) { interacted.current = true; setTab('library'); }
   }, [directed]);
   function choose(value: string) {
-    if (value !== 'history' && value !== 'library') return;
+    if (value !== 'history' && value !== 'library' && value !== 'templates') return;
     interacted.current = true;
     lastTab = value; setTab(value); void saveUiPref('asset-panel', value);
   }
   return <aside aria-label="创作资产" className={cn('fixed bottom-56 right-4 top-24 z-40 flex w-[min(25rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-border bg-panel', props.className)}>
     <Tabs value={tab ?? ''} onValueChange={choose} className="shrink-0">
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
-        <TabsList aria-label="资产"><TabsTrigger value="history">历史</TabsTrigger><TabsTrigger value="library">素材库</TabsTrigger></TabsList>
+        <TabsList aria-label="资产"><TabsTrigger value="history">历史</TabsTrigger><TabsTrigger value="library">素材库</TabsTrigger><TabsTrigger value="templates">模板</TabsTrigger></TabsList>
         <Button variant="ghost" size="icon" aria-label="关闭创作资产" onClick={props.onClose}><CloseIcon /></Button>
       </div>
     </Tabs>
@@ -80,7 +82,7 @@ export function AssetPanel(props: CreationAssetPanelProps) {
         {tab && <motion.div key={tab} className="absolute inset-0 flex min-h-0 flex-col bg-panel"
           initial={shownOnce.current ? { opacity: 0 } : false} animate={{ opacity: 1, pointerEvents: 'auto' }} exit={{ opacity: 0, pointerEvents: 'none' }}
           transition={{ duration: MOTION_DURATION.base, ease: MOTION_EASE.subtle }}>
-          {tab === 'history' ? <HistoryPanel onCanvas={props.projectId ? items => props.onHistoryReference(items, true) : undefined} onReference={props.onHistoryReference} /> : <LibraryPanel onSubject={props.onSubject} onCanvas={props.projectId ? items => props.onHistoryReference(items, true) : undefined} target={target} onTarget={navigate} onReference={props.onHistoryReference} />}
+          {tab === 'history' ? <HistoryPanel onCanvas={props.projectId ? items => props.onHistoryReference(items, true) : undefined} onReference={props.onHistoryReference} /> : tab === 'templates' ? <TemplatesPanel onAdd={props.onAddTemplate} /> : <LibraryPanel onSubject={props.onSubject} onCanvas={props.projectId ? items => props.onHistoryReference(items, true) : undefined} target={target} onTarget={navigate} onReference={props.onHistoryReference} />}
         </motion.div>}
       </AnimatePresence>
     </div>
