@@ -248,6 +248,7 @@ POST /api/canvas/matting-model
 GET /api/canvas/projects/{project_id}/versions/{version_id}/media
 GET /api/canvas/projects/{project_id}/versions/{version_id}/download
 GET /api/canvas/projects/{project_id}/nodes/{node_id}/layers/download
+POST /api/canvas/projects/{project_id}/media/archive
 GET /api/canvas/projects/{project_id}/jobs
 GET /api/canvas/projects/{project_id}/group-runs
 POST /api/canvas/projects/{project_id}/groups/{group_id}/group-runs
@@ -355,6 +356,7 @@ _MANAGEMENT_READ_EXEMPT = frozenset({("GET", "/api/keys"), ("GET", "/api/team-li
 # 用 POST 只因为 id 列表放不进查询串；它只读，不需要编辑租约。
 _READ_POSTS = frozenset({
     ("POST", "/api/creation-assets/staleness"),
+    ("POST", "/api/canvas/projects/{project_id}/media/archive"),
 })
 MEDIA_ROUTES = frozenset({
     "/api/library/{key}/content",

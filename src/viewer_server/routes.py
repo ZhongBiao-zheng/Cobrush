@@ -19,10 +19,10 @@ from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 
 from fastapi import APIRouter, BackgroundTasks, Body, File, Form, Header, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
@@ -3291,6 +3291,42 @@ def download_canvas_media(
     version_id: str,
 ) -> FileResponse:
     return _canvas_media_file_response(project_id, version_id, download=True)
+
+
+class CanvasMediaArchiveRequest(BaseModel):
+    version_ids: list[str]
+
+
+@router.post("/canvas/projects/{project_id}/media/archive")
+def download_canvas_media_archive(
+    project_id: str,
+    payload: CanvasMediaArchiveRequest,
+) -> StreamingResponse:
+    from character_workflow.lib.canvas_media_archive import (
+        CanvasArchiveMissingFile,
+        CanvasArchiveRequestError,
+        build_canvas_media_archive,
+    )
+
+    try:
+        archive, filename = build_canvas_media_archive(project_id, payload.version_ids)
+    except CanvasArchiveRequestError as error:
+        raise HTTPException(400, detail=str(error)) from error
+    except KeyError:
+        raise HTTPException(404, detail="找不到这个画布项目（可能已被删除）") from None
+    except CanvasArchiveMissingFile as error:
+        raise HTTPException(404, detail=str(error)) from error
+    except PermissionError as error:
+        raise HTTPException(403, detail=str(error)) from error
+
+    def chunks():
+        with archive:
+            while chunk := archive.read(256 * 1024):
+                yield chunk
+
+    disposition = f"attachment; filename=\"canvas-media.zip\"; filename*=UTF-8''{quote(filename, safe='')}"
+    return StreamingResponse(chunks(), media_type="application/zip",
+                             headers={"Content-Disposition": disposition})
 
 
 def _canvas_media_file_response(
