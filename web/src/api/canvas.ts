@@ -384,6 +384,15 @@ export function canvasMediaUrlAtWidth(
   return bitmapWidth === null ? base : `${base}?w=${bitmapWidth}`;
 }
 
+export async function downloadCanvasMediaArchive(projectId: string, versionIds: string[]): Promise<void> {
+  const response = await request(`/api/canvas/projects/${encodeURIComponent(projectId)}/media/archive`, '下载', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ version_ids: versionIds }),
+  });
+  await downloadResponse(response, '画布素材.zip');
+}
+
 export function canvasDownloadUrl(
   projectId: string,
   versionId: string,

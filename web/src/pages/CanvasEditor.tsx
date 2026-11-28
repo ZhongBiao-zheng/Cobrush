@@ -46,6 +46,7 @@ import {
   cancelCanvasRun,
   resumeCanvasMjEdit,
   canvasDownloadUrl,
+  downloadCanvasMediaArchive,
   canvasMediaUrlAtWidth,
   canvasThumbnailWidth,
   createCanvasReversePromptConfig,
@@ -306,6 +307,7 @@ import {
   settleResultStack,
   swapResultStackCover,
 } from '@/lib/canvasResultStacks';
+import { canvasDownloadableVersionIds } from '@/lib/canvasMediaArchive';
 
 interface CreateMenuState {
   screen: XYPosition;
@@ -2459,6 +2461,18 @@ function CanvasEditorInner({
     }
     if (version && version.kind !== 'text') {
       items.push({ key: 'download', label: '下载', icon: <DownloadIcon />, href: canvasDownloadUrl(projectId, version.version_id) });
+    } else if (current) {
+      const archiveIds = canvasDownloadableVersionIds(current, selectedNodeIds);
+      if (archiveIds.length === 1) {
+        items.push({ key: 'download', label: '下载', icon: <DownloadIcon />, href: canvasDownloadUrl(projectId, archiveIds[0]) });
+      } else if (archiveIds.length > 1) {
+        items.push({ key: 'download-archive', label: `下载 ${archiveIds.length} 个文件`, icon: <DownloadIcon />, onSelect: () => {
+          const toastId = notify.info(`正在打包 ${archiveIds.length} 个文件`);
+          void downloadCanvasMediaArchive(projectId, archiveIds)
+            .catch(archiveError => notify.error(errorText(archiveError)))
+            .finally(() => notify.dismiss(toastId));
+        } });
+      }
     }
     items.push('separator', {
       key: 'delete', label: '删除', icon: <DeleteIcon />, destructive: true,
