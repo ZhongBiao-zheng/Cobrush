@@ -17,7 +17,7 @@ from character_workflow.lib.canvas_reproduce import _commit
 from character_workflow.lib.file_lock import file_lock
 from character_workflow.lib.plugin_registry import HOST_PLUGIN_IDS
 from character_workflow.lib.schemas import (
-    CanvasConnection, CanvasDocument, CanvasNode, CanvasPoint, CanvasTextVersion,
+    AnnotationElement, CanvasConnection, CanvasDocument, CanvasNode, CanvasPoint, CanvasTextVersion,
 )
 
 
@@ -50,6 +50,19 @@ class NodeUpdate(_Operation):
     text_versions: list[CanvasTextVersion] = Field(default_factory=list, max_length=1)
     # 正文写入基于的版本：当前版本已不是它（期间被别人改过）就拒绝，不静默覆盖。
     base_version_id: str | None = Field(default=None, max_length=200)
+    # 标题写入基于的标题：期间被别人改成第三个值就拒绝；已等于这次的新标题（重放）照常通过。
+    base_title: str | None = Field(default=None, max_length=200)
+
+
+class AnnotationPatch(_Operation):
+    """按元素增删改一张图的标注：在锁内对房主当前那份做，不整份替换，期间别人加的笔画不会被覆盖。"""
+    kind: Literal["annotation_patch"]
+    node_id: str
+    # 这份标注属于哪一版图片：节点已换图就拒绝。
+    version_id: str = Field(min_length=1, max_length=160)
+    added: list[AnnotationElement] = Field(default_factory=list, max_length=500)
+    updated: list[AnnotationElement] = Field(default_factory=list, max_length=500)
+    removed: list[str] = Field(default_factory=list, max_length=500)
 
 
 class NodeMoves(_Operation):
@@ -78,7 +91,7 @@ class ConnectionDelete(_Operation):
 
 
 CollabOp = Annotated[
-    NodeAdd | NodeUpdate | NodeMoves | NodeDelete | ConnectionAdd | ConnectionDelete | Restore,
+    NodeAdd | NodeUpdate | AnnotationPatch | NodeMoves | NodeDelete | ConnectionAdd | ConnectionDelete | Restore,
     Field(discriminator="kind"),
 ]
 _OP = TypeAdapter(CollabOp)
@@ -209,6 +222,29 @@ def _update_node(node, patch, base_payload=None):
     return _NODE.validate_python({**raw, **patch})
 
 
+def _patch_annotation(node, op: AnnotationPatch):
+    """幂等：删不存在的元素、改已被删的元素、重复新增已有的元素都按已完成处理。"""
+    if node.type != "image":
+        raise CollabOpError(422, "只能标注图片节点")
+    if node.data.current_version_id != op.version_id:
+        raise CollabOpError(409, "原图已更换")
+    current = node.data.annotation
+    elements = list(current.elements) if current and current.version_id == op.version_id else []
+    removed = set(op.removed)
+    updated = {element.id: element for element in op.updated}
+    elements = [updated.get(element.id, element) for element in elements if element.id not in removed]
+    present = {element.id for element in elements}
+    elements += [element for element in op.added if element.id not in present and element.id not in removed]
+    if current is not None and current.version_id == op.version_id and elements == current.elements:
+        return node
+    raw = node.model_dump(mode="json")
+    raw["data"]["annotation"] = {
+        "version_id": op.version_id, "elements": [element.model_dump(mode="json") for element in elements],
+        "visible": True, "rendered_version_id": None, "markup_version_id": None,
+    } if elements else None
+    return _NODE.validate_python(raw)
+
+
 def _delete_nodes(document, nodes, op, client_id, owner):
     deleted = set(op.node_ids)
     for node_id in deleted:
@@ -258,9 +294,14 @@ def _apply(document: CanvasDocument, op, client_id: str, actor_name: str, owner:
         if ("base_version_id" in op.model_fields_set and existing.type == "text"
                 and existing.data.current_version_id != op.base_version_id):
             raise CollabOpError(409, "正文已被他人更新")
+        if ("base_title" in op.model_fields_set and "title" in op.patch
+                and existing.title not in (op.base_title, op.patch["title"])):
+            raise CollabOpError(409, "标题已被他人更新")
         node = _update_node(existing, op.patch, op.base_payload)
         _text_versions(document, op, node)
         nodes[node.id] = node
+    elif isinstance(op, AnnotationPatch):
+        nodes[op.node_id] = _patch_annotation(_checked_node(nodes, op.node_id), op)
     elif isinstance(op, NodeMoves):
         for target, position in op.positions.items():
             nodes[target] = _checked_node(nodes, target).model_copy(update={"position": position})

@@ -5,6 +5,7 @@ import { HEARTBEAT_MS, connectionNavigation, localConnection, useConnectionState
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Hint } from '@/components/ui/tooltip';
+import { SwapLabel } from '@/components/ui/swap-label';
 import { StartupScreen } from '@/components/StartupScreen';
 import { MOTION_DURATION, MOTION_EASE, motionAvailable } from '@/lib/motion';
 import { notify } from '@/lib/notify';
@@ -52,6 +53,8 @@ export function LocalConnectionGate({ children }: { children: ReactNode }) {
   const [activated, setActivated] = useState(false);
   const [viewOnly, setViewOnly] = useState(false);
   const [confirmTakeover, setConfirmTakeover] = useState(false);
+  // 接管握手要走完连接三步才拿到编辑权：期间胶囊留着、按钮显示「接管中…」，确认后再一起退场。
+  const [takingOver, setTakingOver] = useState(false);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const immersiveCanvas = /^\/canvas\/[^/]+$/.test(location);
   const editing = !viewOnly;
@@ -61,7 +64,7 @@ export function LocalConnectionGate({ children }: { children: ReactNode }) {
   // 启动页：自动重连到警示级或已暂停才露错误与「重试」，之前一律「启动中…」。
   const startupFailed = level === 'warning' || level === 'paused';
   const blocked = !ready || viewOnly;
-  const showViewOnly = activated && ready && viewOnly;
+  const showViewOnly = activated && ((ready && viewOnly) || takingOver);
   const viewOnlyAnchor = useWordmarkAnchor(showViewOnly && !immersiveCanvas);
 
   useLayoutEffect(() => { void localConnection.start({ editing }); }, [editing]);
@@ -151,7 +154,8 @@ export function LocalConnectionGate({ children }: { children: ReactNode }) {
   function takeover() {
     setConfirmTakeover(false);
     setViewOnly(false);
-    void localConnection.start({ editing: true, takeover: true });
+    setTakingOver(true);
+    void localConnection.start({ editing: true, takeover: true }).finally(() => setTakingOver(false));
   }
   // 表单禁用之外还要阻止画布拖动、快捷键和富文本输入；保留原生滚动与文本选取。
   const safeClose = (event: SyntheticEvent) => event.target instanceof Element && Boolean(event.target.closest('[data-connection-dismiss]'));
@@ -195,8 +199,10 @@ export function LocalConnectionGate({ children }: { children: ReactNode }) {
         <span aria-hidden className="hidden size-1.5 rounded-full bg-status-running sm:block" />
         <p role="status" className="hidden sm:block">只读</p>
         {/* 手机宽度下字标与右侧按钮之间只容得下两个字 */}
-        <Button variant="secondary" size="sm" aria-label="接管编辑" className="h-7 rounded-full px-3 text-xs" onClick={() => setConfirmTakeover(true)}>
-          <span className="sm:hidden">接管</span><span className="hidden sm:inline">接管编辑</span>
+        <Button variant="secondary" size="sm" aria-label={takingOver ? '接管中…' : '接管编辑'} disabled={takingOver}
+          className="h-7 rounded-full px-3 text-xs" onClick={() => setConfirmTakeover(true)}>
+          <span className="sm:hidden"><SwapLabel active={takingOver} on="接管中…" off="接管" /></span>
+          <span className="hidden sm:inline"><SwapLabel active={takingOver} on="接管中…" off="接管编辑" /></span>
         </Button>
       </motion.div></Hint>}
       </AnimatePresence>

@@ -20,6 +20,7 @@ import { errorText } from '@/lib/errorText';
 import { shakeOnError } from '@/lib/motion';
 import type { AnnotationElement, CanvasDocument, CanvasImageNode, CanvasLayerStackNode, CanvasMediaVersion, CanvasNode, CanvasTextVersion } from '@/schema/canvas';
 import type { CollabRoom } from './useCollabRoom';
+import { applyAnnotationPatch, composeAnnotationPatch, diffAnnotation, isEmptyAnnotationPatch, type AnnotationPatch } from './annotationPatch';
 
 export function SharedNodeEdit({open, node, doc, room, close}: {
   open: boolean; node: CanvasNode; doc: CanvasDocument; room: Pick<CollabRoom, 'submitAndWait' | 'connected'>; close: () => void;
@@ -38,6 +39,9 @@ export function SharedNodeEdit({open, node, doc, room, close}: {
   const saveButton = useRef<HTMLButtonElement>(null);
   const draft = useRef({title, content, open});
   draft.current = {title, content, open};
+  // 冲突回执回来时按最新的节点重设基线，不用点保存那一刻的旧快照。
+  const live = useRef({title: node.title, versionId: textVersionId});
+  live.current = {title: node.title, versionId: textVersionId};
   const alive = useRef(true);
   // StrictMode 会先清理再重建 effect：建立时恢复 true，否则开发环境里保存永远不收尾。
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -79,8 +83,9 @@ export function SharedNodeEdit({open, node, doc, room, close}: {
         patch.data = {current_version_id:version.version_id};
       }
       if (!Object.keys(patch).length) { close(); return; }
-      // 正文写入带上基于的版本，由房主核对：期间被别人改过就拒绝，不静默覆盖；同一操作重放房主按幂等处理。
+      // 正文与标题写入带上基于的值，由房主核对：期间被别人改过就拒绝，不静默覆盖；同一操作重放房主按幂等处理。
       submission = {...snapshot, op:{kind:'node_update',node_id:node.id, patch,text_versions:versions,
+        ...('title' in patch ? {base_title:initial.title} : {}),
         ...(versions.length ? {base_version_id:initial.versionId} : {})},
         revision:initial.revision, opId:crypto.randomUUID(), versionId:versions[0]?.version_id};
       attempt.current = submission;
@@ -94,11 +99,15 @@ export function SharedNodeEdit({open, node, doc, room, close}: {
     } catch (reason) {
       if (!alive.current) return;
       const message = errorText(reason);
-      if (message.includes('正文已被他人更新')) {
-        // 冲突：草稿留着，基线换成房主当前版本，再点保存就是明确地覆盖。
+      if (message.includes('已被他人更新')) {
+        // 冲突：草稿留着，这次改过的字段基线换成房主当前值，再点保存就是明确地覆盖。
         if (attempt.current === submission) attempt.current = null;
-        setInitial(current => ({...current, versionId: textVersionId}));
-        setError('正文已被他人更新，再次保存将覆盖');
+        const {patch, text_versions: versions} = submission.op as {patch: Record<string, unknown>; text_versions: unknown[]};
+        const now = live.current;
+        setInitial(current => ({...current,
+          ...('title' in patch ? {title: now.title} : {}),
+          ...(versions.length ? {versionId: now.versionId} : {})}));
+        setError(message + '，再次保存将覆盖');
       } else setError(message);
       shakeOnError(saveButton.current);
     } finally { if (alive.current) setSaving(false); }
@@ -127,25 +136,25 @@ export function SharedAnnotation({open,room,node,version,url,close}:{
   const sameImage = node.data.current_version_id === version.version_id;
   const shared = useMemo(() => annotation && annotation.version_id === version.version_id ? annotation.elements : [],
     [annotation, version.version_id]);
-  // 编辑器开着时的本地笔画：在线时每一笔立即保存；断线、被拒或换图时留在这里，由用户手动保存。关闭即丢弃，不缓存、不自动补发。
-  const [local, setLocal] = useState<AnnotationDraft | null>(null);
+  // 编辑器开着时还没被房主确认的增删改：在线时每一笔立即保存；断线、被拒或换图时留在这里，由用户手动保存。关闭即丢弃，不缓存、不自动补发。
+  const [local, setLocal] = useState<AnnotationPatch | null>(null);
   const [asking, setAsking] = useState(false);
-  const elements = useMemo(() => local ? mergeAnnotation(shared, local) : shared, [shared, local]);
+  const elements = useMemo(() => local ? applyAnnotationPatch(shared, local) : shared, [shared, local]);
   const blocked = !sameImage ? '原图已更换' : !room.connected ? '连接已断开' : null;
-  function send(next:AnnotationElement[]) {
-    room.submitAndWait({kind:'annotation_update',node_id:node.id,
-      patch:{data:{annotation:next.length ? {version_id:version.version_id,elements:next,visible:true,rendered_version_id:null,markup_version_id:null} : null}}})
-      .then(() => setLocal(current => current?.elements === next ? null : current), reason => notify.error(errorText(reason)));
+  // 只发增删改，房主在锁内对它那一刻的标注应用；重发同一份是幂等的。
+  function send(patch:AnnotationPatch) {
+    room.submitAndWait({kind:'annotation_patch',node_id:node.id,version_id:version.version_id,...patch})
+      .then(() => setLocal(current => current === patch ? null : current), reason => notify.error(errorText(reason)));
   }
   function commit(next:AnnotationElement[]) {
-    setLocal({elements:next, base:shared});
-    if (!blocked) send(next);
+    const delta = diffAnnotation(elements, next);
+    if (isEmptyAnnotationPatch(delta)) return;
+    const patch = local ? composeAnnotationPatch(local, delta) : delta;
+    setLocal(patch);
+    if (!blocked) send(patch);
   }
-  // 手动保存：以这一刻最新的房主快照按元素 ID 合并后提交。
   function save() {
-    if (!local || blocked) return;
-    setLocal({elements, base:shared});
-    send(elements);
+    if (local && !blocked) send(local);
   }
   function requestClose() {
     if (local) setAsking(true); else close();
@@ -162,23 +171,6 @@ export function SharedAnnotation({open,room,node,version,url,close}:{
     <ConfirmDialog open={asking} title="放弃未保存的标注？" message={blocked ?? '还有笔画没保存到共享画布。'} confirmText="放弃"
       variant="destructive" onConfirm={() => { setAsking(false); setLocal(null); close(); }} onCancel={() => setAsking(false)} />
   </>;
-}
-
-interface AnnotationDraft { elements: AnnotationElement[]; base: AnnotationElement[] }
-
-/** 本地草稿与房主那份按元素 ID 合并：本地改过或删掉的以本地为准（冲突时保留草稿）；
- *  本地没碰的跟随房主（别人改了就用别人的，别人删了就删）；别人新加的接在后面。 */
-function mergeAnnotation(shared:AnnotationElement[], draft:AnnotationDraft):AnnotationElement[] {
-  const base = new Map(draft.base.map(element => [element.id, JSON.stringify(element)]));
-  const remote = new Map(shared.map(element => [element.id, element]));
-  const mine = new Set(draft.elements.map(element => element.id));
-  const merged = draft.elements.flatMap(element => {
-    const untouched = base.get(element.id) === JSON.stringify(element);
-    if (!untouched) return [element];
-    const latest = remote.get(element.id);
-    return latest ? [latest] : [];
-  });
-  return [...merged, ...shared.filter(element => !mine.has(element.id) && !base.has(element.id))];
 }
 
 export function SharedLayerOrder({node,room}: {node:CanvasLayerStackNode;room:CollabRoom}) {
