@@ -63,20 +63,26 @@ export function arrangeCanvasBoxes(
   return moved;
 }
 
-/** 按视觉顺序分行：从最靠上的节点起一行，纵向区间与行首重叠不少于较矮者一半的归入这一行，行内按 x 排。
- *  按重叠而不按中心判断：同一行顶端对齐、高矮差很多的节点（179 与 569）中心相距很远，也该算同一行。 */
+/** 按视觉顺序分行：从最靠上的节点起一行，行内维护所有成员纵向区间的交集；新节点与交集重叠不少于
+ *  两者较矮者的一半才归入这一行，交集为空或重叠不足就另起一行。行内按 x 排。
+ *  按重叠而不按中心判断：同一行顶端对齐、高矮差很多的节点（179 与 569）中心相距很远，也该算同一行；
+ *  用交集而不只比行首：左边一张高卡旁上下叠着两张短卡时，两张短卡不会都并进高卡那一行。 */
 function canvasVisualRows(boxes: readonly CanvasArrangeBox[]): CanvasArrangeBox[][] {
   const sorted = [...boxes].sort((a, b) => a.y - b.y || a.x - b.x || a.id.localeCompare(b.id));
-  const rows: CanvasArrangeBox[][] = [];
+  const rows: Array<{ members: CanvasArrangeBox[]; top: number; bottom: number }> = [];
   for (const box of sorted) {
-    const head = rows.at(-1)?.[0];
-    const overlap = head
-      ? Math.min(box.y + box.height, head.y + head.height) - Math.max(box.y, head.y)
-      : 0;
-    if (head && overlap >= Math.min(box.height, head.height) / 2) rows[rows.length - 1].push(box);
-    else rows.push([box]);
+    const row = rows.at(-1);
+    const bottom = box.y + box.height;
+    const overlap = row ? Math.min(bottom, row.bottom) - Math.max(box.y, row.top) : 0;
+    if (row && overlap > 0 && overlap >= Math.min(box.height, row.bottom - row.top) / 2) {
+      row.members.push(box);
+      row.top = Math.max(row.top, box.y);
+      row.bottom = Math.min(row.bottom, bottom);
+    } else {
+      rows.push({ members: [box], top: box.y, bottom });
+    }
   }
-  return rows.map(row => row.sort((a, b) => a.x - b.x || a.id.localeCompare(b.id)));
+  return rows.map(row => row.members.sort((a, b) => a.x - b.x || a.id.localeCompare(b.id)));
 }
 
 /** 整理为网格（Figma Tidy up）：按视觉顺序排进网格，列数沿用当前最长的一行；
