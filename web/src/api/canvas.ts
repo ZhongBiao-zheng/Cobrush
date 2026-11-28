@@ -384,13 +384,20 @@ export function canvasMediaUrlAtWidth(
   return bitmapWidth === null ? base : `${base}?w=${bitmapWidth}`;
 }
 
+/** 先建包拿一次性 token，再交给浏览器原生下载：整包不经 Blob 进页面内存。 */
 export async function downloadCanvasMediaArchive(projectId: string, versionIds: string[]): Promise<void> {
-  const response = await request(`/api/canvas/projects/${encodeURIComponent(projectId)}/media/archive`, '下载', {
+  const base = `/api/canvas/projects/${encodeURIComponent(projectId)}/media/archive`;
+  const { token } = await requestJson<{ token: string }>(base, '下载', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ version_ids: versionIds }),
   });
-  await downloadResponse(response, '画布素材.zip');
+  const anchor = document.createElement('a');
+  anchor.href = `${base}/${encodeURIComponent(token)}`;
+  anchor.download = '';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
 }
 
 export function canvasDownloadUrl(

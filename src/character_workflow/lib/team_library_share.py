@@ -66,10 +66,11 @@ AUTHOR_DIR_MAX = 60
 _SUFFIX_MIMES = {suffix: mime for mime, suffix in MEDIA_SUFFIXES.items()} | {".jpeg": "image/jpeg"}
 _RESERVED_NAMES = frozenset({"asset.json", "thumb.webp", "refs"})
 _UNSAFE_FILENAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+# 与 Python 3.13 PureWindowsPath.is_reserved() 同一张表：含上标数字 COM¹²³ / LPT¹²³ 和 CONIN$ / CONOUT$。
 _WINDOWS_RESERVED = frozenset(
-    {"CON", "PRN", "AUX", "NUL"}
-    | {f"COM{i}" for i in range(1, 10)}
-    | {f"LPT{i}" for i in range(1, 10)}
+    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
+    | {f"COM{c}" for c in "123456789\u00b9\u00b2\u00b3"}
+    | {f"LPT{c}" for c in "123456789\u00b9\u00b2\u00b3"}
 )
 _FILENAME_MAX_BYTES = 255
 _SUFFIX_MAX_BYTES = 16
