@@ -1,3 +1,4 @@
+import { CANVAS_NODE_PLACEMENT_GAP } from '@/pages/canvasEditorModel';
 import type { CanvasDocument, CanvasNode, CanvasPoint } from '@/schema/canvas';
 
 /** 节点在画布坐标里的外框。分组成员与分组都存绝对坐标，不需要换算。 */
@@ -13,18 +14,19 @@ export type CanvasAlignCommand =
   | 'align-left' | 'align-center-x' | 'align-right'
   | 'align-top' | 'align-center-y' | 'align-bottom';
 export type CanvasDistributeCommand = 'distribute-x' | 'distribute-y';
-export type CanvasArrangeCommand = CanvasAlignCommand | CanvasDistributeCommand;
+export type CanvasArrangeCommand = CanvasAlignCommand | CanvasDistributeCommand | 'tidy';
 
-/** 对齐至少两个，分布至少三个（首尾不动，中间才有东西可排）。 */
+/** 对齐、整理至少两个，分布至少三个（首尾不动，中间才有东西可排）。 */
 export function canvasArrangeAvailable(command: CanvasArrangeCommand, count: number): boolean {
   return count >= (command.startsWith('distribute') ? 3 : 2);
 }
 
-/** 按选区外框对齐 / 等距分布，只返回位置真的变了的节点。 */
+/** 按选区外框对齐 / 等距分布 / 整理为网格，只返回位置真的变了的节点。 */
 export function arrangeCanvasBoxes(
   boxes: readonly CanvasArrangeBox[],
   command: CanvasArrangeCommand,
 ): Map<string, CanvasPoint> {
+  if (command === 'tidy') return tidyCanvasBoxes(boxes, CANVAS_NODE_PLACEMENT_GAP);
   const moved = new Map<string, CanvasPoint>();
   if (!canvasArrangeAvailable(command, boxes.length)) return moved;
   const place = (box: CanvasArrangeBox, x: number, y: number) => {
@@ -58,6 +60,58 @@ export function arrangeCanvasBoxes(
       case 'align-bottom': place(box, box.x, bounds.y + bounds.height - box.height); break;
     }
   }
+  return moved;
+}
+
+/** 按视觉顺序分行：中心 y 差小于两者较矮者高度的一半算同一行，行内按 x 排。 */
+function canvasVisualRows(boxes: readonly CanvasArrangeBox[]): CanvasArrangeBox[][] {
+  const centerY = (box: CanvasArrangeBox) => box.y + box.height / 2;
+  const sorted = [...boxes].sort((a, b) => centerY(a) - centerY(b) || a.x - b.x || a.id.localeCompare(b.id));
+  const rows: CanvasArrangeBox[][] = [];
+  for (const box of sorted) {
+    const head = rows.at(-1)?.[0];
+    const sameRow = head && Math.abs(centerY(box) - centerY(head)) < Math.min(box.height, head.height) / 2;
+    if (sameRow) rows[rows.length - 1].push(box);
+    else rows.push([box]);
+  }
+  return rows.map(row => row.sort((a, b) => a.x - b.x || a.id.localeCompare(b.id)));
+}
+
+/** 整理为网格（Figma Tidy up）：按视觉顺序排进网格，列数沿用当前最长的一行；
+ *  只有一行或每行一个且节点不少于 4 个时视为散乱，改用 ⌈√n⌉ 列。
+ *  列宽取该列最宽、行高取该行最高，节点在格子里左上对齐，以原包围盒左上角为锚点。 */
+export function tidyCanvasBoxes(boxes: readonly CanvasArrangeBox[], gap: number): Map<string, CanvasPoint> {
+  const moved = new Map<string, CanvasPoint>();
+  if (!canvasArrangeAvailable('tidy', boxes.length)) return moved;
+  const rows = canvasVisualRows(boxes);
+  const sequence = rows.flat();
+  const longest = Math.max(...rows.map(row => row.length));
+  const scattered = sequence.length >= 4 && (rows.length === 1 || longest === 1);
+  const columns = scattered ? Math.ceil(Math.sqrt(sequence.length)) : longest;
+  const columnWidths: number[] = [];
+  const rowHeights: number[] = [];
+  sequence.forEach((box, index) => {
+    const column = index % columns;
+    const row = Math.floor(index / columns);
+    columnWidths[column] = Math.max(columnWidths[column] ?? 0, box.width);
+    rowHeights[row] = Math.max(rowHeights[row] ?? 0, box.height);
+  });
+  const offsets = (sizes: readonly number[]) => {
+    let cursor = 0;
+    return sizes.map(size => {
+      const start = cursor;
+      cursor += size + gap;
+      return start;
+    });
+  };
+  const columnStarts = offsets(columnWidths);
+  const rowStarts = offsets(rowHeights);
+  const anchor = canvasArrangeBounds(boxes)!;
+  sequence.forEach((box, index) => {
+    const x = anchor.x + columnStarts[index % columns];
+    const y = anchor.y + rowStarts[Math.floor(index / columns)];
+    if (x !== box.x || y !== box.y) moved.set(box.id, { x, y });
+  });
   return moved;
 }
 
@@ -115,8 +169,10 @@ const ALIGN_KEYS: Record<string, CanvasAlignCommand> = {
 };
 const DISTRIBUTE_KEYS: Record<string, CanvasDistributeCommand> = { KeyH: 'distribute-x', KeyV: 'distribute-y' };
 
-/** Figma 同款：⌥A/H/D 左中右、⌥W/V/S 上中下、⌥⇧H/V 分布。macOS 下 ⌥+字母的 key 是特殊字符，按 code 判。 */
+/** Figma 同款：⌥A/H/D 左中右、⌥W/V/S 上中下、⌥⇧H/V 分布、⌃⌥T 整理（Windows Ctrl+Alt+T）。
+ *  macOS 下 ⌥+字母的 key 是特殊字符，按 code 判。 */
 export function canvasArrangeCommandForKey(event: Pick<KeyboardEvent, 'code' | 'altKey' | 'shiftKey' | 'metaKey' | 'ctrlKey'>): CanvasArrangeCommand | null {
-  if (!event.altKey || event.metaKey || event.ctrlKey) return null;
+  if (!event.altKey || event.metaKey) return null;
+  if (event.ctrlKey) return !event.shiftKey && event.code === 'KeyT' ? 'tidy' : null;
   return (event.shiftKey ? DISTRIBUTE_KEYS[event.code] : ALIGN_KEYS[event.code]) ?? null;
 }

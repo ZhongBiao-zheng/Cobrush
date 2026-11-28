@@ -84,7 +84,7 @@ const CANVAS_LAYER_STACK_PREVIEW_WIDTH = 480;
 const CANVAS_LAYER_STACK_PREVIEW_MIN_WIDTH = 320;
 const CANVAS_LAYER_STACK_PREVIEW_MIN_HEIGHT = 400;
 const CANVAS_LAYER_STACK_PREVIEW_MAX_HEIGHT = 640;
-const CANVAS_NODE_PLACEMENT_GAP = 48;
+export const CANVAS_NODE_PLACEMENT_GAP = 48;
 
 function canvasPlacementDirectionRank({ x, y }: { x: number; y: number }) {
   return x > 0 && y === 0 ? 0

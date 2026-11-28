@@ -62,6 +62,7 @@ export const AlignRightIcon = defineIcon(Huge.AlignRightIcon, 'align-right');
 export const AlignTopIcon = defineIcon(Huge.AlignTopIcon, 'align-top');
 export const DistributeXIcon = defineIcon(Huge.DistributeHorizontalCenterIcon, 'distribute-x');
 export const DistributeYIcon = defineIcon(Huge.DistributeVerticalCenterIcon, 'distribute-y');
+export const TidyGridIcon = defineIcon(Huge.GridViewIcon, 'tidy-grid');
 export const AngleIcon = defineIcon(Huge.ThreeDRotateIcon, 'angle');
 export const ArchiveFileIcon = defineIcon(Huge.FileZipIcon, 'archive-file');
 export const ArchiveIcon = defineIcon(Huge.Archive02Icon, 'archive');
