@@ -103,7 +103,7 @@ import {
   type FlowNode,
 } from '@/components/canvas/CanvasEditorViews';
 import { AnimatePresence, cubicBezier, motion } from 'motion/react';
-import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, motionAvailable, prefersReducedMotion, viewportMotionMs, type AnimationPlaybackControls } from '@/lib/motion';
+import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, motionAvailable, prefersReducedMotion, shakeOnError, viewportMotionMs, type AnimationPlaybackControls } from '@/lib/motion';
 import { CanvasSnapGuides } from '@/components/canvas/CanvasSnapGuides';
 import { canvasSnapFollowerIds, createCanvasSnapController } from '@/pages/canvas/canvasSnapGuides';
 import { canvasNodeRunDisplayError, canvasNodeRunState, isReversePromptJob } from '@/components/canvas/CanvasNodeRunStatus';
@@ -133,6 +133,8 @@ import {
 } from './canvas/canvasArrange';
 import { canEditCanvasDocument, canvasEditingLost, useCanvasArrangeShortcuts } from './canvas/useCanvasArrangeShortcuts';
 import { canvasViewableVersionId, isCanvasViewKey, useCanvasViewShortcut } from './canvas/useCanvasViewShortcut';
+import { useCanvasLinkNavigation } from './canvas/useCanvasLinkNavigation';
+import { ChevronLeftIcon, ChevronRightIcon } from '@/components/ui/icons';
 import { CANVAS_ARRANGE_ACTIONS, CanvasArrangeMenu } from '@/components/canvas/CanvasArrangeMenu';
 import type { CanvasMaskEditSubmission } from '@/components/canvas/ImageEditorShell';
 import { CanvasInpaintEditor } from '@/components/canvas/CanvasInpaintEditor';
@@ -4791,6 +4793,25 @@ function CanvasEditorInner({
     }, action || message.includes('\n') ? TOOL_NOTICE_LONG_MS : TOOL_NOTICE_MS);
   }, []);
 
+  // [ / ] 沿 input 连线跳到上 / 下游；跳转与 ⌘K 选中节点同一条路径（jumpToNode 定义在首屏守卫之后，经 ref 转接）。
+  const jumpToNodeRef = useRef<(nodeId: string) => void>(() => {});
+  const linkNavigation = useCanvasLinkNavigation({
+    getDocument: () => latestDocument.current,
+    getOriginNodeId: () => {
+      const ids = latestSelectedNodeIds.current;
+      if (materialPick || ids.size !== 1) return null;
+      const [id] = ids;
+      return latestDocument.current?.nodes.some(node => node.id === id) ? id : null;
+    },
+    jump: nodeId => jumpToNodeRef.current(nodeId),
+    onDeadEnd: (nodeId, direction) => {
+      const surface = documentQueryNode(nodeId);
+      if (surface && motionAvailable() && !prefersReducedMotion()) shakeOnError(surface);
+      else announceToolNotice(direction === 'downstream' ? '没有下游节点' : '没有上游节点');
+    },
+    isBlockedTarget: isCanvasShortcutBlockedTarget,
+  }, editorRegionRef);
+
   const copyPrompt = useCallback(async (node: CanvasContentNode) => {
     const prompt = copyablePromptForNode(
       node,
@@ -6414,6 +6435,7 @@ function CanvasEditorInner({
     void runViewportCommand(() => setCenter(node.position.x + size.width / 2, node.position.y + size.height / 2,
       { zoom, duration: viewportMotionMs(MOTION_DURATION.slow) }));
   };
+  jumpToNodeRef.current = jumpToNode;
   /** 只读（另一页面在编辑）或断线时，写文档的命令不出现在面板里。 */
   const canWriteCanvas = canEditCanvasDocument;
   // 名称与工具条 / 缩放栏 / 画布菜单一致；快捷键与 CANVAS_SHORTCUTS 一致。
@@ -6437,6 +6459,10 @@ function CanvasEditorInner({
       available: () => latestSelectedNodeIds.current.size > 0, run: () => { fitSelectedNodes(); } },
     { id: 'view', label: '查看大图', icon: ShowIcon, aliases: ['view', 'preview', 'fullscreen'], shortcut: 'F',
       available: () => viewableSelection() !== null, run: () => { viewSelectedNode(); } },
+    { id: 'jump-downstream', label: '跳到下游节点', icon: ChevronRightIcon, aliases: ['next', 'downstream'], shortcut: ']',
+      available: () => linkNavigation.canNavigate('downstream'), run: () => linkNavigation.navigate('downstream') },
+    { id: 'jump-upstream', label: '跳到上游节点', icon: ChevronLeftIcon, aliases: ['previous', 'upstream'], shortcut: '[',
+      available: () => linkNavigation.canNavigate('upstream'), run: () => linkNavigation.navigate('upstream') },
     { id: 'tidy', label: '整理为网格', icon: TidyGridIcon, aliases: ['tidy', 'grid', 'tidy up'],
       shortcut: CANVAS_ARRANGE_ACTIONS.find(action => action.command === 'tidy')?.shortcut,
       available: () => canEditCanvasDocument() && canvasArrangeAvailable('tidy', arrangeTargets().length),
@@ -7399,6 +7425,7 @@ const CANVAS_SHORTCUTS = [
   { keys: ['⌘ / Ctrl', '↵'], label: '生成（在提示词框里）' },
   { keys: [CANVAS_DELETE_KEYS.join(' / ')], label: '删除选中节点或连接' },
   { keys: ['F'], label: '全屏查看选中图片 / 视频' },
+  { keys: ['[ / ]'], label: '上游 / 下游节点' },
   { keys: ['Esc'], label: '关闭浮层或清空选择' },
   { keys: ['粘贴文本 / 图片'], label: '从系统剪贴板创建节点' },
   { keys: ['拖入图片 / 视频 / 音频'], label: '上传到画布' },
