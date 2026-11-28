@@ -157,15 +157,21 @@ function chooseOnAxis(edge: number | null, spacing: SpacingHit | null): AxisChoi
 /**
  * 给定被拖外框，求两个方向各自的吸附位移、参考线与间距标注。threshold 用画布坐标。
  * 等距按另一轴的最终位移复核：吸附后已不在同一行（列）、标不出两段相等间距的，退回边缘 / 中线吸附。
+ * lockedAxis 是 Shift 锁住不动的那一轴：该轴不吸附、不出参考线与间距标注。
  * 逐帧：边缘 / 中线 O(log m)，等距 O(log m + k log m)，k 为与外框同行（列）的候选数。
  */
-export function snapMovingRect(rect: SnapRect, candidates: SnapCandidates, threshold: number): SnapResult {
+export function snapMovingRect(
+  rect: SnapRect,
+  candidates: SnapCandidates,
+  threshold: number,
+  lockedAxis: SnapGuide['axis'] | null = null,
+): SnapResult {
   const xs = [rect.x, rect.x + rect.width / 2, rect.x + rect.width];
   const ys = [rect.y, rect.y + rect.height / 2, rect.y + rect.height];
-  const edgeX = nearestOffset(candidates.x, xs, threshold);
-  const edgeY = nearestOffset(candidates.y, ys, threshold);
-  let choiceX = chooseOnAxis(edgeX, snapSpacing(candidates.spacing, 'x', rect, threshold));
-  let choiceY = chooseOnAxis(edgeY, snapSpacing(candidates.spacing, 'y', rect, threshold));
+  const edgeX = lockedAxis === 'x' ? null : nearestOffset(candidates.x, xs, threshold);
+  const edgeY = lockedAxis === 'y' ? null : nearestOffset(candidates.y, ys, threshold);
+  let choiceX = chooseOnAxis(edgeX, lockedAxis === 'x' ? null : snapSpacing(candidates.spacing, 'x', rect, threshold));
+  let choiceY = chooseOnAxis(edgeY, lockedAxis === 'y' ? null : snapSpacing(candidates.spacing, 'y', rect, threshold));
   let snapped = rect;
   let spacingsX: SnapSpacing[] = [];
   let spacingsY: SnapSpacing[] = [];
@@ -252,11 +258,20 @@ interface SnapSession {
   candidates: SnapCandidates;
   threshold: number;
   disabled: boolean;
+  /** 按住 Shift：位移只保留起点算起较大的那一轴。 */
+  axisLock: boolean;
+  /** 最近一批拖动中的原始 position change；切换 Shift 时用它就地重算，不等下一次鼠标移动。 */
+  lastChanges: NodeChange<Node>[] | null;
   dispose: () => void;
 }
 
 const NO_MARKS: SnapMarks = { guides: [], spacings: [] };
 const NO_OFFSET: XYPosition = { x: 0, y: 0 };
+
+/** 锁轴：|dx| 与 |dy| 里较小的那一轴被锁回起点；相等时保留水平。 */
+function lockedAxisOf(dx: number, dy: number): SnapGuide['axis'] {
+  return Math.abs(dx) >= Math.abs(dy) ? 'y' : 'x';
+}
 
 /**
  * 一次拖动的吸附会话。拖动开始建候选，onNodesChange 里改写拖动中的位置，结束时清掉。
@@ -287,8 +302,17 @@ export function createCanvasSnapController() {
       return () => { listeners.delete(listener); };
     },
     getMarks: () => marks,
-    /** 候选只取视口及四周各一屏内、可见的画布节点；被拖节点和跟着动的节点不参与。 */
-    begin(state: SnapFlowState, draggedIds: readonly string[], followerIds: ReadonlySet<string>, altKey: boolean) {
+    /**
+     * 候选只取视口及四周各一屏内、可见的画布节点；被拖节点和跟着动的节点不参与。
+     * apply 把重算后的 change 送回 onNodesChange：拖动中按下 / 松开 Shift 时立即生效。
+     */
+    begin(
+      state: SnapFlowState,
+      draggedIds: readonly string[],
+      followerIds: ReadonlySet<string>,
+      keys: { altKey: boolean; shiftKey: boolean },
+      apply: (changes: NodeChange<Node>[]) => void,
+    ) {
       end();
       const dragged = new Set(draggedIds);
       const starts = new Map<string, XYPosition>();
@@ -318,7 +342,15 @@ export function createCanvasSnapController() {
         if (rect) rects.push(rect);
       }
       const onKey = (event: KeyboardEvent) => {
-        if (event.key !== 'Alt' || !session) return;
+        if (!session) return;
+        if (event.key === 'Shift') {
+          const axisLock = event.type === 'keydown';
+          if (session.axisLock === axisLock) return;
+          session.axisLock = axisLock;
+          if (session.lastChanges) apply(session.lastChanges);
+          return;
+        }
+        if (event.key !== 'Alt') return;
         event.preventDefault();
         session.disabled = event.type === 'keydown';
         if (session.disabled) setMarks(NO_MARKS);
@@ -330,7 +362,9 @@ export function createCanvasSnapController() {
         startRect: { x: left, y: top, width: right - left, height: bottom - top },
         candidates: buildSnapCandidates(rects, bounds),
         threshold: SNAP_THRESHOLD_PX / zoom,
-        disabled: altKey,
+        disabled: keys.altKey,
+        axisLock: keys.shiftKey,
+        lastChanges: null,
         dispose: () => {
           window.removeEventListener('keydown', onKey, true);
           window.removeEventListener('keyup', onKey, true);
@@ -345,25 +379,36 @@ export function createCanvasSnapController() {
         change.type === 'position' && change.position && current.starts.has(change.id)
       ));
       if (anchor?.type !== 'position' || !anchor.position) return changes;
+      current.lastChanges = anchor.dragging
+        ? changes.filter(change => change.type === 'position' && current.starts.has(change.id)) as NodeChange<Node>[]
+        : null;
       const start = current.starts.get(anchor.id)!;
+      const moveX = anchor.position.x - start.x;
+      const moveY = anchor.position.y - start.y;
+      const lockedAxis = current.axisLock ? lockedAxisOf(moveX, moveY) : null;
+      // 锁住的轴整体退回起点：被拖节点一起平移，所以按锚点算出的回退量对每个节点都一样。
+      const lockX = lockedAxis === 'x' ? -moveX : 0;
+      const lockY = lockedAxis === 'y' ? -moveY : 0;
       const rect = {
         ...current.startRect,
-        x: current.startRect.x + anchor.position.x - start.x,
-        y: current.startRect.y + anchor.position.y - start.y,
+        x: current.startRect.x + moveX + lockX,
+        y: current.startRect.y + moveY + lockY,
       };
       const result = current.disabled
         ? { dx: 0, dy: 0, ...NO_MARKS }
-        : snapMovingRect(rect, current.candidates, current.threshold);
+        : snapMovingRect(rect, current.candidates, current.threshold, lockedAxis);
       setMarks(anchor.dragging ? { guides: result.guides, spacings: result.spacings } : NO_MARKS);
-      offset = { x: result.dx, y: result.dy };
-      if (!result.dx && !result.dy) return changes;
+      const dx = result.dx + lockX;
+      const dy = result.dy + lockY;
+      offset = { x: dx, y: dy };
+      if (!dx && !dy) return changes;
       return changes.map(change => (
         change.type === 'position' && change.position && current.starts.has(change.id)
-          ? { ...change, position: { x: change.position.x + result.dx, y: change.position.y + result.dy } }
+          ? { ...change, position: { x: change.position.x + dx, y: change.position.y + dy } }
           : change
       ));
     },
-    /** 套上最近一次吸附的位移：协作广播和文档用同一份吸附结果。 */
+    /** 套上最近一次锁轴与吸附的位移：协作广播和文档用同一份结果。 */
     snapped(position: XYPosition): XYPosition {
       return { x: position.x + offset.x, y: position.y + offset.y };
     },

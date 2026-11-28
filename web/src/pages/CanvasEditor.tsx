@@ -6551,7 +6551,8 @@ function CanvasEditorInner({
               flowStore.getState(),
               draggedIds,
               canvasSnapFollowerIds(latestDocument.current?.nodes ?? [], new Set(draggedIds)),
-              event.altKey,
+              { altKey: event.altKey, shiftKey: event.shiftKey },
+              changes => onNodesChange(changes as NodeChange<FlowNode>[]),
             );
           }}
           onNodeDrag={(_,node,moved)=>{if (ownerRoom.connected) {
@@ -7391,7 +7392,7 @@ const CANVAS_SHORTCUTS = [
   { keys: ['⌥ / Alt', 'Shift', 'H / V'], label: '水平 / 垂直分布' },
   { keys: ['⌃ / Ctrl', '⌥ / Alt', 'T'], label: '整理为网格' },
   { keys: ['方向键'], label: '微移 1px / Shift 10px' },
-  { keys: ['拖动时按住 ⌥ / Alt'], label: '暂停吸附对齐' },
+  { keys: ['拖动时按住 Shift / ⌥'], label: '锁定方向 / 暂停吸附' },
   { keys: ['Shift', '0 / 1 / 2'], label: '缩放到 100% / 适应全部 / 适应选中' },
   { keys: ['⌘ / Ctrl', '+ / -'], label: '放大 / 缩小' },
   { keys: ['⌘ / Ctrl', 'Z'], label: '撤销' },
