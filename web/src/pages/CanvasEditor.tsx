@@ -10,7 +10,7 @@ import { requestPluginPanel } from '@/plugin-host/panelRequests';
 import { pluginIcon } from '@/components/ui/icons';
 import { CanvasCopyForAgentItem } from '@/components/canvas/CanvasCopyForAgentItem';
 import { flushSync } from 'react-dom';
-import { localConnection, markUnsavedChanges } from '@/api/connection';
+import { markUnsavedChanges } from '@/api/connection';
 import { createAnnotatedGeneration, ensureAnnotatedInputs, type AnnotationDocumentBridge } from '@/components/canvas/annotation/annotationRendering';
 import { useCanvasAnnotation } from '@/components/canvas/annotation/useCanvasAnnotation';
 import '@xyflow/react/dist/style.css';
@@ -131,7 +131,7 @@ import {
   arrangeCanvasBoxes, canvasArrangeAvailable, canvasArrangeBounds, canvasArrangeTargets, moveCanvasNodes,
   type CanvasArrangeBox, type CanvasArrangeCommand,
 } from './canvas/canvasArrange';
-import { useCanvasArrangeShortcuts } from './canvas/useCanvasArrangeShortcuts';
+import { canEditCanvasDocument, useCanvasArrangeShortcuts } from './canvas/useCanvasArrangeShortcuts';
 import { CANVAS_ARRANGE_ACTIONS, CanvasArrangeMenu } from '@/components/canvas/CanvasArrangeMenu';
 import type { CanvasMaskEditSubmission } from '@/components/canvas/ImageEditorShell';
 import { CanvasInpaintEditor } from '@/components/canvas/CanvasInpaintEditor';
@@ -4457,18 +4457,41 @@ function CanvasEditorInner({
     return { id: node.id, ...node.position, ...size };
   }
 
-  /** 整理为网格占的格子：展开的结果组连同右侧成员一起算，排完不压到下一格。 */
-  function tidyBox(node: CanvasNode): CanvasArrangeBox {
-    const members = (latestDocument.current?.nodes ?? []).filter(member => (
-      resultStackOwnerById.get(member.id) === node.id && !collapsedStackMemberIds.has(member.id)
-    ));
-    if (!members.length) return arrangeBox(node);
-    return { id: node.id, ...canvasArrangeBounds([node, ...members].map(arrangeBox))! };
+  /** 整理为网格占的格子：沿「分组 → 封面 → 展开的结果组成员」算占用外框，排完不压到下一格。
+   *  成员索引一次建好，不逐个目标扫全图。 */
+  function tidyBoxes(targets: readonly CanvasNode[]): CanvasArrangeBox[] {
+    const nodes = latestDocument.current?.nodes ?? [];
+    const byId = new Map(nodes.map(node => [node.id, node]));
+    const shownStackMembers = new Map<string, CanvasNode[]>();
+    for (const node of nodes) {
+      const coverId = resultStackOwnerById.get(node.id);
+      if (!coverId || collapsedStackMemberIds.has(node.id)) continue;
+      shownStackMembers.set(coverId, [...(shownStackMembers.get(coverId) ?? []), node]);
+    }
+    const occupied = (node: CanvasNode) => [node, ...(shownStackMembers.get(node.id) ?? [])];
+    return targets.map(node => {
+      const parts = node.type === 'group'
+        ? [node, ...node.data.member_node_ids.flatMap(id => { const member = byId.get(id); return member ? occupied(member) : []; })]
+        : occupied(node);
+      return { id: node.id, ...canvasArrangeBounds(parts.map(arrangeBox))! };
+    });
   }
 
   function arrangeSelection(command: CanvasArrangeCommand) {
-    const positions = arrangeCanvasBoxes(arrangeTargets().map(command === 'tidy' ? tidyBox : arrangeBox), command);
-    if (positions.size) commit(current => moveCanvasNodes(current, positions), true);
+    if (!canEditCanvasDocument()) return;
+    const targets = arrangeTargets();
+    const boxes = command === 'tidy' ? tidyBoxes(targets) : targets.map(arrangeBox);
+    const placed = arrangeCanvasBoxes(boxes, command);
+    if (!placed.size) return;
+    // 占用外框的左上角可能不在节点自己的位置上（整理时连成员一起算）：把外框的位移应用到节点。
+    const nodeById = new Map(targets.map(node => [node.id, node]));
+    const boxById = new Map(boxes.map(box => [box.id, box]));
+    const positions = new Map([...placed].map(([id, point]) => {
+      const node = nodeById.get(id)!;
+      const box = boxById.get(id)!;
+      return [id, { x: node.position.x + point.x - box.x, y: node.position.y + point.y - box.y }] as const;
+    }));
+    commit(current => moveCanvasNodes(current, positions), true);
   }
 
   function nudgeSelection(dx: number, dy: number, startStep: boolean) {
@@ -6370,10 +6393,7 @@ function CanvasEditorInner({
       { zoom, duration: viewportMotionMs(MOTION_DURATION.slow) }));
   };
   /** 只读（另一页面在编辑）或断线时，写文档的命令不出现在面板里。 */
-  const canWriteCanvas = () => {
-    const connection = localConnection.getSnapshot();
-    return connection.phase === 'ready' && connection.editing;
-  };
+  const canWriteCanvas = canEditCanvasDocument;
   // 名称与工具条 / 缩放栏 / 画布菜单一致；快捷键与 CANVAS_SHORTCUTS 一致。
   const paletteCommands: CanvasCommand[] = [
     { id: 'add-text', label: '添加文本节点', icon: TextIcon, aliases: ['text', 'add'], available: canWriteCanvas, run: () => addTextNode(null) },
@@ -6395,7 +6415,8 @@ function CanvasEditorInner({
       available: () => latestSelectedNodeIds.current.size > 0, run: () => { fitSelectedNodes(); } },
     { id: 'tidy', label: '整理为网格', icon: TidyGridIcon, aliases: ['tidy', 'grid', 'tidy up'],
       shortcut: CANVAS_ARRANGE_ACTIONS.find(action => action.command === 'tidy')?.shortcut,
-      available: () => canvasArrangeAvailable('tidy', arrangeTargets().length), run: () => arrangeSelection('tidy') },
+      available: () => canEditCanvasDocument() && canvasArrangeAvailable('tidy', arrangeTargets().length),
+      run: () => arrangeSelection('tidy') },
     { id: 'select-all', label: '全选节点', icon: SelectIcon, aliases: ['select all'], shortcut: `${CANVAS_MOD_KEY} A`,
       available: () => canWriteCanvas() && Boolean(latestDocument.current?.nodes.length),
       run: () => {

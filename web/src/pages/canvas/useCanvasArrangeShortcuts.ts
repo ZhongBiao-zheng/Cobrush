@@ -18,7 +18,6 @@ export interface CanvasArrangeShortcutHandlers {
   isBlockedTarget: (target: EventTarget | null) => boolean;
 }
 
-const NUDGE_STEP_IDLE_MS = 500;
 const ARROW_DELTAS: Record<string, [number, number]> = {
   ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
 };
@@ -52,13 +51,9 @@ export function useCanvasArrangeShortcuts(
   const latest = useRef(handlers);
   latest.current = handlers;
   useEffect(() => {
-    let nudging = false;
-    let idleTimer: number | null = null;
-    const endNudgeStep = () => {
-      nudging = false;
-      if (idleTimer !== null) window.clearTimeout(idleTimer);
-      idleTimer = null;
-    };
+    // 这一次按键（按下到松开）是否已经真正移动过、开过撤销步。
+    let pressMoved = false;
+    const endNudgeStep = () => { pressMoved = false; };
     const blocked = (event: KeyboardEvent) => (
       latest.current.isBlockedTarget(event.target) || latest.current.isBlockedTarget(window.document.activeElement)
       || canvasCoveredByModal(regionRef.current)
@@ -98,15 +93,15 @@ export function useCanvasArrangeShortcuts(
       if (!delta || mod || event.altKey || !isNudgeTarget(event.target, regionRef.current)) return;
       if (!canEditCanvasDocument()) return;
       const step = event.shiftKey ? 10 : 1;
-      // 一次长按从按下到松开（keyup / 窗口失焦）只记一步：首次连发的延迟可能超过 500ms，
-      // 连发事件（repeat）一律并入当前这一步；500ms 定时器只兜底漏掉的 keyup。
-      if (!current.nudge(delta[0] * step, delta[1] * step, !nudging && !event.repeat)) return;
+      // 一次按键从按下到松开（keyup / 窗口失焦）只记一步：连发（repeat）并入这一步，不看间隔；
+      // 第一次真正移动时才开撤销步，按住后中途才选中节点也照样入栈。新的一次按下（非 repeat）
+      // 本身就是新的一步，漏掉的 keyup 由它兜底。
+      if (!event.repeat) pressMoved = false;
+      if (!current.nudge(delta[0] * step, delta[1] * step, !pressMoved)) return;
       // 抢在 xyflow 节点自带的方向键移动（5px、不进撤销栈）之前处理掉。
       event.preventDefault();
       event.stopPropagation();
-      nudging = true;
-      if (idleTimer !== null) window.clearTimeout(idleTimer);
-      idleTimer = window.setTimeout(endNudgeStep, NUDGE_STEP_IDLE_MS);
+      pressMoved = true;
     }
     function onKeyUp(event: KeyboardEvent) {
       if (ARROW_DELTAS[event.key]) endNudgeStep();
