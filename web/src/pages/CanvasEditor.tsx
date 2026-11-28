@@ -4341,12 +4341,20 @@ function CanvasEditorInner({
     return () => window.removeEventListener('keydown', handleHistoryShortcut);
   }, [redo, undo]);
 
-  /** ⌘D / 右键「创建副本」：走粘贴同一条路径，副本选中。 */
+  /** ⌘D / 右键「创建副本」：走粘贴同一条路径，副本选中。分组带上成员、结果组封面带上成员（含折叠的），
+   *  去重后由 cloneCanvasNode 统一重映射成员表与内部连线。 */
   function duplicateSelection() {
     const current = latestDocument.current;
-    const selected = current?.nodes.filter(node => latestSelectedNodeIds.current.has(node.id)) ?? [];
-    if (!current || !selected.length) return;
-    const ids = new Set(selected.map(node => node.id));
+    if (!current) return;
+    const ids = new Set(latestSelectedNodeIds.current);
+    for (const node of current.nodes) {
+      if (ids.has(node.id) && node.type === 'group') node.data.member_node_ids.forEach(id => ids.add(id));
+    }
+    for (const node of current.nodes) {
+      if (ids.has(node.id) && node.type === 'image') node.data.result_stack?.member_node_ids.forEach(id => ids.add(id));
+    }
+    const selected = current.nodes.filter(node => ids.has(node.id));
+    if (!selected.length) return;
     pasteCanvasNodes({
       schema_version: 1,
       source_project_id: projectId,
@@ -7522,7 +7530,7 @@ function pointerPosition(event: MouseEvent | TouchEvent): XYPosition | null {
 function isCanvasShortcutBlockedTarget(target: EventTarget | null) {
   if (!(target instanceof Element)) return false;
   if (target instanceof HTMLElement && target.isContentEditable) return true;
-  return Boolean(target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="menu"]'));
+  return Boolean(target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="alertdialog"], [role="menu"]'));
 }
 
 function handleMenuNavigation(event: React.KeyboardEvent<HTMLDivElement>) {
