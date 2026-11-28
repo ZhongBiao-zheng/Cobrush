@@ -15,10 +15,10 @@ import type {
 import { enabledPlugins, usePlugins } from './registry';
 
 /** 提交一次 Run 的结果：submitted 已受理；not_sent / conflict 确定没有发出（可以再提交）；
- *  error 结果不明或被拒绝（不要自动再提交，可能已经在计费）；withdrawn 用户停止了这一项（不要重试，整批作罢）。 */
+ *  error 结果不明或被拒绝（不要自动再提交，可能已经在计费）。 */
 export type HostSubmitRunOutcome =
   | { status: 'submitted'; resultNodeId?: string }
-  | { status: 'not_sent' | 'conflict' | 'error' | 'withdrawn' };
+  | { status: 'not_sent' | 'conflict' | 'error' };
 
 /** 画布交给宿主插件的能力。插件代码与宿主同源可信，这里给的是画布编辑与提交生成的原语。 */
 export interface HostPluginApi {
@@ -41,8 +41,6 @@ export interface HostPluginApi {
   commitDocument: (updater: (document: CanvasDocument) => CanvasDocument, record: boolean) => void;
   /** 提交一个节点的生成，与节点上的「生成」按钮同一条路径（Canvas Run）。 */
   submitRun: (nodeId: string) => Promise<HostSubmitRunOutcome>;
-  /** 用户点过几次「全部停止」。逐项提交的批量流程开始时记下，每次重试与进入下一项前比对，变了就整批作罢。 */
-  generationStops?: () => number;
   /** 等本地文档满足条件（画布状态经 React 更新后才可见）；超时返回 false。 */
   waitForDocument: (ready: (document: CanvasDocument) => boolean) => Promise<boolean>;
   providers: () => readonly KeyView[];
