@@ -175,6 +175,8 @@ export function CanvasCommandPalette({
   const execute = (item: PaletteItem | undefined) => {
     if (!item) return;
     markExecuted();
+    // 先让搜索框失焦：面板退场动画期间焦点若还留在框里，紧接着按的画布快捷键（] [ 、方向键等）会被当成打字拦下。
+    if (window.document.activeElement instanceof HTMLElement) window.document.activeElement.blur();
     item.run();
   };
 
