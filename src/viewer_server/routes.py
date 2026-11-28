@@ -19,10 +19,10 @@ from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 
 from fastapi import APIRouter, BackgroundTasks, Body, File, Form, Header, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, Response
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
@@ -3298,35 +3298,40 @@ class CanvasMediaArchiveRequest(BaseModel):
 
 
 @router.post("/canvas/projects/{project_id}/media/archive")
-def download_canvas_media_archive(
+def prepare_canvas_media_archive(
     project_id: str,
     payload: CanvasMediaArchiveRequest,
-) -> StreamingResponse:
-    from character_workflow.lib.canvas_media_archive import (
-        CanvasArchiveMissingFile,
-        CanvasArchiveRequestError,
-        build_canvas_media_archive,
-    )
+) -> dict[str, str]:
+    """建包并返回一次性 token；浏览器再 GET …/media/archive/{token} 原生下载，整包不进页面内存。"""
+    from character_workflow.lib import canvas_media_archive as archives
 
     try:
-        archive, filename = build_canvas_media_archive(project_id, payload.version_ids)
-    except CanvasArchiveRequestError as error:
+        token = archives.prepare_canvas_media_archive(project_id, payload.version_ids)
+    except archives.CanvasArchiveRequestError as error:
         raise HTTPException(400, detail=str(error)) from error
+    except archives.CanvasArchiveTooLarge as error:
+        raise HTTPException(413, detail=str(error)) from error
     except KeyError:
         raise HTTPException(404, detail="找不到这个画布项目（可能已被删除）") from None
-    except CanvasArchiveMissingFile as error:
+    except archives.CanvasArchiveMissingFile as error:
         raise HTTPException(404, detail=str(error)) from error
     except PermissionError as error:
         raise HTTPException(403, detail=str(error)) from error
+    return {"token": token}
 
-    def chunks():
-        with archive:
-            while chunk := archive.read(256 * 1024):
-                yield chunk
 
-    disposition = f"attachment; filename=\"canvas-media.zip\"; filename*=UTF-8''{quote(filename, safe='')}"
-    return StreamingResponse(chunks(), media_type="application/zip",
-                             headers={"Content-Disposition": disposition})
+@router.get("/canvas/projects/{project_id}/media/archive/{token}")
+def download_canvas_media_archive(project_id: str, token: str) -> FileResponse:
+    from character_workflow.lib.canvas_media_archive import take_canvas_media_archive
+
+    try:
+        path, filename = take_canvas_media_archive(project_id, token)
+    except LookupError:
+        raise HTTPException(404, detail="下载链接已失效，请重新下载") from None
+    return _LayerArchiveResponse(
+        path, media_type="application/zip", filename=filename,
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
 
 
 def _canvas_media_file_response(

@@ -5,11 +5,10 @@
  *  - 按文档顺序、按版本去重，服务端按这个顺序命名。 */
 import type { CanvasDocument, CanvasNode } from '@/schema/canvas';
 import { canvasNodeProvidesContent } from '@/pages/canvasEditorModel';
-import { resultStackMembers } from '@/lib/canvasResultStacks';
 
-function memberIds(document: CanvasDocument, node: CanvasNode): string[] {
+function memberIds(node: CanvasNode): readonly string[] {
   if (node.type === 'group') return node.data.member_node_ids;
-  if (node.type === 'image') return resultStackMembers(document, node).map(member => member.id);
+  if (node.type === 'image') return node.data.result_stack?.member_node_ids ?? [];
   return [];
 }
 
@@ -25,7 +24,7 @@ export function canvasDownloadableVersionIds(
     const node = byId.get(id);
     if (!node || included.has(id)) continue;
     included.add(id);
-    pending.push(...memberIds(document, node));
+    pending.push(...memberIds(node));
   }
   const versionIds = new Set<string>();
   for (const node of document.nodes) {
