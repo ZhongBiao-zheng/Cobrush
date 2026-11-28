@@ -1,5 +1,6 @@
 import type { AppIcon } from '@/components/ui/icons';
-import type { CanvasContentVersion, CanvasNode } from '@/schema/canvas';
+import { settleResultStack } from '@/lib/canvasResultStacks';
+import type { CanvasContentVersion, CanvasDocument, CanvasNode } from '@/schema/canvas';
 
 /** ⌘K 面板里的一条节点：从文档里摘出能搜的三段文字与「最近」用的时间。 */
 export interface CanvasSearchEntry {
@@ -246,12 +247,18 @@ export function canvasNodeJumpZoom(
   return Math.min(maxZoom, Math.max(minZoom, zoom));
 }
 
-/** 跳转目标：收起的结果组成员先展开所属组；组还在生成中（展开不了）时改为定位到封面。 */
+/** 跳转目标：收起的结果组成员先展开所属组；组还在生成中（展开不了）时改为定位到封面。
+ *  展开会先把最近一批结果拆成节点、替换旧成员（`pending`）：按结算后的文档找目标与坐标，原成员被替换掉就改为封面。 */
 export function canvasJumpTarget(
+  document: CanvasDocument,
   nodeId: string,
-  collapsedStack: { coverId: string; running: boolean } | null,
-): { targetId: string; expandCoverId: string | null } {
-  if (!collapsedStack) return { targetId: nodeId, expandCoverId: null };
-  if (collapsedStack.running) return { targetId: collapsedStack.coverId, expandCoverId: null };
-  return { targetId: nodeId, expandCoverId: collapsedStack.coverId };
+  collapsedStack: { coverId: string; running: boolean; pending: { runId: string; versionIds: string[] } | null } | null,
+): { target: CanvasNode | null; expandCoverId: string | null; layout: CanvasDocument } {
+  const find = (doc: CanvasDocument, id: string) => doc.nodes.find(node => node.id === id) ?? null;
+  if (!collapsedStack) return { target: find(document, nodeId), expandCoverId: null, layout: document };
+  const { coverId, running, pending } = collapsedStack;
+  if (running) return { target: find(document, coverId), expandCoverId: null, layout: document };
+  let previewId = 0;
+  const layout = pending ? settleResultStack(document, coverId, pending, () => `jump-preview-${previewId++}`) : document;
+  return { target: find(layout, nodeId) ?? find(layout, coverId), expandCoverId: coverId, layout };
 }
