@@ -63,15 +63,17 @@ export function arrangeCanvasBoxes(
   return moved;
 }
 
-/** 按视觉顺序分行：中心 y 差小于两者较矮者高度的一半算同一行，行内按 x 排。 */
+/** 按视觉顺序分行：从最靠上的节点起一行，纵向区间与行首重叠不少于较矮者一半的归入这一行，行内按 x 排。
+ *  按重叠而不按中心判断：同一行顶端对齐、高矮差很多的节点（179 与 569）中心相距很远，也该算同一行。 */
 function canvasVisualRows(boxes: readonly CanvasArrangeBox[]): CanvasArrangeBox[][] {
-  const centerY = (box: CanvasArrangeBox) => box.y + box.height / 2;
-  const sorted = [...boxes].sort((a, b) => centerY(a) - centerY(b) || a.x - b.x || a.id.localeCompare(b.id));
+  const sorted = [...boxes].sort((a, b) => a.y - b.y || a.x - b.x || a.id.localeCompare(b.id));
   const rows: CanvasArrangeBox[][] = [];
   for (const box of sorted) {
     const head = rows.at(-1)?.[0];
-    const sameRow = head && Math.abs(centerY(box) - centerY(head)) < Math.min(box.height, head.height) / 2;
-    if (sameRow) rows[rows.length - 1].push(box);
+    const overlap = head
+      ? Math.min(box.y + box.height, head.y + head.height) - Math.max(box.y, head.y)
+      : 0;
+    if (head && overlap >= Math.min(box.height, head.height) / 2) rows[rows.length - 1].push(box);
     else rows.push([box]);
   }
   return rows.map(row => row.sort((a, b) => a.x - b.x || a.id.localeCompare(b.id)));
