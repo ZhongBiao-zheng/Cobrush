@@ -102,6 +102,8 @@ import {
 } from '@/components/canvas/CanvasEditorViews';
 import { AnimatePresence, cubicBezier, motion } from 'motion/react';
 import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, motionAvailable, prefersReducedMotion, viewportMotionMs, type AnimationPlaybackControls } from '@/lib/motion';
+import { CanvasSnapGuides } from '@/components/canvas/CanvasSnapGuides';
+import { canvasSnapFollowerIds, createCanvasSnapController } from '@/pages/canvas/canvasSnapGuides';
 import { canvasNodeRunDisplayError, canvasNodeRunState, isReversePromptJob } from '@/components/canvas/CanvasNodeRunStatus';
 import { layerDecompositionModelChoices } from '@/components/canvas/canvasLayerDecomposition';
 import { codePointRange, type CanvasTextRevisionInput } from '@/components/canvas/canvasTextRevision';
@@ -829,6 +831,8 @@ function CanvasEditorInner({
     zoomTo,
   } = useReactFlow<FlowNode>();
   const flowStore = useStoreApi<FlowNode>();
+  const snapController = useMemo(() => createCanvasSnapController(), []);
+  useEffect(() => () => snapController.end(), [snapController]);
   const [focusVariableNodeId, setFocusVariableNodeId] = useState<string | null>(null);
   const consumeVariableFocus = useCallback(() => setFocusVariableNodeId(null), []);
   useEffect(() => {
@@ -1929,7 +1933,8 @@ function CanvasEditorInner({
     canCreateCanvasInputConnection(latestDocument.current, connection)
   ), []);
 
-  const onNodesChange = useCallback((changes: NodeChange<FlowNode>[]) => {
+  const onNodesChange = useCallback((incoming: NodeChange<FlowNode>[]) => {
+    const changes = snapController.adjust(incoming);
     // 框选期间的选中由 sweepSelection 接管，xyflow 发来的 select 一律忽略。
     const swept = selectionRectActive.current;
     const selectionChanges = changes.filter(change => (
@@ -2003,7 +2008,7 @@ function CanvasEditorInner({
       resizePreviewFrame.current = null;
       setLiveNodeLayout(null);
     }
-  }, [commit, updateMediaPlaceholders]);
+  }, [commit, snapController, updateMediaPlaceholders]);
 
   const onConnect = useCallback((connection: Connection) => {
     const document = latestDocument.current;
@@ -6217,12 +6222,24 @@ function CanvasEditorInner({
           }}
           onNodeMouseEnter={(_, node) => setHoveredNodeId(node.id)}
           onNodeMouseLeave={(_, node) => setHoveredNodeId(current => current === node.id ? null : current)}
-          onNodeDragStart={recordHistorySnapshot}
+          onNodeDragStart={(event, _node, dragged) => {
+            recordHistorySnapshot();
+            const draggedIds = dragged.map(item => item.id);
+            snapController.begin(
+              flowStore.getState(),
+              draggedIds,
+              canvasSnapFollowerIds(latestDocument.current?.nodes ?? [], new Set(draggedIds)),
+              event.altKey,
+            );
+          }}
           onNodeDrag={(_,node,moved)=>{if (ownerRoom.connected) {
             const positions = Object.fromEntries((moved.length ? moved : [node]).map(item=>[item.id,item.position]));
             ownerPresence(Object.keys(positions),positions);
           }}}
-          onNodeDragStop={()=>{if (ownerRoom.connected) ownerPresence([...selectedNodeIds]);}}
+          onNodeDragStop={()=>{
+            snapController.end();
+            if (ownerRoom.connected) ownerPresence([...selectedNodeIds]);
+          }}
           onMoveStart={event => {
             if (!event) return;
             interruptViewportCommand();
@@ -6288,6 +6305,7 @@ function CanvasEditorInner({
           className={cn('canvas-flow canvas-flow-local', multiSelectionActive && 'canvas-flow-multiselect', connectionInProgress && 'canvas-flow-connecting')}
         >
           <CanvasZoomCssVars />
+          <CanvasSnapGuides controller={snapController} />
           {ownerRoom.connected && document && <RoomSelectionOverlay members={ownerRoom.members.filter(member=>member.client_id !== ownerRoom.clientId)} document={document}/>}
           {background && <Background variant={background} gap={22} size={1} />}
           <AnimatePresence initial={false}>
