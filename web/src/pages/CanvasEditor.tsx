@@ -121,6 +121,12 @@ import { RoomPresence, RoomSelectionOverlay } from './canvas/RoomPresence';
 import { SharedStatusButton, useSharedCanvases } from '@/components/canvas/SharedCanvasList';
 import { SharedCanvasView } from './canvas/SharedCanvasView';
 import { localCanvasTransport, type CanvasTransport } from './canvas/canvasTransport';
+import {
+  arrangeCanvasBoxes, canvasArrangeAvailable, canvasArrangeBounds, canvasArrangeTargets, moveCanvasNodes,
+  type CanvasArrangeBox, type CanvasArrangeCommand,
+} from './canvas/canvasArrange';
+import { useCanvasArrangeShortcuts } from './canvas/useCanvasArrangeShortcuts';
+import { CANVAS_ARRANGE_ACTIONS, CanvasArrangeMenu } from '@/components/canvas/CanvasArrangeMenu';
 import type { CanvasMaskEditSubmission } from '@/components/canvas/ImageEditorShell';
 import { CanvasInpaintEditor } from '@/components/canvas/CanvasInpaintEditor';
 import { CanvasOutpaintEditor } from '@/components/canvas/CanvasOutpaintEditor';
@@ -2428,18 +2434,8 @@ function CanvasEditorInner({
     const versionId = single && canvasNodeProvidesContent(single) ? single.data.current_version_id : null;
     const version = versionId ? current?.content_versions[versionId] : undefined;
     const items: CanvasContextMenuItem[] = [
-      { key: 'duplicate', label: '创建副本', icon: <CopyIcon />, disabled: !selected.length, onSelect: () => {
-        if (!current || !selected.length) return;
-        const ids = new Set(selected.map(node => node.id));
-        pasteCanvasNodes({
-          schema_version: 1,
-          source_project_id: projectId,
-          nodes: selected.map(node => structuredClone(node)),
-          connections: current.connections
-            .filter(edge => ids.has(edge.source_node_id) && ids.has(edge.target_node_id))
-            .map(edge => structuredClone(edge)),
-        });
-      } },
+      { key: 'duplicate', label: '创建副本', icon: <CopyIcon />, shortcut: `${CANVAS_MOD_KEY} D`,
+        disabled: !selected.length, onSelect: duplicateSelection },
     ];
     if (hideableSelection.length) {
       items.push({
@@ -2451,6 +2447,13 @@ function CanvasEditorInner({
     }
     if (selected.length > 1) {
       items.push({ key: 'group', label: '分组', icon: <LayersIcon />, shortcut: `${CANVAS_MOD_KEY} G`, onSelect: () => groupSelectionRef.current() });
+    }
+    if (selected.length > 1) {
+      const count = arrangeTargets(selectedNodeIds).length;
+      items.push('separator', ...CANVAS_ARRANGE_ACTIONS.map(({ command, label, Icon, shortcut }) => ({
+        key: command, label, icon: <Icon />, shortcut,
+        disabled: !canvasArrangeAvailable(command, count), onSelect: () => arrangeSelection(command),
+      })));
     }
     if (version && version.kind !== 'text') {
       items.push({ key: 'download', label: '下载', icon: <DownloadIcon />, href: canvasDownloadUrl(projectId, version.version_id) });
@@ -3427,7 +3430,7 @@ function CanvasEditorInner({
     if (pasted) announceToolNotice(`已从另一张画布粘贴 ${nodes.length} 个节点`);
   }
 
-  function pasteCanvasNodes(payload: CanvasClipboardPayload) {
+  function pasteCanvasNodes(payload: CanvasClipboardPayload, selectPasted = false) {
     if (!payload.nodes.length) return;
     pasteSequence.current += 1;
     const offset = 28 * pasteSequence.current;
@@ -3475,7 +3478,7 @@ function CanvasEditorInner({
       connections: [...current.connections, ...connections],
     }), true);
     setSelectedConnectionIds(new Set());
-    setSelectedNodeIds(new Set());
+    setSelectedNodeIds(new Set(selectPasted ? nodes.map(node => node.id) : []));
     announceToolNotice(`已粘贴 ${nodes.length} 个节点`);
   }
 
@@ -4315,6 +4318,87 @@ function CanvasEditorInner({
     window.addEventListener('keydown', handleHistoryShortcut);
     return () => window.removeEventListener('keydown', handleHistoryShortcut);
   }, [redo, undo]);
+
+  /** ⌘D / 右键「创建副本」：走粘贴同一条路径，副本选中。 */
+  function duplicateSelection() {
+    const current = latestDocument.current;
+    const selected = current?.nodes.filter(node => latestSelectedNodeIds.current.has(node.id)) ?? [];
+    if (!current || !selected.length) return;
+    const ids = new Set(selected.map(node => node.id));
+    pasteCanvasNodes({
+      schema_version: 1,
+      source_project_id: projectId,
+      nodes: selected.map(node => structuredClone(node)),
+      connections: current.connections
+        .filter(edge => ids.has(edge.source_node_id) && ids.has(edge.target_node_id))
+        .map(edge => structuredClone(edge)),
+    }, true);
+  }
+
+  /** 对齐、分布、微移要动的节点：结果组成员跟着封面走，不单独动；分组带着成员走。 */
+  function arrangeTargets(selection: ReadonlySet<string> = latestSelectedNodeIds.current) {
+    return canvasArrangeTargets(latestDocument.current?.nodes ?? [], selection,
+      id => resultStackOwnerById.has(id));
+  }
+
+  /** 节点在画布坐标里的外框：优先用 xyflow 实测尺寸。 */
+  function arrangeBox(node: CanvasNode): CanvasArrangeBox {
+    const measured = flowStore.getState().nodeLookup.get(node.id)?.measured;
+    const size = measured?.width && measured.height
+      ? { width: measured.width, height: measured.height }
+      : canvasNodeRenderedSize(node, latestDocument.current?.content_versions ?? {});
+    return { id: node.id, ...node.position, ...size };
+  }
+
+  function arrangeSelection(command: CanvasArrangeCommand) {
+    const positions = arrangeCanvasBoxes(arrangeTargets().map(arrangeBox), command);
+    if (positions.size) commit(current => moveCanvasNodes(current, positions), true);
+  }
+
+  function nudgeSelection(dx: number, dy: number, startStep: boolean) {
+    const targets = arrangeTargets();
+    if (!targets.length) return false;
+    const positions = new Map(targets.map(node => [node.id, { x: node.position.x + dx, y: node.position.y + dy }]));
+    commit(current => moveCanvasNodes(current, positions), startStep);
+    return true;
+  }
+
+  const viewportMotion = () => ({ duration: viewportMotionMs(MOTION_DURATION.fast) });
+  const zoomInStep = () => {
+    if (getZoom() >= CANVAS_MAX_ZOOM - 0.0005) return;
+    void runViewportCommand(() => zoomIn(viewportMotion()));
+  };
+  const zoomOutStep = () => {
+    if (getZoom() <= CANVAS_MIN_ZOOM + 0.0005) return;
+    void runViewportCommand(() => zoomOut(viewportMotion()));
+  };
+  const zoomToActual = () => {
+    if (Math.abs(getZoom() - 1) < 0.001) return;
+    void runViewportCommand(() => zoomTo(1, viewportMotion()));
+  };
+  const fitAllNodes = () => {
+    void runViewportCommand(() => fitView({ ...viewportMotion(), padding: 0.12 }));
+  };
+  /** 适配选中：视口对准当前选中节点的包围盒；没有选中时不动，返回 false。 */
+  const fitSelectedNodes = (): boolean => {
+    const selected = (latestDocument.current?.nodes ?? []).filter(node => latestSelectedNodeIds.current.has(node.id));
+    const bounds = canvasArrangeBounds(selected.map(arrangeBox));
+    if (!bounds) return false;
+    void runViewportCommand(() => fitBounds(bounds, { ...viewportMotion(), padding: 0.12 }));
+    return true;
+  };
+
+  useCanvasArrangeShortcuts({
+    arrange: arrangeSelection,
+    nudge: nudgeSelection,
+    duplicate: duplicateSelection,
+    zoomIn: zoomInStep,
+    zoomOut: zoomOutStep,
+    zoomToActual,
+    fitAll: fitAllNodes,
+    fitSelection: () => { fitSelectedNodes(); },
+    isBlockedTarget: isCanvasShortcutBlockedTarget,
+  }, editorRegionRef);
 
   const selectOnlyNode = useCallback((id: string) => {
     if (materialPick) {
@@ -6143,10 +6227,6 @@ function CanvasEditorInner({
     if (libraryMode) closeLibrary();
     else setLibraryMode('prompts');
   };
-  const fitAllNodes = () => {
-    void runViewportCommand(() => fitView({ duration: viewportMotionMs(MOTION_DURATION.fast), padding: 0.12 }));
-  };
-
   const canvasFeedbackVisible = !activePreview && !layerPreviewNode && !mediaOperation && !maskEdit && !angleState
     && !shortcutsOpen && !generationPreferencesOpen;
 
@@ -6355,6 +6435,7 @@ function CanvasEditorInner({
             <Button type="button" variant="ghost" size="sm" data-canvas-shortcut="group" onClick={groupSelection}>
               <LayersIcon aria-hidden="true" />分组
             </Button>
+            <CanvasArrangeMenu count={arrangeTargets(selectedNodeIds).length} onArrange={arrangeSelection} />
             {hideableSelection.length > 0 && (
               <Button type="button" variant="ghost" size="sm" onClick={toggleSelectionHidden}>
                 {hideableSelectionAllHidden
@@ -6408,18 +6489,9 @@ function CanvasEditorInner({
               ><LibraryIcon aria-hidden="true" />资产</Button>
             )}
             minimapToggle={minimapToggle}
-            onZoomOut={() => {
-              if (getZoom() <= CANVAS_MIN_ZOOM + 0.0005) return;
-              void runViewportCommand(() => zoomOut({ duration: viewportMotionMs(MOTION_DURATION.fast) }));
-            }}
-            onZoomIn={() => {
-              if (getZoom() >= CANVAS_MAX_ZOOM - 0.0005) return;
-              void runViewportCommand(() => zoomIn({ duration: viewportMotionMs(MOTION_DURATION.fast) }));
-            }}
-            onResetZoom={() => {
-              if (Math.abs(getZoom() - 1) < 0.001) return;
-              void runViewportCommand(() => zoomTo(1, { duration: viewportMotionMs(MOTION_DURATION.fast) }));
-            }}
+            onZoomOut={zoomOutStep}
+            onZoomIn={zoomInStep}
+            onResetZoom={zoomToActual}
             onFitView={fitAllNodes}
           />
         )}
@@ -7094,10 +7166,15 @@ const CANVAS_SHORTCUTS = [
   { keys: ['Shift / ⌘', '点击'], label: '追加选择节点' },
   { keys: ['⌘ / Ctrl', 'A'], label: '全选节点' },
   { keys: ['⌘ / Ctrl', 'G'], label: '选中节点打组' },
-  { keys: ['⌘ / Ctrl', 'C / V'], label: '复制 / 粘贴节点' },
+  { keys: ['⌘ / Ctrl', 'C / V / D'], label: '复制 / 粘贴 / 创建副本' },
+  { keys: ['⌥ / Alt', 'A / H / D'], label: '左对齐 / 水平居中 / 右对齐' },
+  { keys: ['⌥ / Alt', 'W / V / S'], label: '顶对齐 / 垂直居中 / 底对齐' },
+  { keys: ['⌥ / Alt', 'Shift', 'H / V'], label: '水平 / 垂直分布' },
+  { keys: ['方向键'], label: '微移 1px / Shift 10px' },
+  { keys: ['Shift', '0 / 1 / 2'], label: '缩放到 100% / 适应全部 / 适应选中' },
+  { keys: ['⌘ / Ctrl', '+ / -'], label: '放大 / 缩小' },
   { keys: ['⌘ / Ctrl', 'Z'], label: '撤销' },
-  { keys: ['⌘ / Ctrl', 'Shift', 'Z'], label: '重做' },
-  { keys: ['⌘ / Ctrl', 'Y'], label: '重做' },
+  { keys: ['⌘ / Ctrl', 'Shift Z / Y'], label: '重做' },
   { keys: ['⌘ / Ctrl', '↵'], label: '生成（在提示词框里）' },
   { keys: [CANVAS_DELETE_KEYS.join(' / ')], label: '删除选中节点或连接' },
   { keys: ['Esc'], label: '关闭浮层或清空选择' },
@@ -7827,8 +7904,8 @@ function CanvasZoomDock({
           >{percent}%</Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent side="top" align="center" className="min-w-36 rounded-xl">
-          <DropdownMenuItem onSelect={onFitView}>适应全部</DropdownMenuItem>
-          <DropdownMenuItem onSelect={onResetZoom}>100%</DropdownMenuItem>
+          <DropdownMenuItem onSelect={onFitView}>适应全部<MenuShortcut keys="⇧ 1" /></DropdownMenuItem>
+          <DropdownMenuItem onSelect={onResetZoom}>100%<MenuShortcut keys="⇧ 0" /></DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       <Button variant="bare"
