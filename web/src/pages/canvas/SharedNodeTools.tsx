@@ -38,6 +38,9 @@ export function SharedNodeEdit({open, node, doc, room, close}: {
   const saveButton = useRef<HTMLButtonElement>(null);
   const draft = useRef({title, content, open});
   draft.current = {title, content, open};
+  // 冲突回执回来时按最新的节点重设基线，不用点保存那一刻的旧快照。
+  const live = useRef({title: node.title, versionId: textVersionId});
+  live.current = {title: node.title, versionId: textVersionId};
   const alive = useRef(true);
   // StrictMode 会先清理再重建 effect：建立时恢复 true，否则开发环境里保存永远不收尾。
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -79,8 +82,9 @@ export function SharedNodeEdit({open, node, doc, room, close}: {
         patch.data = {current_version_id:version.version_id};
       }
       if (!Object.keys(patch).length) { close(); return; }
-      // 正文写入带上基于的版本，由房主核对：期间被别人改过就拒绝，不静默覆盖；同一操作重放房主按幂等处理。
+      // 正文与标题写入带上基于的值，由房主核对：期间被别人改过就拒绝，不静默覆盖；同一操作重放房主按幂等处理。
       submission = {...snapshot, op:{kind:'node_update',node_id:node.id, patch,text_versions:versions,
+        ...('title' in patch ? {base_title:initial.title} : {}),
         ...(versions.length ? {base_version_id:initial.versionId} : {})},
         revision:initial.revision, opId:crypto.randomUUID(), versionId:versions[0]?.version_id};
       attempt.current = submission;
@@ -94,11 +98,15 @@ export function SharedNodeEdit({open, node, doc, room, close}: {
     } catch (reason) {
       if (!alive.current) return;
       const message = errorText(reason);
-      if (message.includes('正文已被他人更新')) {
-        // 冲突：草稿留着，基线换成房主当前版本，再点保存就是明确地覆盖。
+      if (message.includes('已被他人更新')) {
+        // 冲突：草稿留着，这次改过的字段基线换成房主当前值，再点保存就是明确地覆盖。
         if (attempt.current === submission) attempt.current = null;
-        setInitial(current => ({...current, versionId: textVersionId}));
-        setError('正文已被他人更新，再次保存将覆盖');
+        const {patch, text_versions: versions} = submission.op as {patch: Record<string, unknown>; text_versions: unknown[]};
+        const now = live.current;
+        setInitial(current => ({...current,
+          ...('title' in patch ? {title: now.title} : {}),
+          ...(versions.length ? {versionId: now.versionId} : {})}));
+        setError(message + '，再次保存将覆盖');
       } else setError(message);
       shakeOnError(saveButton.current);
     } finally { if (alive.current) setSaving(false); }

@@ -50,6 +50,8 @@ class NodeUpdate(_Operation):
     text_versions: list[CanvasTextVersion] = Field(default_factory=list, max_length=1)
     # 正文写入基于的版本：当前版本已不是它（期间被别人改过）就拒绝，不静默覆盖。
     base_version_id: str | None = Field(default=None, max_length=200)
+    # 标题写入基于的标题：期间被别人改成第三个值就拒绝；已等于这次的新标题（重放）照常通过。
+    base_title: str | None = Field(default=None, max_length=200)
 
 
 class NodeMoves(_Operation):
@@ -258,6 +260,9 @@ def _apply(document: CanvasDocument, op, client_id: str, actor_name: str, owner:
         if ("base_version_id" in op.model_fields_set and existing.type == "text"
                 and existing.data.current_version_id != op.base_version_id):
             raise CollabOpError(409, "正文已被他人更新")
+        if ("base_title" in op.model_fields_set and "title" in op.patch
+                and existing.title not in (op.base_title, op.patch["title"])):
+            raise CollabOpError(409, "标题已被他人更新")
         node = _update_node(existing, op.patch, op.base_payload)
         _text_versions(document, op, node)
         nodes[node.id] = node

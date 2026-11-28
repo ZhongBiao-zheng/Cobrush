@@ -32,7 +32,7 @@ describe('共享节点编辑', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
     await waitFor(() => expect(close).toHaveBeenCalledOnce());
     if (editTitle) expect(room.submitAndWait).toHaveBeenCalledWith({
-      kind: 'node_update', node_id: 'note', patch: { title: '新标题' }, text_versions: [],
+      kind: 'node_update', node_id: 'note', patch: { title: '新标题' }, text_versions: [], base_title: '原标题',
     }, 1, expect.any(String));
     else expect(room.submitAndWait).not.toHaveBeenCalled();
   });
