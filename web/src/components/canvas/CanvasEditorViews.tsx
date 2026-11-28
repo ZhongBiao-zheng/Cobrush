@@ -199,6 +199,7 @@ export interface CanvasGenerationPanelContextValue {
 }
 
 export interface CanvasNodeContextValue {
+  saveGroupTemplate?: (group: { id: string; title: string }) => void;
   groupRuns?: ReadonlyMap<string, GroupRun>;
   groupSteps?: ReadonlyMap<string, GroupRun['steps'][number]>;
   refreshGroupRuns?: () => Promise<void>;
@@ -1159,6 +1160,39 @@ export function canvasChromeInsetBounds(surface: HTMLElement): CanvasPanelRect {
     bottom: lower,
     width: Math.max(0, right - left),
     height: Math.max(0, lower - upper),
+  };
+}
+
+/** 浮在画布上的界面：顶栏、左侧工具栏、小地图、左下资产入口、缩放条、资产面板、Agent 面板。 */
+const CANVAS_FLOATING_CHROME = [
+  '.canvas-editor-top', '.canvas-tool-dock', '.canvas-mobile-rail', '.canvas-minimap',
+  '.canvas-config-dock', '.canvas-zoom-dock', '.canvas-library-panel', '#canvas-agent-panel',
+].join(', ');
+
+/** 画布里没有被浮层盖住的最大矩形。逐个量浮层的实际矩形（隐藏的量出来是 0，跳过），
+ *  从大到小处理，每个浮层只从一条边收缩，选收缩后剩余面积最大的那条边。 */
+export function canvasFreeAreaBounds(surface: HTMLElement): CanvasPanelRect {
+  const outer = surface.getBoundingClientRect();
+  let area = { left: outer.left, right: outer.right, top: outer.top, bottom: outer.bottom };
+  const size = (rect: typeof area) => Math.max(0, rect.right - rect.left) * Math.max(0, rect.bottom - rect.top);
+  const chrome = [...surface.querySelectorAll(CANVAS_FLOATING_CHROME)]
+    .map(element => element.getBoundingClientRect())
+    .filter(rect => rect.width > 0 && rect.height > 0)
+    .sort((left, right) => right.width * right.height - left.width * left.height);
+  for (const rect of chrome) {
+    if (rect.right <= area.left || rect.left >= area.right || rect.bottom <= area.top || rect.top >= area.bottom) continue;
+    const options = [
+      { ...area, top: Math.max(area.top, rect.bottom) },
+      { ...area, bottom: Math.min(area.bottom, rect.top) },
+      { ...area, left: Math.max(area.left, rect.right) },
+      { ...area, right: Math.min(area.right, rect.left) },
+    ];
+    area = options.reduce((best, option) => size(option) > size(best) ? option : best);
+  }
+  return {
+    ...area,
+    width: Math.max(0, area.right - area.left),
+    height: Math.max(0, area.bottom - area.top),
   };
 }
 

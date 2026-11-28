@@ -1729,3 +1729,20 @@ params.subjects 记录本次主体的 id、名称、revision 和实际选中的 
 
 首次启动将旧个人库导入「旧素材」。项目引用、团队采用记录和生成配方由 project-references/
 保留原 ID，导入进度登记在 .runtime/library-import.json，完成后将原目录整体移入回收站。
+
+## 画布组模板
+
+本机资产库 `/api/library/templates` 支持 GET 列出 `{items}`，POST 以
+`{project_id, group_id, name}` 保存组的当前节点、生成草稿、媒体及组内连线。
+模板摘要包含 `id, name, node_count, cover, created_at, updated_at, revision`。
+`PATCH /{template_id}` 接收 `{name}`，`POST /{template_id}/duplicate` 创建独立副本，
+`GET /{template_id}/cover` 返回 WebP，`DELETE /{template_id}` 返回 `{trash_id}`。
+路径均相对上述资产库。模板文件位于 `library/templates/<id>/`，连同媒体可从回收站还原。
+
+`POST /api/canvas/projects/{project_id}/templates/{template_id}/paste` 接收视口中心的画布坐标
+`{x, y}` 和目标修订号 `If-Match`，返回 `{group_id, document}` 及新 ETag。
+每次添加独立复制节点、版本、媒体、组内连线与生成草稿，目标画布保留原视口。
+
+画布 Agent 的 `list_templates` 返回 `{templates: [{id, name, node_count, owner, online}]}`。
+`add_template` 接收 `template_id` 与可选的 `center: {x, y}`，返回 `{group_id}`。
+未指定坐标时沿已有内容右侧排布。添加只创建组，执行仍使用 `run_group` 的估价与确认流程。

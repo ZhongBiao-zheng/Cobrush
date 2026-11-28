@@ -85,6 +85,8 @@ const CANVAS_LAYER_STACK_PREVIEW_MIN_WIDTH = 320;
 const CANVAS_LAYER_STACK_PREVIEW_MIN_HEIGHT = 400;
 const CANVAS_LAYER_STACK_PREVIEW_MAX_HEIGHT = 640;
 export const CANVAS_NODE_PLACEMENT_GAP = 48;
+/** 组标题和组工具条画在框外上方（CanvasGroupFrame：h-7 一行加 pb-2），按画布单位预留。 */
+export const CANVAS_GROUP_HEADER_SPACE = 40;
 
 function canvasPlacementDirectionRank({ x, y }: { x: number; y: number }) {
   return x > 0 && y === 0 ? 0
@@ -402,23 +404,17 @@ export function expandCanvasLayerStack(
   return { nodes: arranged, groupId: group.id, stack: updatedStack };
 }
 
-/** 从期望位置开始，按网格圈由内向外找一个不与现有节点重叠的点。
- *
- * React Flow 官方的新节点示例把屏幕坐标先交给 screenToFlowPosition；这里只负责转换之后的
- * 单节点放置。整张图自动布局会改动用户已经摆好的节点，不适合「点一下工具栏加一个节点」，
- * 所以只移动新节点，并优先把它留在当前可视区。 */
-export function placeCanvasNodeWithoutOverlap(
-  preferred: CanvasPoint,
-  nodes: readonly CanvasNode[],
-  size: CanvasSize,
-  bounds?: CanvasPlacementBounds,
-  resolveNodeSize: (node: CanvasNode) => CanvasSize = node => (
-    node.size ?? (node.type === 'text' ? CANVAS_TEXT_NODE_DEFAULT_SIZE : CANVAS_DEFAULT_NODE_SIZE)
-  ),
-): CanvasPoint {
+type CanvasNodeSizeResolver = (node: CanvasNode) => CanvasSize;
+
+const defaultCanvasNodeSize: CanvasNodeSizeResolver = node => (
+  node.size ?? (node.type === 'text' ? CANVAS_TEXT_NODE_DEFAULT_SIZE : CANVAS_DEFAULT_NODE_SIZE)
+);
+
+/** 以 preferred 为原点、按新节点尺寸加间距铺开的候选网格，按圈由内向外排序。 */
+function canvasPlacementCandidates(preferred: CanvasPoint, nodeCount: number, size: CanvasSize) {
   const stepX = size.width + CANVAS_NODE_PLACEMENT_GAP;
   const stepY = size.height + CANVAS_NODE_PLACEMENT_GAP;
-  const rings = Math.min(24, Math.max(4, Math.ceil(Math.sqrt(nodes.length + 1)) + 2));
+  const rings = Math.min(24, Math.max(4, Math.ceil(Math.sqrt(nodeCount + 1)) + 2));
   const offsets: Array<{ x: number; y: number }> = [];
   for (let y = -rings; y <= rings; y += 1) {
     for (let x = -rings; x <= rings; x += 1) offsets.push({ x, y });
@@ -434,27 +430,93 @@ export function placeCanvasNodeWithoutOverlap(
     const rightDistance = (right.x * stepX) ** 2 + (right.y * stepY) ** 2;
     return leftDistance - rightDistance;
   });
+  return offsets.map(offset => ({
+    x: preferred.x + offset.x * stepX,
+    y: preferred.y + offset.y * stepY,
+  }));
+}
 
-  const overlaps = (position: CanvasPoint) => nodes.some(node => {
+function canvasPlacementOverlaps(
+  position: CanvasPoint,
+  size: CanvasSize,
+  nodes: readonly CanvasNode[],
+  resolveNodeSize: CanvasNodeSizeResolver,
+) {
+  return nodes.some(node => {
     const occupied = resolveNodeSize(node);
     return position.x < node.position.x + occupied.width + CANVAS_NODE_PLACEMENT_GAP
       && position.x + size.width + CANVAS_NODE_PLACEMENT_GAP > node.position.x
       && position.y < node.position.y + occupied.height + CANVAS_NODE_PLACEMENT_GAP
       && position.y + size.height + CANVAS_NODE_PLACEMENT_GAP > node.position.y;
   });
-  const insideBounds = (position: CanvasPoint) => !bounds || (
-    position.x >= bounds.left
+}
+
+function canvasPlacementInside(position: CanvasPoint, size: CanvasSize, bounds: CanvasPlacementBounds) {
+  return position.x >= bounds.left
     && position.y >= bounds.top
     && position.x + size.width <= bounds.right
-    && position.y + size.height <= bounds.bottom
+    && position.y + size.height <= bounds.bottom;
+}
+
+/** 只在 bounds 里找不重叠的位置；找不到返回 null，由调用方决定平移视口还是放到别处。 */
+export function findCanvasPlacementInBounds(
+  preferred: CanvasPoint,
+  nodes: readonly CanvasNode[],
+  size: CanvasSize,
+  bounds: CanvasPlacementBounds,
+  resolveNodeSize: CanvasNodeSizeResolver = defaultCanvasNodeSize,
+): CanvasPoint | null {
+  return canvasPlacementCandidates(preferred, nodes.length, size).find(position => (
+    canvasPlacementInside(position, size, bounds)
+    && !canvasPlacementOverlaps(position, size, nodes, resolveNodeSize)
+  )) ?? null;
+}
+
+/** 不限可见区，取中心离 center 最近的空位。可见区放不下时用它，调用方再把视口平移过去。 */
+export function nearestFreeCanvasPlacement(
+  preferred: CanvasPoint,
+  nodes: readonly CanvasNode[],
+  size: CanvasSize,
+  center: CanvasPoint,
+  resolveNodeSize: CanvasNodeSizeResolver = defaultCanvasNodeSize,
+): CanvasPoint {
+  const distance = (position: CanvasPoint) => (
+    (position.x + size.width / 2 - center.x) ** 2 + (position.y + size.height / 2 - center.y) ** 2
   );
-  const candidates = offsets.map(offset => ({
-    x: preferred.x + offset.x * stepX,
-    y: preferred.y + offset.y * stepY,
-  }));
-  return candidates.find(position => insideBounds(position) && !overlaps(position))
-    ?? candidates.find(position => !overlaps(position))
-    ?? preferred;
+  const free = canvasPlacementCandidates(preferred, nodes.length, size)
+    .filter(position => !canvasPlacementOverlaps(position, size, nodes, resolveNodeSize))
+    .sort((left, right) => distance(left) - distance(right));
+  return free[0] ?? canvasPlacementRightOfAll(preferred, nodes, resolveNodeSize);
+}
+
+function canvasPlacementRightOfAll(
+  preferred: CanvasPoint,
+  nodes: readonly CanvasNode[],
+  resolveNodeSize: CanvasNodeSizeResolver,
+): CanvasPoint {
+  return {
+    x: Math.max(...nodes.map(node => node.position.x + resolveNodeSize(node).width)) + CANVAS_NODE_PLACEMENT_GAP,
+    y: preferred.y,
+  };
+}
+
+/** 从期望位置开始，按网格圈由内向外找一个不与现有节点重叠的点。
+ *
+ * React Flow 官方的新节点示例把屏幕坐标先交给 screenToFlowPosition；这里只负责转换之后的
+ * 单节点放置。整张图自动布局会改动用户已经摆好的节点，不适合「点一下工具栏加一个节点」，
+ * 所以只移动新节点，并优先把它留在当前可视区。 */
+export function placeCanvasNodeWithoutOverlap(
+  preferred: CanvasPoint,
+  nodes: readonly CanvasNode[],
+  size: CanvasSize,
+  bounds?: CanvasPlacementBounds,
+  resolveNodeSize: CanvasNodeSizeResolver = defaultCanvasNodeSize,
+): CanvasPoint {
+  const candidates = canvasPlacementCandidates(preferred, nodes.length, size);
+  const free = (position: CanvasPoint) => !canvasPlacementOverlaps(position, size, nodes, resolveNodeSize);
+  return candidates.find(position => (!bounds || canvasPlacementInside(position, size, bounds)) && free(position))
+    ?? candidates.find(free)
+    ?? canvasPlacementRightOfAll(preferred, nodes, resolveNodeSize);
 }
 
 /** 前端新造的文本 Content Version 用全零 sha256 占位，服务端落盘时改写成真实摘要。

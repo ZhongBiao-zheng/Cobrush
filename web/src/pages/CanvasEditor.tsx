@@ -93,6 +93,7 @@ import {
   ToolButton,
   canvasNodeTypes,
   canvasChromeInsetBounds,
+  canvasFreeAreaBounds,
   copyablePromptForNode,
   canvasStackMemberMotion,
   clearStackMemberMotion,
@@ -155,6 +156,9 @@ import {
   restoreCanvasNodeFocus,
 } from '@/components/canvas/canvasNodePanelInteraction';
 import type { HistoryKind } from '@/api/history';
+import { pasteTemplate, saveTemplate } from '@/api/templates';
+import { TemplateNameDialog } from '@/components/assets/TemplateNameDialog';
+import { saveUiPref } from '@/lib/uiPrefs';
 import { AssetPanel } from '@/components/assets/AssetPanel';
 import {
   type CreationAssetSaveRequest,
@@ -268,6 +272,7 @@ import {
   expandCanvasLayerStack,
   syncLayerMaterials,
   layerMaterialNodeIds,
+  CANVAS_GROUP_HEADER_SPACE,
   placeCanvasNodeWithoutOverlap,
   restoreContentVersions,
   sizeLockedToCanvasVersion,
@@ -512,7 +517,7 @@ const CANVAS_MAX_ZOOM = 5;
 // xyflow 默认只认 Meta/Control，Shift 归 selectionKeyCode（框选）。框选已经由 selectionOnDrag
 // 接管，所以把 Shift 也并进多选键、并把 selectionKeyCode 置空，和快捷键面板写的「Shift / ⌘ 点击」对齐。
 const CANVAS_MULTI_SELECT_KEYS = ['Shift', 'Meta', 'Control'];
-type CanvasLibraryMode = 'assets' | 'prompts' | 'team';
+type CanvasLibraryMode = 'assets' | 'prompts' | 'team' | 'templates';
 
 interface CanvasNoticeAction { label: string; run: () => void }
 
@@ -707,6 +712,7 @@ function CanvasEditorInner({
   const [toolNotice, setToolNotice] = useState<string | null>(null);
   const [toolNoticeAction, setToolNoticeAction] = useState<CanvasNoticeAction | null>(null);
   const [shareRequest, setShareRequest] = useState<TeamShareDialogRequest | null>(null);
+  const [templateGroup, setTemplateGroup] = useState<{ id: string; title: string } | null>(null);
   const [libraryPanelKey, setLibraryPanelKey] = useState(0);
   const uploadRef = useRef<HTMLInputElement>(null);
   const replaceMediaRef = useRef<HTMLInputElement>(null);
@@ -2663,7 +2669,7 @@ function CanvasEditorInner({
     }
   }
 
-  function canvasPlacementBounds() {
+  function canvasPlacementBounds(excludePanels = false) {
     const surface = editorRegionRef.current?.getBoundingClientRect();
     const screenBounds = {
       left: (surface?.left ?? 0) + 24,
@@ -2671,6 +2677,13 @@ function CanvasEditorInner({
       top: (surface?.top ?? 0) + 24,
       bottom: (surface?.bottom ?? window.innerHeight) - 24,
     };
+    if (excludePanels && editorRegionRef.current) {
+      const free = canvasFreeAreaBounds(editorRegionRef.current);
+      screenBounds.left = free.left + 24;
+      screenBounds.right = Math.max(screenBounds.left, free.right - 24);
+      screenBounds.top = free.top + 24;
+      screenBounds.bottom = Math.max(screenBounds.top, free.bottom - 24);
+    }
     const topLeft = screenToFlowPosition({ x: screenBounds.left, y: screenBounds.top });
     const bottomRight = screenToFlowPosition({ x: screenBounds.right, y: screenBounds.bottom });
     return {
@@ -2774,9 +2787,13 @@ function CanvasEditorInner({
     request: (documentRevision: number) => Promise<CanvasDocument>,
     {
       placement = 'each',
+      centerGroupInViewport = false,
+      onInserted,
       onError = insertError => setError((insertError as Error).message),
     }: {
       placement?: 'each' | 'group';
+      centerGroupInViewport?: boolean;
+      onInserted?: (nodes: readonly CanvasNode[]) => void;
       onError?: (error: unknown) => void;
     } = {},
   ): Promise<boolean> {
@@ -2803,10 +2820,10 @@ function CanvasEditorInner({
           concurrent.content_versions,
           insertedVersions,
         );
-        const { flowBounds } = canvasPlacementBounds();
+        const { flowBounds } = canvasPlacementBounds(centerGroupInViewport);
         const newNodes = insertedNodes.filter(inserted => !concurrentIds.has(inserted.id));
         const placedInsertedNodes: CanvasNode[] = placement === 'group'
-          ? placeCanvasNodeGroupWithoutOverlap(newNodes, concurrent.nodes, mergedVersions, flowBounds)
+          ? placeCanvasNodeGroupWithoutOverlap(newNodes, concurrent.nodes, mergedVersions, flowBounds, centerGroupInViewport)
           : [];
         if (placement === 'each') {
           for (const inserted of newNodes) {
@@ -2859,7 +2876,8 @@ function CanvasEditorInner({
         flowNodeCache.current.clear();
         setSelectedConnectionIds(new Set());
         setSelectedNodeIds(new Set());
-        setFocusVariableNodeId(insertedNodes.find(node => node.type === 'text')?.id ?? null);
+        if (!centerGroupInViewport) setFocusVariableNodeId(insertedNodes.find(node => node.type === 'text')?.id ?? null);
+        onInserted?.(placedInsertedNodes);
         inserted = true;
       } catch (insertError) {
         onError(insertError);
@@ -2881,6 +2899,64 @@ function CanvasEditorInner({
       if (libraryInsertCommand.current === command) libraryInsertCommand.current = null;
     }
     return inserted;
+  }
+
+  async function addTemplate(templateId: string) {
+    const { flowBounds } = canvasPlacementBounds(true);
+    const center = { x: (flowBounds.left + flowBounds.right) / 2, y: (flowBounds.top + flowBounds.bottom) / 2 };
+    let groupId = '';
+    let placedGroup: CanvasNode | undefined;
+    const added = await applyServerInsertion(async revision => {
+      const result = await pasteTemplate(projectId, templateId, center, revision);
+      groupId = result.group_id;
+      return result.document;
+    }, {
+      placement: 'group',
+      centerGroupInViewport: true,
+      onInserted: nodes => { placedGroup = nodes.find(node => node.id === groupId); },
+    });
+    if (!added) return;
+    setSelectedNodeIds(new Set([groupId]));
+    if (placedGroup) await revealPlacedGroup(placedGroup);
+    flashCanvasNodes([groupId]);
+  }
+
+  /** 新组的左上角和组工具条不在可用区里时（可用区放不下，落到了外面），缩放不变，把视口平移过去：
+   *  放得下的组居中，比可用区大的组左上角贴可用区左上角。 */
+  async function revealPlacedGroup(group: CanvasNode) {
+    const { screenBounds: area } = canvasPlacementBounds(true);
+    if (area.right <= area.left || area.bottom <= area.top) return;
+    const zoom = getZoom();
+    const size = canvasNodeRenderedSize(group, latestDocument.current?.content_versions ?? {});
+    const topLeft = flowToScreenPosition(group.position);
+    const box = {
+      left: topLeft.x,
+      top: topLeft.y - CANVAS_GROUP_HEADER_SPACE * zoom,
+      width: size.width * zoom,
+      height: size.height * zoom + CANVAS_GROUP_HEADER_SPACE * zoom,
+    };
+    const fitsX = box.width <= area.right - area.left;
+    const fitsY = box.height <= area.bottom - area.top;
+    // 屏幕坐标经过画布坐标来回换算，留 1px 容差。
+    const visible = box.left >= area.left - 1 && box.top >= area.top - 1
+      && (fitsX ? box.left + box.width <= area.right + 1 : box.left < area.right)
+      && (fitsY ? box.top + box.height <= area.bottom + 1 : box.top < area.bottom);
+    if (visible) return;
+    const targetLeft = fitsX ? (area.left + area.right - box.width) / 2 : area.left;
+    const targetTop = fitsY ? (area.top + area.bottom - box.height) / 2 : area.top;
+    const viewport = getViewport();
+    await runViewportCommand(() => setViewport(
+      { x: viewport.x + targetLeft - box.left, y: viewport.y + targetTop - box.top, zoom },
+      { duration: viewportMotionMs(MOTION_DURATION.base), ease: CANVAS_VIEWPORT_EASE_IN_OUT },
+    ));
+  }
+
+  function viewTemplates() {
+    if (projectIdRef.current !== projectId) return;
+    setCreationAssetSaveRequest(null);
+    setLibraryMode('templates');
+    setLibraryPanelKey(value => value + 1);
+    void saveUiPref('asset-panel', 'templates');
   }
 
   function insertCreationAsset(
@@ -5940,6 +6016,7 @@ function CanvasEditorInner({
   }, [keys, leaveCanvas, locateNode, selectOnlyNode, setLocation, submitRun]);
 
   const contextValue = useMemo<CanvasNodeContextValue>(() => ({
+    saveGroupTemplate: setTemplateGroup,
     groupRuns, groupSteps, refreshGroupRuns,
     projectCategories, resolveFinalCategory, finalizationRevision, finalizeNode, saveCategories,
     editWithAnnotation,
@@ -6337,6 +6414,13 @@ function CanvasEditorInner({
 
   return (
     <CanvasNodeContext.Provider value={contextValue}>
+      {templateGroup && <TemplateNameDialog title="存为模板" initialName={templateGroup.title}
+        onClose={() => setTemplateGroup(null)} onSave={async name => {
+          await savePendingEdits();
+          await saveTemplate(projectId, templateGroup.id, name);
+          setAssetsRevision(value => value + 1);
+          notify.info('已存为模板', { action: { label: '查看', onClick: viewTemplates } });
+        }} />}
       <section
         ref={editorRegionRef}
         tabIndex={-1}
@@ -6955,6 +7039,8 @@ function CanvasEditorInner({
           <CanvasSidePanelMotion key="library">
           <AssetPanel
             key={libraryPanelKey}
+            openTemplates={libraryMode === 'templates'}
+            onAddTemplate={addTemplate}
             className={cn('canvas-library-panel', wideViewport && agentOpen && 'left-20! right-auto!')}
             projectId={projectId}
             openLibrary={libraryMode === 'team'}

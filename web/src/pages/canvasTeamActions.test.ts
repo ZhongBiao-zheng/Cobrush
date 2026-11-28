@@ -10,6 +10,7 @@ import {
   isShareableCanvasVersion,
   placeCanvasNodeGroupWithoutOverlap,
 } from './canvasTeamActions';
+import { CANVAS_GROUP_HEADER_SPACE } from './canvasEditorModel';
 
 const imageNode: CanvasImageNode = {
   id: 'node-image', title: '城堡', type: 'image', position: { x: 0, y: 0 }, z_index: 0,
@@ -164,6 +165,51 @@ describe('placeCanvasNodeGroupWithoutOverlap', () => {
     const placed = placeCanvasNodeGroupWithoutOverlap(group, [blocker], versions, { left: 0, top: 0, right: 1000, bottom: 740 });
     expect(offsets(placed)).toEqual(offsets(group));
     expect(placed[0].position).not.toEqual(group[0].position);
+  });
+
+  it('places two copies of a template clear of each other and the existing node', () => {
+    const bounds = { left: 30, top: 20, right: 930, bottom: 700 };
+    const size = { width: 200, height: 120 };
+    const template: CanvasNode[] = [
+      { id: 'group', type: 'group', title: '模板', position: { x: 0, y: 0 }, size, z_index: 0,
+        data: { member_node_ids: ['member'] } },
+      { ...textNode, id: 'member', position: { x: 10, y: 10 }, size: { width: 100, height: 80 } },
+    ];
+    // 组标题和工具条在框外上方，居中时可用区顶部先让出 CANVAS_GROUP_HEADER_SPACE。
+    const center = { x: 380, y: (bounds.top + CANVAS_GROUP_HEADER_SPACE + bounds.bottom - size.height) / 2 };
+    const existing = [{ ...textNode, position: center, size }];
+    for (let i = 0; i < 2; i++) {
+      const [frame, member] = placeCanvasNodeGroupWithoutOverlap(template, existing, {}, bounds, true);
+      const { x, y } = frame.position;
+      expect(member.position).toEqual({ x: x + 10, y: y + 10 });
+      expect(x >= bounds.left && x + size.width <= bounds.right).toBe(true);
+      expect(y >= bounds.top + CANVAS_GROUP_HEADER_SPACE && y + size.height <= bounds.bottom).toBe(true);
+      for (const { position } of existing) {
+        expect(x + size.width <= position.x || x >= position.x + size.width
+          || y + size.height <= position.y || y >= position.y + size.height).toBe(true);
+      }
+      existing.push({ ...textNode, position: frame.position, size });
+    }
+    expect(placeCanvasNodeGroupWithoutOverlap(template, [], {}, bounds, true)[0].position).toEqual(center);
+    const narrow = { ...bounds, right: 140 };
+    // 只有横向放不下：横向贴可用区左边，纵向照旧居中。
+    expect(placeCanvasNodeGroupWithoutOverlap(template, [], {}, narrow, true)[0].position)
+      .toEqual({ x: bounds.left, y: center.y });
+  });
+
+  it('takes the free spot nearest the visible area when the visible area is full', () => {
+    const bounds = { left: 0, top: 0, right: 800, bottom: 600 };
+    const size = { width: 160, height: 100 };
+    const template: CanvasNode[] = [
+      { id: 'group', type: 'group', title: '模板', position: { x: 0, y: 0 }, size, z_index: 0,
+        data: { member_node_ids: [] } },
+    ];
+    const blocker = { ...textNode, position: { x: 0, y: 0 }, size: { width: 800, height: 600 } };
+    const [frame] = placeCanvasNodeGroupWithoutOverlap(template, [blocker], {}, bounds, true);
+    const { x, y } = frame.position;
+    expect(x >= 848 || x + size.width <= -48 || y >= 648 || y + size.height <= -48).toBe(true);
+    // 最近的空位贴着占满的区域外侧，不会跑到远处。
+    expect(Math.max(-x - size.width, x - 800, -y - size.height, y - 600)).toBeLessThan(size.width + 96);
   });
 
   it('keeps a group that already sits on free canvas untouched', () => {
