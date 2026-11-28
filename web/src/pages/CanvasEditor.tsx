@@ -37,7 +37,7 @@ import {
   useStore,
   useStoreApi,
 } from '@xyflow/react';
-import { BrushIcon, AddImageIcon, AddIcon, AiIcon, AudioFileIcon, MusicFileIcon, BackIcon, BlankIcon, ChevronDownIcon, CloseIcon, CompareIcon, CopyIcon, DeleteIcon, DotGridIcon, DownloadIcon, EditIcon, ExpandIcon, GridIcon, HelpIcon, HideIcon, ImageFileIcon, InfoIcon, LayersIcon, LibraryIcon, LoadingIcon, MinimapIcon, MinusIcon, MoreIcon, ParamsIcon, RedoIcon, SelectIcon, SettingsIcon, ShowIcon, StopIcon, TextFileIcon, TextIcon, UndoIcon, UploadIcon, VideoFileIcon } from '@/components/ui/icons';
+import { BrushIcon, AddImageIcon, AddIcon, AiIcon, AudioFileIcon, MusicFileIcon, BackIcon, BlankIcon, ChevronDownIcon, CloseIcon, CompareIcon, CopyIcon, DeleteIcon, DotGridIcon, DownloadIcon, EditIcon, ExpandIcon, FitScreenIcon, GridIcon, HelpIcon, HideIcon, ImageFileIcon, InfoIcon, LayersIcon, LibraryIcon, LoadingIcon, MinimapIcon, MinusIcon, MoreIcon, ParamsIcon, RedoIcon, SearchIcon, SelectIcon, SettingsIcon, ShowIcon, StopIcon, TextFileIcon, TextIcon, UndoIcon, UploadIcon, VideoFileIcon } from '@/components/ui/icons';
 import { currentHostNodeType, isHostPluginId, loadHostPlugin, useHostPlugins, type HostPluginApi } from '@/plugin-host/hostPlugins';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
@@ -107,6 +107,8 @@ import { layerDecompositionModelChoices } from '@/components/canvas/canvasLayerD
 import { codePointRange, type CanvasTextRevisionInput } from '@/components/canvas/canvasTextRevision';
 import { CanvasLayerStackPreview } from '@/components/canvas/CanvasLayerStackPreview';
 import { CanvasThemeSelector } from '@/components/canvas/CanvasThemeSelector';
+import { CanvasCommandPalette, useCanvasCommandPalette } from '@/components/canvas/CanvasCommandPalette';
+import { canvasNodeJumpZoom, type CanvasCommand } from './canvas/canvasCommandSearch';
 import {
   CanvasGenerationMetadata,
 } from '@/components/canvas/CanvasGenerationMetadata';
@@ -2967,6 +2969,7 @@ function CanvasEditorInner({
   }
   teamAssetActionRef.current = action => void handleTeamAssetAction(action);
   const documentLoaded = document !== null;
+  const commandPalette = useCanvasCommandPalette(documentLoaded, () => editorRegionRef.current);
   useEffect(() => {
     const pending = pendingTeamAssetAction.current;
     if (!documentLoaded || !pending) return;
@@ -6147,6 +6150,54 @@ function CanvasEditorInner({
     void runViewportCommand(() => fitView({ duration: viewportMotionMs(MOTION_DURATION.fast), padding: 0.12 }));
   };
 
+  /** ⌘K 选中节点：选中它，视口平滑移到节点上（屏外未测量的节点也按文档尺寸算）。 */
+  const jumpToNode = (nodeId: string) => {
+    const current = latestDocument.current;
+    const node = current?.nodes.find(item => item.id === nodeId);
+    if (!current || !node) return;
+    selectOnlyNode(nodeId);
+    const size = canvasNodeRenderedSize(node, current.content_versions);
+    const region = editorRegionRef.current;
+    const zoom = region
+      ? canvasNodeJumpZoom(size, { width: region.clientWidth, height: region.clientHeight }, getZoom(), 0.14)
+      : getZoom();
+    void runViewportCommand(() => setCenter(node.position.x + size.width / 2, node.position.y + size.height / 2,
+      { zoom, duration: viewportMotionMs(MOTION_DURATION.slow) }));
+  };
+  // 名称与工具条 / 缩放栏 / 画布菜单一致；快捷键与 CANVAS_SHORTCUTS 一致。
+  // 「适应选中节点」（⇧2）待键盘缩放合入后在「适应全部节点」后面加一行。
+  const paletteCommands: CanvasCommand[] = [
+    { id: 'add-text', label: '添加文本节点', icon: TextIcon, aliases: ['text', 'add'], run: () => addTextNode(null) },
+    { id: 'add-image', label: '添加图片节点', icon: ImageFileIcon, aliases: ['image', 'add'], run: () => addGenerationNode('image', null) },
+    { id: 'add-video', label: '添加视频节点', icon: VideoFileIcon, aliases: ['video', 'add'], run: () => addGenerationNode('video', null) },
+    { id: 'upload', label: '上传素材', icon: UploadIcon, aliases: ['upload'], run: () => uploadRef.current?.click() },
+    { id: 'add-speech', label: '添加语音节点', icon: AudioFileIcon, aliases: ['speech', 'audio', 'add'], run: () => addGenerationNode('audio', null, 'speech') },
+    { id: 'add-music', label: '添加音乐节点', icon: MusicFileIcon, aliases: ['music', 'audio', 'add'], run: () => addGenerationNode('audio', null, 'music') },
+    { id: 'add-compare', label: '添加对比节点', icon: CompareIcon, aliases: ['compare', 'add'], run: () => addCompareNode(null) },
+    { id: 'zoom-in', label: '放大画布', icon: AddIcon, aliases: ['zoom in'],
+      available: () => getZoom() < CANVAS_MAX_ZOOM - 0.0005,
+      run: () => void runViewportCommand(() => zoomIn({ duration: viewportMotionMs(MOTION_DURATION.fast) })) },
+    { id: 'zoom-out', label: '缩小画布', icon: MinusIcon, aliases: ['zoom out'],
+      available: () => getZoom() > CANVAS_MIN_ZOOM + 0.0005,
+      run: () => void runViewportCommand(() => zoomOut({ duration: viewportMotionMs(MOTION_DURATION.fast) })) },
+    { id: 'zoom-reset', label: '缩放到 100%', icon: FitScreenIcon, aliases: ['zoom', 'reset', 'actual size'],
+      available: () => Math.abs(getZoom() - 1) >= 0.001,
+      run: () => void runViewportCommand(() => zoomTo(1, { duration: viewportMotionMs(MOTION_DURATION.fast) })) },
+    { id: 'fit-all', label: '适应全部节点', icon: ExpandIcon, aliases: ['fit', 'zoom'],
+      available: () => Boolean(latestDocument.current?.nodes.length), run: fitAllNodes },
+    { id: 'select-all', label: '全选节点', icon: SelectIcon, aliases: ['select all'], shortcut: `${CANVAS_MOD_KEY} A`,
+      available: () => Boolean(latestDocument.current?.nodes.length),
+      run: () => {
+        const nodes = latestDocument.current?.nodes ?? [];
+        setSelectedConnectionIds(new Set());
+        setSelectedNodeIds(new Set(nodes.map(node => node.id)));
+        announceToolNotice(`已选择 ${nodes.length} 个节点`);
+      } },
+    { id: 'undo', label: '撤销', icon: UndoIcon, aliases: ['undo'], shortcut: CANVAS_UNDO_KEYS, available: () => canUndo, run: undo },
+    { id: 'redo', label: '重做', icon: RedoIcon, aliases: ['redo'], shortcut: CANVAS_REDO_KEYS, available: () => canRedo, run: redo },
+    { id: 'shortcuts', label: '快捷键', icon: HelpIcon, aliases: ['shortcuts', 'keys', 'help'], run: () => setShortcutsOpen(true) },
+  ];
+
   const canvasFeedbackVisible = !activePreview && !layerPreviewNode && !mediaOperation && !maskEdit && !angleState
     && !shortcutsOpen && !generationPreferencesOpen;
 
@@ -6514,6 +6565,9 @@ function CanvasEditorInner({
                       }}
                     >
                       <ParamsIcon aria-hidden="true" />生成偏好
+                    </DropdownMenuItem>
+                    <DropdownMenuItem className="gap-2" onSelect={() => commandPalette.show(canvasMenuTriggerRef.current)}>
+                      <SearchIcon aria-hidden="true" />搜索与命令<MenuShortcut keys={`${CANVAS_MOD_KEY} K`} />
                     </DropdownMenuItem>
                     <DropdownMenuItem className="gap-2" onSelect={() => setShortcutsOpen(true)}>
                       <HelpIcon aria-hidden="true" />快捷键
@@ -6923,6 +6977,14 @@ function CanvasEditorInner({
           />
         )}
 
+        <CanvasCommandPalette
+          palette={commandPalette}
+          nodes={document.nodes}
+          contentVersions={document.content_versions}
+          commands={paletteCommands}
+          onJumpToNode={jumpToNode}
+        />
+
         <Dialog open={shortcutsOpen} onOpenChange={open => {
           setShortcutsOpen(open);
           if (!open) requestAnimationFrame(() => canvasMenuTriggerRef.current?.focus());
@@ -7092,6 +7154,7 @@ const CANVAS_SHORTCUTS = [
   { keys: ['触控板双指'], label: '滑动平移 / 捏合缩放' },
   { keys: ['空白拖动'], label: '框选多个节点' },
   { keys: ['Shift / ⌘', '点击'], label: '追加选择节点' },
+  { keys: ['⌘ / Ctrl', 'K'], label: '搜索与命令' },
   { keys: ['⌘ / Ctrl', 'A'], label: '全选节点' },
   { keys: ['⌘ / Ctrl', 'G'], label: '选中节点打组' },
   { keys: ['⌘ / Ctrl', 'C / V'], label: '复制 / 粘贴节点' },
