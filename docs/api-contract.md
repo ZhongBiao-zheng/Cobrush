@@ -1729,3 +1729,12 @@ params.subjects 记录本次主体的 id、名称、revision 和实际选中的 
 
 首次启动将旧个人库导入「旧素材」。项目引用、团队采用记录和生成配方由 project-references/
 保留原 ID，导入进度登记在 .runtime/library-import.json，完成后将原目录整体移入回收站。
+
+## 画布组模板
+
+本机资产库 `/api/library/templates` 支持 GET 列出 `{items}`，POST 以
+`{project_id, group_id, name}` 保存组的当前节点、生成草稿、媒体及组内连线。
+模板摘要包含 `id, name, node_count, cover, created_at, updated_at, revision`。
+`PATCH /{template_id}` 接收 `{name}`，`POST /{template_id}/duplicate` 创建独立副本，
+`GET /{template_id}/cover` 返回 WebP，`DELETE /{template_id}` 返回 `{trash_id}`。
+路径均相对上述资产库。模板文件位于 `library/templates/<id>/`，连同媒体可从回收站还原。

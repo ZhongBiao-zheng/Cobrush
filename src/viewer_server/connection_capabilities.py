@@ -147,6 +147,12 @@ POST /api/library/{owner}/history
 POST /api/library/{key}/{action}
 PATCH /api/library/{key}
 DELETE /api/library/{key}
+GET /api/library/templates
+POST /api/library/templates
+PATCH /api/library/templates/{template_id}
+POST /api/library/templates/{template_id}/duplicate
+DELETE /api/library/templates/{template_id}
+GET /api/library/templates/{template_id}/cover
 GET /api/history
 GET /api/history/{job_id}/{output_index}/thumb
 POST /api/history/download
@@ -358,6 +364,7 @@ _READ_POSTS = frozenset({
 })
 MEDIA_ROUTES = frozenset({
     "/api/library/{key}/content",
+    "/api/library/templates/{template_id}/cover",
     "/api/history/{job_id}/{output_index}/thumb",
     "/api/gateway-libraries/{alias}/{library_id}/assets/{entry_id}/content",
     "/api/gateway-libraries/{alias}/{library_id}/assets/{entry_id}/thumb",
