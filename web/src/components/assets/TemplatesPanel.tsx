@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion, useIsPresent } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion, useIsPresent } from 'motion/react';
 import { deleteTemplate, duplicateTemplate, listTemplates, renameTemplate, templateCoverUrl, type CanvasTemplate } from '@/api/templates';
 import { restoreTrash } from '@/api/trash';
 import { Button } from '@/components/ui/button';
@@ -68,6 +68,9 @@ export function TemplatesPanel({ refreshKey, onAdd }: { refreshKey?: number; onA
   const reduced = prefersReducedMotion();
   return <div ref={list} onScroll={event => { scrollTop.current = event.currentTarget.scrollTop; }}
     className="min-h-0 flex-1 space-y-6 overflow-y-auto p-3">
+    {/* 删除时退场卡片被 popLayout 移出布局，网格当帧变矮；下方「团队共享」和补位的卡片在同一个
+        LayoutGroup 里用同一组过渡平移，不会先跳上去再被卡片压住。 */}
+    <LayoutGroup>
     <section aria-label="我的"><h3 className="mb-2 text-sm font-medium">我的</h3>
       <div className="relative grid grid-cols-2 gap-2">
         <AnimatePresence initial={false} mode="popLayout">{visibleItems.map(item =>
@@ -89,9 +92,11 @@ export function TemplatesPanel({ refreshKey, onAdd }: { refreshKey?: number; onA
         <p className="text-xs text-muted-foreground">在画布里选中一个组，点「存为模板」</p>
       </div>}
     </section>
-    <section aria-label="团队共享"><h3 className="mb-2 text-sm font-medium">团队共享</h3>
+    <motion.section aria-label="团队共享" layout={animated && !reduced ? 'position' : false} transition={cardTransition}>
+      <h3 className="mb-2 text-sm font-medium">团队共享</h3>
       <p className="py-3 text-center text-xs text-muted-foreground">还没有模板</p>
-    </section>
+    </motion.section>
+    </LayoutGroup>
     {editing && <TemplateNameDialog title="重命名" initialName={editing.name} onClose={() => setEditing(null)}
       onSave={async name => { await renameTemplate(editing.id, name); setReload(value => value + 1); }} />}
   </div>;
