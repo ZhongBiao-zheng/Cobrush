@@ -37,7 +37,7 @@ import {
   useStore,
   useStoreApi,
 } from '@xyflow/react';
-import { BrushIcon, AddImageIcon, AddIcon, AiIcon, AudioFileIcon, MusicFileIcon, BackIcon, BlankIcon, ChevronDownIcon, CloseIcon, CompareIcon, CopyIcon, DeleteIcon, DotGridIcon, DownloadIcon, EditIcon, ExpandIcon, FitScreenIcon, GridIcon, HelpIcon, HideIcon, ImageFileIcon, InfoIcon, LayersIcon, LibraryIcon, LoadingIcon, MinimapIcon, MinusIcon, MoreIcon, ParamsIcon, RedoIcon, SearchIcon, SelectIcon, SettingsIcon, ShowIcon, StopIcon, TextFileIcon, TextIcon, TidyGridIcon, UndoIcon, UploadIcon, VideoFileIcon } from '@/components/ui/icons';
+import { BrushIcon, AddImageIcon, AddIcon, AiIcon, AudioFileIcon, MusicFileIcon, BackIcon, BlankIcon, ChevronDownIcon, CloseIcon, CompareIcon, CopyIcon, DeleteIcon, DotGridIcon, DownloadIcon, EditIcon, ExpandIcon, FitScreenIcon, GridIcon, HelpIcon, HideIcon, ImageFileIcon, InfoIcon, LayersIcon, LibraryIcon, LoadingIcon, MinimapIcon, MinusIcon, MoreIcon, ParamsIcon, RedoIcon, SearchIcon, SelectIcon, SettingsIcon, ShowIcon, TextFileIcon, TextIcon, TidyGridIcon, UndoIcon, UploadIcon, VideoFileIcon } from '@/components/ui/icons';
 import { currentHostNodeType, isHostPluginId, loadHostPlugin, useHostPlugins, type HostPluginApi } from '@/plugin-host/hostPlugins';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
@@ -292,7 +292,7 @@ import {
 } from './canvasEditorModel';
 import { resolveRecipeModel } from './studioRecipe';
 import { useCanvasAgentIndicator } from '@/components/canvas/useCanvasAgentIndicator';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { CanvasTaskTray } from '@/components/canvas/CanvasTaskTray';
 import { errorText } from '@/lib/errorText';
 import { presentJobError, type JobErrorAction } from '@/lib/errorPresentation';
 import { CanvasContextMenu, type CanvasContextMenuItem } from '@/components/canvas/CanvasContextMenu';
@@ -6716,6 +6716,18 @@ function CanvasEditorInner({
               ><LibraryIcon aria-hidden="true" />资产</Button>
             )}
             minimapToggle={minimapToggle}
+            taskTray={<CanvasTaskTray nodes={document.nodes} runningNodeIds={runningNodeIds} queuedNodeIds={queuedNodeIds}
+              jobsByRunId={jobsByRunId} jobsByResultNodeId={jobsByResultNodeId} providers={providers}
+              onJump={jumpToNode} onStop={runId => void cancelRun(runId)}
+              onStopAll={() => {
+                cancelQueuedSubmissions();
+                for (const nodeId of runningNodeIds) {
+                  const node = document.nodes.find(item => item.id === nodeId);
+                  const job = node ? canvasNodeRunState(node, jobsByRunId, jobsByResultNodeId).job : undefined;
+                  const runId = job?.canvas_run?.run_id;
+                  if (runId && !job?.cancel_requested_at) void cancelRun(runId);
+                }
+              }} />}
             onZoomOut={zoomOutStep}
             onZoomIn={zoomInStep}
             onResetZoom={zoomToActual}
@@ -6878,64 +6890,7 @@ function CanvasEditorInner({
               )}
             </div>
           )}
-          <AnimatePresence initial={false}>
-          {runningNodeIds.length > 0 && (
-            <CanvasChromeFade key="running" className="pointer-events-auto ml-auto shrink-0 rounded-xl border border-border bg-glass p-1.5 backdrop-blur-glass shell-glow">
-              {/* 「生成中 N」展开进行中的清单：逐项定位 / 停止，另有「全部停止」止损（批量提交后发现提示词写错）。 */}
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button variant="ghost" className="h-9 gap-2 px-3 font-normal" aria-label={`生成中 ${runningNodeIds.length} 项`}>
-                    <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
-                    生成中
-                    <span className="text-xs tabular-nums text-muted-foreground">{runningNodeIds.length}</span>
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent align="end" className="w-72 p-1">
-                  <div role="list" aria-label="生成中的节点" className="max-h-72 overflow-y-auto">
-                    {runningNodeIds.map(nodeId => {
-                      const node = document.nodes.find(item => item.id === nodeId);
-                      const job = node ? canvasNodeRunState(node, jobsByRunId, jobsByResultNodeId).job : undefined;
-                      const runId = job?.canvas_run?.run_id;
-                      return (
-                        <div key={nodeId} role="listitem" className="flex items-center gap-1 rounded-md pl-2 hover:bg-secondary/60">
-                          <Button variant="ghost" size="sm" className="h-8 min-w-0 flex-1 justify-start px-0 font-normal"
-                            onClick={() => void runViewportCommand(() => fitView({
-                              nodes: [{ id: nodeId }],
-                              duration: viewportMotionMs(MOTION_DURATION.fast),
-                              padding: 0.4,
-                              maxZoom: 1,
-                            }))}>
-                            <span className="truncate">{node?.title ?? nodeId}</span>
-                          </Button>
-                          {runId && (
-                            <Hint label={job?.cancel_requested_at ? '停止中…' : '停止'}><Button variant="ghost" size="icon" className="size-8 shrink-0"
-                              aria-label={`停止 ${node?.title ?? ''} 的生成`} disabled={Boolean(job?.cancel_requested_at)}
-                              onClick={() => void cancelRun(runId)}>
-                              <StopIcon size="sm" aria-hidden="true" />
-                            </Button></Hint>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                  <div className="mt-1 border-t border-border pt-1">
-                    <Button variant="ghost" size="sm" className="h-8 w-full justify-center text-destructive hover:text-destructive"
-                      onClick={() => {
-                        cancelQueuedSubmissions();
-                        for (const nodeId of runningNodeIds) {
-                          const node = document.nodes.find(item => item.id === nodeId);
-                          const job = node ? canvasNodeRunState(node, jobsByRunId, jobsByResultNodeId).job : undefined;
-                          const runId = job?.canvas_run?.run_id;
-                          if (runId && !job?.cancel_requested_at) void cancelRun(runId);
-                        }
-                      }}>全部停止</Button>
-                  </div>
-                </PopoverContent>
-              </Popover>
-            </CanvasChromeFade>
-          )}
-          </AnimatePresence>
-          <div className={cn('pointer-events-auto shrink-0 rounded-xl border border-border bg-glass p-1.5 backdrop-blur-glass shell-glow', runningNodeIds.length === 0 && 'ml-auto')}>
+          <div className="pointer-events-auto ml-auto shrink-0 rounded-xl border border-border bg-glass p-1.5 backdrop-blur-glass shell-glow">
             {/* 状态点从会话列表读，面板关着也看得见：运行中只点不配字，待确认用强调色加「待确认」。 */}
             <Hint label={agentIndicator === 'running' ? '运行中…' : agentIndicator === 'awaiting' ? '有待确认的操作' : undefined}>
               <Button
@@ -8107,6 +8062,7 @@ const zoomDockButtonClass = ZOOM_DOCK_BUTTON_CLASS;
 function CanvasZoomDock({
   assetControl,
   minimapToggle,
+  taskTray = null,
   onZoomOut,
   onZoomIn,
   onResetZoom,
@@ -8114,6 +8070,8 @@ function CanvasZoomDock({
 }: {
   assetControl: ReactNode;
   minimapToggle: ReactNode;
+  /** 任务托盘：缩放栏左侧的「N 个生成中」胶囊；只读视图不传。 */
+  taskTray?: ReactNode;
   onZoomOut: () => void;
   onZoomIn: () => void;
   onResetZoom: () => void;
@@ -8128,7 +8086,9 @@ function CanvasZoomDock({
         {assetControl}
       </div>
     )}
-    <div className="canvas-zoom-dock absolute bottom-3 right-3 z-20 hidden items-center gap-1 rounded-full border border-border bg-glass p-1.5 backdrop-blur-glass shell-glow md:flex">
+    <div className="canvas-zoom-dock pointer-events-none absolute bottom-3 right-3 z-20 hidden items-center gap-2 md:flex">
+    {taskTray}
+    <div className="pointer-events-auto flex items-center gap-1 rounded-full border border-border bg-glass p-1.5 backdrop-blur-glass shell-glow">
       {minimapToggle}
       <div className="mx-1 h-5 w-px bg-border" />
       <Button variant="bare"
@@ -8165,6 +8125,7 @@ function CanvasZoomDock({
         className={zoomDockButtonClass}
         onClick={onFitView}
       ><ExpandIcon aria-hidden="true" /></Button></Hint>
+    </div>
     </div>
     </>
   );
