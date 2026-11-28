@@ -134,7 +134,7 @@ import {
 } from './canvas/canvasArrange';
 import { canEditCanvasDocument, canvasEditingLost, useCanvasArrangeShortcuts } from './canvas/useCanvasArrangeShortcuts';
 import { canvasViewableVersionId, isCanvasViewKey, useCanvasViewShortcut } from './canvas/useCanvasViewShortcut';
-import { useCanvasLinkNavigation } from './canvas/useCanvasLinkNavigation';
+import { canvasShownEndpoint, useCanvasLinkNavigation } from './canvas/useCanvasLinkNavigation';
 import { ChevronLeftIcon, ChevronRightIcon } from '@/components/ui/icons';
 import { CANVAS_ARRANGE_ACTIONS, CanvasArrangeMenu } from '@/components/canvas/CanvasArrangeMenu';
 import type { CanvasMaskEditSubmission } from '@/components/canvas/ImageEditorShell';
@@ -1880,9 +1880,7 @@ function CanvasEditorInner({
     const titles = new Map((document?.nodes ?? []).map(node => [node.id, node.title]));
     const liveIds = new Set<string>();
     // 收起的结果组成员不显示：连到它的线画到封面上，只改显示，连线数据仍连在具体那张。
-    const shown = (id: string) => (
-      collapsedStackMemberIds.has(id) ? resultStackOwnerById.get(id) ?? id : id
-    );
+    const shown = (id: string) => canvasShownEndpoint(id, collapsedStackMemberIds, resultStackOwnerById);
     const next = [...document?.connections ?? [], ...layerConnections].flatMap(connection => {
       const source = shown(connection.source_node_id);
       const target = shown(connection.target_node_id);
@@ -4815,7 +4813,7 @@ function CanvasEditorInner({
   }, []);
 
   // [ / ] 沿 input 连线跳到上 / 下游；跳转与 ⌘K 选中节点同一条路径（jumpToNode 定义在首屏守卫之后，经 ref 转接）。
-  const jumpToNodeRef = useRef<(nodeId: string) => void>(() => {});
+  const jumpToNodeRef = useRef<(nodeId: string) => string | null>(() => null);
   const linkNavigation = useCanvasLinkNavigation({
     getDocument: () => latestDocument.current,
     getOriginNodeId: () => {
@@ -4824,6 +4822,7 @@ function CanvasEditorInner({
       const [id] = ids;
       return latestDocument.current?.nodes.some(node => node.id === id) ? id : null;
     },
+    shownNodeId: nodeId => canvasShownEndpoint(nodeId, collapsedStackMemberIds, resultStackOwnerById),
     jump: nodeId => jumpToNodeRef.current(nodeId),
     onDeadEnd: (nodeId, direction) => {
       const surface = documentQueryNode(nodeId);
@@ -6431,10 +6430,10 @@ function CanvasEditorInner({
   };
   /** ⌘K 选中节点：视口平滑移到节点上（屏外未测量的节点也按文档尺寸算）并选中它。收起的结果组成员先展开所属组
    *  （展开换批后原成员不在了就改为封面），组在生成中展开不了就定位到封面——不选中看不见的节点。
-   *  取材模式下照常展开、定位，但不选中：选中在取材模式里等于确认取材连线。 */
-  const jumpToNode = (nodeId: string) => {
+   *  取材模式下照常展开、定位，但不选中：选中在取材模式里等于确认取材连线。返回实际定位到的节点 id。 */
+  const jumpToNode = (nodeId: string): string | null => {
     const current = latestDocument.current;
-    if (!current?.nodes.some(item => item.id === nodeId)) return;
+    if (!current?.nodes.some(item => item.id === nodeId)) return null;
     const stackEntry = collapsedStackMemberIdsRef.current.has(nodeId)
       ? resultStackEntriesRef.current.find(([memberId]) => memberId === nodeId)
       : undefined;
@@ -6444,7 +6443,7 @@ function CanvasEditorInner({
       running: stackEntry[2],
       pending: cover ? pendingResultStack(cover, jobsByResultNodeIdRef.current.get(cover.id)) : null,
     } : null);
-    if (!node) return;
+    if (!node) return null;
     if (expandCoverId) toggleResultStack(expandCoverId);
     if (!materialPick) selectOnlyNode(node.id);
     const size = canvasNodeRenderedSize(node, layout.content_versions);
@@ -6455,6 +6454,7 @@ function CanvasEditorInner({
       : getZoom();
     void runViewportCommand(() => setCenter(node.position.x + size.width / 2, node.position.y + size.height / 2,
       { zoom, duration: viewportMotionMs(MOTION_DURATION.slow) }));
+    return node.id;
   };
   jumpToNodeRef.current = jumpToNode;
   /** 只读（另一页面在编辑）或断线时，写文档的命令不出现在面板里。 */
