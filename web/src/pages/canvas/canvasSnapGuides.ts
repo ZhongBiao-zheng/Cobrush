@@ -1,7 +1,16 @@
 import type { InternalNode, Node, NodeChange, XYPosition } from '@xyflow/react';
 import type { CanvasNode } from '@/schema/canvas';
+import {
+  buildSpacingCandidates, snapSpacing, spacingMarks,
+  type SnapSpacing, type SpacingCandidates, type SpacingHit,
+} from '@/pages/canvas/canvasSpacingSnap';
 
-/** 拖动吸附：被拖集合的外框（左中右 / 上中下）贴近其他节点的同类线时吸过去，并画参考线。 */
+export type { SnapSpacing } from '@/pages/canvas/canvasSpacingSnap';
+
+/**
+ * 拖动吸附：被拖集合的外框（左中右 / 上中下）贴近其他节点的同类线时吸过去，并画参考线；
+ * 与同行 / 同列邻居的间距接近相等时吸到等距，并标出每段间距。
+ */
 
 export interface SnapRect {
   x: number;
@@ -17,10 +26,11 @@ interface SnapLine {
   to: number;
 }
 
-/** 按 value 升序排好、同坐标已合并的候选线；x 是竖线（左、中、右），y 是横线（上、中、下）。 */
+/** 按 value 升序排好、同坐标已合并的候选线；x 是竖线（左、中、右），y 是横线（上、中、下）。spacing 是等距吸附的行列索引。 */
 export interface SnapCandidates {
   x: SnapLine[];
   y: SnapLine[];
+  spacing: SpacingCandidates;
 }
 
 /** axis 为 x 时是一条 x = at 的竖线，从 y = from 画到 y = to；y 同理。画布坐标。 */
@@ -35,6 +45,7 @@ export interface SnapResult {
   dx: number;
   dy: number;
   guides: SnapGuide[];
+  spacings: SnapSpacing[];
 }
 
 /** 吸附距离，屏幕像素。 */
@@ -65,14 +76,16 @@ function mergeAligned(lines: SnapLine[]): SnapLine[] {
 export function buildSnapCandidates(rects: Iterable<SnapRect>, bounds: SnapRect): SnapCandidates {
   const x: SnapLine[] = [];
   const y: SnapLine[] = [];
+  const inside: SnapRect[] = [];
   for (const rect of rects) {
     if (!intersects(rect, bounds)) continue;
+    inside.push(rect);
     const right = rect.x + rect.width;
     const bottom = rect.y + rect.height;
     for (const value of [rect.x, rect.x + rect.width / 2, right]) x.push({ value, from: rect.y, to: bottom });
     for (const value of [rect.y, rect.y + rect.height / 2, bottom]) y.push({ value, from: rect.x, to: right });
   }
-  return { x: mergeAligned(x), y: mergeAligned(y) };
+  return { x: mergeAligned(x), y: mergeAligned(y), spacing: buildSpacingCandidates(inside) };
 }
 
 /** 第一条 value >= target 的下标。 */
@@ -126,22 +139,49 @@ function guidesOnAxis(
   return guides;
 }
 
-/** 给定被拖外框，求两个方向各自的吸附位移与参考线。threshold 用画布坐标。 */
+interface AxisChoice {
+  offset: number;
+  edge: boolean;
+  spacing: SpacingHit | null;
+}
+
+/** 同一轴上边缘 / 中线与等距都命中时取位移小的，相等时边缘优先；两者落在同一位置就都标出来。 */
+function chooseOnAxis(edge: number | null, spacing: SpacingHit | null): AxisChoice {
+  if (spacing === null) return { offset: edge ?? 0, edge: edge !== null, spacing: null };
+  if (edge === null || Math.abs(spacing.offset) < Math.abs(edge) - ALIGNED_EPSILON) {
+    return { offset: spacing.offset, edge: false, spacing };
+  }
+  return { offset: edge, edge: true, spacing: Math.abs(spacing.offset - edge) <= ALIGNED_EPSILON ? spacing : null };
+}
+
+/**
+ * 给定被拖外框，求两个方向各自的吸附位移、参考线与间距标注。threshold 用画布坐标。
+ * 逐帧：边缘 / 中线 O(log m)，等距 O(log m + k)，k 为与外框同行（列）的候选数加标出的段数。
+ */
 export function snapMovingRect(rect: SnapRect, candidates: SnapCandidates, threshold: number): SnapResult {
   const xs = [rect.x, rect.x + rect.width / 2, rect.x + rect.width];
   const ys = [rect.y, rect.y + rect.height / 2, rect.y + rect.height];
-  const snapX = nearestOffset(candidates.x, xs, threshold);
-  const snapY = nearestOffset(candidates.y, ys, threshold);
-  const dx = snapX ?? 0;
-  const dy = snapY ?? 0;
+  const choiceX = chooseOnAxis(
+    nearestOffset(candidates.x, xs, threshold), snapSpacing(candidates.spacing, 'x', rect, threshold),
+  );
+  const choiceY = chooseOnAxis(
+    nearestOffset(candidates.y, ys, threshold), snapSpacing(candidates.spacing, 'y', rect, threshold),
+  );
+  const dx = choiceX.offset;
+  const dy = choiceY.offset;
   const top = rect.y + dy;
   const left = rect.x + dx;
+  const snapped = { ...rect, x: left, y: top };
   return {
     dx,
     dy,
     guides: [
-      ...(snapX === null ? [] : guidesOnAxis('x', candidates.x, xs.map(value => value + dx), top, top + rect.height)),
-      ...(snapY === null ? [] : guidesOnAxis('y', candidates.y, ys.map(value => value + dy), left, left + rect.width)),
+      ...(choiceX.edge ? guidesOnAxis('x', candidates.x, xs.map(value => value + dx), top, top + rect.height) : []),
+      ...(choiceY.edge ? guidesOnAxis('y', candidates.y, ys.map(value => value + dy), left, left + rect.width) : []),
+    ],
+    spacings: [
+      ...(choiceX.spacing ? spacingMarks(candidates.spacing, 'x', snapped, choiceX.spacing) : []),
+      ...(choiceY.spacing ? spacingMarks(candidates.spacing, 'y', snapped, choiceY.spacing) : []),
     ],
   };
 }
@@ -181,7 +221,13 @@ function rectOf(node: InternalNode<Node>): SnapRect | null {
   return size ? { ...node.internals.positionAbsolute, ...size } : null;
 }
 
-function sameGuides(a: readonly SnapGuide[], b: readonly SnapGuide[]): boolean {
+/** 一帧要画的参考线与间距标注。 */
+export interface SnapMarks {
+  guides: readonly SnapGuide[];
+  spacings: readonly SnapSpacing[];
+}
+
+function sameSegments<T extends SnapGuide>(a: readonly T[], b: readonly T[]): boolean {
   return a.length === b.length && a.every((guide, index) => (
     guide.axis === b[index].axis && guide.at === b[index].at
     && guide.from === b[index].from && guide.to === b[index].to
@@ -204,7 +250,7 @@ interface SnapSession {
   dispose: () => void;
 }
 
-const NO_GUIDES: readonly SnapGuide[] = [];
+const NO_MARKS: SnapMarks = { guides: [], spacings: [] };
 const NO_OFFSET: XYPosition = { x: 0, y: 0 };
 
 /**
@@ -213,13 +259,13 @@ const NO_OFFSET: XYPosition = { x: 0, y: 0 };
  */
 export function createCanvasSnapController() {
   let session: SnapSession | null = null;
-  let guides: readonly SnapGuide[] = NO_GUIDES;
+  let marks = NO_MARKS;
   let offset = NO_OFFSET;
   const listeners = new Set<() => void>();
 
-  const setGuides = (next: readonly SnapGuide[]) => {
-    if (sameGuides(guides, next)) return;
-    guides = next.length ? next : NO_GUIDES;
+  const setMarks = (next: SnapMarks) => {
+    if (sameSegments(marks.guides, next.guides) && sameSegments(marks.spacings, next.spacings)) return;
+    marks = next.guides.length || next.spacings.length ? next : NO_MARKS;
     for (const listener of listeners) listener();
   };
 
@@ -227,7 +273,7 @@ export function createCanvasSnapController() {
     session?.dispose();
     session = null;
     offset = NO_OFFSET;
-    setGuides(NO_GUIDES);
+    setMarks(NO_MARKS);
   };
 
   return {
@@ -235,7 +281,7 @@ export function createCanvasSnapController() {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    getGuides: () => guides,
+    getMarks: () => marks,
     /** 候选只取视口及四周各一屏内、可见的画布节点；被拖节点和跟着动的节点不参与。 */
     begin(state: SnapFlowState, draggedIds: readonly string[], followerIds: ReadonlySet<string>, altKey: boolean) {
       end();
@@ -270,7 +316,7 @@ export function createCanvasSnapController() {
         if (event.key !== 'Alt' || !session) return;
         event.preventDefault();
         session.disabled = event.type === 'keydown';
-        if (session.disabled) setGuides(NO_GUIDES);
+        if (session.disabled) setMarks(NO_MARKS);
       };
       window.addEventListener('keydown', onKey, true);
       window.addEventListener('keyup', onKey, true);
@@ -301,9 +347,9 @@ export function createCanvasSnapController() {
         y: current.startRect.y + anchor.position.y - start.y,
       };
       const result = current.disabled
-        ? { dx: 0, dy: 0, guides: NO_GUIDES }
+        ? { dx: 0, dy: 0, ...NO_MARKS }
         : snapMovingRect(rect, current.candidates, current.threshold);
-      setGuides(anchor.dragging ? result.guides : NO_GUIDES);
+      setMarks(anchor.dragging ? { guides: result.guides, spacings: result.spacings } : NO_MARKS);
       offset = { x: result.dx, y: result.dy };
       if (!result.dx && !result.dy) return changes;
       return changes.map(change => (
