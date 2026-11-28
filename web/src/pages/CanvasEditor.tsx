@@ -10,7 +10,7 @@ import { requestPluginPanel } from '@/plugin-host/panelRequests';
 import { pluginIcon } from '@/components/ui/icons';
 import { CanvasCopyForAgentItem } from '@/components/canvas/CanvasCopyForAgentItem';
 import { flushSync } from 'react-dom';
-import { markUnsavedChanges } from '@/api/connection';
+import { localConnection, markUnsavedChanges } from '@/api/connection';
 import { createAnnotatedGeneration, ensureAnnotatedInputs, type AnnotationDocumentBridge } from '@/components/canvas/annotation/annotationRendering';
 import { useCanvasAnnotation } from '@/components/canvas/annotation/useCanvasAnnotation';
 import '@xyflow/react/dist/style.css';
@@ -111,7 +111,7 @@ import { codePointRange, type CanvasTextRevisionInput } from '@/components/canva
 import { CanvasLayerStackPreview } from '@/components/canvas/CanvasLayerStackPreview';
 import { CanvasThemeSelector } from '@/components/canvas/CanvasThemeSelector';
 import { CanvasCommandPalette, useCanvasCommandPalette } from '@/components/canvas/CanvasCommandPalette';
-import { canvasNodeJumpZoom, type CanvasCommand } from './canvas/canvasCommandSearch';
+import { canvasJumpTarget, canvasNodeJumpZoom, type CanvasCommand } from './canvas/canvasCommandSearch';
 import {
   CanvasGenerationMetadata,
 } from '@/components/canvas/CanvasGenerationMetadata';
@@ -6257,29 +6257,45 @@ function CanvasEditorInner({
     if (libraryMode) closeLibrary();
     else setLibraryMode('prompts');
   };
-  /** ⌘K 选中节点：选中它，视口平滑移到节点上（屏外未测量的节点也按文档尺寸算）。 */
+  /** ⌘K 选中节点：视口平滑移到节点上（屏外未测量的节点也按文档尺寸算）并选中它。收起的结果组成员先展开所属组，
+   *  组在生成中展开不了就定位到封面——不选中看不见的节点。取材模式下只定位、不选中：选中在取材模式里等于确认取材。 */
   const jumpToNode = (nodeId: string) => {
     const current = latestDocument.current;
-    const node = current?.nodes.find(item => item.id === nodeId);
-    if (!current || !node) return;
-    selectOnlyNode(nodeId);
+    if (!current?.nodes.some(item => item.id === nodeId)) return;
+    const stackEntry = collapsedStackMemberIdsRef.current.has(nodeId)
+      ? resultStackEntriesRef.current.find(([memberId]) => memberId === nodeId)
+      : undefined;
+    const { targetId, expandCoverId } = canvasJumpTarget(nodeId,
+      stackEntry ? { coverId: stackEntry[1], running: stackEntry[2] } : null);
+    const node = current.nodes.find(item => item.id === targetId);
+    if (!node) return;
+    if (!materialPick) {
+      if (expandCoverId) toggleResultStack(expandCoverId);
+      selectOnlyNode(targetId);
+    }
     const size = canvasNodeRenderedSize(node, current.content_versions);
     const region = editorRegionRef.current;
     const zoom = region
-      ? canvasNodeJumpZoom(size, { width: region.clientWidth, height: region.clientHeight }, getZoom(), 0.14)
+      ? canvasNodeJumpZoom(size, { width: region.clientWidth, height: region.clientHeight }, getZoom(),
+        { padding: 0.14, minZoom: CANVAS_MIN_ZOOM, maxZoom: CANVAS_MAX_ZOOM })
       : getZoom();
     void runViewportCommand(() => setCenter(node.position.x + size.width / 2, node.position.y + size.height / 2,
       { zoom, duration: viewportMotionMs(MOTION_DURATION.slow) }));
   };
+  /** 只读（另一页面在编辑）或断线时，写文档的命令不出现在面板里。 */
+  const canWriteCanvas = () => {
+    const connection = localConnection.getSnapshot();
+    return connection.phase === 'ready' && connection.editing;
+  };
   // 名称与工具条 / 缩放栏 / 画布菜单一致；快捷键与 CANVAS_SHORTCUTS 一致。
   const paletteCommands: CanvasCommand[] = [
-    { id: 'add-text', label: '添加文本节点', icon: TextIcon, aliases: ['text', 'add'], run: () => addTextNode(null) },
-    { id: 'add-image', label: '添加图片节点', icon: ImageFileIcon, aliases: ['image', 'add'], run: () => addGenerationNode('image', null) },
-    { id: 'add-video', label: '添加视频节点', icon: VideoFileIcon, aliases: ['video', 'add'], run: () => addGenerationNode('video', null) },
-    { id: 'upload', label: '上传素材', icon: UploadIcon, aliases: ['upload'], run: () => uploadRef.current?.click() },
-    { id: 'add-speech', label: '添加语音节点', icon: AudioFileIcon, aliases: ['speech', 'audio', 'add'], run: () => addGenerationNode('audio', null, 'speech') },
-    { id: 'add-music', label: '添加音乐节点', icon: MusicFileIcon, aliases: ['music', 'audio', 'add'], run: () => addGenerationNode('audio', null, 'music') },
-    { id: 'add-compare', label: '添加对比节点', icon: CompareIcon, aliases: ['compare', 'add'], run: () => addCompareNode(null) },
+    { id: 'add-text', label: '添加文本节点', icon: TextIcon, aliases: ['text', 'add'], available: canWriteCanvas, run: () => addTextNode(null) },
+    { id: 'add-image', label: '添加图片节点', icon: ImageFileIcon, aliases: ['image', 'add'], available: canWriteCanvas, run: () => addGenerationNode('image', null) },
+    { id: 'add-video', label: '添加视频节点', icon: VideoFileIcon, aliases: ['video', 'add'], available: canWriteCanvas, run: () => addGenerationNode('video', null) },
+    { id: 'upload', label: '上传素材', icon: UploadIcon, aliases: ['upload'], available: canWriteCanvas, run: () => uploadRef.current?.click() },
+    { id: 'add-speech', label: '添加语音节点', icon: AudioFileIcon, aliases: ['speech', 'audio', 'add'], available: canWriteCanvas, run: () => addGenerationNode('audio', null, 'speech') },
+    { id: 'add-music', label: '添加音乐节点', icon: MusicFileIcon, aliases: ['music', 'audio', 'add'], available: canWriteCanvas, run: () => addGenerationNode('audio', null, 'music') },
+    { id: 'add-compare', label: '添加对比节点', icon: CompareIcon, aliases: ['compare', 'add'], available: canWriteCanvas, run: () => addCompareNode(null) },
     { id: 'zoom-in', label: '放大画布', icon: AddIcon, aliases: ['zoom in'], shortcut: `${CANVAS_MOD_KEY} +`,
       available: () => getZoom() < CANVAS_MAX_ZOOM - 0.0005, run: zoomInStep },
     { id: 'zoom-out', label: '缩小画布', icon: MinusIcon, aliases: ['zoom out'], shortcut: `${CANVAS_MOD_KEY} -`,
@@ -6291,15 +6307,15 @@ function CanvasEditorInner({
     { id: 'fit-selection', label: '适应选中节点', icon: ExpandIcon, aliases: ['fit', 'zoom', 'selection'], shortcut: '⇧ 2',
       available: () => latestSelectedNodeIds.current.size > 0, run: () => { fitSelectedNodes(); } },
     { id: 'select-all', label: '全选节点', icon: SelectIcon, aliases: ['select all'], shortcut: `${CANVAS_MOD_KEY} A`,
-      available: () => Boolean(latestDocument.current?.nodes.length),
+      available: () => canWriteCanvas() && Boolean(latestDocument.current?.nodes.length),
       run: () => {
         const nodes = latestDocument.current?.nodes ?? [];
         setSelectedConnectionIds(new Set());
         setSelectedNodeIds(new Set(nodes.map(node => node.id)));
         announceToolNotice(`已选择 ${nodes.length} 个节点`);
       } },
-    { id: 'undo', label: '撤销', icon: UndoIcon, aliases: ['undo'], shortcut: CANVAS_UNDO_KEYS, available: () => canUndo, run: undo },
-    { id: 'redo', label: '重做', icon: RedoIcon, aliases: ['redo'], shortcut: CANVAS_REDO_KEYS, available: () => canRedo, run: redo },
+    { id: 'undo', label: '撤销', icon: UndoIcon, aliases: ['undo'], shortcut: CANVAS_UNDO_KEYS, available: () => canWriteCanvas() && canUndo, run: undo },
+    { id: 'redo', label: '重做', icon: RedoIcon, aliases: ['redo'], shortcut: CANVAS_REDO_KEYS, available: () => canWriteCanvas() && canRedo, run: redo },
     { id: 'shortcuts', label: '快捷键', icon: HelpIcon, aliases: ['shortcuts', 'keys', 'help'], run: () => setShortcutsOpen(true) },
   ];
 

@@ -230,17 +230,28 @@ export function filterCanvasCommands(commands: readonly CanvasCommand[], rawQuer
   ));
 }
 
-/** 跳到节点时的缩放：框住整个节点（四周留白），但不放大超过当前缩放与 100% 中较大的那个。 */
+/** 跳到节点时的缩放：框住整个节点（四周留白），不放大超过当前缩放与 100% 中较大的那个，并夹在画布缩放范围内。 */
 export function canvasNodeJumpZoom(
   node: { width: number; height: number },
   viewport: { width: number; height: number },
   currentZoom: number,
-  padding: number,
+  options: { padding: number; minZoom: number; maxZoom: number },
 ) {
+  const { padding, minZoom, maxZoom } = options;
   const fit = Math.min(
     viewport.width / (node.width * (1 + padding * 2)),
     viewport.height / (node.height * (1 + padding * 2)),
   );
-  if (!Number.isFinite(fit) || fit <= 0) return currentZoom;
-  return Math.min(fit, Math.max(currentZoom, 1));
+  const zoom = Number.isFinite(fit) && fit > 0 ? Math.min(fit, Math.max(currentZoom, 1)) : currentZoom;
+  return Math.min(maxZoom, Math.max(minZoom, zoom));
+}
+
+/** 跳转目标：收起的结果组成员先展开所属组；组还在生成中（展开不了）时改为定位到封面。 */
+export function canvasJumpTarget(
+  nodeId: string,
+  collapsedStack: { coverId: string; running: boolean } | null,
+): { targetId: string; expandCoverId: string | null } {
+  if (!collapsedStack) return { targetId: nodeId, expandCoverId: null };
+  if (collapsedStack.running) return { targetId: collapsedStack.coverId, expandCoverId: null };
+  return { targetId: nodeId, expandCoverId: collapsedStack.coverId };
 }

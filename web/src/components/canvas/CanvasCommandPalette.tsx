@@ -28,7 +28,8 @@ const KIND_ICONS: Record<CanvasSearchEntry['kind'], AppIcon> = {
 
 const PALETTE_ATTRIBUTE = 'data-canvas-command-palette';
 
-/** ⌘K / Ctrl+K 全局唤起（提示词框里也生效，输入法组合期除外），再按一次关闭；关闭后焦点回到打开前的位置。 */
+/** ⌘K / Ctrl+K 全局唤起：任何可编辑区里都能打开（capture 阶段监听，不受子组件阻止冒泡影响），输入法组合期不触发；
+ *  再按一次关闭；关闭后焦点回到打开前的位置。 */
 export function useCanvasCommandPalette(enabled: boolean, fallbackFocus: () => HTMLElement | null) {
   const [open, setOpen] = useState(false);
   const enabledRef = useRef(enabled);
@@ -50,7 +51,7 @@ export function useCanvasCommandPalette(enabled: boolean, fallbackFocus: () => H
   useEffect(() => {
     function handleKey(event: globalThis.KeyboardEvent) {
       if (!enabledRef.current) return;
-      if (event.isComposing || event.altKey || event.shiftKey || (!event.metaKey && !event.ctrlKey)) return;
+      if (event.isComposing || event.keyCode === 229 || event.altKey || event.shiftKey || (!event.metaKey && !event.ctrlKey)) return;
       if (event.key.toLowerCase() !== 'k' && event.code !== 'KeyK') return;
       const target = event.target instanceof Element ? event.target : null;
       const inPalette = Boolean(target?.closest(`[${PALETTE_ATTRIBUTE}]`));
@@ -60,8 +61,8 @@ export function useCanvasCommandPalette(enabled: boolean, fallbackFocus: () => H
       if (openRef.current) setOpen(false);
       else show();
     }
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
+    window.addEventListener('keydown', handleKey, true);
+    return () => window.removeEventListener('keydown', handleKey, true);
   }, [show]);
 
   const onCloseAutoFocus = useCallback((event: Event) => {
@@ -119,19 +120,22 @@ export function CanvasCommandPalette({
   const listRef = useRef<HTMLDivElement>(null);
   const listId = useId();
 
-  // 打开时摘一次节点与可用命令：面板开着时文档变化不打乱列表，关闭动画期间也保持原样。
-  const latest = useRef({ nodes, contentVersions, commands });
-  latest.current = { nodes, contentVersions, commands };
+  // 命令列表在打开时定下（顺序与可用性），执行时再按 id 取最新的 available / run；
+  // 节点条目开着时跟随文档更新。关闭动画期间两者都保持原样。
+  const latest = useRef({ commands });
+  latest.current = { commands };
   const [entries, setEntries] = useState<CanvasSearchEntry[]>([]);
   const [availableCommands, setAvailableCommands] = useState<readonly CanvasCommand[]>([]);
   useLayoutEffect(() => {
     if (!open) return;
-    const snapshot = latest.current;
-    setEntries(canvasSearchEntries(snapshot.nodes, snapshot.contentVersions));
-    setAvailableCommands(filterCanvasCommands(snapshot.commands, ''));
+    setAvailableCommands(filterCanvasCommands(latest.current.commands, ''));
     setQuery('');
     setActive(0);
   }, [open]);
+
+  useLayoutEffect(() => {
+    if (open) setEntries(canvasSearchEntries(nodes, contentVersions));
+  }, [contentVersions, nodes, open]);
 
   const nodeResults = useMemo(() => searchCanvasNodes(entries, query), [entries, query]);
   const commandResults = useMemo(() => filterCanvasCommands(availableCommands, query), [availableCommands, query]);
@@ -153,7 +157,10 @@ export function CanvasCommandPalette({
       icon: command.icon,
       label: command.label,
       shortcut: command.shortcut,
-      run: command.run,
+      run: () => {
+        const current = latest.current.commands.find(candidate => candidate.id === command.id);
+        if (current && (current.available?.() ?? true)) current.run();
+      },
     })),
   ], [commandResults, nodeResults, onJumpToNode]);
 
@@ -172,7 +179,7 @@ export function CanvasCommandPalette({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       if (!items.length) return;
