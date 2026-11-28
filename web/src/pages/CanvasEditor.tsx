@@ -133,7 +133,7 @@ import {
 } from './canvas/canvasArrange';
 import { canEditCanvasDocument, canvasEditingLost, useCanvasArrangeShortcuts } from './canvas/useCanvasArrangeShortcuts';
 import { canvasViewableVersionId, isCanvasViewKey, useCanvasViewShortcut } from './canvas/useCanvasViewShortcut';
-import type { CanvasQueuedSubmission } from './canvas/canvasTaskTray';
+import { useCanvasSubmissionTickets, type CanvasSubmissionTicket } from './canvas/useCanvasSubmissionTickets';
 import { useCanvasTaskTray } from './canvas/useCanvasTaskTray';
 import { CANVAS_ARRANGE_ACTIONS, CanvasArrangeMenu } from '@/components/canvas/CanvasArrangeMenu';
 import type { CanvasMaskEditSubmission } from '@/components/canvas/ImageEditorShell';
@@ -775,9 +775,6 @@ function CanvasEditorInner({
   const saveInFlight = useRef<Promise<void> | null>(null);
   const saveQueued = useRef<CanvasDocument | null>(null);
   const editorMounted = useRef(false);
-  /** 「全部停止」时有一次提交已发出、回执未到：回执一到就停它（提交是单飞的，同一时间至多一次）。 */
-  const stopInFlightSubmission = useRef(false);
-  // 提交锁。每个释放处同时清掉停止意图，不会落到下一次提交头上。
   const runSubmissionInFlight = useRef(false);
   const libraryInsertInFlight = useRef(false);
   const libraryInsertCommand = useRef<Promise<void> | null>(null);
@@ -1088,7 +1085,6 @@ function CanvasEditorInner({
     setTextEditingSignal(0);
     serverRevision.current = 0;
     runSubmissionInFlight.current = false;
-    stopInFlightSubmission.current = false;
     documentCommandInFlight.current = false;
     uploadQueue.current = null;
     canvasUiPreferencesSaveInFlight.current = false;
@@ -1148,11 +1144,6 @@ function CanvasEditorInner({
   ) => {
     serverRevision.current = Math.max(serverRevision.current, remote.revision);
     const context = job.canvas_run;
-    // 回执到了，但用户在等回执期间点过「全部停止」：这一次也停。
-    if (stopInFlightSubmission.current && context && (job.status === 'pending' || job.status === 'pending_confirm')) {
-      stopInFlightSubmission.current = false;
-      void cancelRunRef.current(context.run_id);
-    }
     const latest = latestDocument.current;
     if (!latest || !context) {
       setDocument(remote);
@@ -3803,66 +3794,51 @@ function CanvasEditorInner({
   const submissionChain = useRef<Promise<unknown>>(Promise.resolve());
   const pendingSubmissions = useRef(0);
   const pendingSubmissionKeys = useRef(new Set<string>());
-  // 前端排队项各有提交 id：托盘里能逐项撤回，同一节点排两次也是两项。
-  const [queuedSubmissions, setQueuedSubmissions] = useState<readonly CanvasQueuedSubmission[]>([]);
-  const queuedNodeIds = useMemo<ReadonlySet<string>>(
-    () => new Set(queuedSubmissions.map(entry => entry.nodeId)), [queuedSubmissions]);
-  const submissionSerial = useRef(0);
-  const withdrawnSubmissions = useRef(new Set<number>());
+  // 每次计费提交从点击起各有一张凭据（排队、保存、发送、回执），托盘按它逐项停止；停止意图只作用于本项。
+  const submissionTickets = useCanvasSubmissionTickets(runId => cancelRunRef.current(runId));
+  const {
+    open: openTicket, send: sendTicket, close: closeTicket, settle: settleTicket, stopCount: generationStops,
+  } = submissionTickets;
+  const queuedNodeIds = useMemo<ReadonlySet<string>>(() => new Set(submissionTickets.submissions
+    .filter(entry => entry.phase === 'queued').map(entry => entry.nodeId)), [submissionTickets.submissions]);
+  /** withdrawn：用户停止了这一项时的返回值（调用方据此不再重试）；缺省同 fallback。 */
   const queueSubmission = useCallback(<T,>(
     nodeId: string,
-    task: (stillWanted: () => boolean) => Promise<T>,
+    task: (stillWanted: () => boolean, ticket: CanvasSubmissionTicket) => Promise<T>,
     fallback: T,
     dedupeKey?: string,
+    withdrawn: T = fallback,
   ): Promise<T> => {
     if (dedupeKey && pendingSubmissionKeys.current.has(dedupeKey)) return Promise.resolve(fallback);
     if (dedupeKey) pendingSubmissionKeys.current.add(dedupeKey);
     const epoch = submissionEpoch.current;
-    const id = ++submissionSerial.current;
-    const stillWanted = () => submissionEpoch.current === epoch && !withdrawnSubmissions.current.has(id)
-      && latestDocument.current?.project_id === projectIdRef.current;
     const mustWait = pendingSubmissions.current > 0 || runSubmissionInFlight.current;
+    const ticket = openTicket(nodeId, mustWait ? 'queued' : 'sending');
+    const stillWanted = () => submissionEpoch.current === epoch && !ticket.stopped
+      && latestDocument.current?.project_id === projectIdRef.current;
     pendingSubmissions.current += 1;
-    if (mustWait) setQueuedSubmissions(current => [...current, { id, nodeId }]);
-    const unqueue = () => setQueuedSubmissions(current => (
-      current.some(entry => entry.id === id) ? current.filter(entry => entry.id !== id) : current));
     const run = submissionChain.current.catch(() => undefined).then(async () => {
       // 不走这条队列的提交（MJ 续查、媒体操作）还在途时也等它落地。
       while (runSubmissionInFlight.current && stillWanted()) {
         await new Promise(resolve => window.setTimeout(resolve, 100));
       }
-      unqueue();
-      if (!stillWanted()) return fallback;
-      return task(stillWanted);
+      if (!stillWanted()) return ticket.stopped ? withdrawn : fallback;
+      sendTicket(ticket);
+      return task(stillWanted, ticket);
     }).finally(() => {
       pendingSubmissions.current -= 1;
-      withdrawnSubmissions.current.delete(id);
       if (dedupeKey) pendingSubmissionKeys.current.delete(dedupeKey);
-      unqueue();
+      closeTicket(ticket);
     });
     submissionChain.current = run;
     return run;
-  }, []);
-  /** 撤销前端队列里还没发出的提交（已发出的由服务端 run 的停止处理）。 */
-  const cancelQueuedSubmissions = useCallback(() => {
-    submissionEpoch.current += 1;
-    setQueuedSubmissions(current => (current.length ? [] : current));
-  }, []);
-  /** 撤回前端队列里的某一项（还没发出，不计费）。 */
-  const withdrawQueuedSubmission = useCallback((id: number) => {
-    withdrawnSubmissions.current.add(id);
-    setQueuedSubmissions(current => current.filter(entry => entry.id !== id));
-  }, []);
-  /** 全部停止：已发出、回执未到的那次提交记下停止意图。 */
-  const stopInFlightOnReceipt = useCallback(() => {
-    if (runSubmissionInFlight.current) stopInFlightSubmission.current = true;
-  }, []);
+  }, [closeTicket, openTicket, sendTicket]);
   // 卸载（离开画布、切项目）后，旧闭包里排着的提交不能再发出去计费。
   useEffect(() => () => { submissionEpoch.current += 1; }, []);
 
   /** 返回这次提交的结果：submitted 已受理；not_sent / conflict 确定没有发出或被版本校验拒绝（可以再提交）；
    *  error 结果不明或被拒绝（不要自动再提交，可能已经在计费）。 */
-  const submitRunNow = useCallback(async (nodeId: string, stillWanted: () => boolean): Promise<SubmitRunOutcome> => {
+  const submitRunNow = useCallback(async (nodeId: string, stillWanted: () => boolean, ticket: CanvasSubmissionTicket): Promise<SubmitRunOutcome> => {
     if (runSubmissionInFlight.current) {
       setError('另一项生成正在提交，请稍后再试。');
       return { status: 'not_sent' };
@@ -3870,7 +3846,7 @@ function CanvasEditorInner({
     setSubmittingNodeIds(current => new Set(current).add(nodeId));
     setError(null);
     try {
-      if (!await persistNow()) return { status: 'not_sent' };
+      if (!await persistNow()) return { status: ticket.stopped ? 'withdrawn' : 'not_sent' };
       await ensureAnnotatedInputs(annotationBridge, nodeId);
       const current = latestDocument.current;
       const node = current?.nodes.find(candidate => candidate.id === nodeId);
@@ -3882,7 +3858,7 @@ function CanvasEditorInner({
         : draft.mode === 'audio'
           ? Math.max(1, Math.min(2, Number(draft.params.n ?? 1)))
           : 1;
-      if (!stillWanted()) return { status: 'not_sent' };
+      if (!stillWanted()) return { status: ticket.stopped ? 'withdrawn' : 'not_sent' };
       const dirtyAtSubmission = dirtyVersion.current;
       runSubmissionInFlight.current = true;
       const run = await submitCanvasRun(
@@ -3896,13 +3872,13 @@ function CanvasEditorInner({
       rememberGenerationDefault(draft);
       const resultId = run.job.canvas_run?.result_node_id;
       if (resultId) setSelectedNodeIds(new Set([resultId]));
+      if (settleTicket(ticket, run.job)) return { status: 'withdrawn' };
       return { status: 'submitted', resultNodeId: resultId };
     } catch (submitError) {
       setError((submitError as Error).message);
       return { status: submitError instanceof ApiError && submitError.status === 409 ? 'conflict' : 'error' };
     } finally {
       runSubmissionInFlight.current = false;
-      stopInFlightSubmission.current = false;
       if (saveQueued.current) void flushSave().catch(() => undefined);
       setSubmittingNodeIds(current => {
         const next = new Set(current);
@@ -3917,10 +3893,13 @@ function CanvasEditorInner({
     persistNow,
     projectId,
     rememberGenerationDefault,
+    settleTicket,
   ]);
-  const submitRun = useCallback((nodeId: string): Promise<SubmitRunOutcome> => queueSubmission(nodeId, stillWanted => submitRunNow(nodeId, stillWanted), { status: 'not_sent' } as SubmitRunOutcome), [queueSubmission, submitRunNow]);
+  const submitRun = useCallback((nodeId: string): Promise<SubmitRunOutcome> => queueSubmission<SubmitRunOutcome>(
+    nodeId, (stillWanted, ticket) => submitRunNow(nodeId, stillWanted, ticket), { status: 'not_sent' }, undefined, { status: 'withdrawn' },
+  ), [queueSubmission, submitRunNow]);
 
-  const reversePromptNow = useCallback(async (node: CanvasContentNode, stillWanted: () => boolean) => {
+  const reversePromptNow = useCallback(async (node: CanvasContentNode, stillWanted: () => boolean, ticket: CanvasSubmissionTicket) => {
     if (node.type !== 'image' || !node.data.current_version_id) {
       setError('请选择一个已有内容的图片节点再反推提示词。');
       return;
@@ -3943,13 +3922,13 @@ function CanvasEditorInner({
       if (run.job.canvas_run) reversePromptConfigEligibleRuns.current.add(run.job.canvas_run.run_id);
       mergeSubmittedRunDocument(run.document, run.job, dirtyAtSubmission);
       applyLocalJob(run.job);
+      settleTicket(ticket, run.job);
       const resultId = run.job.canvas_run?.result_node_id;
       if (resultId) setSelectedNodeIds(new Set([resultId]));
     } catch (submitError) {
       setError((submitError as Error).message);
     } finally {
       runSubmissionInFlight.current = false;
-      stopInFlightSubmission.current = false;
       if (saveQueued.current) void flushSave().catch(() => undefined);
       setSubmittingNodeIds(current => {
         const next = new Set(current);
@@ -3963,13 +3942,15 @@ function CanvasEditorInner({
     mergeSubmittedRunDocument,
     persistNow,
     projectId,
+    settleTicket,
   ]);
-  const reversePrompt = useCallback((node: CanvasContentNode): Promise<void> => queueSubmission(node.id, stillWanted => reversePromptNow(node, stillWanted), undefined), [queueSubmission, reversePromptNow]);
+  const reversePrompt = useCallback((node: CanvasContentNode): Promise<void> => queueSubmission(node.id, (stillWanted, ticket) => reversePromptNow(node, stillWanted, ticket), undefined), [queueSubmission, reversePromptNow]);
 
   const submitTextRevisionNow = useCallback(async (
     nodeId: string,
     request: CanvasTextRevisionInput,
     stillWanted: () => boolean,
+    ticket: CanvasSubmissionTicket,
   ) => {
     if (runSubmissionInFlight.current) {
       setError('另一项生成正在提交，请稍后再试。');
@@ -3997,11 +3978,11 @@ function CanvasEditorInner({
       });
       mergeSubmittedRunDocument(run.document, run.job, dirtyAtSubmission);
       applyLocalJob(run.job);
+      settleTicket(ticket, run.job);
     } catch (submitError) {
       setError((submitError as Error).message);
     } finally {
       runSubmissionInFlight.current = false;
-      stopInFlightSubmission.current = false;
       if (saveQueued.current) void flushSave().catch(() => undefined);
       setSubmittingNodeIds(current => {
         const next = new Set(current);
@@ -4015,8 +3996,9 @@ function CanvasEditorInner({
     mergeSubmittedRunDocument,
     persistNow,
     projectId,
+    settleTicket,
   ]);
-  const submitTextRevision = useCallback((nodeId: string, request: CanvasTextRevisionInput): Promise<void> => queueSubmission(nodeId, stillWanted => submitTextRevisionNow(nodeId, request, stillWanted), undefined), [queueSubmission, submitTextRevisionNow]);
+  const submitTextRevision = useCallback((nodeId: string, request: CanvasTextRevisionInput): Promise<void> => queueSubmission(nodeId, (stillWanted, ticket) => submitTextRevisionNow(nodeId, request, stillWanted, ticket), undefined), [queueSubmission, submitTextRevisionNow]);
 
   const createLayerDecomposition = useCallback((sourceNode: Extract<CanvasContentNode, { type: 'image' }>) => {
     const current = latestDocument.current;
@@ -4045,7 +4027,7 @@ function CanvasEditorInner({
     setSelectedNodeIds(new Set([stack.id]));
   }, [commit, keys]);
 
-  const submitLayerDecompositionNow = useCallback(async (nodeId: string, stillWanted: () => boolean) => {
+  const submitLayerDecompositionNow = useCallback(async (nodeId: string, stillWanted: () => boolean, ticket: CanvasSubmissionTicket) => {
     const node = latestDocument.current?.nodes.find(candidate => candidate.id === nodeId);
     if (node?.type !== 'layer_stack' || node.data.base_version_id) {
       setError('这个拆分图层节点已不可提交。');
@@ -4073,13 +4055,13 @@ function CanvasEditorInner({
       );
       mergeSubmittedRunDocument(run.document, run.job, dirtyAtSubmission);
       applyLocalJob(run.job);
+      settleTicket(ticket, run.job);
       const resultId = run.job.canvas_run?.result_node_id;
       if (resultId) setSelectedNodeIds(new Set([resultId]));
     } catch (submitError) {
       setError((submitError as Error).message);
     } finally {
       runSubmissionInFlight.current = false;
-      stopInFlightSubmission.current = false;
       if (saveQueued.current) void flushSave().catch(() => undefined);
       setSubmittingNodeIds(current => {
         const next = new Set(current);
@@ -4093,8 +4075,9 @@ function CanvasEditorInner({
     mergeSubmittedRunDocument,
     persistNow,
     projectId,
+    settleTicket,
   ]);
-  const submitLayerDecomposition = useCallback((nodeId: string): Promise<void> => queueSubmission(nodeId, stillWanted => submitLayerDecompositionNow(nodeId, stillWanted), undefined), [queueSubmission, submitLayerDecompositionNow]);
+  const submitLayerDecomposition = useCallback((nodeId: string): Promise<void> => queueSubmission(nodeId, (stillWanted, ticket) => submitLayerDecompositionNow(nodeId, stillWanted, ticket), undefined), [queueSubmission, submitLayerDecompositionNow]);
 
   // 已完成的拆分节点不能再提交：改提示词重拆 = 从同一张来源图新建一个拆分节点放在下方并立即提交。
   const rerunLayerDecomposition = useCallback(async (
@@ -4167,7 +4150,6 @@ function CanvasEditorInner({
     } finally {
       if (claimed) {
         runSubmissionInFlight.current = false;
-        stopInFlightSubmission.current = false;
         if (saveQueued.current) void flushSave().catch(() => undefined);
       }
     }
@@ -5216,30 +5198,37 @@ function CanvasEditorInner({
   }, [openImageEdit, persistImageEdit]);
 
   const submitImageEdit = useCallback(async (nodeId: string): Promise<boolean> => {
-    if (runSubmissionInFlight.current || !await persistNow()) return false;
-    const node = latestDocument.current?.nodes.find(item => item.id === nodeId);
-    if (node?.type !== 'image_edit' || node.data.active_run_id) return false;
-    const validation = savedImageEditError(node, latestDocument.current?.content_versions[node.data.source_version_id], keys);
-    if (validation) { setError(validation); setMaskEditError(validation); return false; }
-    setSubmittingNodeIds(current => new Set(current).add(nodeId));
-    runSubmissionInFlight.current = true;
+    if (runSubmissionInFlight.current) return false;
+    // 凭据从保存前就开：保存期间点了停止，这一项不再发出。
+    const ticket = openTicket(nodeId, 'sending');
     try {
-      const dirtyAtSubmission = dirtyVersion.current;
-      const run = await submitCanvasImageEdit(projectId, nodeId, serverRevision.current, node.data.generation_draft?.params.n ?? 1);
-      mergeSubmittedRunDocument(run.document, run.job, dirtyAtSubmission);
-      applyLocalJob(run.job);
-      announceToolNotice(`已提交“${node.title}”的图片编辑`);
-      return true;
-    } catch (error) {
-      setError((error as Error).message); setMaskEditError((error as Error).message);
-      return false;
+      if (!await persistNow() || ticket.stopped || runSubmissionInFlight.current) return false;
+      const node = latestDocument.current?.nodes.find(item => item.id === nodeId);
+      if (node?.type !== 'image_edit' || node.data.active_run_id) return false;
+      const validation = savedImageEditError(node, latestDocument.current?.content_versions[node.data.source_version_id], keys);
+      if (validation) { setError(validation); setMaskEditError(validation); return false; }
+      setSubmittingNodeIds(current => new Set(current).add(nodeId));
+      runSubmissionInFlight.current = true;
+      try {
+        const dirtyAtSubmission = dirtyVersion.current;
+        const run = await submitCanvasImageEdit(projectId, nodeId, serverRevision.current, node.data.generation_draft?.params.n ?? 1);
+        mergeSubmittedRunDocument(run.document, run.job, dirtyAtSubmission);
+        applyLocalJob(run.job);
+        if (settleTicket(ticket, run.job)) return true;
+        announceToolNotice(`已提交“${node.title}”的图片编辑`);
+        return true;
+      } catch (error) {
+        setError((error as Error).message); setMaskEditError((error as Error).message);
+        return false;
+      } finally {
+        runSubmissionInFlight.current = false;
+        setSubmittingNodeIds(current => { const next = new Set(current); next.delete(nodeId); return next; });
+        if (saveQueued.current) void flushSave().catch(() => undefined);
+      }
     } finally {
-      runSubmissionInFlight.current = false;
-      stopInFlightSubmission.current = false;
-      setSubmittingNodeIds(current => { const next = new Set(current); next.delete(nodeId); return next; });
-      if (saveQueued.current) void flushSave().catch(() => undefined);
+      closeTicket(ticket);
     }
-  }, [announceToolNotice, applyLocalJob, flushSave, keys, mergeSubmittedRunDocument, persistNow, projectId]);
+  }, [announceToolNotice, applyLocalJob, closeTicket, flushSave, keys, mergeSubmittedRunDocument, openTicket, persistNow, projectId, settleTicket]);
 
   const saveMaskEdit = useCallback(async (submission: CanvasMaskEditSubmission, generate = false): Promise<boolean> => {
     if (!maskEdit || maskEditBusy) return false;
@@ -5355,13 +5344,18 @@ function CanvasEditorInner({
     setAngleBusy(true);
     setAngleError(null);
     setSubmittingNodeIds(current => new Set(current).add(angleState.nodeId));
+    // 凭据从保存前就开：保存期间点了停止，这一项不再发出；锁只由本项拿到时才由本项释放。
+    const ticket = openTicket(angleState.nodeId, 'sending');
+    let claimed = false;
     try {
       if (!await persistNow()) {
         setAngleError('自动保存失败，多角度生成尚未提交。请检查服务后重试。');
         return;
       }
+      if (ticket.stopped || runSubmissionInFlight.current) return;
       const dirtyAtSubmission = dirtyVersion.current;
       runSubmissionInFlight.current = true;
+      claimed = true;
       const run = await submitCanvasAngleRun(projectId, {
         surface_node_id: angleState.nodeId,
         expected_revision: serverRevision.current,
@@ -5373,15 +5367,16 @@ function CanvasEditorInner({
       });
       mergeSubmittedRunDocument(run.document, run.job, dirtyAtSubmission);
       applyLocalJob(run.job);
+      const stopped = settleTicket(ticket, run.job);
       const resultId = run.job.canvas_run?.result_node_id;
       if (resultId) setSelectedNodeIds(new Set([resultId]));
       setAngleState(null);
-      announceToolNotice(`已提交“${angleState.title}”的多角度生成`);
+      if (!stopped) announceToolNotice(`已提交“${angleState.title}”的多角度生成`);
     } catch (submitError) {
       setAngleError((submitError as Error).message);
     } finally {
-      runSubmissionInFlight.current = false;
-      stopInFlightSubmission.current = false;
+      if (claimed) runSubmissionInFlight.current = false;
+      closeTicket(ticket);
       setAngleBusy(false);
       setSubmittingNodeIds(current => {
         const next = new Set(current);
@@ -5394,16 +5389,20 @@ function CanvasEditorInner({
     angleState,
     announceToolNotice,
     applyLocalJob,
+    closeTicket,
     flushSave,
     mergeSubmittedRunDocument,
+    openTicket,
     persistNow,
     projectId,
+    settleTicket,
   ]);
 
   const upscaleImageNow = useCallback(async (
     node: CanvasContentNode,
     target: CanvasUpscaleTarget,
     stillWanted: () => boolean,
+    ticket: CanvasSubmissionTicket,
   ) => {
     if (runSubmissionInFlight.current) return;
     setPreview(null);
@@ -5423,6 +5422,7 @@ function CanvasEditorInner({
       });
       mergeSubmittedRunDocument(run.document, run.job, dirtyAtSubmission);
       applyLocalJob(run.job);
+      settleTicket(ticket, run.job);
       const resultId = run.job.canvas_run?.result_node_id;
       if (resultId) setSelectedNodeIds(new Set([resultId]));
       announceToolNotice(`已提交“${node.title}”的 ${target} AI高清`);
@@ -5435,7 +5435,6 @@ function CanvasEditorInner({
         : null);
     } finally {
       runSubmissionInFlight.current = false;
-      stopInFlightSubmission.current = false;
       setSubmittingNodeIds(current => {
         const next = new Set(current);
         next.delete(node.id);
@@ -5451,10 +5450,11 @@ function CanvasEditorInner({
     openGenerationPreferences,
     persistNow,
     projectId,
+    settleTicket,
   ]);
   const upscaleImage = useCallback((node: CanvasContentNode, target: CanvasUpscaleTarget): Promise<void> => queueSubmission(
     node.id,
-    stillWanted => upscaleImageNow(node, target, stillWanted),
+    (stillWanted, ticket) => upscaleImageNow(node, target, stillWanted, ticket),
     undefined,
     `upscale:${node.id}:${target}`,
   ), [queueSubmission, upscaleImageNow]);
@@ -6042,6 +6042,7 @@ function CanvasEditorInner({
     currentDocument: () => latestDocument.current,
     commitDocument: (updater, record) => hostPluginLatest.current.commit(updater, record),
     submitRun: nodeId => hostPluginLatest.current.submitRun(nodeId),
+    generationStops,
     // 画布状态经 React 更新后才进 latestDocument：插件的下一步要等它落定。
     waitForDocument: async ready => {
       for (let attempt = 0; attempt < 80; attempt += 1) {
@@ -6053,7 +6054,7 @@ function CanvasEditorInner({
     providers: () => hostPluginLatest.current.providers,
     generationDefault: slot => hostPluginLatest.current.defaults[slot],
     newId: makeId,
-  }), [projectId, findNode, listNodes, resolveVersion, updateNode, reportError, recordHistorySnapshot, selectOnlyNode, announceToolNotice]);
+  }), [projectId, findNode, listNodes, resolveVersion, updateNode, reportError, recordHistorySnapshot, selectOnlyNode, announceToolNotice, generationStops]);
   const runPluginCanvasAction = (plugin: PluginPackageLock, action: PluginCanvasAction) => {
     setAddOpen(false);
     if (plugin.runtime !== 'host' || !isHostPluginId(plugin.id)) return;
@@ -6339,9 +6340,9 @@ function CanvasEditorInner({
     .filter(node => canvasNodeRunState(node, jobsByRunId, jobsByResultNodeId).status === 'loading')
     .map(node => node.id), [jobsByResultNodeId, jobsByRunId, runKey]);
   const taskTray = useCanvasTaskTray({
-    projectId, nodes: document?.nodes ?? NO_CANVAS_NODES, runningNodeIds, queuedSubmissions, groupRuns,
-    jobsByRunId, jobsByResultNodeId, refreshGroupRuns, cancelRun, cancelQueuedSubmissions,
-    withdrawQueuedSubmission, stopInFlightOnReceipt, reportError: setError,
+    projectId, nodes: document?.nodes ?? NO_CANVAS_NODES, runningNodeIds, submissions: submissionTickets.submissions,
+    groupRuns, jobsByRunId, jobsByResultNodeId, refreshGroupRuns, cancelRun,
+    stopSubmission: submissionTickets.stop, stopAllSubmissions: submissionTickets.stopAll, reportError: setError,
   });
 
   // 进入画布：读得快就不闪转圈（超过 300ms 才出），读完画布整体 200ms 淡入。
@@ -8055,7 +8056,7 @@ function withLayerStackFromSource(
 
 type SubmitRunOutcome =
   | { status: 'submitted'; resultNodeId?: string }
-  | { status: 'not_sent' | 'conflict' | 'error' };
+  | { status: 'not_sent' | 'conflict' | 'error' | 'withdrawn' };
 
 function makeId(prefix: string) {
   return `${prefix}-${crypto.randomUUID()}`;

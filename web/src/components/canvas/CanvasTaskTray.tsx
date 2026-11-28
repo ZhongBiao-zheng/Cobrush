@@ -146,7 +146,7 @@ function CanvasTaskList({ tray, providers, onJump }: {
       <div role="list" aria-label="未完成的任务" className="max-h-72 overflow-y-auto">
         {tray.issues.map(issue => (
           <TrayRow key={issue.runId} title={issue.title} model={modelName(issue.model)}
-            status={issue.partial ? `部分完成 ${issue.succeeded}/${issue.succeeded + issue.failed}` : '生成失败'} failed
+            status={issue.succeeded ? `${issue.succeeded}/${issue.succeeded + issue.failed + issue.stopped} 成功` : '生成失败'} failed
             onJump={() => onJump(issue.nodeId)} />
         ))}
       </div>
@@ -159,7 +159,7 @@ function CanvasTaskList({ tray, providers, onJump }: {
           <TrayRow key={task.key} title={task.title} model={modelName(task.model)} status={taskStatus(task, now)}
             onJump={() => onJump(task.nodeId)}
             stop={task.stop && (
-              <Hint label={task.stopping ? '停止中…' : task.stop.kind === 'group' ? '停止整组' : task.stop.kind === 'queued' ? '撤回' : '停止'}>
+              <Hint label={task.stopping ? '停止中…' : task.stop.kind === 'group' ? '停止整组' : task.stop.kind === 'submission' && task.queued ? '撤回' : '停止'}>
                 <Button variant="ghost" size="icon" className="size-8 shrink-0"
                   aria-label={task.stop.kind === 'group' ? `停止 ${task.title} 所在的整组执行` : `停止 ${task.title} 的生成`}
                   disabled={task.stopping} onClick={() => tray.stop(task.stop!)}>
