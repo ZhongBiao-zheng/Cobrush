@@ -2445,6 +2445,13 @@ function CanvasEditorInner({
   const hideableSelectionAllHidden = hideableSelection.length > 0
     && hideableSelection.every(node => node.hidden);
 
+  /** 拖动中向协作访客广播位置：原始拖动位置套上与文档同一份锁轴、吸附位移。 */
+  function broadcastDrag(items: readonly { id: string; position: XYPosition }[]) {
+    if (!ownerRoom.connected) return;
+    const positions = Object.fromEntries(items.map(item => [item.id, snapController.snapped(item.position)]));
+    ownerPresence(Object.keys(positions), positions);
+  }
+
   /** 选中与 key 同类、看得见的全部节点；选择不进撤销栈。 */
   function selectSameKind(key: string) {
     const ids = canvasSameKindIds(latestDocument.current?.nodes ?? [], key, collapsedStackMemberIdsRef.current);
@@ -6597,13 +6604,15 @@ function CanvasEditorInner({
               draggedIds,
               canvasSnapFollowerIds(latestDocument.current?.nodes ?? [], new Set(draggedIds)),
               { altKey: event.altKey, shiftKey: event.shiftKey },
-              changes => onNodesChange(changes as NodeChange<FlowNode>[]),
+              changes => {
+                onNodesChange(changes as NodeChange<FlowNode>[]);
+                broadcastDrag(changes.flatMap(change => (
+                  change.type === 'position' && change.position ? [{ id: change.id, position: change.position }] : []
+                )));
+              },
             );
           }}
-          onNodeDrag={(_,node,moved)=>{if (ownerRoom.connected) {
-            const positions = Object.fromEntries((moved.length ? moved : [node]).map(item=>[item.id,snapController.snapped(item.position)]));
-            ownerPresence(Object.keys(positions),positions);
-          }}}
+          onNodeDrag={(_,node,moved)=>broadcastDrag(moved.length ? moved : [node])}
           onNodeDragStop={()=>{
             snapController.end();
             if (ownerRoom.connected) ownerPresence([...selectedNodeIds]);

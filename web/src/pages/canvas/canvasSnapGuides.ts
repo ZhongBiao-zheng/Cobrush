@@ -258,8 +258,17 @@ interface SnapSession {
   candidates: SnapCandidates;
   threshold: number;
   disabled: boolean;
-  /** 按住 Shift：位移只保留起点算起较大的那一轴。 */
+  /** 按住 Shift：位移只保留一轴。 */
   axisLock: boolean;
+  /**
+   * 锁住的轴：按下 Shift 时按当时的位移定，按着 Shift 起拖则等位移首次超过 AXIS_LOCK_PX 再定；
+   * 按住期间不再改，松开清掉，下次按下重新定。
+   */
+  lockedAxis: SnapGuide['axis'] | null;
+  /** 锚点相对起点的最近一次原始位移。 */
+  lastMove: XYPosition;
+  /** AXIS_LOCK_PX 换算成画布坐标。 */
+  lockDistance: number;
   /** 最近一批拖动中的原始 position change；切换 Shift 时用它就地重算，不等下一次鼠标移动。 */
   lastChanges: NodeChange<Node>[] | null;
   dispose: () => void;
@@ -268,9 +277,13 @@ interface SnapSession {
 const NO_MARKS: SnapMarks = { guides: [], spacings: [] };
 const NO_OFFSET: XYPosition = { x: 0, y: 0 };
 
-/** 锁轴：|dx| 与 |dy| 里较小的那一轴被锁回起点；相等时保留水平。 */
-function lockedAxisOf(dx: number, dy: number): SnapGuide['axis'] {
-  return Math.abs(dx) >= Math.abs(dy) ? 'y' : 'x';
+/** 锁轴前要先移出的距离，屏幕像素；太近时还看不出方向。 */
+const AXIS_LOCK_PX = 4;
+
+/** 锁轴：|dx| 与 |dy| 里较小的那一轴被锁回起点；相等时保留水平。位移还不到 distance 时不定轴。 */
+function lockedAxisOf(move: XYPosition, distance: number): SnapGuide['axis'] | null {
+  if (Math.max(Math.abs(move.x), Math.abs(move.y)) <= distance) return null;
+  return Math.abs(move.x) >= Math.abs(move.y) ? 'y' : 'x';
 }
 
 /**
@@ -304,7 +317,7 @@ export function createCanvasSnapController() {
     getMarks: () => marks,
     /**
      * 候选只取视口及四周各一屏内、可见的画布节点；被拖节点和跟着动的节点不参与。
-     * apply 把重算后的 change 送回 onNodesChange：拖动中按下 / 松开 Shift 时立即生效。
+     * apply 把按键前最近一批原始 change 再送一遍（经 onNodesChange 重算）：拖动中按下 / 松开 Shift 时立即生效。
      */
     begin(
       state: SnapFlowState,
@@ -347,6 +360,7 @@ export function createCanvasSnapController() {
           const axisLock = event.type === 'keydown';
           if (session.axisLock === axisLock) return;
           session.axisLock = axisLock;
+          session.lockedAxis = axisLock ? lockedAxisOf(session.lastMove, session.lockDistance) : null;
           if (session.lastChanges) apply(session.lastChanges);
           return;
         }
@@ -364,6 +378,9 @@ export function createCanvasSnapController() {
         threshold: SNAP_THRESHOLD_PX / zoom,
         disabled: keys.altKey,
         axisLock: keys.shiftKey,
+        lockedAxis: null,
+        lastMove: NO_OFFSET,
+        lockDistance: AXIS_LOCK_PX / zoom,
         lastChanges: null,
         dispose: () => {
           window.removeEventListener('keydown', onKey, true);
@@ -385,7 +402,11 @@ export function createCanvasSnapController() {
       const start = current.starts.get(anchor.id)!;
       const moveX = anchor.position.x - start.x;
       const moveY = anchor.position.y - start.y;
-      const lockedAxis = current.axisLock ? lockedAxisOf(moveX, moveY) : null;
+      current.lastMove = { x: moveX, y: moveY };
+      if (current.axisLock && !current.lockedAxis) {
+        current.lockedAxis = lockedAxisOf(current.lastMove, current.lockDistance);
+      }
+      const lockedAxis = current.axisLock ? current.lockedAxis : null;
       // 锁住的轴整体退回起点：被拖节点一起平移，所以按锚点算出的回退量对每个节点都一样。
       const lockX = lockedAxis === 'x' ? -moveX : 0;
       const lockY = lockedAxis === 'y' ? -moveY : 0;
