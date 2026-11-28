@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 
 import { Button } from '@/components/ui/button';
@@ -11,36 +11,106 @@ import {
 } from '@/lib/motion';
 import { modelDisplayName } from '@/lib/modelCatalog';
 import { cn } from '@/lib/utils';
-import { formatTrayElapsed, type CanvasTrayTask } from '@/pages/canvas/canvasTaskTray';
-import type { CanvasTaskTrayModel } from '@/pages/canvas/useCanvasTaskTray';
+import {
+  canvasTraySummary, canvasTrayTasks, formatTrayElapsed, type CanvasTrayTask,
+} from '@/pages/canvas/canvasTaskTray';
+import type { CanvasNode } from '@/schema/canvas';
+import type { Job } from '@/schema/jobs';
 
-type Providers = readonly { models: readonly { id: string; name?: string | null }[] }[];
+/** 全部完成的勾停多久再淡出：与组整体执行完成的 .group-run-finished（停 1 秒再 fast 淡出）一致。 */
+const TRAY_DONE_HOLD_MS = 1000;
 
-/** 清单弹层的开关：任务清空（完成 / 隐藏）时复位，下一次生成不会自己弹开；关掉失败清单算看过。 */
-function useTrayPopover(tray: CanvasTaskTrayModel) {
-  const [open, setOpen] = useState(false);
-  const listable = tray.phase === 'active' || tray.phase === 'issues';
-  if (open && !listable) setOpen(false);
-  return {
-    open: open && listable,
-    onOpenChange: (next: boolean) => {
-      setOpen(next);
-      if (!next && tray.phase === 'issues') tray.dismissIssues();
-    },
-    // 点行跳转：只关弹层，不算看过，能回来接着点下一条。
-    close: () => setOpen(false),
-  };
+interface TrayFailure {
+  runId: string;
+  nodeId: string;
+  title: string;
+  model: string | null;
 }
 
+type TrayPhase = 'active' | 'failed' | 'done' | 'hidden';
+
 /** 画布右下角的任务托盘：「N 个生成中」胶囊，点开逐项定位 / 停止。
- *  最后一个结束时换成勾停一下再淡出；有失败或部分完成时常驻，点开逐条跳转，关掉清单才清除。 */
-export function CanvasTaskTray({ tray, providers, onJump }: {
-  tray: CanvasTaskTrayModel;
-  providers: Providers;
+ *  最后一个结束时换成勾停一下再淡出；本轮有失败时换成「N 个失败」常驻，点开逐条跳转，关掉托盘才清除。 */
+export function CanvasTaskTray({
+  nodes, runningNodeIds, queuedNodeIds, jobsByRunId, jobsByResultNodeId, providers,
+  onJump, onStop, onStopAll,
+}: {
+  nodes: readonly CanvasNode[];
+  runningNodeIds: readonly string[];
+  queuedNodeIds: ReadonlySet<string>;
+  jobsByRunId: ReadonlyMap<string, Job>;
+  jobsByResultNodeId: ReadonlyMap<string, Job[]>;
+  providers: readonly { models: readonly { id: string; name?: string | null }[] }[];
   onJump: (nodeId: string) => void;
+  onStop: (runId: string) => void;
+  onStopAll: () => void;
 }) {
-  const popover = useTrayPopover(tray);
-  const { phase, summary } = tray;
+  const tasks = useMemo(
+    () => canvasTrayTasks(nodes, runningNodeIds, queuedNodeIds, jobsByRunId, jobsByResultNodeId),
+    [nodes, runningNodeIds, queuedNodeIds, jobsByRunId, jobsByResultNodeId],
+  );
+  const [failures, setFailures] = useState<TrayFailure[]>([]);
+  const [done, setDone] = useState(false);
+  const [open, setOpen] = useState(false);
+
+  // 盯住出现过的 run：离开进行中时按任务终态归类。只有这一轮里确有完成的才打勾，全部停止的直接淡出。
+  const tracked = useRef(new Map<string, Omit<TrayFailure, 'runId'>>());
+  const completedThisRound = useRef(false);
+  const hadTasks = useRef(false);
+  useEffect(() => {
+    const active = new Set(tasks.flatMap(task => task.runId ? [task.runId] : []));
+    const failed: TrayFailure[] = [];
+    for (const [runId, info] of tracked.current) {
+      if (active.has(runId)) continue;
+      tracked.current.delete(runId);
+      const status = jobsByRunId.get(runId)?.status;
+      if (status === 'failed') failed.push({ runId, ...info });
+      else if (status === 'done' || status === 'partial') completedThisRound.current = true;
+    }
+    for (const task of tasks) {
+      if (task.runId) tracked.current.set(task.runId, { nodeId: task.nodeId, title: task.title, model: task.model });
+    }
+    if (failed.length) setFailures(current => [...current, ...failed]);
+    if (tasks.length) {
+      hadTasks.current = true;
+      setDone(false);
+    } else if (hadTasks.current) {
+      hadTasks.current = false;
+      if (completedThisRound.current && !failed.length) setDone(true);
+      completedThisRound.current = false;
+    }
+  }, [tasks, jobsByRunId]);
+
+  useEffect(() => {
+    if (!done) return;
+    const timer = window.setTimeout(() => setDone(false), TRAY_DONE_HOLD_MS);
+    return () => window.clearTimeout(timer);
+  }, [done]);
+
+  const phase: TrayPhase = tasks.length ? 'active' : failures.length ? 'failed' : done ? 'done' : 'hidden';
+  const popoverOpen = open && (phase === 'active' || phase === 'failed');
+
+  // 已用时每秒走一次，只在列表打开时走。
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!popoverOpen || phase !== 'active') return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [popoverOpen, phase]);
+
+  const modelName = (model: string | null) => {
+    if (!model) return null;
+    for (const key of providers) {
+      const found = key.models.find(item => item.id === model);
+      if (found) return modelDisplayName(found);
+    }
+    return modelDisplayName({ id: model });
+  };
+
+  const summary = phase === 'active' ? canvasTraySummary(tasks)
+    : phase === 'failed' ? `${failures.length} 个失败`
+      : '已全部完成';
   const labelRef = useRef<HTMLSpanElement>(null);
   // 数字或状态变了，新文案 150ms 淡入（与节点角标换态同一写法）。
   useAnimateOnChange(phase === 'hidden' ? null : summary, value => {
@@ -52,7 +122,7 @@ export function CanvasTaskTray({ tray, providers, onJump }: {
   const animated = motionAvailable();
   const y = prefersReducedMotion() ? 0 : 4;
   const icon = phase === 'done' ? <CheckIcon size="sm" className="text-status-done" />
-    : phase === 'issues' ? <ErrorIcon size="sm" />
+    : phase === 'failed' ? <ErrorIcon size="sm" />
       : <LoadingIcon size="sm" className="animate-spin" />;
   const capsule = (
     <>
@@ -74,15 +144,42 @@ export function CanvasTaskTray({ tray, providers, onJump }: {
           {phase === 'done' ? (
             <span role="status" className="flex h-8 items-center gap-2 px-3 text-xs text-foreground">{capsule}</span>
           ) : (
-            <Popover open={popover.open} onOpenChange={popover.onOpenChange}>
+            <Popover open={popoverOpen} onOpenChange={next => {
+              setOpen(next);
+              // 失败清单看过、关掉托盘就算处理了；点行跳转不经过这里，可以回来接着点下一条。
+              if (!next && phase === 'failed') setFailures([]);
+            }}>
               <PopoverTrigger asChild>
                 <Button variant="ghost" size="sm"
-                  className={cn('h-8 gap-2 rounded-full px-3 text-xs font-normal', phase === 'issues' && 'text-destructive hover:text-destructive')}>
+                  className={cn('h-8 gap-2 rounded-full px-3 text-xs font-normal', phase === 'failed' && 'text-destructive hover:text-destructive')}>
                   {capsule}
                 </Button>
               </PopoverTrigger>
               <PopoverContent side="top" align="end" className="w-80 p-1">
-                <CanvasTaskList tray={tray} providers={providers} onJump={nodeId => { popover.close(); onJump(nodeId); }} />
+                {phase === 'active' ? (
+                  <>
+                    <div role="list" aria-label="生成任务" className="max-h-72 overflow-y-auto">
+                      {tasks.map(task => (
+                        <TrayRow key={task.nodeId} title={task.title} model={modelName(task.model)}
+                          status={taskStatus(task, now)}
+                          onJump={() => { setOpen(false); onJump(task.nodeId); }}
+                          stop={task.runId ? { stopping: task.stopping, run: () => onStop(task.runId!) } : null} />
+                      ))}
+                    </div>
+                    <div className="mt-1 border-t border-border pt-1">
+                      <Button variant="ghost" size="sm" className="h-8 w-full justify-center text-destructive hover:text-destructive"
+                        onClick={onStopAll}>全部停止</Button>
+                    </div>
+                  </>
+                ) : (
+                  <div role="list" aria-label="失败的任务" className="max-h-72 overflow-y-auto">
+                    {failures.map(failure => (
+                      <TrayRow key={failure.runId} title={failure.title} model={modelName(failure.model)}
+                        status="生成失败" failed
+                        onJump={() => { setOpen(false); onJump(failure.nodeId); }} stop={null} />
+                    ))}
+                  </div>
+                )}
               </PopoverContent>
             </Popover>
           )}
@@ -92,104 +189,19 @@ export function CanvasTaskTray({ tray, providers, onJump }: {
   );
 }
 
-/** 窄屏工具栏里的同一份清单：只在有任务或有没看过的失败时出现。 */
-export function CanvasTaskRailButton({ tray, providers, onJump }: {
-  tray: CanvasTaskTrayModel;
-  providers: Providers;
-  onJump: (nodeId: string) => void;
-}) {
-  const popover = useTrayPopover(tray);
-  if (tray.phase !== 'active' && tray.phase !== 'issues') return null;
-  const count = tray.phase === 'active' ? tray.tasks.length : tray.issues.length;
-  const label = tray.phase === 'active' ? `任务（${count}）` : tray.summary;
-  return (
-    <Popover open={popover.open} onOpenChange={popover.onOpenChange}>
-      <Hint label={label}>
-        <PopoverTrigger asChild>
-          <Button variant="ghost" size="icon" aria-label={label}
-            className={cn('relative size-10 rounded-full text-muted-foreground', tray.phase === 'issues' && 'text-destructive hover:text-destructive')}>
-            {tray.phase === 'active' ? <LoadingIcon className="animate-spin" /> : <ErrorIcon />}
-            <span aria-hidden="true" className="absolute right-0.5 top-0.5 min-w-4 rounded-full bg-secondary px-1 text-xs leading-4 tabular-nums text-foreground">{count}</span>
-          </Button>
-        </PopoverTrigger>
-      </Hint>
-      <PopoverContent side="right" align="center" className="w-72 p-1">
-        <CanvasTaskList tray={tray} providers={providers} onJump={nodeId => { popover.close(); onJump(nodeId); }} />
-      </PopoverContent>
-    </Popover>
-  );
-}
-
-function CanvasTaskList({ tray, providers, onJump }: {
-  tray: CanvasTaskTrayModel;
-  providers: Providers;
-  onJump: (nodeId: string) => void;
-}) {
-  const active = tray.phase === 'active';
-  // 已用时每秒走一次，只在清单打开时走（清单随弹层挂载）。
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!active) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [active]);
-  const modelName = (model: string | null) => {
-    if (!model) return null;
-    for (const key of providers) {
-      const found = key.models.find(item => item.id === model);
-      if (found) return modelDisplayName(found);
-    }
-    return modelDisplayName({ id: model });
-  };
-  if (!active) {
-    return (
-      <div role="list" aria-label="未完成的任务" className="max-h-72 overflow-y-auto">
-        {tray.issues.map(issue => (
-          <TrayRow key={issue.runId} title={issue.title} model={modelName(issue.model)}
-            status={issue.partial ? `部分完成 ${issue.succeeded}/${issue.succeeded + issue.failed}` : '生成失败'} failed
-            onJump={() => onJump(issue.nodeId)} />
-        ))}
-      </div>
-    );
-  }
-  return (
-    <>
-      <div role="list" aria-label="生成任务" className="max-h-72 overflow-y-auto">
-        {tray.tasks.map(task => (
-          <TrayRow key={task.key} title={task.title} model={modelName(task.model)} status={taskStatus(task, now)}
-            onJump={() => onJump(task.nodeId)}
-            stop={task.stop && (
-              <Hint label={task.stopping ? '停止中…' : task.stop.kind === 'group' ? '停止整组' : task.stop.kind === 'queued' ? '撤回' : '停止'}>
-                <Button variant="ghost" size="icon" className="size-8 shrink-0"
-                  aria-label={task.stop.kind === 'group' ? `停止 ${task.title} 所在的整组执行` : `停止 ${task.title} 的生成`}
-                  disabled={task.stopping} onClick={() => tray.stop(task.stop!)}>
-                  <SwapIcon swapKey={task.stopping}>{task.stopping ? <LoadingIcon size="sm" className="animate-spin" /> : <StopIcon size="sm" />}</SwapIcon>
-                </Button>
-              </Hint>
-            )} />
-        ))}
-      </div>
-      <div className="mt-1 border-t border-border pt-1">
-        <Button variant="ghost" size="sm" className="h-8 w-full justify-center text-destructive hover:text-destructive"
-          onClick={tray.stopAll}>全部停止</Button>
-      </div>
-    </>
-  );
-}
-
 function taskStatus(task: CanvasTrayTask, now: number) {
   if (task.queued || task.stopping) return task.label;
   const elapsed = formatTrayElapsed(task.startedAt, now);
   return elapsed ? `${task.label.replace(/…$/, '')} ${elapsed}` : task.label;
 }
 
-function TrayRow({ title, model, status, failed = false, onJump, stop = null }: {
+function TrayRow({ title, model, status, failed = false, onJump, stop }: {
   title: string;
   model: string | null;
   status: string;
   failed?: boolean;
   onJump: () => void;
-  stop?: ReactNode;
+  stop: { stopping: boolean; run: () => void } | null;
 }) {
   return (
     <div role="listitem" className="flex h-9 items-center gap-1 rounded-md hover:bg-secondary/60">
@@ -199,7 +211,14 @@ function TrayRow({ title, model, status, failed = false, onJump, stop = null }: 
         {model && <span className="min-w-0 max-w-24 truncate text-xs text-muted-foreground">{model}</span>}
         <span className={cn('shrink-0 text-xs tabular-nums', failed ? 'text-status-failed' : 'text-muted-foreground')}>{status}</span>
       </Button>
-      {stop}
+      {stop && (
+        <Hint label={stop.stopping ? '停止中…' : '停止'}>
+          <Button variant="ghost" size="icon" className="size-8 shrink-0" aria-label={`停止 ${title} 的生成`}
+            disabled={stop.stopping} onClick={stop.run}>
+            <SwapIcon swapKey={stop.stopping}>{stop.stopping ? <LoadingIcon size="sm" className="animate-spin" /> : <StopIcon size="sm" />}</SwapIcon>
+          </Button>
+        </Hint>
+      )}
     </div>
   );
 }
