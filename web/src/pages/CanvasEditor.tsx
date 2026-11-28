@@ -106,6 +106,7 @@ import { AnimatePresence, cubicBezier, motion } from 'motion/react';
 import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, motionAvailable, prefersReducedMotion, shakeOnError, viewportMotionMs, type AnimationPlaybackControls } from '@/lib/motion';
 import { CanvasSnapGuides } from '@/components/canvas/CanvasSnapGuides';
 import { canvasSnapFollowerIds, createCanvasSnapController } from '@/pages/canvas/canvasSnapGuides';
+import { CANVAS_SELECT_KIND_COMMANDS, canvasSameKindIds, canvasSameKindKey } from '@/pages/canvas/canvasSelectSame';
 import { canvasNodeRunDisplayError, canvasNodeRunState, isReversePromptJob } from '@/components/canvas/CanvasNodeRunStatus';
 import { layerDecompositionModelChoices } from '@/components/canvas/canvasLayerDecomposition';
 import { codePointRange, type CanvasTextRevisionInput } from '@/components/canvas/canvasTextRevision';
@@ -2444,6 +2445,15 @@ function CanvasEditorInner({
   const hideableSelectionAllHidden = hideableSelection.length > 0
     && hideableSelection.every(node => node.hidden);
 
+  /** 选中与 key 同类、看得见的全部节点；选择不进撤销栈。 */
+  function selectSameKind(key: string) {
+    const ids = canvasSameKindIds(latestDocument.current?.nodes ?? [], key, collapsedStackMemberIdsRef.current);
+    if (!ids.length) return;
+    setSelectedConnectionIds(new Set());
+    setSelectedNodeIds(new Set(ids));
+    announceToolNotice(`已选择 ${ids.length} 个节点`);
+  }
+
   /** 节点右键菜单（U1 / P1）：作用于当前选择。 */
   function nodeContextMenuItems(): CanvasContextMenuItem[] {
     const current = latestDocument.current;
@@ -2462,6 +2472,10 @@ function CanvasEditorInner({
         icon: hideableSelectionAllHidden ? <ShowIcon /> : <HideIcon />,
         onSelect: toggleSelectionHidden,
       });
+    }
+    const sameKindKey = single ? canvasSameKindKey(single) : null;
+    if (current && sameKindKey && canvasSameKindIds(current.nodes, sameKindKey, collapsedStackMemberIdsRef.current).length > 1) {
+      items.push({ key: 'select-same', label: '选择同类节点', icon: <SelectIcon />, onSelect: () => selectSameKind(sameKindKey) });
     }
     if (selected.length > 1) {
       items.push({ key: 'group', label: '分组', icon: <LayersIcon />, shortcut: `${CANVAS_MOD_KEY} G`, onSelect: () => groupSelectionRef.current() });
@@ -6475,6 +6489,11 @@ function CanvasEditorInner({
         setSelectedNodeIds(new Set(nodes.map(node => node.id)));
         announceToolNotice(`已选择 ${nodes.length} 个节点`);
       } },
+    ...CANVAS_SELECT_KIND_COMMANDS.map(({ type, label, aliases }) => {
+      const count = canvasSameKindIds(document.nodes, type, collapsedStackMemberIds).length;
+      return { id: `select-${type}`, label: `${label}（${count}）`, icon: SelectIcon, aliases,
+        available: () => canWriteCanvas() && count > 0, run: () => selectSameKind(type) };
+    }),
     { id: 'undo', label: '撤销', icon: UndoIcon, aliases: ['undo'], shortcut: CANVAS_UNDO_KEYS, available: () => canWriteCanvas() && canUndo, run: undo },
     { id: 'redo', label: '重做', icon: RedoIcon, aliases: ['redo'], shortcut: CANVAS_REDO_KEYS, available: () => canWriteCanvas() && canRedo, run: redo },
     { id: 'shortcuts', label: '快捷键', icon: HelpIcon, aliases: ['shortcuts', 'keys', 'help'], run: () => setShortcutsOpen(true) },
@@ -6577,7 +6596,8 @@ function CanvasEditorInner({
               flowStore.getState(),
               draggedIds,
               canvasSnapFollowerIds(latestDocument.current?.nodes ?? [], new Set(draggedIds)),
-              event.altKey,
+              { altKey: event.altKey, shiftKey: event.shiftKey },
+              changes => onNodesChange(changes as NodeChange<FlowNode>[]),
             );
           }}
           onNodeDrag={(_,node,moved)=>{if (ownerRoom.connected) {
@@ -7417,7 +7437,7 @@ const CANVAS_SHORTCUTS = [
   { keys: ['⌥ / Alt', 'Shift', 'H / V'], label: '水平 / 垂直分布' },
   { keys: ['⌃ / Ctrl', '⌥ / Alt', 'T'], label: '整理为网格' },
   { keys: ['方向键'], label: '微移 1px / Shift 10px' },
-  { keys: ['拖动时按住 ⌥ / Alt'], label: '暂停吸附对齐' },
+  { keys: ['拖动时按住 Shift / ⌥'], label: '锁定方向 / 暂停吸附' },
   { keys: ['Shift', '0 / 1 / 2'], label: '缩放到 100% / 适应全部 / 适应选中' },
   { keys: ['⌘ / Ctrl', '+ / -'], label: '放大 / 缩小' },
   { keys: ['⌘ / Ctrl', 'Z'], label: '撤销' },
