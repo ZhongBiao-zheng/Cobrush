@@ -64,8 +64,9 @@ export function CanvasTaskTray({
       if (active.has(runId)) continue;
       tracked.current.delete(runId);
       const status = jobsByRunId.get(runId)?.status;
-      if (status === 'failed') failed.push({ runId, ...info });
-      else if (status === 'done' || status === 'partial') completedThisRound.current = true;
+      // 部分成功也有落空的候选，按失败列出，不打「已全部完成」的勾。
+      if (status === 'failed' || status === 'partial') failed.push({ runId, ...info });
+      else if (status === 'done') completedThisRound.current = true;
     }
     for (const task of tasks) {
       if (task.runId) tracked.current.set(task.runId, { nodeId: task.nodeId, title: task.title, model: task.model });
@@ -89,6 +90,10 @@ export function CanvasTaskTray({
 
   const phase: TrayPhase = tasks.length ? 'active' : failures.length ? 'failed' : done ? 'done' : 'hidden';
   const popoverOpen = open && (phase === 'active' || phase === 'failed');
+  // 托盘收起（全部结束或淡出）时复位，下一轮任务出现时列表不会自己弹开。
+  useEffect(() => {
+    if (phase === 'done' || phase === 'hidden') setOpen(false);
+  }, [phase]);
 
   // 已用时每秒走一次，只在列表打开时走。
   const [now, setNow] = useState(() => Date.now());

@@ -6454,6 +6454,19 @@ function CanvasEditorInner({
     { id: 'shortcuts', label: '快捷键', icon: HelpIcon, aliases: ['shortcuts', 'keys', 'help'], run: () => setShortcutsOpen(true) },
   ];
 
+  // 任务托盘：宽屏在缩放栏左侧，窄屏（缩放栏隐藏）放到右上工具条里 Agent 按钮前。
+  const taskTray = <CanvasTaskTray nodes={document.nodes} runningNodeIds={runningNodeIds} queuedNodeIds={queuedNodeIds}
+      jobsByRunId={jobsByRunId} jobsByResultNodeId={jobsByResultNodeId} providers={providers}
+      onJump={jumpToNode} onStop={runId => void cancelRun(runId)}
+      onStopAll={() => {
+        cancelQueuedSubmissions();
+        for (const nodeId of runningNodeIds) {
+          const node = document.nodes.find(item => item.id === nodeId);
+          const job = node ? canvasNodeRunState(node, jobsByRunId, jobsByResultNodeId).job : undefined;
+          const runId = job?.canvas_run?.run_id;
+          if (runId && !job?.cancel_requested_at) void cancelRun(runId);
+        }
+      }} />;
   const canvasFeedbackVisible = !activePreview && !layerPreviewNode && !mediaOperation && !maskEdit && !angleState
     && !shortcutsOpen && !generationPreferencesOpen;
 
@@ -6736,18 +6749,7 @@ function CanvasEditorInner({
               ><LibraryIcon aria-hidden="true" />资产</Button>
             )}
             minimapToggle={minimapToggle}
-            taskTray={<CanvasTaskTray nodes={document.nodes} runningNodeIds={runningNodeIds} queuedNodeIds={queuedNodeIds}
-              jobsByRunId={jobsByRunId} jobsByResultNodeId={jobsByResultNodeId} providers={providers}
-              onJump={jumpToNode} onStop={runId => void cancelRun(runId)}
-              onStopAll={() => {
-                cancelQueuedSubmissions();
-                for (const nodeId of runningNodeIds) {
-                  const node = document.nodes.find(item => item.id === nodeId);
-                  const job = node ? canvasNodeRunState(node, jobsByRunId, jobsByResultNodeId).job : undefined;
-                  const runId = job?.canvas_run?.run_id;
-                  if (runId && !job?.cancel_requested_at) void cancelRun(runId);
-                }
-              }} />}
+            taskTray={taskTray}
             onZoomOut={zoomOutStep}
             onZoomIn={zoomInStep}
             onResetZoom={zoomToActual}
@@ -6910,7 +6912,8 @@ function CanvasEditorInner({
               )}
             </div>
           )}
-          <div className="pointer-events-auto ml-auto shrink-0 rounded-xl border border-border bg-glass p-1.5 backdrop-blur-glass shell-glow">
+          <div className="pointer-events-auto ml-auto flex md:hidden">{taskTray}</div>
+          <div className="pointer-events-auto ml-2 shrink-0 rounded-xl border border-border bg-glass p-1.5 backdrop-blur-glass shell-glow md:ml-auto">
             {/* 状态点从会话列表读，面板关着也看得见：运行中只点不配字，待确认用强调色加「待确认」。 */}
             <Hint label={agentIndicator === 'running' ? '运行中…' : agentIndicator === 'awaiting' ? '有待确认的操作' : undefined}>
               <Button
