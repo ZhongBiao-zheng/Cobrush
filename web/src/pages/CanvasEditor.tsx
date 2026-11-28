@@ -132,6 +132,7 @@ import {
   type CanvasArrangeBox, type CanvasArrangeCommand,
 } from './canvas/canvasArrange';
 import { canEditCanvasDocument, canvasEditingLost, useCanvasArrangeShortcuts } from './canvas/useCanvasArrangeShortcuts';
+import { canvasViewableVersionId, isCanvasViewKey, useCanvasViewShortcut } from './canvas/useCanvasViewShortcut';
 import { CANVAS_ARRANGE_ACTIONS, CanvasArrangeMenu } from '@/components/canvas/CanvasArrangeMenu';
 import type { CanvasMaskEditSubmission } from '@/components/canvas/ImageEditorShell';
 import { CanvasInpaintEditor } from '@/components/canvas/CanvasInpaintEditor';
@@ -4759,6 +4760,23 @@ function CanvasEditorInner({
     }
   }, []);
 
+  /** 选中的单个图片 / 视频节点及其当前版本：F 与 ⌘K「查看大图」共用。 */
+  const viewableSelection = () => {
+    const current = latestDocument.current;
+    const ids = latestSelectedNodeIds.current;
+    if (!current || ids.size !== 1) return null;
+    const [id] = ids;
+    const node = current.nodes.find(item => item.id === id);
+    const versionId = canvasViewableVersionId(node, current.content_versions);
+    return node && versionId ? { node, versionId } : null;
+  };
+  const viewSelectedNode = () => {
+    const target = viewableSelection();
+    if (target) previewContent(target.versionId, target.node.title, target.node.id);
+    return Boolean(target);
+  };
+  useCanvasViewShortcut(viewSelectedNode, isCanvasShortcutBlockedTarget, editorRegionRef);
+
   const previewLayerStack = useCallback((nodeId: string) => setLayerPreviewId(nodeId), []);
 
   /** 多条提示用换行分隔，逐行显示。 */
@@ -6417,6 +6435,8 @@ function CanvasEditorInner({
       available: () => Boolean(latestDocument.current?.nodes.length), run: fitAllNodes },
     { id: 'fit-selection', label: '适应选中节点', icon: ExpandIcon, aliases: ['fit', 'zoom', 'selection'], shortcut: '⇧ 2',
       available: () => latestSelectedNodeIds.current.size > 0, run: () => { fitSelectedNodes(); } },
+    { id: 'view', label: '查看大图', icon: ShowIcon, aliases: ['view', 'preview', 'fullscreen'], shortcut: 'F',
+      available: () => viewableSelection() !== null, run: () => { viewSelectedNode(); } },
     { id: 'tidy', label: '整理为网格', icon: TidyGridIcon, aliases: ['tidy', 'grid', 'tidy up'],
       shortcut: CANVAS_ARRANGE_ACTIONS.find(action => action.command === 'tidy')?.shortcut,
       available: () => canEditCanvasDocument() && canvasArrangeAvailable('tidy', arrangeTargets().length),
@@ -7375,6 +7395,7 @@ const CANVAS_SHORTCUTS = [
   { keys: ['⌘ / Ctrl', 'Shift Z / Y'], label: '重做' },
   { keys: ['⌘ / Ctrl', '↵'], label: '生成（在提示词框里）' },
   { keys: [CANVAS_DELETE_KEYS.join(' / ')], label: '删除选中节点或连接' },
+  { keys: ['F'], label: '全屏查看选中图片 / 视频' },
   { keys: ['Esc'], label: '关闭浮层或清空选择' },
   { keys: ['粘贴文本 / 图片'], label: '从系统剪贴板创建节点' },
   { keys: ['拖入图片 / 视频 / 音频'], label: '上传到画布' },
@@ -7458,7 +7479,7 @@ function CanvasPreview({
       { label: '复制提示词', Icon: CopyIcon, run: onCopyPrompt },
     ];
     return <Lightbox src={src} sourceRect={preview.sourceRect} meta={{ title: preview.title }}
-      onClose={onClose} onPrevious={onPrevious} onNext={onNext}
+      onClose={onClose} closeOnKey={isCanvasViewKey} onPrevious={onPrevious} onNext={onNext}
       imageOverlay={<>
         {showSource && <span className="pointer-events-none absolute inset-0 bg-background" />}
         {showMask && maskId && <div aria-label="可编辑区域" className="pointer-events-none absolute inset-0 bg-primary/50" style={{ maskImage: `linear-gradient(white, white), url("${localCanvasTransport.mediaUrl(projectId, maskId)}")`, maskMode: 'luminance', maskComposite: 'subtract', maskSize: '100% 100%' }} />}
@@ -7481,7 +7502,12 @@ function CanvasPreview({
       </>} />;
   }
   return <Dialog open={dialogOpen} onOpenChange={open => { if (!open) onClose(); }}>
-    <DialogContent className="max-h-[90dvh] max-w-4xl overflow-y-auto">
+    <DialogContent className="max-h-[90dvh] max-w-4xl overflow-y-auto" onKeyDown={event => {
+      // 视频查看里再按 F 关闭（与打开同一个键；弹窗里没有输入框）；文本、音频不是从 F 打开的，不接。
+      if (version.kind !== 'video' || !isCanvasViewKey(event)) return;
+      event.preventDefault();
+      onClose();
+    }}>
       <DialogHeader><DialogTitle>{preview.title}</DialogTitle><DialogDescription>原始内容、来源与生成信息</DialogDescription></DialogHeader>
       {feedback}
       {version.kind === 'text' && (

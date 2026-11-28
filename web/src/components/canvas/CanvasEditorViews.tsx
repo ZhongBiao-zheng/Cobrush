@@ -1851,6 +1851,7 @@ function CanvasNodeToolbar({
       {node.type !== 'compare' && <MediaToolButton
         label={content || node.type === 'layer_stack' ? `查看 ${node.title} 详情` : `查看 ${node.title} 设置`}
         text={content || node.type === 'layer_stack' ? '查看' : '查看设置'}
+        shortcut={(node.type === 'image' || node.type === 'video') && content?.kind === node.type ? 'F' : undefined}
         onClick={() => {
           if (node.type === 'layer_stack') context.previewLayerStack(node.id);
           else if (content) context.previewContent(content.version_id, node.title, node.id);
@@ -2040,6 +2041,7 @@ type ImageToolbarAction = {
   id: CanvasImageQuickToolId;
   label: string;
   text: string;
+  shortcut?: string;
   icon: React.ReactNode;
   disabled?: boolean;
   destructive?: boolean;
@@ -2117,6 +2119,7 @@ function ImageNodeToolbar({
     if (definition.id === 'info') action = {
       ...common,
       label: currentVersionId ? `查看 ${node.title} 详情` : `查看 ${node.title} 设置`,
+      shortcut: currentVersionId ? 'F' : undefined,
       icon: <Icon />,
       run: () => currentVersionId
         ? context.previewContent(currentVersionId, node.title, node.id)
@@ -2295,6 +2298,7 @@ function ImageNodeToolbar({
           key={action.id}
           label={action.label}
           text={action.text}
+          shortcut={action.shortcut}
           ref={action.id === 'split' ? splitAnchor : undefined}
           aria-haspopup={action.id === 'split' ? 'dialog' : undefined}
           aria-expanded={action.id === 'split' ? splitOpen : undefined}
@@ -3657,18 +3661,20 @@ export function ToolButton({ label, active, disabled, onClick, children, buttonR
 const MediaToolButton = forwardRef<HTMLButtonElement, {
   label: string;
   text: string;
+  /** 快捷键提示，跟在 Hint 文案后（「查看 F」）。 */
+  shortcut?: string;
   destructive?: boolean;
   disabled?: boolean;
   onClick: () => void;
   children: React.ReactNode;
 } & Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'onClick' | 'children' | 'disabled'>>(
   function MediaToolButton(
-    { label, text, destructive = false, disabled = false, onClick, children, className, ...rest },
+    { label, text, shortcut, destructive = false, disabled = false, onClick, children, className, ...rest },
     ref,
   ) {
     // U2：节点工具条一律纯图标，名字放在 Hint 里（aria-label 仍是带节点名的完整说法）。
     return (
-      <Hint label={text || label}><Button variant="bare"
+      <Hint label={shortcut ? `${text || label} ${shortcut}` : text || label}><Button variant="bare"
         {...rest}
         ref={ref}
         type="button"

@@ -39,7 +39,7 @@ export function canvasEditingLost() {
 }
 
 /** 有模态浮层盖在画布上：带 aria-modal 的对话框，或 Radix 模态把画布所在的树设成了 aria-hidden。 */
-function canvasCoveredByModal(region: HTMLElement | null) {
+export function canvasCoveredByModal(region: HTMLElement | null) {
   return Boolean(window.document.querySelector('[aria-modal="true"]') || region?.closest('[aria-hidden="true"]'));
 }
 

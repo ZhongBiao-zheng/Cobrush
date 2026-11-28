@@ -80,7 +80,7 @@ export function Lightbox({
   onPrevious,
   onNext,
   downloadName, details, meta, counter, preloadSrcs,
-  onDownload, onUseAsReference, onCopyPrompt, onDelete, deleting = false,
+  onDownload, onUseAsReference, onCopyPrompt, onDelete, deleting = false, closeOnKey,
 }: {
   src: string;
   sourceRect?: DOMRect | null;
@@ -105,6 +105,8 @@ export function Lightbox({
   onDelete?: () => void | Promise<boolean>;
   /** 调用方的删除还在进行：删除按钮禁用，⌫ / Delete 不响应。 */
   deleting?: boolean;
+  /** 除 Esc 外还能关闭的键（画布用打开它的 F 再关掉）；输入框里不生效。 */
+  closeOnKey?: (event: KeyboardEvent) => boolean;
 }) {
   const [closing, setClosing] = useState(false);
   const [layers, setLayers] = useState<Layer[]>(() => [{ src, phase: 'incoming' }]);
@@ -130,6 +132,8 @@ export function Lightbox({
   onDeleteRef.current = onDelete;
   const deletingRef = useRef(deleting);
   deletingRef.current = deleting;
+  const closeOnKeyRef = useRef(closeOnKey);
+  closeOnKeyRef.current = closeOnKey;
   const srcRef = useRef(src);
   srcRef.current = src;
   const [copyState, copy] = useCopyFeedback();
@@ -180,6 +184,9 @@ export function Lightbox({
         e.preventDefault(); e.stopPropagation(); requestClose(); return;
       }
       if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (closeOnKeyRef.current?.(e)) {
+        e.preventDefault(); e.stopPropagation(); requestClose(); return;
+      }
       if (['0', '1', '+', '=', '-'].includes(e.key)) {
         e.preventDefault(); e.stopPropagation();
         cancelTransition();
