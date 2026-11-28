@@ -37,7 +37,7 @@ import {
   useStore,
   useStoreApi,
 } from '@xyflow/react';
-import { BrushIcon, AddImageIcon, AddIcon, AiIcon, AudioFileIcon, MusicFileIcon, BackIcon, BlankIcon, ChevronDownIcon, CloseIcon, CompareIcon, CopyIcon, DeleteIcon, DotGridIcon, DownloadIcon, EditIcon, ExpandIcon, FitScreenIcon, GridIcon, HelpIcon, HideIcon, ImageFileIcon, InfoIcon, LayersIcon, LibraryIcon, LoadingIcon, MinimapIcon, MinusIcon, MoreIcon, ParamsIcon, RedoIcon, SearchIcon, SelectIcon, SettingsIcon, ShowIcon, StopIcon, TextFileIcon, TextIcon, UndoIcon, UploadIcon, VideoFileIcon } from '@/components/ui/icons';
+import { BrushIcon, AddImageIcon, AddIcon, AiIcon, AudioFileIcon, MusicFileIcon, BackIcon, BlankIcon, ChevronDownIcon, CloseIcon, CompareIcon, CopyIcon, DeleteIcon, DotGridIcon, DownloadIcon, EditIcon, ExpandIcon, FitScreenIcon, GridIcon, HelpIcon, HideIcon, ImageFileIcon, InfoIcon, LayersIcon, LibraryIcon, LoadingIcon, MinimapIcon, MinusIcon, MoreIcon, ParamsIcon, RedoIcon, SearchIcon, SelectIcon, SettingsIcon, ShowIcon, StopIcon, TextFileIcon, TextIcon, TidyGridIcon, UndoIcon, UploadIcon, VideoFileIcon } from '@/components/ui/icons';
 import { currentHostNodeType, isHostPluginId, loadHostPlugin, useHostPlugins, type HostPluginApi } from '@/plugin-host/hostPlugins';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
@@ -2459,10 +2459,11 @@ function CanvasEditorInner({
     }
     if (selected.length > 1) {
       const count = arrangeTargets(selectedNodeIds).length;
-      items.push('separator', ...CANVAS_ARRANGE_ACTIONS.map(({ command, label, Icon, shortcut }) => ({
-        key: command, label, icon: <Icon />, shortcut,
-        disabled: !canvasArrangeAvailable(command, count), onSelect: () => arrangeSelection(command),
-      })));
+      items.push('separator', ...CANVAS_ARRANGE_ACTIONS.flatMap(({ command, label, Icon, shortcut }) => [
+        ...(command === 'tidy' ? ['separator' as const] : []),
+        { key: command, label, icon: <Icon />, shortcut,
+          disabled: !canvasArrangeAvailable(command, count), onSelect: () => arrangeSelection(command) },
+      ]));
     }
     if (version && version.kind !== 'text') {
       items.push({ key: 'download', label: '下载', icon: <DownloadIcon />, href: canvasDownloadUrl(projectId, version.version_id) });
@@ -4372,8 +4373,17 @@ function CanvasEditorInner({
     return { id: node.id, ...node.position, ...size };
   }
 
+  /** 整理为网格占的格子：展开的结果组连同右侧成员一起算，排完不压到下一格。 */
+  function tidyBox(node: CanvasNode): CanvasArrangeBox {
+    const members = (latestDocument.current?.nodes ?? []).filter(member => (
+      resultStackOwnerById.get(member.id) === node.id && !collapsedStackMemberIds.has(member.id)
+    ));
+    if (!members.length) return arrangeBox(node);
+    return { id: node.id, ...canvasArrangeBounds([node, ...members].map(arrangeBox))! };
+  }
+
   function arrangeSelection(command: CanvasArrangeCommand) {
-    const positions = arrangeCanvasBoxes(arrangeTargets().map(arrangeBox), command);
+    const positions = arrangeCanvasBoxes(arrangeTargets().map(command === 'tidy' ? tidyBox : arrangeBox), command);
     if (positions.size) commit(current => moveCanvasNodes(current, positions), true);
   }
 
@@ -6282,6 +6292,9 @@ function CanvasEditorInner({
       available: () => Boolean(latestDocument.current?.nodes.length), run: fitAllNodes },
     { id: 'fit-selection', label: '适应选中节点', icon: ExpandIcon, aliases: ['fit', 'zoom', 'selection'], shortcut: '⇧ 2',
       available: () => latestSelectedNodeIds.current.size > 0, run: () => { fitSelectedNodes(); } },
+    { id: 'tidy', label: '整理为网格', icon: TidyGridIcon, aliases: ['tidy', 'grid', 'tidy up'],
+      shortcut: CANVAS_ARRANGE_ACTIONS.find(action => action.command === 'tidy')?.shortcut,
+      available: () => canvasArrangeAvailable('tidy', arrangeTargets().length), run: () => arrangeSelection('tidy') },
     { id: 'select-all', label: '全选节点', icon: SelectIcon, aliases: ['select all'], shortcut: `${CANVAS_MOD_KEY} A`,
       available: () => Boolean(latestDocument.current?.nodes.length),
       run: () => {
@@ -7263,6 +7276,7 @@ const CANVAS_SHORTCUTS = [
   { keys: ['⌥ / Alt', 'A / H / D'], label: '左对齐 / 水平居中 / 右对齐' },
   { keys: ['⌥ / Alt', 'W / V / S'], label: '顶对齐 / 垂直居中 / 底对齐' },
   { keys: ['⌥ / Alt', 'Shift', 'H / V'], label: '水平 / 垂直分布' },
+  { keys: ['⌃ / Ctrl', '⌥ / Alt', 'T'], label: '整理为网格' },
   { keys: ['方向键'], label: '微移 1px / Shift 10px' },
   { keys: ['拖动时按住 ⌥ / Alt'], label: '暂停吸附对齐' },
   { keys: ['Shift', '0 / 1 / 2'], label: '缩放到 100% / 适应全部 / 适应选中' },

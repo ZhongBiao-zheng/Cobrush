@@ -30,7 +30,7 @@ function isNudgeTarget(target: EventTarget | null, region: HTMLElement | null) {
   return target.matches('.react-flow__node, .react-flow__nodesselection-rect, .react-flow, .react-flow__renderer, .react-flow__pane');
 }
 
-/** 画布的排列与视口快捷键：⌥ 对齐 / 分布、方向键微移、⌘D 创建副本、⇧0/1/2 与 ⌘± 缩放。 */
+/** 画布的排列与视口快捷键：⌥ 对齐 / 分布、⌃⌥T 整理、方向键微移、⌘D 创建副本、⇧0/1/2 与 ⌘± 缩放。 */
 export function useCanvasArrangeShortcuts(
   handlers: CanvasArrangeShortcutHandlers,
   regionRef: React.RefObject<HTMLElement | null>,
