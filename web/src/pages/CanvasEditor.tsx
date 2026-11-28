@@ -6346,23 +6346,25 @@ function CanvasEditorInner({
     if (libraryMode) closeLibrary();
     else setLibraryMode('prompts');
   };
-  /** ⌘K 选中节点：视口平滑移到节点上（屏外未测量的节点也按文档尺寸算）并选中它。收起的结果组成员先展开所属组，
-   *  组在生成中展开不了就定位到封面——不选中看不见的节点。取材模式下只定位、不选中：选中在取材模式里等于确认取材。 */
+  /** ⌘K 选中节点：视口平滑移到节点上（屏外未测量的节点也按文档尺寸算）并选中它。收起的结果组成员先展开所属组
+   *  （展开换批后原成员不在了就改为封面），组在生成中展开不了就定位到封面——不选中看不见的节点。
+   *  取材模式下照常展开、定位，但不选中：选中在取材模式里等于确认取材连线。 */
   const jumpToNode = (nodeId: string) => {
     const current = latestDocument.current;
     if (!current?.nodes.some(item => item.id === nodeId)) return;
     const stackEntry = collapsedStackMemberIdsRef.current.has(nodeId)
       ? resultStackEntriesRef.current.find(([memberId]) => memberId === nodeId)
       : undefined;
-    const { targetId, expandCoverId } = canvasJumpTarget(nodeId,
-      stackEntry ? { coverId: stackEntry[1], running: stackEntry[2] } : null);
-    const node = current.nodes.find(item => item.id === targetId);
+    const cover = stackEntry ? current.nodes.find(item => item.id === stackEntry[1]) : undefined;
+    const { target: node, expandCoverId, layout } = canvasJumpTarget(current, nodeId, stackEntry ? {
+      coverId: stackEntry[1],
+      running: stackEntry[2],
+      pending: cover ? pendingResultStack(cover, jobsByResultNodeIdRef.current.get(cover.id)) : null,
+    } : null);
     if (!node) return;
-    if (!materialPick) {
-      if (expandCoverId) toggleResultStack(expandCoverId);
-      selectOnlyNode(targetId);
-    }
-    const size = canvasNodeRenderedSize(node, current.content_versions);
+    if (expandCoverId) toggleResultStack(expandCoverId);
+    if (!materialPick) selectOnlyNode(node.id);
+    const size = canvasNodeRenderedSize(node, layout.content_versions);
     const region = editorRegionRef.current;
     const zoom = region
       ? canvasNodeJumpZoom(size, { width: region.clientWidth, height: region.clientHeight }, getZoom(),
