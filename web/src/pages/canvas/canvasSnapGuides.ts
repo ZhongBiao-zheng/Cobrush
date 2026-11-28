@@ -10,14 +10,14 @@ export interface SnapRect {
   height: number;
 }
 
-/** 一条候选线：value 是所在轴的坐标，from / to 是它在另一轴上覆盖的范围。 */
+/** 一条候选线：value 是所在轴的坐标，from / to 是同坐标全部节点在另一轴上覆盖的范围。 */
 interface SnapLine {
   value: number;
   from: number;
   to: number;
 }
 
-/** 按 value 升序排好的候选线；x 是竖线（左、中、右），y 是横线（上、中、下）。 */
+/** 按 value 升序排好、同坐标已合并的候选线；x 是竖线（左、中、右），y 是横线（上、中、下）。 */
 export interface SnapCandidates {
   x: SnapLine[];
   y: SnapLine[];
@@ -45,7 +45,23 @@ function intersects(a: SnapRect, b: SnapRect): boolean {
   return a.x <= b.x + b.width && a.x + a.width >= b.x && a.y <= b.y + b.height && a.y + a.height >= b.y;
 }
 
-/** 只收进 bounds 范围里的矩形；排序一次，拖动时二分查找。O(m log m)。 */
+/** 排序后把同坐标的线并成一条，逐帧每条移动线最多读到一条候选。 */
+function mergeAligned(lines: SnapLine[]): SnapLine[] {
+  lines.sort((a, b) => a.value - b.value);
+  const merged: SnapLine[] = [];
+  for (const line of lines) {
+    const last = merged.at(-1);
+    if (last && line.value - last.value <= ALIGNED_EPSILON) {
+      last.from = Math.min(last.from, line.from);
+      last.to = Math.max(last.to, line.to);
+    } else {
+      merged.push({ ...line });
+    }
+  }
+  return merged;
+}
+
+/** 只收进 bounds 范围里的矩形；排序合并一次，拖动时二分查找。O(m log m)。 */
 export function buildSnapCandidates(rects: Iterable<SnapRect>, bounds: SnapRect): SnapCandidates {
   const x: SnapLine[] = [];
   const y: SnapLine[] = [];
@@ -56,9 +72,7 @@ export function buildSnapCandidates(rects: Iterable<SnapRect>, bounds: SnapRect)
     for (const value of [rect.x, rect.x + rect.width / 2, right]) x.push({ value, from: rect.y, to: bottom });
     for (const value of [rect.y, rect.y + rect.height / 2, bottom]) y.push({ value, from: rect.x, to: right });
   }
-  x.sort((a, b) => a.value - b.value);
-  y.sort((a, b) => a.value - b.value);
-  return { x, y };
+  return { x: mergeAligned(x), y: mergeAligned(y) };
 }
 
 /** 第一条 value >= target 的下标。 */
@@ -132,15 +146,24 @@ export function snapMovingRect(rect: SnapRect, candidates: SnapCandidates, thres
   };
 }
 
-/** 跟着被拖节点一起动的节点（分组成员、结果组成员）不能当候选，否则会吸到自己身上。 */
+/**
+ * 跟着被拖节点一起动的节点不能当候选，否则会吸到自己身上。逐层收：
+ * 分组成员 → 成员里结果组封面的成员 → ……
+ */
 export function canvasSnapFollowerIds(nodes: readonly CanvasNode[], draggedIds: ReadonlySet<string>): Set<string> {
+  const byId = new Map(nodes.map(node => [node.id, node]));
   const followers = new Set<string>();
-  for (const node of nodes) {
-    if (!draggedIds.has(node.id)) continue;
-    const members = node.type === 'group'
+  const pending = [...draggedIds];
+  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
+    const node = byId.get(id);
+    const members = node?.type === 'group'
       ? node.data.member_node_ids
-      : node.type === 'image' ? node.data.result_stack?.member_node_ids ?? [] : [];
-    for (const id of members) followers.add(id);
+      : node?.type === 'image' ? node.data.result_stack?.member_node_ids ?? [] : [];
+    for (const member of members) {
+      if (draggedIds.has(member) || followers.has(member)) continue;
+      followers.add(member);
+      pending.push(member);
+    }
   }
   return followers;
 }
@@ -182,6 +205,7 @@ interface SnapSession {
 }
 
 const NO_GUIDES: readonly SnapGuide[] = [];
+const NO_OFFSET: XYPosition = { x: 0, y: 0 };
 
 /**
  * 一次拖动的吸附会话。拖动开始建候选，onNodesChange 里改写拖动中的位置，结束时清掉。
@@ -190,6 +214,7 @@ const NO_GUIDES: readonly SnapGuide[] = [];
 export function createCanvasSnapController() {
   let session: SnapSession | null = null;
   let guides: readonly SnapGuide[] = NO_GUIDES;
+  let offset = NO_OFFSET;
   const listeners = new Set<() => void>();
 
   const setGuides = (next: readonly SnapGuide[]) => {
@@ -201,6 +226,7 @@ export function createCanvasSnapController() {
   const end = () => {
     session?.dispose();
     session = null;
+    offset = NO_OFFSET;
     setGuides(NO_GUIDES);
   };
 
@@ -278,12 +304,17 @@ export function createCanvasSnapController() {
         ? { dx: 0, dy: 0, guides: NO_GUIDES }
         : snapMovingRect(rect, current.candidates, current.threshold);
       setGuides(anchor.dragging ? result.guides : NO_GUIDES);
+      offset = { x: result.dx, y: result.dy };
       if (!result.dx && !result.dy) return changes;
       return changes.map(change => (
         change.type === 'position' && change.position && current.starts.has(change.id)
           ? { ...change, position: { x: change.position.x + result.dx, y: change.position.y + result.dy } }
           : change
       ));
+    },
+    /** 套上最近一次吸附的位移：协作广播和文档用同一份吸附结果。 */
+    snapped(position: XYPosition): XYPosition {
+      return { x: position.x + offset.x, y: position.y + offset.y };
     },
     end,
   };

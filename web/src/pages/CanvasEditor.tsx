@@ -6376,7 +6376,7 @@ function CanvasEditorInner({
             );
           }}
           onNodeDrag={(_,node,moved)=>{if (ownerRoom.connected) {
-            const positions = Object.fromEntries((moved.length ? moved : [node]).map(item=>[item.id,item.position]));
+            const positions = Object.fromEntries((moved.length ? moved : [node]).map(item=>[item.id,snapController.snapped(item.position)]));
             ownerPresence(Object.keys(positions),positions);
           }}}
           onNodeDragStop={()=>{
