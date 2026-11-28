@@ -32,6 +32,13 @@ export function canEditCanvasDocument() {
   return connection.phase === 'ready' && connection.editing;
 }
 
+/** 明确失去了编辑权：断线、编辑权在别的页面、或已连上但只读。尚未开始连接（idle）不算，
+ *  用于被动写回（视口）这类不该在只读时排自动保存、但也不该在连接建立前被拦的场合。 */
+export function canvasEditingLost() {
+  const { phase, editing } = localConnection.getSnapshot();
+  return phase === 'interrupted' || phase === 'editor_in_use' || (phase === 'ready' && !editing);
+}
+
 /** 有模态浮层盖在画布上：带 aria-modal 的对话框，或 Radix 模态把画布所在的树设成了 aria-hidden。 */
 function canvasCoveredByModal(region: HTMLElement | null) {
   return Boolean(window.document.querySelector('[aria-modal="true"]') || region?.closest('[aria-hidden="true"]'));

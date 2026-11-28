@@ -131,7 +131,7 @@ import {
   arrangeCanvasBoxes, canvasArrangeAvailable, canvasArrangeBounds, canvasArrangeTargets, moveCanvasNodes,
   type CanvasArrangeBox, type CanvasArrangeCommand,
 } from './canvas/canvasArrange';
-import { useCanvasArrangeShortcuts } from './canvas/useCanvasArrangeShortcuts';
+import { canvasEditingLost, useCanvasArrangeShortcuts } from './canvas/useCanvasArrangeShortcuts';
 import { CANVAS_ARRANGE_ACTIONS, CanvasArrangeMenu } from '@/components/canvas/CanvasArrangeMenu';
 import type { CanvasMaskEditSubmission } from '@/components/canvas/ImageEditorShell';
 import { CanvasInpaintEditor } from '@/components/canvas/CanvasInpaintEditor';
@@ -4188,6 +4188,8 @@ function CanvasEditorInner({
   const commitViewportDocument = useCallback((viewport: Viewport) => {
     const current = latestDocument.current;
     if (!current || current.project_id !== projectId || sameViewport(current.viewport, viewport)) return false;
+    // 只读或断线时取景只留在本地，不写回文档、不排自动保存。
+    if (canvasEditingLost()) return false;
     const next = { ...current, viewport, updated_at: new Date().toISOString() };
     latestDocument.current = next;
     setDocument(next);

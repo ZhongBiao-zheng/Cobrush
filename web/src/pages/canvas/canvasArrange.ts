@@ -173,8 +173,12 @@ const DISTRIBUTE_KEYS: Record<string, CanvasDistributeCommand> = { KeyH: 'distri
 
 /** Figma 同款：⌥A/H/D 左中右、⌥W/V/S 上中下、⌥⇧H/V 分布、⌃⌥T 整理（Windows Ctrl+Alt+T）。
  *  macOS 下 ⌥+字母的 key 是特殊字符，按 code 判。 */
-export function canvasArrangeCommandForKey(event: Pick<KeyboardEvent, 'code' | 'altKey' | 'shiftKey' | 'metaKey' | 'ctrlKey'>): CanvasArrangeCommand | null {
+export function canvasArrangeCommandForKey(
+  event: Pick<KeyboardEvent, 'code' | 'altKey' | 'shiftKey' | 'metaKey' | 'ctrlKey'> & Partial<Pick<KeyboardEvent, 'getModifierState'>>,
+): CanvasArrangeCommand | null {
   if (!event.altKey || event.metaKey) return null;
+  // Windows 部分键盘布局的 AltGr 会同时报 Ctrl + Alt，按 AltGr 打字符时不能当成排列快捷键。
+  if (event.getModifierState?.('AltGraph')) return null;
   if (event.ctrlKey) return !event.shiftKey && event.code === 'KeyT' ? 'tidy' : null;
   return (event.shiftKey ? DISTRIBUTE_KEYS[event.code] : ALIGN_KEYS[event.code]) ?? null;
 }
