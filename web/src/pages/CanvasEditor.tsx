@@ -92,6 +92,7 @@ import {
   ToolButton,
   canvasNodeTypes,
   canvasChromeInsetBounds,
+  canvasFreeAreaBounds,
   copyablePromptForNode,
   canvasStackMemberMotion,
   clearStackMemberMotion,
@@ -260,6 +261,7 @@ import {
   expandCanvasLayerStack,
   syncLayerMaterials,
   layerMaterialNodeIds,
+  CANVAS_GROUP_HEADER_SPACE,
   placeCanvasNodeWithoutOverlap,
   restoreContentVersions,
   sizeLockedToCanvasVersion,
@@ -2650,18 +2652,12 @@ function CanvasEditorInner({
       top: (surface?.top ?? 0) + 24,
       bottom: (surface?.bottom ?? window.innerHeight) - 24,
     };
-    if (excludePanels && surface) {
-      const middle = (surface.left + surface.right) / 2;
-      const panels = editorRegionRef.current?.querySelectorAll('.canvas-library-panel, #canvas-agent-panel');
-      for (const panel of panels ?? []) {
-        const rect = panel.getBoundingClientRect();
-        if ((rect.left + rect.right) / 2 < middle) {
-          screenBounds.left = Math.max(screenBounds.left, rect.right + 24);
-        } else {
-          screenBounds.right = Math.min(screenBounds.right, rect.left - 24);
-        }
-      }
-      screenBounds.right = Math.max(screenBounds.left, screenBounds.right);
+    if (excludePanels && editorRegionRef.current) {
+      const free = canvasFreeAreaBounds(editorRegionRef.current);
+      screenBounds.left = free.left + 24;
+      screenBounds.right = Math.max(screenBounds.left, free.right - 24);
+      screenBounds.top = free.top + 24;
+      screenBounds.bottom = Math.max(screenBounds.top, free.bottom - 24);
     }
     const topLeft = screenToFlowPosition({ x: screenBounds.left, y: screenBounds.top });
     const bottomRight = screenToFlowPosition({ x: screenBounds.right, y: screenBounds.bottom });
@@ -2767,10 +2763,12 @@ function CanvasEditorInner({
     {
       placement = 'each',
       centerGroupInViewport = false,
+      onInserted,
       onError = insertError => setError((insertError as Error).message),
     }: {
       placement?: 'each' | 'group';
       centerGroupInViewport?: boolean;
+      onInserted?: (nodes: readonly CanvasNode[]) => void;
       onError?: (error: unknown) => void;
     } = {},
   ): Promise<boolean> {
@@ -2854,6 +2852,7 @@ function CanvasEditorInner({
         setSelectedConnectionIds(new Set());
         setSelectedNodeIds(new Set());
         if (!centerGroupInViewport) setFocusVariableNodeId(insertedNodes.find(node => node.type === 'text')?.id ?? null);
+        onInserted?.(placedInsertedNodes);
         inserted = true;
       } catch (insertError) {
         onError(insertError);
@@ -2881,15 +2880,50 @@ function CanvasEditorInner({
     const { flowBounds } = canvasPlacementBounds(true);
     const center = { x: (flowBounds.left + flowBounds.right) / 2, y: (flowBounds.top + flowBounds.bottom) / 2 };
     let groupId = '';
+    let placedGroup: CanvasNode | undefined;
     const added = await applyServerInsertion(async revision => {
       const result = await pasteTemplate(projectId, templateId, center, revision);
       groupId = result.group_id;
       return result.document;
-    }, { placement: 'group', centerGroupInViewport: true });
-    if (added) {
-      setSelectedNodeIds(new Set([groupId]));
-      flashCanvasNodes([groupId]);
-    }
+    }, {
+      placement: 'group',
+      centerGroupInViewport: true,
+      onInserted: nodes => { placedGroup = nodes.find(node => node.id === groupId); },
+    });
+    if (!added) return;
+    setSelectedNodeIds(new Set([groupId]));
+    if (placedGroup) await revealPlacedGroup(placedGroup);
+    flashCanvasNodes([groupId]);
+  }
+
+  /** 新组的左上角和组工具条不在可用区里时（可用区放不下，落到了外面），缩放不变，把视口平移过去：
+   *  放得下的组居中，比可用区大的组左上角贴可用区左上角。 */
+  async function revealPlacedGroup(group: CanvasNode) {
+    const { screenBounds: area } = canvasPlacementBounds(true);
+    if (area.right <= area.left || area.bottom <= area.top) return;
+    const zoom = getZoom();
+    const size = canvasNodeRenderedSize(group, latestDocument.current?.content_versions ?? {});
+    const topLeft = flowToScreenPosition(group.position);
+    const box = {
+      left: topLeft.x,
+      top: topLeft.y - CANVAS_GROUP_HEADER_SPACE * zoom,
+      width: size.width * zoom,
+      height: size.height * zoom + CANVAS_GROUP_HEADER_SPACE * zoom,
+    };
+    const fitsX = box.width <= area.right - area.left;
+    const fitsY = box.height <= area.bottom - area.top;
+    // 屏幕坐标经过画布坐标来回换算，留 1px 容差。
+    const visible = box.left >= area.left - 1 && box.top >= area.top - 1
+      && (fitsX ? box.left + box.width <= area.right + 1 : box.left < area.right)
+      && (fitsY ? box.top + box.height <= area.bottom + 1 : box.top < area.bottom);
+    if (visible) return;
+    const targetLeft = fitsX ? (area.left + area.right - box.width) / 2 : area.left;
+    const targetTop = fitsY ? (area.top + area.bottom - box.height) / 2 : area.top;
+    const viewport = getViewport();
+    await runViewportCommand(() => setViewport(
+      { x: viewport.x + targetLeft - box.left, y: viewport.y + targetTop - box.top, zoom },
+      { duration: viewportMotionMs(MOTION_DURATION.base), ease: CANVAS_VIEWPORT_EASE_IN_OUT },
+    ));
   }
 
   function viewTemplates() {

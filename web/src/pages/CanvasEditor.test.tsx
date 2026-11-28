@@ -45,18 +45,23 @@ import { dispatchTeamAssetAction } from '@/lib/teamAssetActions';
 import type { CreationAsset } from '@/schema/creationAssets';
 import { DEFAULT_CANVAS_UI_PREFERENCES } from '@/components/canvas/canvasImageToolbar';
 import type { Job } from '@/schema/jobs';
+import { CANVAS_GROUP_HEADER_SPACE } from './canvasEditorModel';
 import type {
   CanvasDocument,
   CanvasGenerationDraft,
   CanvasImageNode,
   CanvasImageEditNode,
   CanvasNode,
+  CanvasPoint,
   CanvasProject,
   CanvasProjectSummary,
   CanvasTextNode,
 } from '@/schema/canvas';
 
 vi.mock('@/components/canvas/annotation/composeAnnotatedImage', () => ({ composeAnnotatedImage: vi.fn() }));
+
+// 默认视口固定在原点；需要断言视口平移的用例把 tracking 打开，setViewport 才会真的改它。
+const flowViewport = vi.hoisted(() => ({ tracking: false, x: 0, y: 0, zoom: 1 }));
 
 vi.mock('@xyflow/react', () => {
   // 生成面板按「画布 transform」和「锚点节点自己的几何」两路重新定位，所以 mock 的 store
@@ -96,7 +101,7 @@ vi.mock('@xyflow/react', () => {
   const viewportHelpers = {
     fitBounds: vi.fn().mockResolvedValue(true),
     setCenter: vi.fn().mockResolvedValue(true),
-    getViewport: () => ({ x: 0, y: 0, zoom: 1 }),
+    getViewport: () => ({ x: flowViewport.x, y: flowViewport.y, zoom: flowViewport.zoom }),
   };
   return {
     useStore: (selector: (state: {
@@ -284,12 +289,19 @@ vi.mock('@xyflow/react', () => {
     },
     useStoreApi: () => flowStoreApi,
     useReactFlow: () => ({
-      screenToFlowPosition: ({ x, y }: { x: number; y: number }) => ({ x, y }),
-      flowToScreenPosition: ({ x, y }: { x: number; y: number }) => ({ x, y }),
+      screenToFlowPosition: ({ x, y }: { x: number; y: number }) => ({
+        x: (x - flowViewport.x) / flowViewport.zoom, y: (y - flowViewport.y) / flowViewport.zoom,
+      }),
+      flowToScreenPosition: ({ x, y }: { x: number; y: number }) => ({
+        x: x * flowViewport.zoom + flowViewport.x, y: y * flowViewport.zoom + flowViewport.y,
+      }),
       fitView: vi.fn(),
       ...viewportHelpers,
-      getZoom: () => 1,
-      setViewport: vi.fn(),
+      getZoom: () => flowViewport.zoom,
+      setViewport: vi.fn(async (viewport: { x: number; y: number; zoom: number }) => {
+        if (flowViewport.tracking) Object.assign(flowViewport, viewport);
+        return true;
+      }),
       zoomIn: vi.fn(),
       zoomOut: vi.fn(),
       zoomTo: vi.fn(),
@@ -2714,6 +2726,74 @@ it('adds the same template twice into free space beside the open asset panel', a
     }
     occupied.push({ x, y });
   }
+});
+
+/** 可用区：画布 1200 × 600，资产面板占右侧 400，四周各留 24；组标题和工具条在框上方 40。 */
+const TEMPLATE_AREA = { left: 24, right: 776, top: 24, bottom: 576 };
+
+async function addTemplateThreeTimes(initial: CanvasDocument, size: { width: number; height: number }) {
+  flowViewport.tracking = true;
+  onTestFinished(() => { Object.assign(flowViewport, { tracking: false, x: 0, y: 0, zoom: 1 }); });
+  vi.mocked(getCanvasDocument).mockResolvedValue(initial);
+  const list = vi.spyOn(templateApi, 'listTemplates').mockResolvedValue({
+    items: [{ id: 'tpl', name: '分镜', cover: null, node_count: 1 }],
+  });
+  let count = 0;
+  const paste = vi.spyOn(templateApi, 'pasteTemplate').mockImplementation(async (_project, _template, center, revision) => {
+    const id = `group-${++count}`;
+    const position = { x: center.x - size.width / 2, y: center.y - size.height / 2 };
+    const member = { ...textNode(`text-${count}`, '文本'), size, position };
+    const group: CanvasNode = { id, title: '分镜', type: 'group', position, size,
+      z_index: 0, data: { member_node_ids: [member.id] } };
+    const before = lastSavedDocument() ?? initial;
+    return { group_id: id, document: { ...before, revision: revision + 1, nodes: [...before.nodes, group, member] } };
+  });
+  onTestFinished(() => { list.mockRestore(); paste.mockRestore(); });
+  await renderReadyCanvas();
+  const region = screen.getByLabelText('画布编辑器 列车短片');
+  vi.spyOn(region, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 600));
+  fireEvent.click(screen.getByRole('button', { name: '资产' }));
+  fireEvent.mouseDown(await screen.findByRole('tab', { name: '模板' }));
+  vi.spyOn(screen.getByLabelText('创作资产'), 'getBoundingClientRect').mockReturnValue(new DOMRect(800, 0, 400, 600));
+  const button = await screen.findByRole('button', { name: '添加到画布' });
+  const placed: CanvasPoint[] = [];
+  for (let i = 1; i <= 3; i++) {
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    await waitFor(() => expect(lastSavedDocument()?.nodes).toHaveLength(initial.nodes.length + i * 2));
+    const position = lastSavedDocument()!.nodes.find(node => node.id === `group-${i}`)!.position;
+    // 组左上角和组工具条进入可用区：放得下就整组在里面，放不下只要求左上角在里面。
+    await waitFor(() => {
+      const left = position.x * flowViewport.zoom + flowViewport.x;
+      const top = (position.y - CANVAS_GROUP_HEADER_SPACE) * flowViewport.zoom + flowViewport.y;
+      expect(left).toBeGreaterThanOrEqual(TEMPLATE_AREA.left - 1);
+      expect(top).toBeGreaterThanOrEqual(TEMPLATE_AREA.top - 1);
+      expect(left).toBeLessThan(TEMPLATE_AREA.right);
+      expect(top).toBeLessThan(TEMPLATE_AREA.bottom);
+      if (size.width <= 752) expect(left + size.width * flowViewport.zoom).toBeLessThanOrEqual(TEMPLATE_AREA.right + 1);
+    });
+    expect(flowViewport.zoom).toBe(1);
+    placed.push(position);
+  }
+  const boxes = [
+    ...initial.nodes.map(node => ({ ...node.position, ...(node.size ?? size) })),
+    ...placed.map(position => ({ ...position, ...size })),
+  ];
+  boxes.forEach((box, index) => boxes.slice(index + 1).forEach(other => {
+    expect(box.x >= other.x + other.width || other.x >= box.x + box.width
+      || box.y >= other.y + other.height || other.y >= box.y + box.height).toBe(true);
+  }));
+}
+
+it('pans to each added template when the visible area is already full', async () => {
+  const blocker = { ...textNode('blocker', '占满可见区'), position: { x: 0, y: 0 }, size: { width: 800, height: 600 } };
+  await addTemplateThreeTimes(documentWith({ nodes: [blocker] }), { width: 160, height: 100 });
+  expect(flowViewport.x !== 0 || flowViewport.y !== 0).toBe(true);
+});
+
+it('pans to each added template that is larger than the visible area', async () => {
+  await addTemplateThreeTimes(documentWith({ nodes: [] }), { width: 1000, height: 700 });
+  expect(flowViewport.x !== 0 || flowViewport.y !== 0).toBe(true);
 });
 
 it('uses the history kind to add an octet-stream Markdown output as a text node', async () => {

@@ -6,10 +6,15 @@ import type {
   CanvasContentVersion,
   CanvasMediaVersion,
   CanvasNode,
+  CanvasPoint,
+  CanvasSize,
 } from '@/schema/canvas';
 import type { GenerationRecipe } from '@/schema/creationAssets';
 import {
+  CANVAS_GROUP_HEADER_SPACE,
   canvasNodeRenderedSize,
+  findCanvasPlacementInBounds,
+  nearestFreeCanvasPlacement,
   placeCanvasNodeWithoutOverlap,
   type CanvasPlacementBounds,
 } from './canvasEditorModel';
@@ -81,7 +86,10 @@ export function canvasNodeShareRequest({ node, version, projectId, previewUrl, f
 }
 
 /** 服务端建好的一组节点（复刻：参考一列在左、配置在右）作为整体避让：按包围盒只找一次空位，
- *  所有节点同一位移平移，组内相对布局不变、彼此不判重叠。 */
+ *  所有节点同一位移平移，组内相对布局不变、彼此不判重叠。
+ *
+ *  centerInViewport（添加模板）：bounds 是扣掉浮层后的可用区。放得下就在可用区里找空位；
+ *  放不下（组比可用区大，或可用区已占满）就取离可用区中心最近的空位，由调用方把视口平移过去。 */
 export function placeCanvasNodeGroupWithoutOverlap(
   group: readonly CanvasNode[],
   existing: readonly CanvasNode[],
@@ -98,28 +106,35 @@ export function placeCanvasNodeGroupWithoutOverlap(
   const bottom = Math.max(...boxes.map(box => box.position.y + box.size.height));
   const width = right - left;
   const height = bottom - top;
-  let preferred = { x: left, y: top };
-  let searchBounds = bounds;
-  if (centerInViewport && bounds) {
-    const fits = width <= bounds.right - bounds.left && height <= bounds.bottom - bounds.top;
-    preferred = fits
-      ? { x: (bounds.left + bounds.right - width) / 2, y: (bounds.top + bounds.bottom - height) / 2 }
-      : { x: bounds.left, y: bounds.top };
-    // An oversized group can still stay visible along the other axis.
-    searchBounds = { ...bounds, right: Math.max(bounds.right, bounds.left + width),
-      bottom: Math.max(bounds.bottom, bounds.top + height) };
-  }
-  const target = placeCanvasNodeWithoutOverlap(
-    preferred,
-    existing,
-    { width, height },
-    searchBounds,
-    sizeOf,
-  );
+  const target = centerInViewport && bounds
+    ? placeGroupInView(group, existing, { width, height }, bounds, sizeOf)
+    : placeCanvasNodeWithoutOverlap({ x: left, y: top }, existing, { width, height }, bounds, sizeOf);
   const dx = target.x - left;
   const dy = target.y - top;
   if (!dx && !dy) return [...group];
   return group.map(node => ({ ...node, position: { x: node.position.x + dx, y: node.position.y + dy } }));
+}
+
+function placeGroupInView(
+  group: readonly CanvasNode[],
+  existing: readonly CanvasNode[],
+  size: CanvasSize,
+  bounds: CanvasPlacementBounds,
+  sizeOf: (node: CanvasNode) => CanvasSize,
+): CanvasPoint {
+  // 组标题和工具条在框外上方，也要落在可用区里。
+  const header = group.some(node => node.type === 'group') ? CANVAS_GROUP_HEADER_SPACE : 0;
+  const area = { ...bounds, top: Math.min(bounds.bottom, bounds.top + header) };
+  // 哪个方向放不下，那个方向就贴可用区的起点：比可用区大的组只要求左上角在可用区里。
+  const preferred = {
+    x: size.width <= area.right - area.left ? (area.left + area.right - size.width) / 2 : area.left,
+    y: size.height <= area.bottom - area.top ? (area.top + area.bottom - size.height) / 2 : area.top,
+  };
+  const searchBounds = { ...area, right: Math.max(area.right, area.left + size.width),
+    bottom: Math.max(area.bottom, area.top + size.height) };
+  const center = { x: (area.left + area.right) / 2, y: (area.top + area.bottom) / 2 };
+  return findCanvasPlacementInBounds(preferred, existing, size, searchBounds, sizeOf)
+    ?? nearestFreeCanvasPlacement(preferred, existing, size, center, sizeOf);
 }
 
 export function canvasReproduceNotices(
