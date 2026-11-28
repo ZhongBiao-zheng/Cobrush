@@ -156,33 +156,38 @@ function chooseOnAxis(edge: number | null, spacing: SpacingHit | null): AxisChoi
 
 /**
  * 给定被拖外框，求两个方向各自的吸附位移、参考线与间距标注。threshold 用画布坐标。
- * 逐帧：边缘 / 中线 O(log m)，等距 O(log m + k)，k 为与外框同行（列）的候选数加标出的段数。
+ * 等距按另一轴的最终位移复核：吸附后已不在同一行（列）、标不出两段相等间距的，退回边缘 / 中线吸附。
+ * 逐帧：边缘 / 中线 O(log m)，等距 O(log m + k log m)，k 为与外框同行（列）的候选数。
  */
 export function snapMovingRect(rect: SnapRect, candidates: SnapCandidates, threshold: number): SnapResult {
   const xs = [rect.x, rect.x + rect.width / 2, rect.x + rect.width];
   const ys = [rect.y, rect.y + rect.height / 2, rect.y + rect.height];
-  const choiceX = chooseOnAxis(
-    nearestOffset(candidates.x, xs, threshold), snapSpacing(candidates.spacing, 'x', rect, threshold),
-  );
-  const choiceY = chooseOnAxis(
-    nearestOffset(candidates.y, ys, threshold), snapSpacing(candidates.spacing, 'y', rect, threshold),
-  );
+  const edgeX = nearestOffset(candidates.x, xs, threshold);
+  const edgeY = nearestOffset(candidates.y, ys, threshold);
+  let choiceX = chooseOnAxis(edgeX, snapSpacing(candidates.spacing, 'x', rect, threshold));
+  let choiceY = chooseOnAxis(edgeY, snapSpacing(candidates.spacing, 'y', rect, threshold));
+  let snapped = rect;
+  let spacingsX: SnapSpacing[] = [];
+  let spacingsY: SnapSpacing[] = [];
+  // 每轮最多撤掉一条轴的等距，撤掉后另一轴的交叉位置会变，再复核一轮；至多三轮。
+  for (;;) {
+    snapped = { ...rect, x: rect.x + choiceX.offset, y: rect.y + choiceY.offset };
+    spacingsX = choiceX.spacing ? spacingMarks(candidates.spacing, 'x', snapped, choiceX.spacing.gap) : [];
+    spacingsY = choiceY.spacing ? spacingMarks(candidates.spacing, 'y', snapped, choiceY.spacing.gap) : [];
+    if (choiceX.spacing && !spacingsX.length) choiceX = chooseOnAxis(edgeX, null);
+    else if (choiceY.spacing && !spacingsY.length) choiceY = chooseOnAxis(edgeY, null);
+    else break;
+  }
   const dx = choiceX.offset;
   const dy = choiceY.offset;
-  const top = rect.y + dy;
-  const left = rect.x + dx;
-  const snapped = { ...rect, x: left, y: top };
   return {
     dx,
     dy,
     guides: [
-      ...(choiceX.edge ? guidesOnAxis('x', candidates.x, xs.map(value => value + dx), top, top + rect.height) : []),
-      ...(choiceY.edge ? guidesOnAxis('y', candidates.y, ys.map(value => value + dy), left, left + rect.width) : []),
+      ...(choiceX.edge ? guidesOnAxis('x', candidates.x, xs.map(value => value + dx), snapped.y, snapped.y + rect.height) : []),
+      ...(choiceY.edge ? guidesOnAxis('y', candidates.y, ys.map(value => value + dy), snapped.x, snapped.x + rect.width) : []),
     ],
-    spacings: [
-      ...(choiceX.spacing ? spacingMarks(candidates.spacing, 'x', snapped, choiceX.spacing) : []),
-      ...(choiceY.spacing ? spacingMarks(candidates.spacing, 'y', snapped, choiceY.spacing) : []),
-    ],
+    spacings: [...spacingsX, ...spacingsY],
   };
 }
 
