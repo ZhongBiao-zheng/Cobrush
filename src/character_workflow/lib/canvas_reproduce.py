@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -149,11 +150,13 @@ def _draft(recipe: GenerationRecipe, title: str, model: str | None, alias: str |
 
 
 def _commit(project_id: str, document: CanvasDocument, writes: list[tuple[Path, bytes]],
-            timestamp: str) -> None:
+            timestamp: str, *, before_write: Callable[[], None] | None = None) -> None:
     """先落全部参考字节与 project.json，canvas.json 最后写（命令提交点）；中途失败清掉已写字节。"""
     document.sync_layer_materials()
 
     def write_files() -> None:
+        if before_write is not None:
+            before_write()
         for target, body in writes:
             atomic_write_bytes(target, body)
 

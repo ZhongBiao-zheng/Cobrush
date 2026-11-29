@@ -53,13 +53,16 @@ def _locked_size(size: tuple[float, float] | None, width: int | None,
         h, w = 4000.0, 4000.0 * ratio
     if w > 4000:
         w, h = 4000.0, 4000.0 / ratio
-    return w, h
+    return int(w + 0.5), int(h + 0.5)
 
 
 def node_rect(node: CanvasNode, document: CanvasDocument) -> Rect:
     size = (node.size.width, node.size.height) if node.size is not None else None
     if node.type == "text":
         w, h = size or TEXT_SIZE
+    elif node.type == "image_edit":
+        frame = node.data.editor_state.frame
+        w, h = _locked_size(size, frame.width, frame.height)
     elif node.type in {"image", "video"} and not getattr(node.data.display, "free_resize", False) \
             and node.data.current_version_id:
         version = document.content_versions.get(node.data.current_version_id)
