@@ -16,13 +16,13 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import PurePosixPath
 from types import SimpleNamespace
 from typing import Any, Awaitable, Callable
 
 from character_workflow.lib.agent_instructions import CORE
-from character_workflow.lib import agent_context, agent_usage, canvas_templates
+from character_workflow.lib import agent_context, agent_context_budget as budget, agent_usage, canvas_templates
 from character_workflow.lib.atomic_io import atomic_write_json, read_text_with_retry
 from character_workflow.lib.file_lock import file_lock
 from character_workflow.lib import canvas_agent_cost as cost
@@ -37,12 +37,12 @@ from character_workflow.lib import keys, canvas_specs, team_library_specs
 from character_workflow.lib.net_env import SOCKS_PROXY_MESSAGE, UNSUPPORTED_SOCKS_PREFIXES
 from character_workflow.lib.canvas_agent_models import agent_can_use, chat_base_url
 from character_workflow.lib.canvas_agent_schema import (
-    MAX_BATCH_GENERATIONS, ApplyChangesInput, CanvasChange, CanvasListModelsInput, CanvasProjectInput,
+    MAX_BATCH_GENERATIONS, ApplyChangesInput, CanvasChange, CanvasListModelsInput, CanvasGetDocumentInput,
     CanvasReadMediaInput, CanvasReadSpecInput, CanvasReadVideoFramesInput, CanvasSearchLibraryInput, CanvasSearchTeamInput,
     CurrentRevisionRunInput, GetRunInput,
 )
 from character_workflow.lib.canvas_agent_sessions import (
-    canvas_agent_submissions_dir, mutate_canvas_agent_session, read_canvas_agent_session,
+    canvas_agent_submissions_dir, context_budget_path, mutate_canvas_agent_session, read_canvas_agent_session,
     with_appended_messages,
 )
 from character_workflow.lib.canvas_projects import read_canvas_document
@@ -378,7 +378,8 @@ def execute_tool(project_id: str, tool: str, arguments: dict, scope: ModelScope 
     if tool == "append_lesson":
         return canvas_specs.append_lesson(project_id, arguments["text"]), []
     if tool == "get_canvas":
-        return canvas_view(project_id, arguments.get("node_ids")), []
+        return canvas_view(project_id, arguments.get("node_ids"), arguments.get("include_versions", False),
+                           arguments.get("limit", 50), arguments.get("cursor", 0)), []
     if tool == "list_templates":
         tools.authorize(LOCAL, project_id, "canvas_read")
         return {"templates": [{"id": row["id"], "name": row["name"], "node_count": row["node_count"],
@@ -410,13 +411,6 @@ def execute_tool(project_id: str, tool: str, arguments: dict, scope: ModelScope 
         payload = GetRunInput(project_id=project_id, run_id=arguments["run_id"])
         return tools.get_run(LOCAL, payload), []
     if tool == "read_media":
-        ref = arguments.get("version_id", "")
-        if isinstance(ref, str) and ref.startswith(("asset:", "team:")):
-            from character_workflow.lib.canvas_agent_library import reference_preview
-            tools.authorize(LOCAL, project_id, "canvas_read")
-            if not reference_preview(project_id, ref):
-                raise CanvasToolError("REFERENCE_NOT_ALLOWED", "参考图不可用或不属于本项目", 403)
-            return {"kind": "image", vision.ATTACH_KEY: [ref]}, []
         payload = CanvasReadMediaInput(project_id=project_id, version_id=arguments["version_id"])
         result = tools.read_media(LOCAL, payload)
         result.pop("preview", None)  # 工具结果只收文本；图片由 vision 在调模型前附上
@@ -535,20 +529,31 @@ def generations_outcome(text: str) -> str | None:
     return "，".join(parts) or "没有执行任何项"
 
 
-def canvas_view(project_id: str, node_ids: list[str] | None) -> dict:
-    """完整画布超过工具输出上限时改回概览，而不是按字符截断：截断会让模型把读不到的节点当成不存在。"""
-    view = tools.get_document(LOCAL, CanvasProjectInput(project_id=project_id))
-    if node_ids:
-        wanted = set(node_ids)
-        missing = wanted - {node["id"] for node in view["nodes"]}
-        if missing:
-            raise CanvasToolError("INVALID_TARGET", f"画布里没有节点 {'、'.join(sorted(missing))}", 422)
-        nodes = [node for node in view["nodes"] if node["id"] in wanted]
-        version_ids = {node.get("version_id") for node in nodes}
-        return {**view, "nodes": nodes,
-                "connections": [edge for edge in view["connections"]
-                                if wanted & {edge["source_node_id"], edge["target_node_id"]}],
-                "media_versions": [m for m in view["media_versions"] if m["version_id"] in version_ids]}
+def canvas_view(project_id: str, node_ids: list[str] | None, include_versions: bool = False,
+                limit: int = 50, cursor: int = 0) -> dict:
+    """Bound each built-in tool result. MCP keeps its complete document contract."""
+    view = tools.get_document(LOCAL, CanvasGetDocumentInput(project_id=project_id, include_versions=include_versions),
+                              node_ids=node_ids)
+    if include_versions:
+        pool = view.pop("media_versions")
+        if type(limit) is not int or not 1 <= limit <= 100 or type(cursor) is not int or not 0 <= cursor <= len(pool):
+            raise CanvasToolError("INVALID_PARAMETERS", "版本分页参数无效", 422)
+        page = pool[cursor:cursor + limit]
+        def page_fields():
+            end = cursor + len(page)
+            return {"media_versions": page, "next_cursor": end if end < len(pool) else None}
+        metadata = {"revision": view["revision"]}
+        if cursor == 0:
+            combined = {**view, **page_fields()}
+            if len(json.dumps(combined, ensure_ascii=False)) <= TOOL_OUTPUT_LIMIT:
+                return combined
+            # Nodes or edges alone can exceed the limit on the first page.
+            metadata.update(project_id=project_id, hint="本页只列媒体版本。用 next_cursor 续读；要读节点请用 node_ids。")
+        while len(json.dumps({**metadata, **page_fields()}, ensure_ascii=False)) > TOOL_OUTPUT_LIMIT:
+            if len(page) <= 1:
+                raise CanvasToolError("CONTENT_TOO_LARGE", "单条版本元数据超过读取上限", 413)
+            page.pop()
+        return {**metadata, **page_fields()}
     if len(json.dumps(view, ensure_ascii=False)) <= TOOL_OUTPUT_LIMIT:
         return view
     group_of = {member: node["id"] for node in view["nodes"] for member in node.get("member_node_ids", [])}
@@ -564,11 +569,16 @@ def canvas_view(project_id: str, node_ids: list[str] | None) -> dict:
                 "nodes": rows,
                 "connections": [[edge["source_node_id"], edge["target_node_id"], edge["slot"]]
                                 for edge in view["connections"]]}
+    overview.update({k: view[k] for k in ("other_versions", "versions_hint") if k in view})
     # 仍超限时只列最新的节点，并明说省略了多少，避免模型把没列出的节点当成不存在。
     while len(json.dumps(overview, ensure_ascii=False)) > TOOL_OUTPUT_LIMIT and overview["nodes"]:
         keep = len(overview["nodes"]) * 3 // 4
         overview["nodes"] = overview["nodes"][-keep:] if keep else []
         overview["omitted_nodes"] = len(rows) - len(overview["nodes"])
+    while len(json.dumps(overview, ensure_ascii=False)) > TOOL_OUTPUT_LIMIT and overview["connections"]:
+        keep = len(overview["connections"]) * 3 // 4
+        overview["connections"] = overview["connections"][:keep]
+        overview["omitted_connections"] = len(view["connections"]) - keep
     return overview
 
 
@@ -695,7 +705,8 @@ def run_tool_safely(project_id: str, tool: str, arguments: dict, scope: ModelSco
         logger.exception("canvas agent tool %s failed unexpectedly", tool)
         return redact(UNEXPECTED_ERROR.format(kind=type(error).__name__)), []
     text = json.dumps(result, ensure_ascii=False)
-    if tool not in {"read_spec", "load_skill"} and len(text) > TOOL_OUTPUT_LIMIT:
+    if (tool not in {"read_spec", "load_skill"} and len(text) > TOOL_OUTPUT_LIMIT
+            and not (tool == "read_media" and result.get("kind") == "text")):
         text = text[:TOOL_OUTPUT_LIMIT] + "…（已截断）"
     return text, created
 
@@ -727,12 +738,12 @@ def tool_error_label(text: str) -> str:
 # ── 工具定义（给模型看的 schema）─────────────────────────────────────────────────
 
 TOOL_SPECS: dict[str, tuple[str, dict]] = {
-    "search_library": ("搜索本项目已定稿参考图，返回资产 ID、标题、类别和尺寸，并附缩略图。",
+    "search_library": ("搜索本项目已定稿参考图，返回资产 ID、标题、类别和尺寸，并附编号联系表，用 read_media 细看单张。",
                        {"type": "object", "properties": {
                            "category": {"type": "string"},
                            "limit": {"type": "integer", "minimum": 1, "maximum": 12}}}),
     "search_team": ("搜索本画布挂载的团队库里的图片，按类别或标题关键词，返回资产 ID（team:…）、标题、类别、"
-                    "标签、作者和团队库名，并附缩略图。合并两库结果优先选 3–5 张同类、0–2 张相关类，总数不超过模型参考图上限。无匹配时说明并按规范继续。",
+                    "标签、作者和团队库名，并附编号联系表，用 read_media 细看单张。合并两库结果优先选 3–5 张同类、0–2 张相关类，总数不超过模型参考图上限。无匹配时说明并按规范继续。",
                     {"type": "object", "properties": {
                         "query": {"type": "string", "maxLength": 60},
                         "category": {"type": "string"},
@@ -744,8 +755,11 @@ TOOL_SPECS: dict[str, tuple[str, dict]] = {
                       {"type": "object", "required": ["text"],
                        "properties": {"text": {"type": "string", "minLength": 1, "maxLength": 300}}}),
     "get_canvas": ("节点 id、版本 id 以读到的为准。读取当前画布：节点、文本、生成配置、连线、媒体版本。不传 node_ids 读整张画布"
-                   "（画布较大时返回概览）；node_ids 只能填画布上已有节点的 id，用来读概览里的具体节点。",
+                   "（画布较大时返回概览）；默认只列当前媒体版本，include_versions 为 true 时分页列全局版本池，limit 默认 50，next_cursor 非空时用 cursor 续页。node_ids 只能填画布上已有节点的 id，用来读概览里的具体节点。",
                    {"type": "object", "properties": {
+                       "include_versions": {"type": "boolean"},
+                       "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                       "cursor": {"type": "integer", "minimum": 0},
                        "node_ids": {"type": "array", "items": {"type": "string"},
                                     "minItems": 1, "maxItems": 20}}}),
     "list_models": ("列出可用于生成配置的图片 / 视频模型（alias + model + 参数能力）。两字段取自同一行，优先 alias 为 null 的自动路由。列表为空时提示用户到「模型偏好」选择模型，停止创建生成节点。",
@@ -779,7 +793,7 @@ TOOL_SPECS: dict[str, tuple[str, dict]] = {
     "get_run": ("查询一次生成的状态与产物版本。",
                 {"type": "object", "required": ["run_id"],
                  "properties": {"run_id": {"type": "string"}}}),
-    "read_media": ("读取一个媒体版本的元数据（类型、尺寸、时长）。",
+    "read_media": ("按版本 ID 读取文本正文，或查看媒体元数据及可用预览。",
                    {"type": "object", "required": ["version_id"],
                     "properties": {"version_id": {"type": "string"}}}),
     "check_run": ("核对一次生成的结果：每个成功的候选给出尺寸 / 比例、视频时长是否符合配置，"
@@ -1475,6 +1489,12 @@ def build_agent(session: CanvasAgentSession, on_gateway_wait: Callable[[], None]
         raise CanvasToolError("MODEL_UNAVAILABLE", detect.AGENT_UNVERIFIED, 422)
     protocol = spec.protocol if spec is not None else None
     from character_workflow.lib.llm_protocols.agent_cache import CachePolicy
+    workspace.context_window = budget.DEFAULT_WINDOW
+    # The gateway receives SDK Chat/Responses; native translation happens on its host.
+    workspace.budget_protocol = (llm_protocols.OPENAI_CHAT
+                                 if key.provider == "atelier" and protocol != llm_protocols.OPENAI_RESPONSES
+                                 else protocol)
+    workspace.budget_model = session.model
     cache_policy = CachePolicy(key.provider, chat_base_url(key), session.model, protocol)
     try:
         set_tracing_disabled(True)  # SDK 首次构造 tracing 客户端也会读取代理环境。
@@ -1593,6 +1613,9 @@ class CanvasWorkspace:
     messages = staticmethod(display_messages)
 
     missing_image = "（引用的图片已不在画布上）"
+
+    def budget_path(self):
+        return context_budget_path(self.project_id, self.session_id)
 
     def turn_id(self, session):
         return f"turn-{int(time.time() * 1000)}"
@@ -1719,25 +1742,86 @@ class DeltaBuffer:
         self.last = time.monotonic()
 
 
-def _run_config(workspace, media=None):
-    """Prepare each model request without modifying the runner's replay history."""
+def _run_config(workspace, media=None, replay_budget=None, save_budget=None, turn_attachments=()):
+    """Shape each request while keeping canonical history and same-turn media decisions intact."""
     from agents import RunConfig
     from agents.run_config import ModelInputData
 
     media = media or vision.TurnMedia()
+    state = replay_budget or budget.ReplayBudget()
+    window = getattr(workspace, "context_window", budget.DEFAULT_WINDOW)
+    target = {"protocol": getattr(workspace, "budget_protocol", None), "model": getattr(workspace, "budget_model", "")}
+    cached_boundary = None
+    prefix, offset, resident_sizes = [], 0, []
+    first_request = True
 
     def prepare(items, instructions, tools):
+        nonlocal first_request, state
         from agents.models.chatcmpl_converter import Converter
         definitions = [Converter.tool_to_openai(tool) for tool in tools]
+        if first_request:
+            target["uncached_calls"] = {item.get("call_id") for item in items
+                                        if isinstance(item, dict) and item.get("type") == "function_call"}
+
         def wire_bytes(value):
-            return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
+            return len(budget.compact_json(value).encode())
+
         overhead = wire_bytes(definitions) + wire_bytes(instructions) + vision.WIRE_HEADROOM
-        folded = agent_context.fold_tool_outputs(items)
-        media.image_limit = vision.WIRE_LIMIT - overhead - wire_bytes(folded)
-        hydrated = media.hydrate(folded, workspace.media, workspace.missing_image)
-        result = vision.with_attached_images(hydrated, workspace.media, attachment_source=items, media=media)
-        if overhead + wire_bytes(result) > vision.WIRE_LIMIT:
-            raise ValueError("本轮文字、工具定义和已投递的媒体超过请求上限，请缩短上下文后重试")
+        starts = agent_context.user_turn_starts(items)
+        turn = len(starts)
+
+        def render(candidate):
+            nonlocal cached_boundary, prefix, offset, resident_sizes
+            boundary = (candidate.compacted, candidate.summarized)
+            if boundary != cached_boundary:
+                prefix, offset, resident_sizes = budget.compact_prefix(items, *boundary, turn_attachments)
+                cached_boundary = boundary
+            source = items[offset:]
+            user_boundary = max(0, agent_context.fold_boundary(turn) - candidate.compacted)
+            tail = agent_context.fold_tool_outputs(source, boundary=user_boundary)
+            media.image_limit = vision.WIRE_LIMIT - overhead - wire_bytes(budget.projected_metadata([*prefix, *tail], **target))
+            hydrated = media.hydrate(tail, workspace.media, workspace.missing_image, boundary=user_boundary)
+            tail = vision.with_attached_images(hydrated, workspace.media, attachment_source=source, media=media)
+            result = [*prefix, *tail]
+            return (result, budget.estimate_input(instructions, definitions, result, **target),
+                    overhead + wire_bytes(budget.projected_metadata(result, **target)))
+
+        opening = first_request and starts and starts[-1] == len(items) - 1
+        first_request = False
+        candidate = replace(state)
+        eligible = turn - agent_context.RECENT_USER_TURNS
+        pending = 0 < state.pending_turn < turn
+        result, estimate, byte_size = render(candidate)
+        initial_estimate = estimate
+        if opening and eligible > 0:
+            # Reserve the observed cost of one more tool step, using the previous
+            # turn's actual calls/results. This estimate only selects the boundary.
+            step_cost = budget.estimate_input("", [], items[starts[-2] + 1:starts[-1]], **target)
+            peak = estimate + step_cost
+            batch_ready = not state.compacted or eligible - state.compacted >= agent_context.FOLD_BATCH
+            over_skills = budget.skill_overflow(resident_sizes, items[offset:starts[-2]], items[starts[-2]:])
+            pressure = (pending or estimate * 5 > window * 3) and (batch_ready or peak * 5 >= window * 4)
+            if eligible > state.compacted and (over_skills or pressure):
+                candidate.compacted = eligible
+                candidate.pending_turn = 0
+                media.reset()
+                result, estimate, byte_size = render(candidate)
+            if estimate * 5 > window * 4 and candidate.compacted > candidate.summarized:
+                candidate.summarized = candidate.compacted
+                media.reset()
+                result, estimate, byte_size = render(candidate)
+            if candidate != state and (estimate > initial_estimate or byte_size > vision.WIRE_LIMIT):
+                candidate = replace(state)
+                media.reset()
+                result, estimate, byte_size = render(candidate)
+        if estimate * 5 > window * 4 or byte_size > vision.WIRE_LIMIT:
+            raise CanvasToolError("CONTEXT_TOO_LONG", budget.TOO_LONG, 422)
+        if estimate * 5 > window * 3:
+            candidate.pending_turn = turn
+        if candidate != state:
+            if save_budget:
+                save_budget(asdict(candidate))
+            state = candidate
         return result
 
     async def attach(data) -> ModelInputData:
@@ -1761,9 +1845,22 @@ async def _run_model(session: CanvasAgentSession, history: list[dict], buffer: D
                           buffer.notify, cost.TurnSpend(session.history), turn=_turn_index(history), media=buffer.turn_media)
     # 中断不返回结果，保留上下文以便核对已启动的调用和正在落盘的写操作。
     buffer.context = context
+    def save_budget(value):
+        def update(current, _now):
+            if current.status == "running" and _turn_index(current.history) == context.turn:
+                atomic_write_json(checkpoint, value)
+            return {}
+        buffer.workspace.mutate(update)
+
+    checkpoint = buffer.workspace.budget_path()
+    replay_budget = await asyncio.to_thread(budget.ReplayBudget.load, checkpoint)
+    turn_attachments = [
+        [*("upload:" + aid for aid in turn.attachment_ids), *("asset:" + aid for aid in turn.asset_ids)]
+        for turn in getattr(session, "turns", ())
+    ]
     result = Runner.run_streamed(agent, history, context=context, max_turns=MAX_TURNS,
                                  hooks=usage_hooks(buffer.observe_response, buffer.responses),
-                                 run_config=_run_config(buffer.workspace, buffer.turn_media))
+                                 run_config=_run_config(buffer.workspace, buffer.turn_media, replay_budget, save_budget, turn_attachments))
     async for event in result.stream_events():
         data = getattr(event, "data", None)
         if getattr(event, "type", "") == "raw_response_event" \

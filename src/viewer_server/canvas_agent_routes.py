@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from character_workflow.lib import canvas_agent_tools as tools
 from character_workflow.lib.canvas_agent_schema import (
-    ApplyChangesInput, CanvasListModelsInput, CanvasListProjectsInput, CanvasProjectInput,
+    ApplyChangesInput, CanvasListModelsInput, CanvasListProjectsInput, CanvasGetDocumentInput,
     RunBatchInput, CanvasSearchLibraryInput, CanvasSearchTeamInput, CanvasReadSpecInput,
     CanvasReadVideoFramesInput, CanvasReadMediaInput, GetRunInput, ImportMediaInput, RunInput,
 )
@@ -34,7 +34,7 @@ def list_projects(request: Request, payload: CanvasListProjectsInput):
 
 
 @router.post("/get-document")
-def get_document(request: Request, payload: CanvasProjectInput):
+def get_document(request: Request, payload: CanvasGetDocumentInput):
     return tools.get_document(principal(request), payload)
 
 

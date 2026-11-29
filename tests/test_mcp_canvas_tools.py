@@ -457,3 +457,21 @@ async def test_oversize_contact_sheet_preserves_frame_metadata(isolated_data_roo
             "project_id": pid, "version_id": video_id, "count": 1}})
         assert not result.is_error and [part.type for part in result.content] == ["text"]
         assert result.structured_content == {**info, "version_id": video_id, "frames": [{"index": 5, "t_ms": 500}]}
+
+
+def test_search_skips_missing_and_over_budget_previews_without_shifting_refs(monkeypatch):
+    from character_workflow.lib import canvas_agent_library
+    from character_workflow.mcp.server import _success_result
+    from viewer_server import canvas_agent_routes as routes
+
+    previews = {"asset:a": "YWFh", "asset:c": "Y2Nj"}
+    def resolve(_, ref):
+        return "data:image/jpeg;base64," + previews[ref] if ref in previews else None
+    monkeypatch.setattr(canvas_agent_library, "reference_preview", resolve)
+    assets = [{"asset_id": char} for char in "abc"]
+    for byte_budget, expected in [(8, ["asset:a", "asset:c"]), (4, ["asset:a"]), (0, [])]:
+        monkeypatch.setattr(routes, "PREVIEW_BASE64_BUDGET", byte_budget)
+        result = {"assets": assets, "attach_images": ["asset:a", "asset:b", "asset:c"]}
+        response = _success_result("canvas-search-library", routes._reference_previews("canvas-test", result))
+        assert response.structured_content == {"assets": assets, "attach_images": expected}
+        assert [p.data for p in response.content if p.type == "image"] == [previews[ref] for ref in expected]

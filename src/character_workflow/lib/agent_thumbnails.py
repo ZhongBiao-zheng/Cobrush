@@ -12,7 +12,10 @@ from concurrent.futures import Future
 from pathlib import Path
 
 MAX_CACHE_BYTES = 64 * 1024 * 1024
+PREVIEW_EDGE = 512
 QUALITY = 75
+SHEET_TILE = 256
+SHEET_LABEL = 32
 Preview = tuple[str, int, int]
 
 
@@ -68,9 +71,13 @@ def _encode(source, size: int, quality: int) -> Preview:
         rendered = ImageOps.exif_transpose(opened).convert("RGB")
     width, height = rendered.size
     rendered.thumbnail((size, size))
+    return _jpeg_url(rendered, quality), width, height
+
+
+def _jpeg_url(rendered, quality):
     buffer = io.BytesIO()
     rendered.save(buffer, format="JPEG", quality=quality)
-    return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii"), width, height
+    return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
 def file_version(path, stat):
@@ -82,7 +89,7 @@ def file_version(path, stat):
     return identity
 
 
-def image_preview(path: Path, size: int = 512, quality: int = QUALITY) -> Preview:
+def image_preview(path: Path, size: int = PREVIEW_EDGE, quality: int = QUALITY) -> Preview:
     stat = path.stat()
     if stat.st_size > 25 * 1024 * 1024:
         raise PreviewTooLarge("图片超过安全预览大小")
@@ -103,3 +110,35 @@ def team_image_preview(mount, entry, size, load_thumbnail):
     from character_workflow.lib.team_library_index import thumbnail_version
     key = (mount.mount_path, mount.library_id, entry.id, thumbnail_version(mount, entry), size, QUALITY)
     return _cache.get(key, encode)[0]
+
+
+def contact_sheet(refs, resolve, assets):
+    """Resolve with the caller's access checks first. The digest versions the actual pixels sent."""
+    from math import ceil, isqrt
+    from PIL import Image, ImageDraw, ImageFont
+
+    previews = [resolve(ref) for ref in refs]
+    if not any(previews):
+        return None
+    revisions = {row["asset_id"]: row.get("version") for row in assets if isinstance(row, dict) and "asset_id" in row}
+    versions = tuple((ref, revisions.get(ref.removeprefix("asset:")),
+                      hashlib.sha256(url.encode("ascii")).digest() if url else None)
+                     for ref, url in zip(refs, previews, strict=True))
+
+    def render():
+        columns = isqrt(len(refs) - 1) + 1
+        height = SHEET_TILE + SHEET_LABEL
+        sheet = Image.new("RGB", (columns * SHEET_TILE, ceil(len(refs) / columns) * height), "#242424")
+        draw = ImageDraw.Draw(sheet)
+        font = ImageFont.load_default(size=18)
+        for index, (ref, url) in enumerate(zip(refs, previews, strict=True)):
+            x, y = index % columns * SHEET_TILE, index // columns * height
+            if url:
+                with Image.open(io.BytesIO(base64.b64decode(url.partition(",")[2]))) as tile:
+                    tile.thumbnail((SHEET_TILE, SHEET_TILE))
+                    sheet.paste(tile, (x + (SHEET_TILE - tile.width) // 2, y + (SHEET_TILE - tile.height) // 2))
+            label = f"{index + 1}   {ref.split('/')[-1].split(':')[-1][-8:]}"
+            draw.text((x + 8, y + SHEET_TILE + 3), label, fill="white", font=font)
+        return _jpeg_url(sheet, QUALITY), sheet.width, sheet.height
+
+    return _cache.get(("contact-sheet", versions, SHEET_TILE, SHEET_LABEL, QUALITY), render)[0]

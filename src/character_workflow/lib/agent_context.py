@@ -17,7 +17,7 @@ def fold_boundary(user_turns: int) -> int:
     return max(0, (user_turns - RECENT_USER_TURNS) // FOLD_BATCH * FOLD_BATCH)
 
 
-def hydrate_user_images(items: list, resolve: Callable[[str], str | dict | None], missing: str) -> list:
+def hydrate_user_images(items: list, resolve: Callable[[str], str | dict | None], missing: str, *, boundary=None) -> list:
     def image_part(part, recent):
         if not isinstance(part, dict) or part.get("type") != "input_image":
             return part
@@ -36,7 +36,8 @@ def hydrate_user_images(items: list, resolve: Callable[[str], str | dict | None]
 
     result = list(items)
     turns = user_turn_starts(items)
-    boundary = fold_boundary(len(turns))
+    if boundary is None:
+        boundary = fold_boundary(len(turns))
     for turn in reversed(range(len(turns))):
         start = turns[turn]
         item = items[start]
@@ -105,9 +106,10 @@ def _summarize_output(name: str | None, output: str) -> str:
     return f"{output[:300]}…（原文 {len(output)} 字符，已折叠）"
 
 
-def fold_tool_outputs(items: list) -> list:
+def fold_tool_outputs(items: list, *, boundary=None) -> list:
     turns = user_turn_starts(items)
-    boundary = fold_boundary(len(turns))
+    if boundary is None:
+        boundary = fold_boundary(len(turns))
     if not boundary:
         return items
     result = list(items)

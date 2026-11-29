@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 from pydantic import ValidationError
 
-from character_workflow.lib.agent_thumbnails import image_preview, team_image_preview
+from character_workflow.lib.agent_thumbnails import PREVIEW_EDGE, image_preview, team_image_preview
 from character_workflow.lib.canvas_agent_schema import AddMediaNodeChange, CanvasPointInput
 from character_workflow.lib.canvas_projects import (
     _display_image_dimensions, _read_canvas_document_unlocked, _recover_canvas_transactions_unlocked,
@@ -57,8 +57,8 @@ def search_library(project_id: str | None, category: str | None, limit: int) -> 
             _url, width, height = image_preview(creation_asset_media_path(asset.asset_id))
         except (OSError, ValueError):
             width = height = None
-        rows.append({"asset_id": asset.asset_id, "title": asset.title, "category": asset.category,
-                     "width": width, "height": height})
+        rows.append({"number": len(rows) + 1, "asset_id": asset.asset_id, "title": asset.title,
+                     "category": asset.category, "version": asset.updated_at, "width": width, "height": height})
         if len(rows) >= limit:
             break
     return {"assets": rows, "attach_images": [ASSET_IMAGE_PREFIX + row["asset_id"] for row in rows]}
@@ -80,7 +80,7 @@ def team_entry(project_id: str, ref: str):
 
 def team_preview(project_id: str, ref: str) -> str:
     mount, entry = team_entry(project_id, ref)
-    return team_image_preview(mount, entry, 512, thumbnail_bytes)
+    return team_image_preview(mount, entry, PREVIEW_EDGE, thumbnail_bytes)
 
 
 def reference_preview(project_id: str, ref: str) -> str | None:
@@ -115,9 +115,9 @@ def search_team(project_id: str, query: str | None, category: str | None, limit:
                 continue
             found.append((mount, entry))
     found.sort(key=lambda row: parse_instant(row[1].updated_at) or _EARLIEST, reverse=True)
-    rows = [{"asset_id": f"{TEAM_ASSET_PREFIX}{mount.library_id}/{entry.id}", "title": entry.title,
-             "category": entry.category, "tags": entry.tags, "author": entry.author, "library": mount.name}
-            for mount, entry in found[:limit]]
+    rows = [{"number": i, "asset_id": f"{TEAM_ASSET_PREFIX}{mount.library_id}/{entry.id}", "title": entry.title,
+             "category": entry.category, "version": entry.updated_at, "tags": entry.tags, "author": entry.author, "library": mount.name}
+            for i, (mount, entry) in enumerate(found[:limit], 1)]
     return {"assets": rows, "attach_images": [row["asset_id"] for row in rows]}
 
 

@@ -509,6 +509,9 @@ class StudioWorkspace:
             self.notify(self.event, {**self.address(), "kind": "step", "step": step.model_dump()})
         return session
 
+    def budget_path(self):
+        return sessions.context_budget_path(self.session_id)
+
     def turn_id(self, session):
         return session.turns[-1].turn_id
 

@@ -542,6 +542,7 @@ Agent 每次调对话模型都在 `.runtime/agent-usage/YYYY-MM.jsonl` 追加一
 返回会话累计 `{ requests, input_tokens, output_tokens, cached_tokens, cache_write_tokens, cache_reported_requests, cache_reported_input_tokens, cost_cny, unpriced, source }`，`cost_cny` 只合计有价格的请求；`input_tokens` 已含缓存读写，`cached_tokens` / `cache_write_tokens` 为其中缓存读取与写入；`cache_reported_requests` / `cache_reported_input_tokens` 为上游用量带了缓存字段的请求数及其输入 token（旧行只有非零缓存数才算），命中率按后者算，为 0 时界面写「接口未回报」；
 `GET /api/usage?scope=mine` 与 `/api/usage/tasks` 把这些行按会话、日期、模型合成 `kind: "text"` 的记录。
 Agent 对话请求的缓存（`llm_protocols/agent_cache.py`，能力按供应商 × 地址 × 模型 × 协议登记）：Anthropic 原生协议在 system 与最后一条消息各放一个 `cache_control: {type: ephemeral}` 断点；OpenRouter 上的 Claude / Gemini（Chat 协议）在 system 与末条消息内容块上放 `cache_control`，连同已有断点不超过 4 个；OpenAI 官方与 OpenRouter 的 `openai/*` 发 `prompt_cache_key = 会话 ID`；其他聚合商不发。上游以 400/422 明确指向本次插入的字段拒绝时，去掉标记重发一次（与直连退避共用发送次数），并在本进程内对该供应商 × 地址 × 模型停发。局域网网关按主机侧 KEY 的能力在转发时加标记，成员端不加。回放：用户附图与工具附图在同一用户轮次内只追加，首次投递的图片字节或缺图决定本轮固定；附图按张数与编码后字节限额，超额的写成可 `read_media` 读回的引用；进入下一轮时上一轮的工具附图换成引用。
+上下文预算（`agent_context_budget.py`）：每次请求前按确定性口径估算输入 token（紧凑 JSON 的 UTF-8 字节 ÷3，图片按 宽×高÷750），预算窗口统一 128k。超过约 60% 时在下一个用户轮次开始做一次可还原压缩（更早轮次的工具输出与附图换成可读回的引用），仍超约 80% 时把最早若干轮合成一条程序生成的事实摘要；压缩进度存会话旁的 context-budget 文件，之后的请求按同一形状重放。当前轮与上一轮完整保留，已加载 Skill 正文常驻（每个 ≤5k、合计 ≤25k token）。压缩后仍放不下时本轮不发请求，会话记失败，结论「对话太长，开一个新对话继续」。
 `GET / PUT /api/canvas/agent/settings`（仅本机页面）读写 `{ confirm_above_cny }`（0–10000，默认 10，存 `.config/canvas-agent.json`）：
 Agent 本次生成估价加上本轮已提交的估价超过它时，Auto 下也停在待确认；估价与界面模型菜单同源，未计价不拦。
 `run_generation` 待确认摘要第二行为「模型 · 预计 X¥」或「模型 · 未计价」，超过时第三行写「超过确认金额 X¥」。
@@ -652,7 +653,7 @@ voice/format、0.25–4 的 speed 与去除首尾空白后的非空 instructions
 普通生成不存在隐式自身输入。专用编辑使用 `explicit_source` 标记明确的操作源；历史 `implicit_self` 仍可读取但不参与当前输入推断。非原生批量的图片候选按槽位执行，每个成功槽位立即通过短事务登记
 Content Version、candidate 状态与首个成功主结果；Midjourney 原生四宫格仍保留单次请求再逐槽登记。
 
-画布 Agent / MCP 的 `connect` 的 `slot` 还可为 `before` / `after`（仅对比节点）：未指定时先填 before 后填 after，指定已占用的一路则替换原连线。画布 Agent 的 `get_canvas` 在完整结果超过工具输出上限时返回概览（`overview: true`，按 `node_columns` 给出每个节点的 id/type/title/has_content/has_draft/group），仍超限时列出最新节点并给 `omitted_nodes`；可传 `node_ids`（1–20）读取指定节点的完整信息。
+画布 Agent / MCP 的 `connect` 的 `slot` 还可为 `before` / `after`（仅对比节点）：未指定时先填 before 后填 after，指定已占用的一路则替换原连线。画布 Agent 的 `get_canvas` 在完整结果超过工具输出上限时返回概览（`overview: true`，按 `node_columns` 给出每个节点的 id/type/title/has_content/has_draft/group），仍超限时列出最新节点并给 `omitted_nodes`；可传 `node_ids`（1–20）读取指定节点的完整信息。默认只列节点数据当前引用的非文本版本，其余版本给全局总数 `other_versions` 与提示 `versions_hint`；按 `node_ids` 读取时只附所选节点实际引用的版本，历史总数仍为全局值。内置 Agent 传 `include_versions: true` 可分页遍历全局非文本版本池，`limit` 为 1–100（默认 50），下一页传回前页的 `next_cursor`，为 null 时读完。只有首页会附节点与连线。续页只含 `media_versions`、`revision` 和 `next_cursor`。游标为当前修订内的偏移量。MCP 的 `canvas_get_document` 显式传 `include_versions: true` 仍返回完整版本池。文本版本按版本 ID 用 `read_media` 读取正文。
 
 视频 Draft 的 `frame_mode=first|last|firstlast` 使用语义化 Input Connection：可选 `slot` 只能是
 `first_frame` 或 `last_frame`，源节点必须是已有图片 Content Version，目标必须是视频生成节点，且同一
@@ -1200,7 +1201,7 @@ status 保留真实状态（含 pending、done、failed，以及团队 canceled 
 ## Agent 项目参考（5.111.0）
 
 - `CanvasCreationAssetSnapshotOrigin.asset_id?: string | null`：只读来源身份。新转入保留 ID，旧快照无 ID；内容仍冻结，资产更新/删除不改画布内容。项目包保留出处。
-- 内置 Agent `search_library(category?, limit=12)`：limit 1–12，只读本项目已定稿图片资产，返回 `{assets:[{asset_id,title,category,width,height}], attach_images:[...]}`。不存在类别或空库返回空数组；缩略图在发模型时附加，不写对话历史。
+- 内置 Agent `search_library(category?, limit=12)`：limit 1–12，只读本项目已定稿图片资产，返回 `{assets:[{asset_id,title,category,width,height}], attach_images:[...]}`。不存在类别或空库返回空数组；每项带序号，发模型时附一张带序号与 ID 末八位的联系表（每格 256×256），不写对话历史；需要细看时 `read_media(asset:…)` 读单张。团队库 `search_team` 同样。单图预览两端统一为最长边 512、JPEG 质量 75。
 - `apply_changes` 新增 `add_asset_node {asset_id,node_id,position?}`。只接受本项目参考库媒体/生成资产；以当前节点版本的只读 asset_id 去重，复用冻结内容。结果增加 `asset_nodes`（资产 ID → 真实节点 ID）与 `node_aliases`（请求 ID → 复用节点 ID），同批后续操作自动解析别名。
 - 资产字节、版本、节点及同批连线整批验证后提交；失败不留下半成品。参考节点位于生成节点左侧一列；参考必须通过可见 input 连线参与生成。
 

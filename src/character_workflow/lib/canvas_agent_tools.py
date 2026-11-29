@@ -120,10 +120,35 @@ def _draft_view(draft: CanvasGenerationDraft | None) -> dict | None:
             "params": canvas_allowed_draft_params(draft.mode, draft.params)}
 
 
-def document_view(document: CanvasDocument, direct_ids: list[str]) -> dict:
+def _referenced_versions(data):
+    """Version slots in live node data, including draft inputs, annotation and layer materials."""
+    if isinstance(data, list):
+        for item in data:
+            yield from _referenced_versions(item)
+    elif isinstance(data, dict):
+        for key, value in data.items():
+            if (key == "version_id" or key.endswith("_version_id")) and isinstance(value, str):
+                yield value
+            elif isinstance(value, (dict, list)):
+                yield from _referenced_versions(value)
+
+
+def document_view(document: CanvasDocument, direct_ids: list[str], *, include_versions=False, node_ids=None) -> dict:
     locked = effective_locked_node_ids(document, direct_ids)
+    selected = set(node_ids or ())
+    if missing := selected.difference(node.id for node in document.nodes):
+        raise CanvasToolError("INVALID_TARGET", f"画布里没有节点 {'、'.join(sorted(missing))}", 422)
+    current_ids = set()
+    selected_ids = set()
     nodes = []
     for node in document.nodes:
+        if not include_versions:
+            refs = set(_referenced_versions(node.data.model_dump(exclude_none=True)))
+            current_ids.update(refs)
+            if not selected or node.id in selected:
+                selected_ids.update(refs)
+        if selected and node.id not in selected:
+            continue
         row: dict[str, Any] = {
             "id": node.id, "type": node.type, "title": node.title,
             "position": node.position.model_dump(),
@@ -145,23 +170,28 @@ def document_view(document: CanvasDocument, direct_ids: list[str]) -> dict:
     media = [
         {"version_id": vid, "kind": v.kind, "mime_type": v.mime_type,
          "width": v.width, "height": v.height, "duration_ms": v.duration_ms, "origin": v.origin.kind}
-        for vid, v in document.content_versions.items() if v.kind != "text"
+        for vid, v in document.content_versions.items() if v.kind != "text" and (include_versions or vid in selected_ids)
     ]
     connections = [
         {"id": edge.id, "role": edge.role, "source_node_id": edge.source_node_id,
          "target_node_id": edge.target_node_id,
          "slot": edge.slot if edge.role == "input" else None,
          "annotated": edge.annotated if edge.role == "input" else False}
-        for edge in document.connections
+        for edge in document.connections if not selected or selected.intersection((edge.source_node_id, edge.target_node_id))
     ]
-    return {"project_id": document.project_id, "revision": document.revision, "nodes": nodes,
-            "connections": connections, "media_versions": media, "locked_node_ids": direct_ids}
+    detail = {}
+    if not include_versions:
+        detail["other_versions"] = sum(v.kind != "text" and vid not in current_ids for vid, v in document.content_versions.items())
+        detail["versions_hint"] = "用 include_versions: true 查看全部媒体版本。"
+    return {**detail, "project_id": document.project_id, "revision": document.revision, "nodes": nodes,
+            "connections": connections, "media_versions": media,
+            "locked_node_ids": [nid for nid in direct_ids if not selected or nid in selected]}
 
 
-def get_document(principal: Any, payload: CanvasProjectInput) -> dict:
+def get_document(principal: Any, payload: CanvasProjectInput, *, node_ids=None) -> dict:
     authorize(principal, payload.project_id, "canvas_read")
     document, locks = read_document_with_locks(payload.project_id)
-    return document_view(document, locks.node_ids)
+    return document_view(document, locks.node_ids, include_versions=getattr(payload, "include_versions", False), node_ids=node_ids)
 
 
 def list_models(principal: Any, payload: CanvasListModelsInput) -> dict:
@@ -619,9 +649,22 @@ def get_run(principal: Any, payload: GetRunInput) -> dict:
 
 def read_media(principal: Any, payload: CanvasReadMediaInput) -> dict:
     authorize(principal, payload.project_id, "canvas_read")
+    if payload.version_id.startswith(("asset:", "team:")):
+        from character_workflow.lib.canvas_agent_library import reference_preview
+        url = reference_preview(payload.project_id, payload.version_id)
+        if not url:
+            raise CanvasToolError("REFERENCE_NOT_ALLOWED", "参考图不可用或不属于本项目", 403)
+        return {"kind": "image", "preview": {"mime_type": "image/jpeg", "data_base64": url.partition(",")[2]}}
     try:
         path, version = resolve_canvas_media(payload.project_id, payload.version_id)
-    except (FileNotFoundError, PermissionError, KeyError):
+    except FileNotFoundError:
+        # The media resolver rejects text versions. Look up the immutable text only
+        # in the already authorized project, including versions no node points to.
+        text_version = read_canvas_document(payload.project_id).content_versions.get(payload.version_id)
+        if isinstance(text_version, CanvasTextVersion):
+            return {"version_id": payload.version_id, "kind": "text", "text": text_version.text}
+        raise CanvasToolError("REFERENCE_NOT_ALLOWED", "媒体版本不属于这个画布", 403) from None
+    except (PermissionError, KeyError):
         raise CanvasToolError("REFERENCE_NOT_ALLOWED", "媒体版本不属于这个画布", 403) from None
     result: dict[str, Any] = {
         "version_id": version.version_id, "kind": version.kind, "mime_type": version.mime_type,
@@ -633,7 +676,7 @@ def read_media(principal: Any, payload: CanvasReadMediaInput) -> dict:
         if version.bytes > 25 * 1024 * 1024:
             raise CanvasToolError("CONTENT_TOO_LARGE", "图片超过安全预览大小", 413)
         try:
-            url, _, _ = image_preview(path, 1024)
+            url, _, _ = image_preview(path)
         except PreviewTooLarge as error:
             raise CanvasToolError("CONTENT_TOO_LARGE", str(error), 413) from error
         result["preview"] = {"mime_type": "image/jpeg", "data_base64": url.partition(",")[2]}

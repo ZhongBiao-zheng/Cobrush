@@ -70,6 +70,7 @@ export GAME_ATELIER_DATA_ROOT=/tmp/test-data-root
 | `studio-agent/sessions/<session_id>.json` | 创作台 Agent（`/api/studio/agent/sessions`，锁内更新） | 创作台 Agent 模式的记录流与「对话」下拉 |
 | `studio-agent/uploads/<session_id>/` | Web 上传附件（服务端 ID 命名，删会话时清理） | 创作台 Agent；生成时复制到 `.runtime/uploads/` 作为 Job 参考图 |
 | `canvases/<project_id>/agent/plans/<session_id>.json` | 画布 Agent（`update_plan`，整份替换；删会话时一起删） | 画布 Agent 面板顶部待办（`GET …/agent/sessions/{id}/plan`）；不进项目导出包 |
+| `canvases/<project_id>/agent/context-budget/<session_id>.json`、`studio-agent/context-budget/<session_id>.json` | 两端 Agent 在用户轮次边界决定压缩时写（已压缩到第几轮、是否已摘要） | 之后每次请求按同一形状重放历史；删会话时一起进回收站 |
 | `.runtime/agent-images/` | 画布 Agent（插件工具返回的预览图，服务端生成文件名；24 小时 / 200 张 / 64 MiB 清理） | 画布 Agent vision（调模型前附图） |
 | `.runtime/ps-bridge/execute-log.jsonl`（+ `.1.jsonl`） | PS 联动插件（Agent 执行脚本，1 MiB 轮转留一份） | 设置 → 插件 → PS 联动（最近 20 条）；只在本机，网关、用量统计、项目包都不读 |
 | `.config/ps-bridge.json` | 设置 → 插件 → PS 联动（「允许 Agent 执行脚本」，默认关） | PS 联动插件（关着时藏起 execute） |

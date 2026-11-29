@@ -21,6 +21,10 @@ class CanvasProjectInput(StrictInput):
     project_id: Identifier
 
 
+class CanvasGetDocumentInput(CanvasProjectInput):
+    include_versions: bool = False
+
+
 class CanvasPointInput(StrictInput):
     x: float
     y: float
@@ -178,7 +182,7 @@ class CanvasListModelsInput(CanvasProjectInput):
 # 工具名 = "canvas_" + key.replace("-", "_")；HTTP 端点 = /api/canvas-agent/<key>。
 CANVAS_TOOL_INPUT_MODELS: dict[str, type[StrictInput]] = {
     "list-projects": CanvasListProjectsInput,
-    "get-document": CanvasProjectInput,
+    "get-document": CanvasGetDocumentInput,
     "search-library": CanvasSearchLibraryInput,
     "search-team": CanvasSearchTeamInput,
     "read-spec": CanvasReadSpecInput,

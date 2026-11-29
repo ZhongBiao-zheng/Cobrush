@@ -59,6 +59,10 @@ def canvas_agent_plan_path(project_id: str, session_id: str) -> Path:
     return canvas_project_dir(project_id) / "agent" / "plans" / f"{session_id}.json"
 
 
+def context_budget_path(project_id, session_id):
+    return _sessions_dir(project_id).parent / "context-budget" / f"{_validate_session_id(session_id)}.json"
+
+
 def canvas_agent_submissions_dir(project_id: str, session_id: str) -> Path:
     """会话里生成类调用的回执（canvas_agent_runtime.run_canvas_call）；删会话时一起删。"""
     _validate_session_id(session_id)
@@ -274,6 +278,7 @@ def delete_canvas_agent_session(
             if current.revision != expected_revision:
                 raise RuntimeError(f"revision_conflict:{current.revision}")
             sidecars = [path for path in (canvas_agent_plan_path(project_id, session_id),
+                                          context_budget_path(project_id, session_id),
                                           canvas_agent_submissions_dir(project_id, session_id))
                         if path.exists()]
             from character_workflow.lib.canvas_agent_runtime import discard_paused_media

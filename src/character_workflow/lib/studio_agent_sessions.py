@@ -50,6 +50,10 @@ def plan_path(sid):
     return root() / "plans" / f"{_validate_session_id(sid)}.json"
 
 
+def context_budget_path(sid):
+    return root() / "context-budget" / f"{_validate_session_id(sid)}.json"
+
+
 def upload_dir(sid):
     return root() / "uploads" / _validate_session_id(sid)
 
@@ -211,7 +215,7 @@ def delete(sid, revision):
         except (OSError, ValueError) as error:
             raise CanvasToolError("JOB_REASSIGN_FAILED", "任务退回默认对话失败，请重试", 500) from error
         # 对话移进回收站（30 天内可还原），作品已留在默认对话里。
-        paths = [path for path in (session_path(sid), plan_path(sid), upload_dir(sid)) if path.exists()]
+        paths = [path for path in (session_path(sid), plan_path(sid), context_budget_path(sid), upload_dir(sid)) if path.exists()]
         try:
             trash.move_to_trash("conversation", title, paths,
                                 {"workspace": "studio", "session_id": sid, "jobs": returned})

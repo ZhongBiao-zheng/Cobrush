@@ -9,7 +9,7 @@ from character_workflow.lib.canvas_agent_schema import CANVAS_TOOL_INPUT_MODELS,
 
 _DESCRIPTIONS = {
     "canvas-list-projects": "List canvas projects this grant may operate.",
-    "canvas-get-document": "Read a canvas: nodes, text, drafts, connections, media versions and revision.",
+    "canvas-get-document": "Read canvas nodes, text, drafts, connections, current media and revision. Set include_versions for all media versions.",
     "canvas-list-models": "List configured image/video models usable in canvas drafts, without credentials.",
     "canvas-apply-changes": (
         "Apply a typed change set (add/edit text, set drafts, connect, move, remove) at the "
@@ -25,7 +25,7 @@ _DESCRIPTIONS = {
     "canvas-wait-for-run": "Wait up to 240 seconds for an existing run, then return its current status.",
     "canvas-check-run": "Check output dimensions, duration, transparency and format of successful candidates.",
     "canvas-read-video-frames": "Read a bounded JPEG contact sheet of evenly spaced frames in a video version.",
-    "canvas-read-media": "Read a bounded preview/metadata of one media version in this canvas.",
+    "canvas-read-media": "Read the text or media of one canvas version, or an asset: / team: reference from its libraries.",
 }
 _READ_ONLY = frozenset({
     "canvas-list-projects", "canvas-get-document", "canvas-list-models", "canvas-get-run",

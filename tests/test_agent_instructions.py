@@ -17,6 +17,7 @@ def test_both_workspaces_share_core_and_only_add_tool_sections():
 
 
 def test_core_ends_every_turn_with_output_and_leaves_confirmation_to_permissions():
+    assert "早期内容只留引用时，用引用按需读取（get_canvas / read_media / load_skill），不要凭记忆复述" in CORE
     assert "## 每一轮都要有产出" in CORE
     assert "不要问「要不要生成」" in CORE
     assert "以 `→ ` 开头" in CORE

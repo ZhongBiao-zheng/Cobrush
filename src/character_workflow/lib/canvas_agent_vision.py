@@ -138,6 +138,9 @@ def _omitted(refs):
 class TurnMedia:
     """Frozen positive and negative resolutions for one user turn, including approval resumes."""
     def __init__(self):
+        self.reset()
+
+    def reset(self):
         self.pinned = {}
         self.batches = {}
         self.user_slots = {}
@@ -179,7 +182,7 @@ class TurnMedia:
             self.pinned[ref] = None
         return url
 
-    def hydrate(self, items, load, missing):
+    def hydrate(self, items, load, missing, *, boundary=None):
         ordinal = 0
 
         def resolve(ref):
@@ -196,7 +199,27 @@ class TurnMedia:
                     self.user_slots[slot] = _omitted([ref]) if url else None
             return self.user_slots[slot]
 
-        return agent_context.hydrate_user_images(items, resolve, missing)
+        return agent_context.hydrate_user_images(items, resolve, missing, boundary=boundary)
+
+    def search_sheet(self, key, refs, load, assets):
+        from character_workflow.lib.agent_thumbnails import contact_sheet
+        if key not in self.batches:
+            resolved = {ref: self.resolve(ref, load) for ref in refs}
+            visible = {ref for ref, url in resolved.items() if url}
+            sheet = None
+            if len(self.attached[True] | visible) <= MAX_TURN_IMAGES:
+                sheet = contact_sheet(refs, resolved.get, assets)
+            available = min(self.ordinary_remaining, SEARCH_IMAGE_BYTES - self.bytes[True],
+                            TOOL_IMAGE_BYTES - sum(self.bytes.values()))
+            if sheet and len(sheet) <= available:
+                self.bytes[True] += len(sheet)
+                self.attached[True].update(visible)
+                self.pinned.update(resolved)
+                self.batches[key] = [{"type": "input_text", "text": "编号对应搜索结果，需要细看时用 read_media。"},
+                                     {"type": "input_image", "detail": "auto", "image_url": sheet}]
+            else:
+                self.batches[key] = [_omitted(refs)]
+        return self.batches[key]
 
     def batch(self, key, refs, search, load, *, explicit=False):
         if key in self.batches:
@@ -265,6 +288,8 @@ def with_attached_images(items: list[Any], data_url: Callable[[str], str | None]
             refs = refs[:12 if search else MAX_ATTACH_IMAGES]
             if index < last_turn:
                 content.append(_omitted(refs))
+            elif search and isinstance(assets := json.loads(original["output"]).get("assets"), list):
+                content.extend(media.search_sheet((index, call_id), refs, data_url, assets))
             else:
                 content.extend(media.batch((index, call_id), refs, search, data_url, explicit=name == "read_media"))
         following = items[index + 1] if index + 1 < len(items) else None

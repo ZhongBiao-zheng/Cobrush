@@ -21,13 +21,13 @@ stdio 工具的参数包在 `payload`。适配器取出参数对象，作为 JSO
 | 工具 | 输入 → 结果 | 能力 |
 | --- | --- | --- |
 | `canvas_list_projects` | `{}` → 授权画布 id / 名称 | canvas_read |
-| `canvas_get_document` | project_id → revision、节点（类型 / 标题 / 位置 / 文本 ≤4000 字 / draft / 版本；分镜节点另带只读的 `storyboard` 镜头摘要）、输入与派生连线、媒体版本 | canvas_read |
+| `canvas_get_document` | project_id → revision、节点（类型 / 标题 / 位置 / 文本 ≤4000 字 / draft / 版本；分镜节点另带只读的 `storyboard` 镜头摘要）、输入与派生连线、媒体版本（默认只列当前引用的版本，其余给 `other_versions` 总数；`include_versions: true` 返回完整版本池） | canvas_read |
 | `canvas_list_models` | project_id、mode(image/video) → 可用 alias / model / 能力 | canvas_read |
 | `canvas_apply_changes` | project_id、expected_revision、changes[] → 新 revision、新建 id | canvas_edit |
 | `canvas_import_media` | project_id、expected_revision、本机绝对路径、title?、position? → version_id、node_id、revision | canvas_edit |
 | `canvas_run` | project_id、surface_node_id、expected_revision、requested_count → job / run 摘要 | canvas_generate |
 | `canvas_get_run` | project_id、run_id → 状态、候选与产物 version_id | canvas_read |
-| `canvas_read_media` | project_id、version_id → 有界 JPEG 预览或元数据 | canvas_read |
+| `canvas_read_media` | project_id、version_id → 当前画布指定版本的文本正文、有界 JPEG 预览或媒体元数据 | canvas_read |
 | `canvas_search_library` | project_id、category?（1–24 字）、limit?（1–12，默认 12）→ 本项目定稿图片 assets[]，含 asset_id、title、category、width、height | canvas_read |
 | `canvas_search_team` | project_id、query?（最多 60 字）、category?、limit?（范围同上）→ 挂载库的图片 assets[]，含 asset_id（team:…）、title、category、tags、author、library | canvas_read |
 | `canvas_read_spec` | project_id、category（1–24 字）→ {text}，项目规范在前，之后为挂载库同类别的规范；均缺失时返回空字符串 | canvas_read |

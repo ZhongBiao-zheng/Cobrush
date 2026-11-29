@@ -1,6 +1,7 @@
 """canvas_* 工具：独立授权、typed change set、本机文件导入、生成按能力分级（ADR-0017 决定 4）。"""
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 from pathlib import Path
@@ -492,3 +493,116 @@ def test_quote_projects_pending_team_asset_without_persisting_it(canvas, team):
     assert quote["digests"]["out"] and not list_creation_assets().assets
     runtime.execute_tool(pid, "apply_changes", {"changes": changes})
     assert quote["digests"] == runtime.generation_quote(pid, args)["digests"]
+
+
+def test_current_version_pool_and_full_pool_with_node_selection(isolated_data_root):
+    from character_workflow.lib import canvas_agent_runtime as runtime
+    from character_workflow.lib.canvas_agent_schema import CanvasGetDocumentInput
+    from character_workflow.lib.canvas_projects import replace_canvas_node_media
+    from tests.test_canvas_node_media_fill import _PNG, _empty_image_document
+
+    pid = create_canvas_project("版本视图").project_id
+    doc = save_canvas_document(pid, _empty_image_document(pid), expected_revision=0)
+    versions = []
+    for _ in range(3):
+        version, doc, _ = replace_canvas_node_media(pid, "image-empty", "x.png", ".png", _PNG,
+                                                     "image", doc.revision)
+        versions.append(version.version_id)
+    for load in (lambda include: tools.get_document(runtime.LOCAL, CanvasGetDocumentInput(
+                    project_id=pid, include_versions=include)),
+                 lambda include: runtime.canvas_view(pid, None, include),
+                 lambda include: runtime.canvas_view(pid, ["image-empty"], include)):
+        current = load(False)
+        assert [m["version_id"] for m in current["media_versions"]] == versions[-1:]
+        assert current["other_versions"] == 2 and "include_versions" in current["versions_hint"]
+        full = load(True)
+        assert [m["version_id"] for m in full["media_versions"]] == versions
+        assert "other_versions" not in full
+
+
+def test_scoped_historical_text_read_after_edit(canvas):
+    from character_workflow.lib.canvas_agent_runtime import run_tool_safely
+
+    pid = canvas.project.project_id
+    first = tools.apply_changes(canvas.agent, ApplyChangesInput(project_id=pid, expected_revision=0, changes=[
+        {"op": "add_text", "node_id": "draft", "title": "稿", "text": "一" * 24_000, "position": {"x": 0, "y": 0}}]))
+    vid, = first["version_ids"]
+    tools.apply_changes(canvas.agent, ApplyChangesInput(project_id=pid, expected_revision=1, changes=[
+        {"op": "set_text", "node_id": "draft", "text": "二稿"}]))
+    raw, _ = run_tool_safely(pid, "read_media", {"version_id": vid})
+    assert json.loads(raw) == {"version_id": vid, "kind": "text", "text": "一" * 24_000}
+    with pytest.raises(CanvasToolError, match="不属于"):
+        tools.read_media(canvas.agent, tools.CanvasReadMediaInput(project_id=canvas.other.project_id, version_id=vid))
+
+
+def test_node_scope_and_bounded_version_pages(isolated_data_root, monkeypatch):
+    from character_workflow.lib import canvas_agent_runtime as runtime
+    from character_workflow.lib.canvas_projects import replace_canvas_node_media
+    from tests.test_canvas_node_media_fill import _PNG, _empty_image_document
+
+    pid = create_canvas_project("分页").project_id
+    doc = save_canvas_document(pid, _empty_image_document(pid), expected_revision=0)
+    version, doc, _ = replace_canvas_node_media(pid, "image-empty", "x.png", ".png", _PNG, "image", doc.revision)
+    versions = dict(doc.content_versions)
+    nodes = list(doc.nodes)
+    for i in range(190):
+        vid = f"v-{i:04d}-" + "a" * 100
+        versions[vid] = version.model_copy(update={"version_id": vid})
+        if i < 130:
+            nodes.append(nodes[0].model_copy(update={"id": f"node-{i}", "data":
+                         nodes[0].data.model_copy(update={"current_version_id": vid})}))
+    from character_workflow.lib.schemas import CanvasImageAnnotation
+    annotation = CanvasImageAnnotation(version_id=version.version_id, rendered_version_id=vid)
+    nodes[0] = nodes[0].model_copy(update={"data": nodes[0].data.model_copy(update={"annotation": annotation})})
+    _, locks = tools.read_document_with_locks(pid)
+    large_document = doc.model_copy(update={"nodes": nodes, "content_versions": versions})
+    monkeypatch.setattr(tools, "read_document_with_locks", lambda _: (large_document, locks))
+    partial = runtime.canvas_view(pid, ["image-empty"])
+    assert partial["other_versions"] == 59
+    assert [v["version_id"] for v in partial["media_versions"]] == [version.version_id, vid]
+    # Small pages fit alongside the selected node, so also exercise the full-view fast path.
+    first = runtime.canvas_view(pid, ["image-empty"], True, limit=1)
+    assert first["nodes"] == partial["nodes"] and first["connections"] == partial["connections"]
+    second = runtime.canvas_view(pid, ["image-empty"], True, limit=1, cursor=first["next_cursor"])
+    assert set(second) == {"media_versions", "revision", "next_cursor"}
+    assert second["revision"] == first["revision"] and second["media_versions"][0]["version_id"] == list(versions)[1]
+    seen = []
+    cursor = 0
+    while cursor is not None:
+        raw, _ = runtime.run_tool_safely(pid, "get_canvas", {"include_versions": True, "limit": 100, "cursor": cursor})
+        page = json.loads(raw)
+        if cursor:
+            assert set(page) == {"media_versions", "revision", "next_cursor"}
+        assert len(raw) <= runtime.TOOL_OUTPUT_LIMIT and 0 < len(page["media_versions"]) <= 100
+        seen.extend(row["version_id"] for row in page["media_versions"])
+        cursor = page["next_cursor"]
+        assert cursor is None or cursor == len(seen)
+    assert seen == list(versions)
+
+
+def test_version_traversal_sends_large_draft_once(monkeypatch):
+    from character_workflow.lib import agent_context_budget as budget, canvas_agent_runtime as runtime
+
+    pid = "canvas-12345678"
+    draft = "稿" * 10_000
+    versions = [{"version_id": f"v{i}", "kind": "image", "mime_type": "image/png",
+                 "width": 512, "height": 512, "origin": "upload"} for i in range(600)]
+    view = {"project_id": pid, "revision": 7, "nodes": [{"id": "n", "draft": {"prompt": draft}}],
+            "connections": [], "media_versions": versions}
+    monkeypatch.setattr(tools, "get_document", lambda *_args, **_kwargs: view.copy())
+    outputs = []
+    seen = []
+    cursor = 0
+    while cursor is not None:
+        page = runtime.canvas_view(pid, None, True, cursor=cursor)
+        raw = json.dumps(page, ensure_ascii=False)
+        assert len(raw) <= runtime.TOOL_OUTPUT_LIMIT
+        if outputs:
+            assert set(page) == {"media_versions", "revision", "next_cursor"}
+        else:
+            assert page["nodes"] == view["nodes"] and page["connections"] == []
+        seen.extend(page["media_versions"])
+        outputs.append({"type": "function_call_output", "output": raw})
+        cursor = page["next_cursor"]
+    assert len(outputs) == 12 and seen == versions
+    assert budget.estimate_input("", [], outputs) <= budget.DEFAULT_WINDOW * .8
