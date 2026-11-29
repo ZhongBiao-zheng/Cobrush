@@ -135,7 +135,7 @@ import {
 import { canEditCanvasDocument, canvasEditingLost, useCanvasArrangeShortcuts } from './canvas/useCanvasArrangeShortcuts';
 import {
   CANVAS_LOCKED_NOTICE, canvasImmovableIds, canvasKeptLockedNotice, canvasLockedDeletionSuffix, canvasLockOrigins,
-  canvasInheritedLock, canvasLockedLayerViews, canvasLockedResultStackRun, canvasLockToggle, canvasNodeLockView, canvasUniqueGroupMembership, keepCanvasLockedNodes, partitionCanvasLockedDeletion,
+  canvasInheritedLock, canvasLockedLayerViews, canvasLockedResultStackRun, canvasLockToggle, canvasNodeLockView, keepCanvasLockedNodes, partitionCanvasLockedDeletion,
   type CanvasNodeLockView,
 } from './canvas/canvasLock';
 import { useCanvasLocks } from './canvas/useCanvasLocks';
@@ -912,22 +912,8 @@ function CanvasEditorInner({
           && !currentNodeIds.has(node.id)) serverAddedNodeIds.add(node.id);
       }
       const serverAddedNodes = remote.nodes.filter(node => serverAddedNodeIds.has(node.id));
-      // 有效锁按服务端原文算。锁定分组本页没改过成员表时收下服务端的完整成员表（本地没有的节点除外）；
-      // 本页有待存的归属编辑（如撤销把成员还给别的组）时保留本地的，最后统一保证单一归属。
-      const remoteLocked = lockedIn(remote.nodes);
-      const baseGroups = new Map((serverBaseDocument.current?.nodes ?? []).flatMap(node => (
-        node.type === 'group' ? [[node.id, node.data.member_node_ids] as const] : [])));
-      const memberEditPending = (node: Extract<CanvasNode, { type: 'group' }>) => {
-        const base = baseGroups.get(node.id);
-        return !base || base.length !== node.data.member_node_ids.length
-          || base.some((id, index) => node.data.member_node_ids[index] !== id);
-      };
       const nodes = [...current.nodes.map(node => {
         const serverNode = remoteNodes.get(node.id);
-        if (node.type === 'group' && serverNode?.type === 'group' && remoteLocked.has(node.id) && !memberEditPending(node)) {
-          const members = serverNode.data.member_node_ids.filter(id => currentNodeIds.has(id) || serverAddedNodeIds.has(id));
-          return { ...node, data: { ...node.data, member_node_ids: members } };
-        }
         if (node.type === 'group' && serverNode?.type === 'group') {
           const additions = serverNode.data.member_node_ids.filter(id => serverAddedNodeIds.has(id));
           return additions.length ? { ...node, data: { ...node.data,
@@ -979,13 +965,13 @@ function CanvasEditorInner({
         ...current,
         revision: remote.revision,
         updated_at: remote.updated_at,
-        nodes: canvasUniqueGroupMembership(nodes, remoteLocked),
+        nodes,
         connections: [...current.connections, ...serverRunConnections],
         content_versions: acceptServerContentVersions(
           current.content_versions,
           remote.content_versions,
         ),
-      }, null, remoteLocked);
+      });
       preserveImageEditResultHistory(merged, serverAddedNodeIds);
       // 三方合并的基准跟着收下这批 run 涉及的节点：否则它们一直被当成「本页改过」，
       // Agent 之后再改同一个节点时，本地旧值会盖掉 Agent 的改动。
@@ -1015,7 +1001,7 @@ function CanvasEditorInner({
       if (saveQueued.current) saveQueued.current = merged;
       return merged;
     });
-  }, [lockedIn, preserveImageEditResultHistory]);
+  }, [preserveImageEditResultHistory]);
 
   // 出图记录的同步整体在 useCanvasJobSync 里：epoch 记账、兜底轮询、SSE 订阅都归它，
   // 这里只把「结果并回文档」这一半交出去。必须声明在下面那个切项目的 effect 之前——
