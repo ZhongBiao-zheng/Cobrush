@@ -20,7 +20,7 @@ from character_workflow.lib.atomic_io import atomic_write_bytes, atomic_write_js
 from character_workflow.lib.callers.declarative import DeclarativePendingError
 from character_workflow.lib.callers.tuzi_async import TuziAsyncPendingError
 from character_workflow.lib.canvas_locks import (
-    _read_locks_unlocked, assert_result_stack_regeneration_allowed, cover_has_locked_member, effective_locked_node_ids,
+    _read_locks_unlocked, assert_result_stack_regeneration_allowed, effective_locked_node_ids,
 )
 from character_workflow.lib.canvas_projects import (
     canvas_node_has_pending_run,
@@ -3162,18 +3162,6 @@ def _uses_incremental_candidates(job: Job) -> bool:
     return image_family(job.model) != "midjourney"
 
 
-def _keep_locked_result_frame(document, node, context):
-    if node.type in {"image", "video"} and not node.data.display.free_resize:
-        direct = _read_locks_unlocked(document.project_id).node_ids
-        locked = effective_locked_node_ids(document, direct)
-        if node.id in locked or cover_has_locked_member(node, locked):
-            # Version changes may otherwise resize a material node during synchronization.
-            return node.model_copy(update={"data": node.data.model_copy(update={
-                "display": node.data.display.model_copy(update={"free_resize": True}),
-            })})
-    return _keep_group_frame(document, node, context)
-
-
 def _keep_group_frame(document, node, context):
     if (not context.snapshot.normalized_params.get("group_run")
             or node.type not in {"image", "video"} or node.data.display.free_resize):
@@ -3290,7 +3278,7 @@ def _commit_canvas_candidate_attempt(
                     and node.data.active_run_id == context.run_id
                     and version is not None and not had_success
                 ):
-                    node = _keep_locked_result_frame(current, node, context)
+                    node = _keep_group_frame(current, node, context)
                     node = node.model_copy(update={
                         "data": node.data.model_copy(update={
                             "current_version_id": version.version_id,
@@ -3789,7 +3777,7 @@ def _finalize_canvas_run_under_locks(
             # run 已终结：active_run_id 归 None（#96），产物挂在 current_version_id 上。
             data_update: dict[str, object] = {"active_run_id": None}
             if should_display_version:
-                node = _keep_locked_result_frame(current, node, context)
+                node = _keep_group_frame(current, node, context)
                 data_update["current_version_id"] = (
                     text_primary.version_id
                     if job.kind == JobKind.TEXT and text_primary is not None
@@ -3848,7 +3836,7 @@ def _finalize_canvas_run_under_locks(
                 locked = effective_locked_node_ids(current, _read_locks_unlocked(project_id).node_ids)
                 if existing.id in locked:
                     candidate_node = candidate_node.model_copy(update={
-                        "position": existing.position, "size": existing.size,
+                        "position": existing.position,
                     })
                 nodes[existing_index] = candidate_node
             for item in source_inputs:

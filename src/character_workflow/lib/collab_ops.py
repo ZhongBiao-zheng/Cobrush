@@ -236,6 +236,8 @@ def _delete_nodes(document, nodes, op, client_id, owner):
                     layer.material_node_id = None
         elif node.type == "image" and node.data.result_stack:
             stack = node.data.result_stack
+            if deleted.isdisjoint(stack.member_node_ids):
+                continue
             stack.member_node_ids = [key for key in stack.member_node_ids if key not in deleted]
             if not stack.member_node_ids:
                 node.data.result_stack = None
@@ -245,13 +247,14 @@ def _delete_nodes(document, nodes, op, client_id, owner):
 
 
 def _detach_locked_members(document, group, nodes, locked):
-    if group.size is None or locked.isdisjoint(group.data.member_node_ids):
+    if group.size is None or not locked:
         return
     frame = node_rect(group, document)
     kept = []
     for key in group.data.member_node_ids:
-        if key in locked:
-            member = node_rect(nodes[key], document)
+        node = nodes.get(key)
+        if node is not None and (key in locked or cover_has_locked_member(node, locked)):
+            member = node_rect(node, document)
             if (member.x < frame.x or member.y < frame.y or member.right > frame.right
                     or member.y + member.height > frame.y + frame.height):
                 continue

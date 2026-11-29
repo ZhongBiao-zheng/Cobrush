@@ -123,14 +123,9 @@ def assert_result_stack_regeneration_allowed(document: CanvasDocument, target: C
         raise CanvasDocumentError("canvas_node_locked", f"节点已锁定：{target.title}。请先解锁再重新生成。")
 
 
-def _same_geometry(before: CanvasNode, after: CanvasNode) -> bool:
-    if (abs(before.position.x - after.position.x) > 1e-3
-            or abs(before.position.y - after.position.y) > 1e-3):
-        return False
-    if before.size is None or after.size is None:
-        return before.size is after.size
-    return (abs(before.size.width - after.size.width) <= 1e-3
-            and abs(before.size.height - after.size.height) <= 1e-3)
+def _same_position(before: CanvasNode, after: CanvasNode) -> bool:
+    return (abs(before.position.x - after.position.x) <= 1e-3
+            and abs(before.position.y - after.position.y) <= 1e-3)
 
 
 def assert_locked_nodes_preserved(
@@ -144,11 +139,9 @@ def assert_locked_nodes_preserved(
     for node in current.nodes:
         other = after.get(node.id)
         if node.id in locked:
-            members = _inherited_members(node)
-            if (other is None or node.type != other.type or not _same_geometry(node, other)
-                    or (members is not None and members != _inherited_members(other))):
+            if other is None or not _same_position(node, other):
                 violations.add(node.id)
-        elif other is not None and cover_has_locked_member(node, locked) and not _same_geometry(node, other):
+        elif other is not None and cover_has_locked_member(node, locked) and not _same_position(node, other):
             violations.update(locked.intersection(node.data.result_stack.member_node_ids))
     if violations:
         titles = "、".join([node.title for node in current.nodes if node.id in violations][:3])
