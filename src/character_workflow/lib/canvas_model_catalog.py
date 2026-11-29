@@ -1,5 +1,6 @@
 """Configured generation models exposed to Canvas tools."""
 from character_workflow.lib import keys
+from character_workflow.lib.generation_pricing import estimate_submission
 from character_workflow.lib.image_size_catalog import is_tuzi_gpt25
 from character_workflow.lib.canvas_tool_common import CanvasToolError
 
@@ -85,9 +86,10 @@ def model_rows(kind: str) -> list[dict]:
                 quality = ["low", "medium", "high", "xhigh", "max"]
             complexity = (["low", "medium", "high"]
                           if kind == "image" and supports_image_complexity(model.id) else None)
+            price = _default_cost(key, model, kind)
             rows.append({"alias": key.alias, "provider": key.provider, "model": model.id,
                          "name": model.name, "kind": kind, "protocol": configured.protocol,
-                         "reference_limits": limits, "estimated_cost_cny": None,
+                         "reference_limits": limits, "estimated_cost_cny": price,
                          "capabilities": {"count": count, "quality": quality,
                                           "complexity": complexity,
                                           "gif": (kind == "image"
@@ -101,8 +103,19 @@ def model_rows(kind: str) -> list[dict]:
                                           "resolution": None},
                          "request_limits": {"max_references": 12},
                          "capability_basis": "当前本地适配器约束；null 表示未确认，prepare 会校验已知限制",
-                         "price_basis": "费用待确认；以供应商实际账单为准"})
+                         "price_basis": "未计价" if price is None else "默认参数生成 1 份的估价，以供应商实际账单为准"})
     return _auto_rows(kind, rows) + rows
+
+
+def _default_cost(key, model, kind, durations=()):
+    params = {}
+    if kind == "video":
+        params = {"duration": 5 if not durations or 5 in durations else durations[0],
+                  "resolution": "720p", "ratio": "16:9"}
+    try:
+        return estimate_submission(key, model.id, kind, params)
+    except (OSError, ValueError, LookupError):
+        return None
 
 
 def _declarative_row(key, model, kind: str) -> dict | None:
@@ -115,10 +128,11 @@ def _declarative_row(key, model, kind: str) -> dict | None:
     images = (declared["reference_images"] if kind == "image"
               else max(declared["reference_images"], declared["frames"]))
     durations = declared["durations"]
+    price = _default_cost(key, model, kind, durations)
     return {"alias": key.alias, "provider": key.provider, "model": model.id,
             "name": model.name, "kind": kind, "protocol": "declarative",
             "reference_limits": {"image": images, "video": 0, "audio": 0},
-            "estimated_cost_cny": None,
+            "estimated_cost_cny": price,
             "capabilities": {"count": {"min": 1, "max": declared["max_count"]},
                              "quality": None, "complexity": None, "gif": False,
                              "transparent_background": False, "fixed_quality": None,
@@ -128,12 +142,12 @@ def _declarative_row(key, model, kind: str) -> dict | None:
                              "resolution": declared["resolutions"]},
             "request_limits": {"max_references": images},
             "capability_basis": "自定义接口模板声明",
-            "price_basis": "未计价"}
+            "price_basis": "未计价" if price is None else "默认参数生成 1 份的估价，以供应商实际账单为准"}
 
 
 def _auto_rows(kind: str, rows: list[dict]) -> list[dict]:
     """多家共有的模型加一行「自动」（alias 为 None，model 是路由 id）；组内每家都可用才给。"""
-    from character_workflow.lib.model_routes import list_routes
+    from character_workflow.lib.model_routes import list_routes, route_preview
 
     by_member = {(row["alias"], row["model"]): row for row in rows}
     auto = []
@@ -141,6 +155,10 @@ def _auto_rows(kind: str, rows: list[dict]) -> list[dict]:
         members = [by_member.get((m.alias, m.model_id)) for m in route.members]
         if len(members) < 2 or any(row is None for row in members):
             continue
-        auto.append({**members[0], "alias": None, "provider": None, "model": route.id,
+        _, candidate, _ = route_preview(route)
+        selected = next((m for m in members if m["alias"] == candidate), None)
+        auto.append({**members[0], "estimated_cost_cny": selected["estimated_cost_cny"] if selected else None,
+                     "price_basis": selected["price_basis"] if selected else "未计价",
+                     "alias": None, "provider": None, "model": route.id,
                      "name": route.name, "route_members": [m.alias for m in route.members]})
     return auto

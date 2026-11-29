@@ -2130,7 +2130,7 @@ class AgentSession(BaseModel):
 
 class CanvasAgentSession(AgentSession):
     project_id: str = Field(pattern=r"^canvas-[a-z0-9-]{8,64}$")
-    # 本会话新建的节点：Auto 模式下改它们算「新增」，不打断用户。
+    # 本会话新建的节点，仅供后续新节点排位。
     created_node_ids: list[str] = Field(default_factory=list, max_length=5000)
 
 

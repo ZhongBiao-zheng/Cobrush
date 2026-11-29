@@ -20,19 +20,17 @@ from character_workflow.lib import canvas_agent_runtime as runtime
 from character_workflow.lib import canvas_agent_skills as skills
 from character_workflow.lib import canvas_agent_vision as vision
 from character_workflow.lib import studio_agent_sessions as sessions
-from character_workflow.lib.atomic_io import atomic_write_json
 from character_workflow.lib.canvas_agent_schema import MAX_BATCH_GENERATIONS
-from character_workflow.lib.canvas_agent_tools import _size_checks, _transparency
+from character_workflow.lib.canvas_agent_tools import STOPPED_ITEM, TURN_STOP, _size_checks, _transparency, turn_stopped
 from character_workflow.lib.canvas_tool_common import CanvasToolError
 from character_workflow.lib.project_reference_assets import (
     asset_media_content,
     creation_asset_media_path,
     get_creation_asset,
 )
-from character_workflow.lib.jobs import output_slots, read_job, removed_output_slots
+from character_workflow.lib.jobs import list_jobs, output_slots, read_job, removed_output_slots
 from character_workflow.lib.schemas import (
     CANVAS_DRAFT_PARAM_FIELDS,
-    CanvasAgentPlan,
     JobParams,
     StudioAgentStep,
 )
@@ -41,8 +39,7 @@ INSTRUCTIONS = runtime.CORE + """
 
 ## 创作台
 参考素材使用用户附件、资产或本会话结果的 media_ref；本会话结果写作 `output:<job_id>:<序号>`，序号从 0 起。
-用 run_generation 或 run_generations 提交，设 wait=true 一起等待并看图；超时后按 job_id 继续等待。
-不调用 update_plan。"""
+用 run_generation 或 run_generations 提交，设 wait=true 一起等待并看图；超时后按 job_id 继续等待。"""
 
 
 REFERENCE_FIELDS = {
@@ -576,6 +573,11 @@ class StudioWorkspace:
 
         self.mutate(update)
 
+    def turn_job_statuses(self):
+        return {job.job_id: job.status.value for job in list_jobs()
+                if job.studio_agent_session_id == self.session_id
+                and job.studio_agent_turn_id == self.active_turn}
+
     def messages(self, items, turn_id):
         return runtime.display_messages(
             items, turn_id, describe=self.describe_tool, canvas_references=False
@@ -644,7 +646,9 @@ class StudioWorkspace:
             rows = []
             for index, item in enumerate(items):
                 row = {"index": index, "status": "rejected"}
-                if index not in rejected:
+                if index not in rejected and name == "run_generations" and turn_stopped():
+                    row.update(status="stopped", reason=STOPPED_ITEM)
+                elif index not in rejected:
                     try:
                         prices[index] = item_estimate(item, prepared[index])
                         jid = submit(self, item, prepared[index], call_id, index)
@@ -666,7 +670,8 @@ class StudioWorkspace:
                 **estimate,
                 **{
                     state: sum(row["status"] == state for row in rows)
-                    for state in ("submitted", "failed", "rejected")
+                    for state in ("submitted", "failed", "rejected", "stopped")
+                    if state != "stopped" or any(row["status"] == "stopped" for row in rows)
                 },
             }
         if name == "list_models":
@@ -684,13 +689,6 @@ class StudioWorkspace:
                 "name": args["name"],
                 "content": skills.read_skill_file(args["name"], args["path"]),
             }
-        if name == "update_plan":
-            plan = CanvasAgentPlan(items=args["items"], updated_at=sessions.now())
-            with sessions.locked_session(sid):
-                path = sessions.plan_path(sid)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                atomic_write_json(path, plan.model_dump(mode="json"))
-            return {"ok": True, "items": len(plan.items)}
         if name in {"get_run", "check_run"}:
             return result_view(sid, args["job_id"], name == "check_run")
         if name in {"read_media", "read_video_frames"}:
@@ -745,43 +743,41 @@ class StudioWorkspace:
         attached, omitted = vision.pick_attachments(images)
         return {"runs": views, "attach_images": attached, "omitted": omitted}
 
-    async def attach_generation_results(self, items):
-        # Only enrich this tool block. The stored submission receipt remains available
-        # for approval replay and accounting even if the wait is interrupted.
-        outputs = []
-        for item in reversed(items):
-            if not isinstance(item, dict) or item.get("type") != "function_call_output":
-                break
-            outputs.append(item)
-        if not outputs:
-            return items
-        pending = {item["call_id"] for item in outputs}
+    async def waited_output(self, output):
+        if runtime.is_tool_error(output):
+            return output
+        receipt = runtime._arguments(output)
+        ids = [row["job_id"] for row in receipt.get("items", [receipt]) if row.get("job_id")]
+        if not ids or "runs" in receipt:
+            return output
+        try:
+            result = await self.wait(ids)
+        except (OSError, ValueError, KeyError) as error:
+            result = {"runs": {jid: {"lookup_error": tool_error(error)} for jid in ids}}
+        return json.dumps({**receipt, **result}, ensure_ascii=False)
+
+    async def wait_for_approved(self, history):
+        # Approval handlers commit receipts before returning to the event loop. Replace each
+        # receipt in-place before the resumed model request, keeping even an interrupted wait safe.
         waiting = set()
-        for call in reversed(items[:-len(outputs)]):
-            if not isinstance(call, dict):
-                continue
-            if call.get("role") == "user" or not pending:
-                break
-            if call.get("type") == "function_call" and call.get("call_id") in pending:
-                pending.remove(call["call_id"])
-                if (call.get("name") in cost.GENERATION_TOOLS
-                        and runtime._arguments(call.get("arguments")).get("wait") is True):
-                    waiting.add(call["call_id"])
-        enriched = list(items)
-        for index, item in enumerate(outputs, 1):
-            if item["call_id"] not in waiting or runtime.is_tool_error(item["output"]):
-                continue
-            try:
-                receipt = json.loads(item["output"])
-            except (TypeError, ValueError):
-                continue  # A rejected approval has a plain-text output.
-            if not isinstance(receipt, dict):
-                continue
-            ids = [row["job_id"] for row in receipt.get("items", [receipt]) if row.get("job_id")]
-            if ids:
-                result = await self.wait(ids)
-                enriched[-index] = {**item, "output": json.dumps({**receipt, **result}, ensure_ascii=False)}
-        return enriched
+        start = len(history) - len(runtime._current_turn_items(history))
+        for index in range(start, len(history)):
+            item = history[index]
+            cid = item.get("call_id")
+            if item.get("type") == "function_call" and item["name"] in cost.GENERATION_TOOLS:
+                if runtime._arguments(item.get("arguments")).get("wait") is True:
+                    waiting.add(cid)
+            elif item.get("type") == "function_call_output" and cid in waiting:
+                waiting.discard(cid)
+                text = await self.waited_output(item["output"])
+                if text != item["output"]:
+                    history[index] = {**item, "output": text}
+                    def replace(current, now):
+                        entries = list(current.history)
+                        entries[index] = history[index]
+                        return {"history": entries}
+                    await asyncio.to_thread(self.mutate, replace)
+                    self.generation_outputs[cid] = text
 
     def tools(self):
         from agents import FunctionTool
@@ -791,7 +787,6 @@ class StudioWorkspace:
             "search_library",
             "load_skill",
             "read_skill_file",
-            "update_plan",
             "get_run",
             "check_run",
             "wait_for_run",
@@ -824,6 +819,7 @@ class StudioWorkspace:
 
             async def invoke(ctx, raw):
                 call_id = ctx.tool_call_id
+                ctx.context.started_calls.add(call_id)
                 if name.startswith("run_generation") and call_id in self.generation_outputs:
                     return self.generation_outputs[call_id]
                 try:
@@ -837,11 +833,15 @@ class StudioWorkspace:
                         ids = args["job_ids"] if name == "wait_for_runs" else [args["job_id"]]
                         output = json.dumps(await self.wait(ids), ensure_ascii=False)
                     else:
-                        output = await asyncio.to_thread(
-                            self.invoke_sync, name, args, ctx.context.scope, call_id
-                        )
-                        if name == "update_plan" and not runtime.is_tool_error(output):
-                            ctx.context.notify(self.event, {**self.address(), "kind": "plan"})
+                        TURN_STOP.set(ctx.context.stop)
+                        work = asyncio.to_thread(self.invoke_sync, name, args, ctx.context.scope, call_id)
+                        if name in cost.GENERATION_TOOLS:
+                            output = await ctx.context.write(call_id, work)
+                            if args.get("wait") is True:
+                                output = await self.waited_output(output)
+                            self.generation_outputs[call_id] = output
+                        else:
+                            output = await work
                 except (OSError, ValueError, KeyError, TypeError) as error:
                     output = tool_error(error)
                 if name in cost.GENERATION_TOOLS:

@@ -76,7 +76,7 @@ def _check_idle(project_id, group_id):
         raise RuntimeError(BUSY)
 
 
-def start(project_id, group_id, order, total_cny, *, confirmed_quote=None):
+def start(project_id, group_id, order, total_cny, *, confirmed_quote=None, run_id=None):
     with file_lock(projects.canvas_project_lock_path(project_id)):
         _check_idle(project_id, group_id)
         canvas_runs.recover_canvas_transactions_unlocked(project_id)
@@ -88,7 +88,7 @@ def start(project_id, group_id, order, total_cny, *, confirmed_quote=None):
             raise RuntimeError(STALE)
         if plan["cycle"] or plan["blocked"] or not order:
             raise ValueError("组里的连线有循环" if plan["cycle"] else "组里有未完成的草稿或没有可生成的节点")
-        run = {"run_id": "grun_" + secrets.token_hex(12), "group_id": group_id,
+        run = {"run_id": run_id or "grun_" + secrets.token_hex(12), "group_id": group_id,
                "order": order, "estimate_cny": total_cny, "unpriced": plan["unpriced"],
                "created_at": _now(), "revision": 0, "status": "running",
                "steps": [{**row, "status": "pending", "job_id": None, "error": None}

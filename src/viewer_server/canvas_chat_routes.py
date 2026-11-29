@@ -236,15 +236,6 @@ async def get_plan(project_id: str, session_id: str) -> CanvasAgentPlan | None:
     return await _call(plans.read_plan, project_id, session_id)
 
 
-def _reject_pending(current: CanvasAgentSession, _now: str) -> dict:
-    """停止 = 拒绝全部待确认操作，并且不再续跑。"""
-    outputs = [{"type": "function_call_output", "call_id": approval.call_id,
-                "output": "用户停止了这一轮，操作未执行。"}
-               for approval in current.pending_approvals]
-    return {"history": [*current.history, *outputs], "pending_approvals": [],
-            "status": "interrupted"}
-
-
 @router.post(f"{SESSION}/cancel", response_model=CanvasAgentSession)
 async def post_cancel(project_id: str, session_id: str) -> CanvasAgentSession:
     task = _tasks.get((project_id, session_id))
@@ -255,9 +246,13 @@ async def post_cancel(project_id: str, session_id: str) -> CanvasAgentSession:
         except asyncio.CancelledError:
             pass
     session = await _call(read_canvas_agent_session, project_id, session_id)
-    if session.status == "awaiting_approval":
-        session = await _call(mutate_canvas_agent_session, project_id, session_id,
-                              _reject_pending)
+    if session.status == "awaiting_approval" or (
+        session.status == "running" and not is_running(project_id, session_id)
+    ):
+        ws = runtime.CanvasWorkspace(project_id, session_id)
+        # 只收尾看到的那个状态：期间用户点了确认（已认领、正在执行），交给确认流程。
+        session = await _call(runtime.finish_failed, ws, ws.turn_id(session), "interrupted", "已停止",
+                              None, frozenset({session.status}))
         runtime.notify_session(hub.broadcast, project_id, session_id)
     return public_session(await _call(recover_if_stale, session))
 

@@ -80,11 +80,6 @@ def _summarize_output(name: str | None, output: str) -> str:
         if name == "get_canvas" and isinstance(data.get("nodes"), list):
             count = len(data["nodes"]) + data.get("omitted_nodes", 0)
             return f"[已折叠早期画布快照（共 {count} 个节点），以最新 get_canvas 为准]"
-        if name in ("load_skill", "read_skill_file"):
-            skills = data["skills"] if name == "load_skill" else [data]
-            names = [row["name"] for row in skills if not row.get("error")]
-            if names and len(names) == len(skills) and all(isinstance(n, str) and n for n in names):
-                return f"[已加载技能 {'、'.join(names)}，需要细则时重新读取]"
         if name in ("search_library", "search_team") and isinstance(data.get("assets"), list):
             return json.dumps(_asset_refs(data["assets"]), ensure_ascii=False)
         if name in ("wait_for_run", "wait_for_runs", "get_run"):
@@ -118,6 +113,8 @@ def fold_tool_outputs(items: list) -> list:
         if item.get("type") == "function_call":
             calls[call_id] = item.get("name")
         elif item.get("type") == "function_call_output":
+            if calls.get(call_id) in {"load_skill", "read_skill_file"}:
+                continue
             output = item.get("output")
             if isinstance(output, str) and len(output) > MAX_OUTPUT_CHARS:
                 result[index] = {**item, "output": _summarize_output(calls.get(call_id), output)}

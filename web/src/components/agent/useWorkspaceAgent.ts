@@ -269,8 +269,9 @@ export function useWorkspaceAgent(projectId: string | null, open: boolean, home 
     return list.sessions;
   }, [projectId]);
 
-  // 待办只用于显示：读不到不报错，保持上一次的。
+  // 待办只用于显示：读不到不报错，保持上一次的。创作台没有待办。
   const loadPlan = useCallback((sessionId: string) => {
+    if (projectId === null) return;
     getCanvasAgentPlan(projectId, sessionId).then(
       loaded => { if (sessionIdRef.current === sessionId) setPlan({ sessionId, value: loaded }); },
       () => undefined,

@@ -59,6 +59,12 @@ def canvas_agent_plan_path(project_id: str, session_id: str) -> Path:
     return canvas_project_dir(project_id) / "agent" / "plans" / f"{session_id}.json"
 
 
+def canvas_agent_submissions_dir(project_id: str, session_id: str) -> Path:
+    """会话里生成类调用的回执（canvas_agent_runtime.run_canvas_call）；删会话时一起删。"""
+    _validate_session_id(session_id)
+    return canvas_project_dir(project_id) / "agent" / "submissions" / session_id
+
+
 def _session_path(project_id: str, session_id: str) -> Path:
     _validate_session_id(session_id)
     return _sessions_dir(project_id) / f"{session_id}.json"
@@ -257,7 +263,7 @@ def delete_canvas_agent_session(
     session_id: str,
     expected_revision: int,
 ) -> str:
-    """会话文件与待办一起移进回收站（规格 2.1：对话进回收站、不弹确认、可撤销），返回 trash_id。
+    """会话文件、待办与生成回执一起移进回收站（规格 2.1：对话进回收站、不弹确认、可撤销），返回 trash_id。
     还原就是原样移回：会话目录按文件列出，不需要另外重建索引。"""
     from character_workflow.lib import trash
 
@@ -267,10 +273,12 @@ def delete_canvas_agent_session(
             current = _read_session_unlocked(project_id, session_id)
             if current.revision != expected_revision:
                 raise RuntimeError(f"revision_conflict:{current.revision}")
-            plan = canvas_agent_plan_path(project_id, session_id)
+            sidecars = [path for path in (canvas_agent_plan_path(project_id, session_id),
+                                          canvas_agent_submissions_dir(project_id, session_id))
+                        if path.exists()]
             return trash.move_to_trash(
                 "conversation",
                 current.title,
-                [_session_path(project_id, session_id), *([plan] if plan.exists() else [])],
+                [_session_path(project_id, session_id), *sidecars],
                 {"workspace": "canvas", "project_id": project_id, "session_id": session_id},
             )

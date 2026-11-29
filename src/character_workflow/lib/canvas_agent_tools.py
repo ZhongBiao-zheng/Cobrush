@@ -11,7 +11,9 @@ import io
 import logging
 import mimetypes
 import re
+import threading
 import uuid
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 from collections.abc import Callable
@@ -495,14 +497,14 @@ def _job_view(job: Job, *, agent: bool) -> dict:
     }
 
 
-def run(principal: Any, payload: CurrentRevisionRunInput) -> tuple[dict, Job]:
+def run(principal: Any, payload: CurrentRevisionRunInput, *, job_id: str | None = None) -> tuple[dict, Job]:
     """Submit one run; the caller schedules execution (server BackgroundTasks)."""
     from character_workflow.lib.canvas_runs import CanvasRunCommandError, submit_canvas_run
     authorize(principal, payload.project_id, "canvas_generate")
     try:
         job, document = submit_canvas_run(payload.project_id, payload.surface_node_id,
                                           payload.expected_revision if isinstance(payload, RunInput) else None,
-                                          payload.requested_count)
+                                          payload.requested_count, **({"job_id": job_id} if job_id else {}))
     except KeyError:
         raise CanvasToolError("INVALID_TARGET", "找不到这个生成节点", 404) from None
     except CanvasRunCommandError as error:
@@ -530,6 +532,16 @@ GENERATIONS_NOTE = ("部分成功不回滚：已提交的项照常运行并计�
                     "已提交的项也可能失败，用 {wait_tool} 查看每一项的最终结果。")
 
 
+# 本轮的停止标记，随工具调用的上下文进线程（asyncio.to_thread 复制 contextvars）。
+TURN_STOP: ContextVar[threading.Event | None] = ContextVar("agent_turn_stop", default=None)
+STOPPED_ITEM = "用户停止了这一轮，这一项没有提交"
+
+
+def turn_stopped() -> bool:
+    stop = TURN_STOP.get()
+    return stop is not None and stop.is_set()
+
+
 def submit_batch(items: list[dict], submit: Callable[[dict], tuple[dict, list[str]]], *,
                  wait_tool: str, document_tool: str, rejected: frozenset[int] = frozenset()) -> tuple[dict, list[str]]:
     """Each accepted item runs independently. Always return the IDs already submitted."""
@@ -544,6 +556,9 @@ def submit_batch(items: list[dict], submit: Callable[[dict], tuple[dict, list[st
         row = {"index": index, "surface_node_id": item["surface_node_id"], "count": item["count"]}
         if index in rejected:
             rows.append({**row, "status": "rejected", "reason": "用户在确认卡上拒绝了这一项"})
+            continue
+        if turn_stopped():
+            rows.append({**row, "status": "stopped", "reason": STOPPED_ITEM})
             continue
         try:
             result, new_nodes = submit(item)
@@ -563,7 +578,8 @@ def submit_batch(items: list[dict], submit: Callable[[dict], tuple[dict, list[st
                      "result_node_id": result.get("result_node_id")})
         created.extend(new_nodes)
     counts = {status: sum(1 for row in rows if row["status"] == status)
-              for status in ("submitted", "rejected", "failed")}
+              for status in ("submitted", "rejected", "failed", "stopped") if status != "stopped"
+              or any(row["status"] == "stopped" for row in rows)}
     return {"items": rows, **counts, "note": GENERATIONS_NOTE.format(wait_tool=wait_tool)}, created
 
 

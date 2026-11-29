@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -14,7 +15,7 @@ from character_workflow.lib import canvas_specs
 from character_workflow.lib.canvas_specs import spec_filename, validate_text
 from character_workflow.lib.file_lock import file_lock
 from character_workflow.lib.schemas import TeamLibraryMount
-from character_workflow.lib.team_library import reachable_mounts
+from character_workflow.lib.team_library import library_reachable, list_mounts, reachable_mounts
 from character_workflow.lib.team_library_index import cache_dir
 
 SPECS_DIR = "specs"
@@ -35,9 +36,10 @@ def _spec_path(mount: TeamLibraryMount, name: str) -> Path:
 
 def _read_text(mount: TeamLibraryMount, name: str) -> str:
     path = _spec_path(mount, name)
-    if not path.is_file():
+    try:
+        return validate_text(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
         return ""
-    return validate_text(path.read_text(encoding="utf-8"))
 
 
 def _category_files(mount: TeamLibraryMount) -> dict[str, str]:
@@ -81,6 +83,8 @@ def write_team_spec(mount: TeamLibraryMount, text: str, category: str | None = N
                 atomic_write_json(_spec_path(mount, INDEX_FILE), {"categories": mapping})
             filename = mapping[category]
         atomic_write_text(_spec_path(mount, filename), text)
+        if category is None:
+            atomic_write_text(_snapshot_path(mount), text)
 
 
 # ── 给画布 Agent：项目规范在前，团队规范在后，冲突以项目为准 ─────────────────────────
@@ -106,10 +110,40 @@ def _clip(text: str, limit: int) -> str:
     return text[:limit] + (f"\n（规范超过 {limit} 字，已截断）" if len(text) > limit else "")
 
 
+def _snapshot_path(mount: TeamLibraryMount) -> Path:
+    """整体规范最近一次读到的内容，按挂载位置分开存：同一个库的两份副本同步进度可能不同。"""
+    digest = hashlib.sha256(mount.mount_path.encode("utf-8")).hexdigest()[:16]
+    return cache_dir(mount.library_id) / f"team-spec-{digest}.md"
+
+
+def _overall_spec(mount: TeamLibraryMount) -> str:
+    """库可达时读现在的并更新快照；不可达时用快照，系统提示不随主机在线状态变。"""
+    snapshot = _snapshot_path(mount)
+    with file_lock(cache_dir(mount.library_id) / "specs.lock"):
+        try:
+            cached = snapshot.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            cached = None
+        if not library_reachable(mount):
+            return cached or ""
+        try:
+            live = _read_text(mount, TEAM_FILE)
+        except (OSError, ValueError):
+            return cached or ""
+        # An empty spec on a reachable mount clears the snapshot. Check reachability
+        # again in case the mount disappeared between the manifest and spec reads.
+        if not live and not library_reachable(mount):
+            return cached or ""
+        if live != cached:
+            atomic_write_text(snapshot, live)
+        return live
+
+
 def agent_instructions(project_id: str) -> str:
     """系统提示词里的整体规范：项目规范 + 本画布挂载各库的团队整体规范。"""
     text = canvas_specs.instructions(project_id)
-    teams = _team_texts(project_id, lambda specs: specs["team"])
+    teams = [(mount.name, body) for mount in sorted(list_mounts(project_id), key=lambda m: m.library_id)
+             if (body := _overall_spec(mount))]
     if not teams:
         return text
     sections = "".join(f"\n\n## 团队规范（{name}）\n{_clip(body, _TEAM_LIMIT)}" for name, body in teams)

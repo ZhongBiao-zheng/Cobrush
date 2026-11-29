@@ -1720,7 +1720,7 @@ def submit_canvas_run(
     surface_node_id: str,
     expected_revision: int | None,
     requested_count: int = 1,
-    *, borrow: BorrowedGeneration | None = None,
+    *, borrow: BorrowedGeneration | None = None, job_id: str | None = None,
 ) -> tuple[Job, CanvasDocument]:
     """Atomically freeze one persisted draft into a Job and visible result surface."""
     with file_lock(canvas_project_lock_path(project_id)):
@@ -1739,7 +1739,7 @@ def submit_canvas_run(
         if borrow:
             borrow.attribute(prepared.key, prepared.model, prepared.job_params)
         return commit_canvas_generation_under_lock(project_id, current, surface, prepared,
-                                                   job_id=borrow.job_id if borrow else None)
+                                                   job_id=borrow.job_id if borrow else job_id)
 
 
 def submit_reverse_prompt_run(

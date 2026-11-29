@@ -423,3 +423,43 @@ def test_team_spec_index_tolerates_bad_rows_and_rejects_symlinked_specs(canvas, 
     specs_dir.symlink_to(tmp_path / "elsewhere", target_is_directory=True)
     with pytest.raises(ValueError, match="团队规范路径不可用"):
         write_team_spec(team.mount, "x")
+
+
+def test_team_instructions_survive_disconnect_and_follow_updates_and_unmount(canvas, team):
+    from character_workflow.lib.canvas_agent_runtime import CanvasWorkspace
+    from character_workflow.lib.team_library import unmount_library
+    from character_workflow.lib.team_library_specs import write_team_spec
+
+    ws = CanvasWorkspace(canvas.project.project_id, "")
+    folder = Path(team.mount.mount_path)
+    unplugged = folder.with_name("unplugged")
+    write_team_spec(team.mount, "蓝色")
+    first = ws.instructions(None).encode()
+    folder.rename(unplugged)
+    assert ws.instructions(None).encode() == first
+    unplugged.rename(folder)
+    write_team_spec(team.mount, "紫色")
+    second = ws.instructions(None)
+    assert "紫色" in second and second.encode() != first
+    write_team_spec(team.mount, "")
+    assert "紫色" not in ws.instructions(None)
+    write_team_spec(team.mount, "紫色")
+    assert ws.instructions(None) == second
+    unmount_library(team.mount.library_id, ws.project_id)
+    assert "紫色" not in ws.instructions(None)
+
+
+def test_catalog_prices_default_generation_without_submitting(canvas, monkeypatch):
+    from character_workflow.lib import canvas_model_catalog as catalog
+    db = keys.read_keys_db()
+    key = db.keys[0]
+    key.models.append(keys.ModelSpec(id="kling-v2", name="video", modality="video", protocol="kling"))
+    keys.write_keys_db(db)
+    priced = []
+    def price(key, model, kind, params):
+        priced.append((kind, params))
+        return 0.0 if kind == "image" else 1.25
+    monkeypatch.setattr(catalog, "estimate_submission", price)
+    assert catalog.model_rows("image")[0]["estimated_cost_cny"] == 0
+    assert catalog.model_rows("video")[0]["estimated_cost_cny"] == 1.25
+    assert priced == [("image", {}), ("video", {"duration": 5, "resolution": "720p", "ratio": "16:9"})]

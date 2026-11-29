@@ -1,7 +1,7 @@
 """画布内置 Agent：一轮对话 = OpenAI Agents SDK 跑到结束或停在待确认。
 
 - 工具直接调用 canvas_agent_tools（principal=local），和外部 MCP 共用一套业务层与校验。
-- 权限：「审查」每次改动都确认；「Auto」只放行新增（生成、建节点、连线，以及改本会话新建的节点）。
+- 权限：「审查」每次改动都确认；「Auto」放行普通写操作，生成按本轮累计估价与金额门槛确认。
 - 待确认时不保存 SDK 内部状态：会话里只存 input items + 待确认清单；用户裁决后由这里执行或拒绝，
   把 function_call_output 补进历史，再从历史续跑一轮。
 - 图片在历史里只存 atelier-media://<version_id>，每轮发给模型前才换成缩略图 data URL。
@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -21,6 +22,8 @@ from typing import Any, Awaitable, Callable
 
 from character_workflow.lib.agent_instructions import CORE
 from character_workflow.lib import agent_context, agent_usage, canvas_templates
+from character_workflow.lib.atomic_io import atomic_write_json, read_text_with_retry
+from character_workflow.lib.file_lock import file_lock
 from character_workflow.lib import canvas_agent_cost as cost
 from character_workflow.lib import canvas_agent_layout as layout
 from character_workflow.lib import canvas_group_runs as group_runs
@@ -37,7 +40,8 @@ from character_workflow.lib.canvas_agent_schema import (
     CurrentRevisionRunInput, GetRunInput,
 )
 from character_workflow.lib.canvas_agent_sessions import (
-    mutate_canvas_agent_session, read_canvas_agent_session, with_appended_messages,
+    canvas_agent_submissions_dir, mutate_canvas_agent_session, read_canvas_agent_session,
+    with_appended_messages,
 )
 from character_workflow.lib.canvas_projects import read_canvas_document
 from character_workflow.lib.schemas import (
@@ -121,20 +125,17 @@ class TurnContext:
     # 工具在本轮里推送面板事件用（update_plan 写完待办推 kind=plan）；测试里不传就不推。
     notify: Notify | None = None
     spend: cost.TurnSpend = field(default_factory=cost.TurnSpend)
-    # 本轮提交的生成：run_id → 结果节点 id。停止时据此说明还有几个生成在跑、在哪个节点。
-    submitted_runs: dict[str, str] = field(default_factory=dict)
+    started_calls: set[str] = field(default_factory=set)
+    # 用户停止后置位：批量生成每项提交前检查，已在提交中的项照常完成并留回执。
+    stop: threading.Event = field(default_factory=threading.Event)
 
-    def record_submitted(self, text: str) -> None:
-        try:
-            result = json.loads(text)
-        except (TypeError, ValueError):
-            return
-        if not isinstance(result, dict):
-            return
-        rows = result["items"] if isinstance(result.get("items"), list) else [result]
-        for row in rows:
-            if isinstance(row, dict) and row.get("run_id") and row.get("status", "submitted") != "rejected":
-                self.submitted_runs[str(row["run_id"])] = str(row.get("result_node_id") or "")
+    # An SDK cancellation cannot cancel a filesystem transaction already running in a thread.
+    writes: dict[str, asyncio.Task] = field(default_factory=dict)
+
+    async def write(self, call_id, operation):
+        task = asyncio.create_task(operation)
+        self.writes[call_id] = task
+        return await asyncio.shield(task)
 
 
 # ── 权限 ────────────────────────────────────────────────────────────────────────
@@ -302,7 +303,7 @@ def _with_draft_aliases(changes: list, scope: ModelScope) -> list:
 
 def execute_tool(project_id: str, tool: str, arguments: dict, scope: ModelScope = ALL_MODELS,
                  created_ids: frozenset[str] = frozenset(),
-                 rejected: frozenset[int] = frozenset()) -> tuple[dict, list[str]]:
+                 rejected: frozenset[int] = frozenset(), submission_key: str = "") -> tuple[dict, list[str]]:
     """Run one tool call; returns (result, node ids it created). Raises CanvasToolError.
 
     created_ids: 本会话已建的节点，新节点排位时用来找「上一次出图」。
@@ -337,7 +338,7 @@ def execute_tool(project_id: str, tool: str, arguments: dict, scope: ModelScope 
             members = next(n.data.member_node_ids for n in doc.nodes if n.id == gid)
             return {"group_id": gid, "node_ids": [gid, *members]}
         result = _with_fresh_revision(project_id, insert)
-        return {"group_id": result["group_id"]}, result["node_ids"]
+        return result, result["node_ids"]
     if tool == "list_models":
         payload = CanvasListModelsInput(project_id=project_id, mode=arguments.get("mode", "image"))
         tools.authorize(LOCAL, payload.project_id, "canvas_read")
@@ -371,15 +372,33 @@ def execute_tool(project_id: str, tool: str, arguments: dict, scope: ModelScope 
     if tool == "apply_changes":
         def apply(revision: int) -> dict:
             # 新节点的位置不用模型给的，按「上一次出图右侧、不重叠」重新排（见 canvas_agent_layout）。
+            document = read_canvas_document(project_id)
             changes = layout.with_auto_positions(
-                read_canvas_document(project_id),
+                document,
                 _with_draft_aliases(arguments.get("changes") or [], scope), created_ids)
-            return tools.apply_changes(LOCAL, ApplyChangesInput(
-                project_id=project_id, expected_revision=revision, changes=changes))
+            payload = ApplyChangesInput(project_id=project_id, expected_revision=revision, changes=changes)
+            result = tools.apply_changes(LOCAL, payload)
+            # A disconnected edge and a removed node cannot be looked up after the edit.
+            edges = {edge.id: edge for edge in document.connections}
+            titles = {node.id: node.title for node in document.nodes}
+            for change in payload.changes:
+                if change.op == "disconnect" and (edge := edges.get(change.connection_id)):
+                    result.setdefault("disconnected_nodes", []).extend([edge.source_node_id, edge.target_node_id])
+                if change.op == "remove_node":
+                    result.setdefault("removed_nodes", {})[change.node_id] = titles.get(change.node_id)
+            return result
         result = _with_fresh_revision(project_id, apply)
         return result, list(result.get("node_ids") or [])
     if tool == "run_group":
         group_id = arguments["group_id"]
+        run_id = "grun_" + submission_key[:24] if submission_key else None
+        if run_id:
+            try:
+                run = group_runs._load(project_id, run_id)
+            except FileNotFoundError:
+                pass
+            else:
+                return _group_receipt(run), []
         plan = group_plan(project_id, group_id)
         quote = quote_id(project_id, group_id, plan)
         if not arguments.get("quote_id"):
@@ -390,22 +409,40 @@ def execute_tool(project_id: str, tool: str, arguments: dict, scope: ModelScope 
             _check_generation_allowed(project_id, node_id, scope)
         try:
             run = group_runs.start(project_id, group_id, plan["order"], plan["total_cny"],
-                                   confirmed_quote=quote)
+                                   confirmed_quote=quote, run_id=run_id)
         except RuntimeError as error:
             raise CanvasToolError("REVISION_CONFLICT", str(error), 409) from error
-        return {"group_run_id": run["run_id"], "order": run["order"], "status": run["status"],
-                "submitted_estimate_cny": run["estimate_cny"]}, []
+        return _group_receipt(run), []
     if tool == "run_generation":
+        job_id = "canvas-agent-" + submission_key if submission_key else None
+        if job_id:
+            # Under the call lock, recover even a crash between the job transaction and receipt.
+            from character_workflow.lib.canvas_runs import recover_canvas_transactions
+            from character_workflow.lib.jobs import read_job
+            recover_canvas_transactions(project_id)
+            try:
+                job = read_job(job_id)
+            except FileNotFoundError:
+                pass
+            else:
+                view = tools._job_view(job, agent=False)
+                return {"revision": _current_revision(project_id), **view}, [view["result_node_id"]]
         _check_generation_allowed(project_id, arguments["surface_node_id"], scope)
 
         result, job = tools.run(LOCAL, CurrentRevisionRunInput(
             project_id=project_id, surface_node_id=arguments["surface_node_id"],
-            requested_count=arguments.get("count", 1)))
+            requested_count=arguments.get("count", 1)), **({"job_id": job_id} if job_id else {}))
         _schedule_canvas_job(job.job_id)
         return result, [result["result_node_id"]] if result.get("result_node_id") else []
     if tool == "run_generations":
-        return tools.submit_batch(_generation_items(arguments),
-                                  lambda item: execute_tool(project_id, "run_generation", item, scope),
+        items = _generation_items(arguments)
+        indexes = {item["surface_node_id"]: index for index, item in enumerate(items)}
+
+        def submit(item):
+            key = f"{submission_key}-{indexes[item['surface_node_id']]}" if submission_key else ""
+            return execute_tool(project_id, "run_generation", item, scope, submission_key=key)
+
+        return tools.submit_batch(items, submit,
                                   wait_tool="wait_for_runs", document_tool="get_canvas", rejected=rejected)
     if tool.startswith(PLUGIN_TOOL_PREFIX):
         return _execute_plugin_tool(project_id, tool, arguments)
@@ -463,12 +500,72 @@ def canvas_view(project_id: str, node_ids: list[str] | None) -> dict:
     return overview
 
 
+def _group_receipt(run):
+    return {"group_run_id": run["run_id"], "order": run["order"], "status": "running",
+            "submitted_estimate_cny": run["estimate_cny"]}
+
+
+def _receipt_path(project_id, session_id, call_id):
+    """生成类调用的回执：按会话放在项目目录里，删会话一起进回收站，不进项目导出包。"""
+    identity = json.dumps([project_id, session_id, call_id], separators=(",", ":"))
+    digest = hashlib.sha256(identity.encode()).hexdigest()
+    return canvas_agent_submissions_dir(project_id, session_id) / f"{digest}.json"
+
+
+def _read_receipt(path):
+    try:
+        return json.loads(read_text_with_retry(path))
+    except FileNotFoundError:
+        return None
+
+
+def _submitted_by_key(project_id, digest):
+    """按回执摘要找已建的生成：任务 ID 与分组运行 ID 都由摘要确定（见 execute_tool）。"""
+    from character_workflow.lib.jobs import list_jobs
+    prefix = f"canvas-agent-{digest}"
+    runs, groups = {}, {}
+    try:
+        for job in list_jobs():
+            if job.canvas_run and (job.job_id == prefix or job.job_id.startswith(prefix + "-")):
+                runs[job.canvas_run.run_id] = tools._job_view(job, agent=False).get("result_node_id")
+    except (OSError, ValueError):
+        pass
+    try:
+        run = group_runs._load(project_id, "grun_" + digest[:24])
+    except (OSError, KeyError, ValueError):
+        pass
+    else:
+        groups[run["run_id"]] = run.get("group_id")
+    return runs, groups
+
+
+def run_canvas_call(project_id, session_id, call_id, name, args, scope, created, rejected, prices):
+    def execute(key=""):
+        text, nodes = run_tool_safely(project_id, name, args, scope, created, rejected, key)
+        return cost.with_submitted_estimate(text, prices) if prices else text, nodes
+
+    paid = name in cost.GENERATION_TOOLS or (name == "run_group" and args.get("quote_id"))
+    if not paid or not session_id or not call_id:
+        return execute()
+    path = _receipt_path(project_id, session_id, call_id)
+    with file_lock(path.with_suffix(".lock")):
+        receipt = _read_receipt(path)
+        if receipt is not None and "output" in receipt:
+            return receipt["output"], receipt["created"]
+        # 先登记「已开始」：执行到一半进程退出，恢复时按摘要找回已建的任务；
+        # 再执行一次时任务 ID 不变，已建的直接复用。
+        atomic_write_json(path, {"call_id": call_id, "tool": name})
+        text, nodes = execute(path.stem)
+        atomic_write_json(path, {"call_id": call_id, "tool": name, "output": text, "created": nodes})
+        return text, nodes
+
+
 def run_tool_safely(project_id: str, tool: str, arguments: dict, scope: ModelScope = ALL_MODELS,
                     created_ids: frozenset[str] = frozenset(),
-                    rejected: frozenset[int] = frozenset()) -> tuple[str, list[str]]:
+                    rejected: frozenset[int] = frozenset(), submission_key: str = "") -> tuple[str, list[str]]:
     """Tool output text for the model; errors become text the model can react to."""
     try:
-        result, created = execute_tool(project_id, tool, arguments, scope, created_ids, rejected)
+        result, created = execute_tool(project_id, tool, arguments, scope, created_ids, rejected, submission_key)
     except CanvasToolError as error:
         return f"错误（{error.code}）：{error.message}", []
     except (KeyError, TypeError, ValueError) as error:
@@ -512,7 +609,7 @@ TOOL_SPECS: dict[str, tuple[str, dict]] = {
                            "category": {"type": "string"},
                            "limit": {"type": "integer", "minimum": 1, "maximum": 12}}}),
     "search_team": ("搜索本画布挂载的团队库里的图片，按类别或标题关键词，返回资产 ID（team:…）、标题、类别、"
-                    "标签、作者和团队库名，并附缩略图。合并两库结果优先选 3–5 张同类、0–2 张相关类，总数不超过模型参考图上限。无匹配时说明并按规范继续。回复列出各图标题、类别、团队库来源与选择理由。",
+                    "标签、作者和团队库名，并附缩略图。合并两库结果优先选 3–5 张同类、0–2 张相关类，总数不超过模型参考图上限。无匹配时说明并按规范继续。",
                     {"type": "object", "properties": {
                         "query": {"type": "string", "maxLength": 60},
                         "category": {"type": "string"},
@@ -746,9 +843,12 @@ def build_tools() -> list:
 
     def make(name: str, description: str, schema: dict) -> FunctionTool:
         quotes = {}
+        replayed = set()
 
         async def invoke(ctx, raw: str) -> str:
             turn: TurnContext = ctx.context
+            if call_id := getattr(ctx, "tool_call_id", None):
+                turn.started_calls.add(call_id)
             arguments = json.loads(raw or "{}")
             if name == "wait_for_run":
                 return await _wait_for_run(turn.project_id, str(arguments.get("run_id", "")))
@@ -757,21 +857,30 @@ def build_tools() -> list:
             if name == "wait_for_runs":
                 run_ids = arguments.get("run_ids")
                 return await _wait_for_runs(turn.project_id, run_ids if isinstance(run_ids, list) else [])
-            text, created = await asyncio.to_thread(run_tool_safely, turn.project_id, name,
-                                                    arguments, turn.scope,
-                                                    frozenset(turn.created_node_ids))
-            if name in cost.GENERATION_TOOLS:
-                call_id = ctx.tool_call_id
-                text = cost.with_submitted_estimate(text, quotes.pop(call_id, []))
+            tools.TURN_STOP.set(turn.stop)
+            text, created = await asyncio.to_thread(
+                run_canvas_call, turn.project_id, turn.session_id, call_id, name, arguments,
+                turn.scope, frozenset(turn.created_node_ids), frozenset(), quotes.pop(call_id, []))
+            if call_id in replayed:
+                replayed.discard(call_id)
+            elif name in cost.GENERATION_TOOLS:
                 turn.spend.finish(call_id, text)
-                turn.record_submitted(text)
             elif name == "run_group" and arguments.get("quote_id"):
                 turn.spend.finish(ctx.tool_call_id, text)
             turn.created_node_ids.update(created)
             return text
 
+        async def tracked_invoke(ctx, raw):
+            if name in READ_TOOLS or name in read_only_plugin_tools:
+                return await invoke(ctx, raw)
+            return await ctx.context.write(ctx.tool_call_id, invoke(ctx, raw))
+
         async def approval(ctx, arguments: dict, call_id: str) -> bool:
             turn: TurnContext = ctx.context
+            if (turn.session_id and (name in cost.GENERATION_TOOLS or name == "run_group")
+                    and _receipt_path(turn.project_id, turn.session_id, call_id).is_file()):
+                replayed.add(call_id)
+                return False
             if not arguments_valid(turn.project_id, name, arguments):
                 return False  # 执行时会因校验失败直接返回错误，没有任何副作用
             if name == "run_group" and not arguments.get("quote_id"):
@@ -798,7 +907,7 @@ def build_tools() -> list:
         # 只读工具直接给 False：部分模型（Tuzi 的 Claude）对无参工具传空字符串参数，SDK 判为
         # 「参数无法解析」后会无视回调、一律要求人工确认，读画布也弹确认卡。
         return FunctionTool(name=name, description=description, params_json_schema=schema,
-                            on_invoke_tool=invoke, strict_json_schema=False,
+                            on_invoke_tool=tracked_invoke, strict_json_schema=False,
                             needs_approval=False if name in READ_TOOLS or name in read_only_plugin_tools
                             else approval)
 
@@ -1239,6 +1348,7 @@ def build_agent(session: CanvasAgentSession, on_gateway_wait: Callable[[], None]
         raise CanvasToolError("MODEL_UNAVAILABLE", SOCKS_PROXY_MESSAGE, 422) from None
     settings = ModelSettings(reasoning=Reasoning(effort=session.effort)) if session.effort \
         else ModelSettings()
+    settings.preserve_raw_usage = True
     # SDK 只为 OpenAI 官方地址默认请求流式用量；兼容地址也必须显式请求末尾的 usage 块。
     if llm_protocols.speaks_openai(protocol) and protocol != llm_protocols.OPENAI_RESPONSES:
         settings.include_usage = True
@@ -1378,10 +1488,11 @@ class CanvasWorkspace:
         arguments = _arguments(approval.arguments)
         rows = generation_rows(self.project_id, arguments, []) if approval.tool == "run_generations" else []
         prices = generation_prices(self.project_id, approval.tool, arguments) if approval.tool in cost.GENERATION_TOOLS else []
-        text, nodes = run_tool_safely(self.project_id, approval.tool, arguments, ModelScope.of(session),
-                                      frozenset(session.created_node_ids) | created, rejected)
+        text, nodes = run_canvas_call(self.project_id, self.session_id, getattr(approval, "call_id", None),
+                                      approval.tool, arguments, ModelScope.of(session),
+                                      frozenset(session.created_node_ids) | created, rejected, prices)
         record = generations_record(rows, text) if rows and not is_tool_error(text) else None
-        return cost.with_submitted_estimate(text, prices) if prices else text, nodes, record
+        return text, nodes, record
 
 
 class DeltaBuffer:
@@ -1391,8 +1502,44 @@ class DeltaBuffer:
         self.pending = ""
         self.last = 0.0
         self.context: TurnContext | None = None
+        # SDK 已接收的每次模型响应（on_llm_end），工具回执由 on_tool_end 追加在同一组后面。
+        self.responses: list[list[dict]] = []
+        self.base_length = 0
+        # 流式文字：读流的任务与 SDK hook 不在同一个任务里，二者谁先谁后都可能。
+        # 按「流里已结束的响应数」与「hook 收到的响应数」对齐，只补 hook 还没收到的那部分文字。
+        self.partial_text = ""
+        self.stream_completed = 0
+        self.completed_text = ""
+
+    def observe_response(self, response):
+        self.responses.append(_jsonable(response.to_input_items()))
+        if observe := getattr(self.workspace, "observe_response", None):
+            observe(response)
+
+    async def settle_writes(self):
+        if self.context and self.context.writes:
+            await asyncio.gather(*self.context.writes.values(), return_exceptions=True)
+
+    def interrupted_items(self):
+        """中断时本轮已发生的条目。调用只取 SDK 已接收的响应里的；hook 还没收到的响应
+        （流已结束或只流了一半）只留文字：它的调用没有执行过，参数也可能不完整。"""
+        items = [item for block in self.responses for item in block]
+        for cid, write in (self.context.writes.items() if self.context else ()):
+            # 写操作已落盘、on_tool_end 还没来得及记：回执以落盘结果为准。
+            if write.done() and not write.cancelled() and write.exception() is None:
+                items.append({"type": "function_call_output", "call_id": cid, "output": write.result()})
+        texts = []
+        if self.stream_completed > len(self.responses):
+            texts.append(self.completed_text)
+        if self.stream_completed >= len(self.responses):
+            texts.append(self.partial_text)
+        for text in texts:
+            if text.strip():
+                items.append({"role": "assistant", "content": redact(text)})
+        return items
 
     def add(self, text: str) -> None:
+        self.partial_text += text
         self.pending += text
         if time.monotonic() - self.last >= DELTA_FLUSH_SECONDS:
             self.flush()
@@ -1423,8 +1570,6 @@ def _run_config(workspace):
 
     async def attach(data) -> ModelInputData:
         items = list(data.model_data.input)
-        if attach_results := getattr(workspace, "attach_generation_results", None):
-            items = await attach_results(items)
         items = await asyncio.to_thread(prepare, items)
         return ModelInputData(input=items, instructions=data.model_data.instructions)
 
@@ -1441,16 +1586,19 @@ async def _run_model(session: CanvasAgentSession, history: list[dict], buffer: D
                           set(getattr(session, "created_node_ids", ())), ModelScope.of(session),
                           session.session_id, session.model_alias or "", session.model or "",
                           buffer.notify, cost.TurnSpend(session.history))
-    # 停止时 run_model 不会返回：上下文挂在 buffer 上，停止结论行要读本轮提交过的生成。
+    # 中断不返回结果，保留上下文以便核对已启动的调用和正在落盘的写操作。
     buffer.context = context
     result = Runner.run_streamed(agent, history, context=context, max_turns=MAX_TURNS,
-                                 hooks=usage_hooks(getattr(buffer.workspace, "observe_response", None)),
+                                 hooks=usage_hooks(buffer.observe_response, buffer.responses),
                                  run_config=_run_config(buffer.workspace))
     async for event in result.stream_events():
         data = getattr(event, "data", None)
         if getattr(event, "type", "") == "raw_response_event" \
                 and getattr(data, "type", "") == "response.output_text.delta":
             buffer.add(data.delta)
+        elif getattr(data, "type", "") == "response.completed":
+            buffer.stream_completed += 1
+            buffer.completed_text, buffer.partial_text = buffer.partial_text, ""
         elif getattr(event, "type", "") == "run_item_stream_event" \
                 and getattr(event, "name", "") == "tool_called":
             buffer.tool(str(getattr(getattr(event.item, "raw_item", None), "name", "")))
@@ -1458,20 +1606,28 @@ async def _run_model(session: CanvasAgentSession, history: list[dict], buffer: D
     return result, context
 
 
-def usage_hooks(observe_response=None):
+def usage_hooks(observe_response=None, responses=None):
     """每次对话模型请求结束就记一行用量：中途失败、被停止的轮次，已经发生的请求也记得上。"""
     from agents import RunHooks
 
     class UsageHooks(RunHooks):
+        async def on_tool_end(self, context, agent, tool, result):
+            if responses:
+                responses[-1].append({"type": "function_call_output", "call_id": context.tool_call_id,
+                                      "output": str(result)})
+                context.context.writes.pop(context.tool_call_id, None)
+
         async def on_llm_end(self, context, agent, response) -> None:
             if observe_response is not None:
                 observe_response(response)
-            await asyncio.to_thread(record_usage, context.context, response.usage)
+            from character_workflow.lib.llm_protocols.usage import cache_fields_reported
+            reported = cache_fields_reported(getattr(response, "raw_usage", None) or {})
+            await asyncio.to_thread(record_usage, context.context, response.usage, reported)
 
     return UsageHooks()
 
 
-def record_usage(turn: TurnContext, usage: Any) -> None:
+def record_usage(turn: TurnContext, usage: Any, cache_reported: bool | None = None) -> None:
     details = getattr(usage, "input_tokens_details", None)
     try:
         agent_usage.record_request(
@@ -1481,6 +1637,7 @@ def record_usage(turn: TurnContext, usage: Any) -> None:
             output_tokens=int(getattr(usage, "output_tokens", 0) or 0),
             cached_tokens=int(getattr(details, "cached_tokens", 0) or 0),
             cache_write_tokens=int(getattr(details, "cache_write_tokens", 0) or 0),
+            cache_reported=cache_reported if cache_reported is not None else details is not None,
         )
     except Exception:  # noqa: BLE001 — 记账失败不能打断对话；日志里留原因
         logger.warning("canvas agent usage not recorded", exc_info=True)
@@ -1505,24 +1662,33 @@ async def run_workspace_turn(workspace, notify):
     turn_id = workspace.turn_id(session)
     base = list(session.history)
     buffer = DeltaBuffer(notify, workspace)
+    buffer.base_length = len(base)
     try:
+        if wait_for_approved := getattr(workspace, "wait_for_approved", None):
+            await wait_for_approved(base)
         result, context = await run_model(session, base, buffer)
+        await _finish_model_result(workspace, session, turn_id, base, result, context)
+        notify(workspace.event, {**workspace.address(), "kind": "session"})
     except asyncio.CancelledError:
-        message, references = await asyncio.to_thread(stopped_message, workspace, buffer.context)
+        if buffer.context is not None:
+            buffer.context.stop.set()
+        await buffer.settle_writes()
         await asyncio.to_thread(finish_failed, workspace, turn_id,
-                                "interrupted", message, references)
+                                "interrupted", "已停止", buffer)
         notify(workspace.event, {**workspace.address(), "kind": "session"})
         raise
     except Exception as error:  # noqa: BLE001 — 任何失败都要落到会话里，面板才看得到
+        await buffer.settle_writes()
         logger.warning("canvas agent turn failed: %s", type(error).__name__, exc_info=True)
         await asyncio.to_thread(finish_failed, workspace, turn_id,
-                                "failed", friendly_error(error))
+                                "failed", friendly_error(error), buffer)
         notify(workspace.event, {**workspace.address(), "kind": "session"})
         return
     finally:
         # 成功、失败、被停止都查：已经发生的请求主机都结算了。
         start_host_settlement(session)
 
+async def _finish_model_result(workspace, session, turn_id, base, result, context):
     new_items = _jsonable(result.to_input_list()[len(base):])
     pending = []
     calls = [interruption.raw_item for interruption in result.interruptions]
@@ -1555,6 +1721,8 @@ async def run_workspace_turn(workspace, notify):
                 notes = [CanvasAgentMessageCreate(role="error", turn_id=turn_id, text=error)]
 
     def update(current: CanvasAgentSession, now: str) -> dict:
+        if current.status != "running":
+            return {}
         return {
             **with_appended_messages(current, [*workspace.messages(new_items, turn_id), *notes], now),
             "history": [*current.history, *new_items],
@@ -1569,7 +1737,6 @@ async def run_workspace_turn(workspace, notify):
         }
 
     await asyncio.to_thread(workspace.mutate, update)
-    notify(workspace.event, {**workspace.address(), "kind": "session"})
 
 
 NO_SUMMARY_NOTE = "模型没有补充说明"
@@ -1583,9 +1750,7 @@ def _drop_trailing_empty_output(items: list) -> list:
         item = items[end - 1]
         if not isinstance(item, dict):
             break
-        empty_message = (item.get("type") in (None, "message") and item.get("role") == "assistant"
-                         and not _output_text(item).strip() and not _has_refusal(item))
-        if not (empty_message or item.get("type") == "reasoning"):
+        if not (_empty_assistant(item) or item.get("type") == "reasoning"):
             break
         end -= 1
     return items[:end]
@@ -1628,35 +1793,321 @@ def _empty_reply_message(session: CanvasAgentSession, result: Any) -> str:
 
 
 def _finish_failed(project_id, session_id, turn_id, status, message):
-    finish_failed(CanvasWorkspace(project_id, session_id), turn_id, status, message)
+    return finish_failed(CanvasWorkspace(project_id, session_id), turn_id, status, message)
 
 
-def stopped_message(workspace, context: TurnContext | None) -> tuple[str, list[CanvasAgentReference]]:
-    """停止后的结论行：本轮已提交、还没跑完的生成不会跟着停（照样计费），写明几个并带上节点，面板可定位。"""
-    if context is None or not context.submitted_runs or not isinstance(workspace, CanvasWorkspace):
-        return "已停止", []
-    statuses = {run_id: _lookup_run(context.project_id, run_id).get("status")
-                for run_id in context.submitted_runs}
-    running = [context.submitted_runs[run_id] for run_id, status in statuses.items()
-               if status and status not in vision.TERMINAL_STATUSES]
-    if not running:
-        return "已停止", []
-    titles = _node_titles(context.project_id)
-    references = [CanvasAgentReference(reference_id=node_id, kind="node", node_id=node_id,
-                                       title=_one_line(titles.get(node_id, node_id)) or "生成节点")
-                  for node_id in dict.fromkeys(running) if node_id]
-    return f"已停止，{len(running)} 个生成仍在运行", references
+def _current_turn_items(history):
+    start = next((i + 1 for i in range(len(history) - 1, -1, -1)
+                  if history[i].get("role") == "user"), 0)
+    return history[start:]
 
 
-def finish_failed(workspace, turn_id: str, status: str,
-                   message: str, references: list[CanvasAgentReference] | None = None) -> None:
-    def update(current: CanvasAgentSession, now: str) -> dict:
-        error = CanvasAgentMessageCreate(role="error", turn_id=turn_id, text=message,
-                                         references=references or [])
+STOPPED_OUTPUT = "调用已中断，未执行。"
+_PLACEHOLDER_OUTPUTS = frozenset({STOPPED_OUTPUT, INTERRUPTED_OUTPUT})
+
+
+def _sanitize(value):
+    """模型输出不受我们控制：会被会话拒收的片段（data URL 等）落盘前替换掉。"""
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, list):
+        return [_sanitize(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _sanitize(item) for key, item in value.items()}
+    return value
+
+
+def _json_object(raw) -> bool:
+    try:
+        return isinstance(json.loads(raw or "{}"), dict)
+    except (TypeError, ValueError):
+        return False
+
+
+def _empty_assistant(item: dict) -> bool:
+    content = item.get("content")
+    text = content if isinstance(content, str) else _output_text(item)
+    return (item.get("type") in (None, "message") and item.get("role") == "assistant"
+            and not text.strip() and (isinstance(content, str) or not _has_refusal(item)))
+
+
+def _paired(items: list[dict], fill: Callable[[dict], str]) -> list[dict]:
+    """把本轮条目整理成任何协议都能重放的形状。
+
+    每串连续的调用后面紧跟这串调用的回执（按调用顺序）：Chat 协议要求工具消息直接跟在带
+    tool_calls 的 assistant 消息后面，中间隔一段文字就会被拒。同一 call_id 只留第一对；
+    没有回执的调用用 fill(call) 补；参数不是 JSON 对象的调用改成空参数（回执照旧说明结果）；
+    空 assistant、响应末尾孤立的 reasoning、找不到调用的回执都去掉。"""
+    outputs: dict[str, dict] = {}
+    for item in items:
+        if item.get("type") == "function_call_output":
+            outputs.setdefault(item.get("call_id"), item)
+    segments: list[list[dict]] = []
+    current: list[dict] = []
+    for index, item in enumerate(items):
+        if item.get("type") != "function_call_output":
+            current.append(item)
+        elif current and (index + 1 == len(items) or items[index + 1].get("type") != "function_call_output"):
+            segments.append(current)
+            current = []
+    if current:
+        segments.append(current)
+    seen: set[str] = set()
+    result: list[dict] = []
+    for segment in segments:
+        kept, run, has_calls = [], [], False
+
+        def flush():
+            kept.extend(outputs.get(call["call_id"]) or {
+                "type": "function_call_output", "call_id": call["call_id"], "output": fill(call)}
+                for call in run)
+            run.clear()
+
+        for item in segment:
+            if item.get("type") == "function_call":
+                if item.get("call_id") in seen:
+                    continue
+                seen.add(item.get("call_id"))
+                if not _json_object(item.get("arguments")):
+                    item = {**item, "arguments": "{}"}
+                run.append(item)
+                has_calls = True
+                kept.append(item)
+                continue
+            if _empty_assistant(item):
+                continue
+            flush()
+            kept.append(item)
+        flush()
+        result.extend(kept if has_calls else _drop_trailing_empty_output(kept))
+    return _drop_trailing_empty_output(result)
+
+
+def _rows_runs(result: dict, fallback_node=None) -> dict:
+    runs = {}
+    for row in result.get("items", [result]):
+        if isinstance(row, dict) and (rid := row.get("run_id") or row.get("job_id")) \
+                and row.get("status", "submitted") == "submitted":
+            runs[rid] = row.get("result_node_id") or row.get("surface_node_id") or fallback_node
+    return runs
+
+
+def _lost_submissions(workspace, history):
+    """回执已经写下、会话历史里却没有这次调用：进程在保存历史前退出（Auto 下直接提交的生成）。"""
+    if not workspace.project_id:
+        return [], {}, {}
+    known = {item.get("call_id") for item in history if item.get("type") == "function_call"}
+    folder = canvas_agent_submissions_dir(workspace.project_id, workspace.session_id)
+    paths, runs, groups = [], {}, {}
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        try:
+            receipt = _read_receipt(path)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(receipt, dict) or receipt.get("reported") or receipt.get("call_id") in known:
+            continue
+        found_runs, found_groups = _submitted_by_key(workspace.project_id, path.stem)
+        runs.update(found_runs)
+        runs.update(_rows_runs(_arguments(receipt.get("output"))))
+        groups.update(found_groups)
+        paths.append(path)
+    return paths, runs, groups
+
+
+def _mark_reported(paths) -> None:
+    for path in paths:
+        with file_lock(path.with_suffix(".lock")):
+            receipt = _read_receipt(path)
+            if isinstance(receipt, dict):
+                atomic_write_json(path, {**receipt, "reported": True})
+
+
+def _execution_record(workspace, history, items, pending, context):
+    """整理本轮条目并按配对后的回执登记副作用。返回 (整理后的条目, 记录行, 仍在跑的生成数, 引用, 已登记的遗失回执)。"""
+    titles = _node_titles(workspace.project_id) if workspace.project_id else {}
+    interrupted, uncertain = [], []
+    runs, groups = {}, {}
+
+    def call_label(call):
+        args = _arguments(call.get("arguments"))
+        return call["name"] + (f"（{args['surface_node_id']}）" if args.get("surface_node_id") else "")
+
+    def fill(call):
+        cid, name = call["call_id"], call["name"]
+        if workspace.project_id and name in cost.GENERATION_TOOLS | {"run_group"}:
+            # 确认后执行时回执先于会话历史落盘：中途重启，回执里有真实结果或至少知道建了哪些任务。
+            path = _receipt_path(workspace.project_id, workspace.session_id, cid)
+            try:
+                receipt = _read_receipt(path)
+            except (OSError, ValueError):
+                receipt = None
+            if isinstance(receipt, dict) and "output" in receipt:
+                return receipt["output"]
+            if receipt is not None:
+                found_runs, found_groups = _submitted_by_key(workspace.project_id, path.stem)
+                runs.update(found_runs)
+                groups.update(found_groups)
+                uncertain.append(call_label(call))
+                return INTERRUPTED_OUTPUT
+        known = cid in pending or (context is not None and cid not in context.started_calls)
+        (interrupted if known else uncertain).append(call_label(call))
+        return STOPPED_OUTPUT if known else INTERRUPTED_OUTPUT
+
+    repaired = _paired(items, fill)
+    outputs = {item["call_id"]: item["output"] for item in repaired
+               if item.get("type") == "function_call_output"}
+    created, modified, removed = {}, {}, {}
+    for call in repaired:
+        if call.get("type") != "function_call":
+            continue
+        name, args = call["name"], _arguments(call.get("arguments"))
+        result = _arguments(outputs.get(call["call_id"]))
+        if name == "add_template" and result.get("group_id"):
+            created.update(dict.fromkeys(result.get("node_ids") or [result["group_id"]]))
+        if name == "apply_changes" and "node_ids" in result:
+            created.update(dict.fromkeys(result["node_ids"]))
+            modified.update(dict.fromkeys(result.get("disconnected_nodes", [])))
+            removed.update(result.get("removed_nodes", {}))
+            for change in args.get("changes", []):
+                if not isinstance(change, dict) or change.get("op") == "remove_node":
+                    continue
+                for key in ("node_id", "target_node_id", "source_node_id"):
+                    if node := change.get(key):
+                        modified[node] = change.get("title")
+        if name in cost.GENERATION_TOOLS:
+            runs.update(_rows_runs(result, args.get("surface_node_id")))
+        if name == "run_group" and result.get("group_run_id"):
+            groups[result["group_run_id"]] = args.get("group_id")
+    lost, lost_runs, lost_groups = _lost_submissions(workspace, history)
+    for rid, node in lost_runs.items():
+        runs.setdefault(rid, node)
+    for rid, gid in lost_groups.items():
+        groups.setdefault(rid, gid)
+    lines = []
+
+    def label(node):
+        title = titles.get(node) or removed.get(node) or modified.get(node)
+        return f"{node}「{_one_line(title, 120)}」" if title else node
+
+    for verb, nodes in (("新建 ", created), ("修改 ", [n for n in modified if n not in created]),
+                        ("删除 ", removed)):
+        if nodes:
+            lines.append("已改画布：" + verb + "、".join(label(n) for n in nodes))
+    submitted, running, refs = _generation_record(workspace, runs, groups, titles)
+    if submitted:
+        lines.append("已提交生成：" + "、".join(submitted))
+    if interrupted:
+        lines.append("未执行：" + "、".join(interrupted))
+    if uncertain:
+        lines.append("中断，结果未知：" + "、".join(uncertain))
+    return repaired, lines, running, refs, lost
+
+
+def _generation_record(workspace, runs, groups, titles):
+    from character_workflow.lib.jobs import list_jobs
+    running = 0
+    refs = {}
+    submitted = []
+    if workspace.project_id is None:
+        # Job 文件也覆盖已提交但尚未返回工具回执（或仍在等待结果）的窗口。
+        try:
+            statuses = workspace.turn_job_statuses()
+        except (ValueError, OSError):
+            statuses = {}
+        for jid in statuses:
+            runs.setdefault(jid, None)
+    elif runs:
+        try:
+            statuses = {job.canvas_run.run_id: tools._job_view(job, agent=False)["status"] for job in list_jobs()
+                        if job.canvas_project_id == workspace.project_id and job.canvas_run
+                        and job.canvas_run.run_id in runs}
+        except (ValueError, OSError):
+            statuses = {}
+    else:
+        statuses = {}
+    for rid, node in runs.items():
+        status = statuses.get(rid)
+        fields = [node] if node else []
+        submitted.append(f"{rid}（{'，'.join([*fields, status or '状态未知'])}）")
+        if status and status not in vision.TERMINAL_STATUSES:
+            running += 1
+            if node:
+                refs[node] = CanvasAgentReference(reference_id=node, kind="node", node_id=node,
+                                                  title=redact(_one_line(titles.get(node, node))) or "生成节点")
+            elif workspace.project_id is None:
+                ref = f"output:{rid}:0"
+                refs[rid] = CanvasAgentReference(reference_id=ref, kind="content", version_id=ref, title=rid)
+    for rid, gid in groups.items():
+        try:
+            status = group_runs._load(workspace.project_id, rid)["status"]
+        except (OSError, KeyError, ValueError):
+            status = "状态未知"
+        submitted.append(f"{rid}（{gid}，{status}）")
+        if status == "running":
+            running += 1
+            if gid:
+                refs[gid] = CanvasAgentReference(reference_id=gid, kind="node", node_id=gid,
+                                                 title=redact(_one_line(titles.get(gid, gid))) or "分组")
+    return submitted, running, list(refs.values())[:32]
+
+
+TERMINABLE = frozenset({"running", "awaiting_approval"})
+
+
+def finish_failed(workspace, turn_id, status, message, buffer=None, expect=TERMINABLE):
+    """停止、失败、步数超限、服务重启的收尾：本轮已发生的条目写进历史并补齐回执，追加执行记录。
+
+    expect：调用方看到的状态。读到的不是这些状态，或写入前会话已被别处改过（例如同时点了确认），
+    什么都不做，交给对方的流程收尾。"""
+    snapshot = workspace.read()
+    if (snapshot.status not in expect
+            or (workspace.project_id is None and workspace.active_turn != turn_id)):
+        return snapshot
+    # 查任务与节点标题放在会话锁外（锁顺序：项目 → 会话）。
+    new_items = (_sanitize(buffer.interrupted_items())
+                 if buffer and len(snapshot.history) == buffer.base_length else [])
+    history = [*snapshot.history, *new_items]
+    items = _current_turn_items(history)
+    context = buffer.context if buffer else None
+    repaired, lines, running, refs, lost = _execution_record(
+        workspace, history, items, {a.call_id for a in snapshot.pending_approvals}, context)
+    if items or lines:
+        history[len(history) - len(items):] = repaired
+        record = "\n".join(["[本轮已停止的执行记录]", *(lines or ["已收到本轮模型输出，详见前面的消息与工具回执。"])])
+        history.append({"role": "assistant", "content": record})
+    conclusion = f"已停止，{running} 个生成仍在运行" if message == "已停止" and running else message
+    error = CanvasAgentMessageCreate(role="error", turn_id=turn_id, text=conclusion,
+                                     references=refs if message == "已停止" else [])
+
+    def unchanged(current):
+        return (current.status == snapshot.status and current.history == snapshot.history
+                and current.pending_approvals == snapshot.pending_approvals)
+
+    def update(current, now):
+        if not unchanged(current):
+            return {}
         return {**with_appended_messages(current, [error], now), "status": status,
-                "error": message, "pending_approvals": []}
+                "error": conclusion, "pending_approvals": [], "history": history,
+                **workspace.created_fields(current, context.created_node_ids if context else set())}
 
-    workspace.mutate(update)
+    try:
+        result = workspace.mutate(update)
+    except ValueError:
+        # 整理后的历史仍存不下：至少落终态，并给已存历史里没有回执的调用补上，下一轮发得出去。
+        logger.warning("agent interrupted history not persisted", exc_info=True)
+        kept = _current_turn_items(snapshot.history)
+        fixed = [*snapshot.history[:len(snapshot.history) - len(kept)],
+                 *_paired(kept, lambda _call: INTERRUPTED_OUTPUT)]
+
+        def fallback(current, now):
+            if not unchanged(current):
+                return {}
+            return {**with_appended_messages(current, [error], now), "status": status,
+                    "error": conclusion, "pending_approvals": [], "history": fixed}
+        return workspace.mutate(fallback)
+    if lost and result.status == status and result.history == history:
+        _mark_reported(lost)
+    return result
 
 
 # ── 会话入口（路由在线程里调用；之后由路由调度 run_turn）────────────────────────
@@ -1667,15 +2118,14 @@ def begin_user_turn(project_id: str, session_id: str, text: str, node_ids: list[
 
     用户在输入框点选了 Skill：把它的正文直接附在本条消息里，不靠模型自己判断要不要 load_skill。"""
     item, references = user_item(project_id, text, node_ids)
-    if skill:
-        item["content"].append({"type": "input_text", "text": (
-            skills.selected_skill_prompt(skill))})
 
     def update(current: CanvasAgentSession, now: str) -> dict:
         if current.status in {"running", "awaiting_approval"}:
             raise CanvasToolError("SESSION_BUSY", "上一轮还没结束", 409)
         if not current.model or not current.model_alias:
             raise CanvasToolError("INVALID_PARAMETERS", "请先选择对话模型", 422)
+        if skill:
+            item["content"].append({"type": "input_text", "text": skills.selected_skill_prompt(skill, current.messages)})
         message = CanvasAgentMessageCreate(
             role="user", text=redact(text), title=skill,
             references=[CanvasAgentReference(**ref) for ref in references],
@@ -1747,9 +2197,13 @@ def resolve_workspace_approvals(workspace, decisions, items=None):
 
     def update(current: CanvasAgentSession, now: str) -> dict:
         # 认领之后状态应仍是 running；万一已被别处改掉，也要把输出写回，不能留下没有输出的调用。
-        answered = _answered_call_ids(current.history)
+        # 已被收尾补成「中断」占位的，换成真实回执。
+        entries = [outputs[item["call_id"]] if item.get("type") == "function_call_output"
+                   and item.get("call_id") in outputs and item.get("output") in _PLACEHOLDER_OUTPUTS
+                   else item for item in current.history]
+        answered = _answered_call_ids(entries)
         return {**with_appended_messages(current, [results[call_id] for call_id in order], now),
-                "history": [*current.history,
+                "history": [*entries,
                             *(outputs[call_id] for call_id in order if call_id not in answered)],
                 **workspace.created_fields(current, created)}
 
@@ -1814,16 +2268,5 @@ def mark_interrupted(project_id: str, session_id: str) -> CanvasAgentSession:
 
     确认后执行到一半进程退出时，历史里有调用没有输出：补一条「已中断、可能已部分生效、不要重试」，
     否则下一轮请求会因为缺少工具输出被上游拒绝。"""
-    def answer_dangling(current: CanvasAgentSession, _now: str) -> dict:
-        answered = _answered_call_ids(current.history)
-        dangling = [{"type": "function_call_output", "call_id": item["call_id"],
-                     "output": INTERRUPTED_OUTPUT}
-                    for item in current.history
-                    if isinstance(item, dict) and item.get("type") == "function_call"
-                    and item.get("call_id") not in answered]
-        return {"history": [*current.history, *dangling]} if dangling else {}
-
-    mutate_canvas_agent_session(project_id, session_id, answer_dangling)
-    _finish_failed(project_id, session_id, f"turn-{int(time.time() * 1000)}", "interrupted",
-                   "服务重启，这一轮已中断")
-    return read_canvas_agent_session(project_id, session_id)
+    return finish_failed(CanvasWorkspace(project_id, session_id), f"turn-{int(time.time() * 1000)}",
+                         "interrupted", "服务重启，这一轮已中断", expect=frozenset({"running"}))

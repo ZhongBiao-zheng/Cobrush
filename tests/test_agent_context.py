@@ -77,8 +77,8 @@ def test_tool_boundary_advances_in_batches_and_keeps_stable_request_prefix():
 
 @pytest.mark.parametrize(("name", "data", "expected"), [
     ("get_canvas", {"nodes": [[], []], "omitted_nodes": 3}, "[已折叠早期画布快照（共 5 个节点），以最新 get_canvas 为准]"),
-    ("load_skill", {"skills": [{"name": "a"}, {"name": "b"}]}, "[已加载技能 a、b，需要细则时重新读取]"),
-    ("read_skill_file", {"name": "a"}, "[已加载技能 a，需要细则时重新读取]"),
+    ("load_skill", {"skills": [{"name": "a"}, {"name": "b"}]}, None),
+    ("read_skill_file", {"name": "a"}, None),
     ("search_library", {"assets": [{"asset_id": "a", "title": "猫", "width": 50}]},
      [{"media_ref": "asset:a", "title": "猫"}]),
     ("search_team", {"assets": [{"asset_id": "team:x/1", "title": "猫"}]},
@@ -101,7 +101,10 @@ def test_structured_tool_summaries(name, data, expected):
     history[1]["name"] = name
     history[2]["output"] = json.dumps({**data, "detail": "细节" * 450}, ensure_ascii=False)
     output = context.fold_tool_outputs(history)[2]["output"]
-    assert (output if isinstance(expected, str) else json.loads(output)) == expected
+    if expected is None:
+        assert output == history[2]["output"]
+    else:
+        assert (output if isinstance(expected, str) else json.loads(output)) == expected
 
 
 @pytest.mark.parametrize(("name", "output"), [
@@ -114,7 +117,8 @@ def test_unrecognized_output_falls_back_and_threshold_is_strict(name, output):
     history = history_with_models(6)
     history[1]["name"] = name
     history[2]["output"] = output
-    expected = output if len(output) == 800 else f"{output[:300]}…（原文 {len(output)} 字符，已折叠）"
+    keep = len(output) == 800 or name in {"read_skill_file", "load_skill"}
+    expected = output if keep else f"{output[:300]}…（原文 {len(output)} 字符，已折叠）"
     assert context.fold_tool_outputs(history)[2]["output"] == expected
 
 
@@ -133,3 +137,11 @@ async def test_tool_image_window_uses_original_markers_even_after_output_folding
     tool_images = [item["content"][-1]["image_url"] for item in result.input
                    if item.get("role") == "user" and item["content"][0].get("text") == "上面工具结果里的图片："]
     assert tool_images == ["data:image/png;base64,v1", "data:image/png;base64,v2"]
+
+@pytest.mark.parametrize("name", ["load_skill", "read_skill_file"])
+@pytest.mark.parametrize("data", [{"name": "a", "content": "x" * 1200}, {"error": "x" * 1200}])
+def test_skill_results_remain_verbatim_past_the_folding_boundary(name, data):
+    history = history_with_models(6)
+    history[1]["name"] = name
+    history[2]["output"] = json.dumps(data)
+    assert context.fold_tool_outputs(history)[2] == history[2]

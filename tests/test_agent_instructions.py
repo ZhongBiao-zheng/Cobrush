@@ -38,3 +38,10 @@ def test_revising_a_result_uses_it_as_reference():
     assert "把那张结果当参考图，按改图写，不从头重画" in CORE
     assert "`output:<job_id>:<序号>`" in studio.INSTRUCTIONS
     assert "把那个结果节点连为新节点的参考" in canvas.INSTRUCTIONS
+
+
+def test_workspace_tool_instructions_match_registered_tools():
+    studio_tools = {tool.name for tool in studio.StudioWorkspace("session", None).tools()}
+    assert "update_plan" not in studio_tools and "update_plan" not in studio.INSTRUCTIONS
+    assert "update_plan" in {tool.name for tool in canvas.build_tools()}
+    assert "选择理由" not in canvas.TOOL_SPECS["search_team"][0]

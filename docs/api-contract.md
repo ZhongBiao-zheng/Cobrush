@@ -535,11 +535,11 @@ sequence，只保存可见消息、reasoning summary、稳定 node/version 引�
 不进入 Session 或 `canvas.json`。
 
 Agent 每次调对话模型都在 `.runtime/agent-usage/YYYY-MM.jsonl` 追加一行
-`{ time, project_id, session_id, alias, model, provider, source, input_tokens, output_tokens, cached_tokens, cost_cny, cost_source }`（只有统计字段，不记提示词与对话内容），
+`{ time, project_id, session_id, alias, model, provider, source, input_tokens, output_tokens, cached_tokens, cache_write_tokens, cache_reported, cost_cny, cost_source }`（只有统计字段，不记提示词与对话内容），
 按请求计价（`estimate_text_cost_cny`），`cost_cny: null` 为未计价；`cost_source` 为 `price_table` / `host` / null。经局域网网关（provider=atelier）的请求由主机结算，本机记 null、`source: "lan"`、`cost_source: "host"`；每轮对话带 `X-Atelier-Call-Tag: <session_id>:<会话 revision>`，轮次结束（含失败、停止）后台查 `/gateway/v1/me?call_tag=`，查到后追加一行 `kind: "host_settlement"`（token 记 0、`cost_cny` 为主机结算额），会话合计与用量页的经网关金额只取这些行。查不到（主机不可达、还没写完用量）的标记存在 `.runtime/agent-usage/pending-host.json`，下一轮结束或读会话用量时补查，超过 1 天放弃；旧主机不回 `call_tag` 字段时放弃补查，界面保持「主机结算」。
 只追加不替换，追加在文件锁内一行写完；读取跳过解析不了的行并在日志里记跳过数。画布或会话删除后记录保留，用量页显示「已删除的项目」「Agent 对话：已删除的对话」。
 不记成 Job（/api/jobs 每个任务文件约 60µs，随 Agent 使用线性变慢）。`GET .../agent/sessions/{session_id}/usage`
-返回会话累计 `{ requests, input_tokens, output_tokens, cost_cny, unpriced, source }`，`cost_cny` 只合计有价格的请求；
+返回会话累计 `{ requests, input_tokens, output_tokens, cached_tokens, cache_write_tokens, cache_reported_requests, cache_reported_input_tokens, cost_cny, unpriced, source }`，`cost_cny` 只合计有价格的请求；`input_tokens` 已含缓存读写，`cached_tokens` / `cache_write_tokens` 为其中缓存读取与写入；`cache_reported_requests` / `cache_reported_input_tokens` 为上游用量带了缓存字段的请求数及其输入 token（旧行只有非零缓存数才算），命中率按后者算，为 0 时界面写「接口未回报」；
 `GET /api/usage?scope=mine` 与 `/api/usage/tasks` 把这些行按会话、日期、模型合成 `kind: "text"` 的记录。
 `GET / PUT /api/canvas/agent/settings`（仅本机页面）读写 `{ confirm_above_cny }`（0–10000，默认 10，存 `.config/canvas-agent.json`）：
 Agent 本次生成估价加上本轮已提交的估价超过它时，Auto 下也停在待确认；估价与界面模型菜单同源，未计价不拦。
@@ -555,6 +555,8 @@ Agent 本次生成估价加上本轮已提交的估价超过它时，Auto 下也
 `POST .../approvals` 先认领再执行：在会话锁里把 awaiting_approval 改成 running、清空待确认后才执行，并发的第二个裁决返回 409（`SESSION_BUSY`），执行过的调用不会再执行。执行中出现未预期异常时，该调用的输出为「错误（UNEXPECTED）：执行时出现未预期错误（异常类型），这个操作可能已经部分生效……不要重试」（只写异常类型，不带异常原文；堆栈只进日志），面板显示「执行出错，可能已部分生效，请查看画布」，其余调用照常执行，会话照常 running 续跑；Auto 下同样不再让整轮失败。认领后进程退出的会话在下次读取时标成 interrupted，历史里没有输出的调用补上「服务中断，这个操作已中断、结果未知，可能已经部分生效……不要重试」。
 一轮结束时模型最后一次响应既没有文字也没有工具调用（各协议的空结束：Chat 的 stop 空内容、Responses 只有 reasoning、Anthropic 的 end_turn 空内容）：末尾的空输出不写进历史；这一轮没执行过工具时会话落 `failed`，error 为「模型没有返回内容，可以重试或换个模型（别名 / 模型 · 输出 n token，其中思考 m）」，可直接再发消息继续；执行过工具（含确认后续跑时确认的那一步）时照常 `idle`，加一条 `role: "system"` 的面板消息「模型没有补充说明」，不进历史。都不自动重试。
 `update_plan`（不改画布、不弹确认）：Agent 写本会话的待办，最多 12 条 `{ title（1–80 字）, status: pending | in_progress | completed }`，每次整份替换，存 `canvases/<project_id>/agent/plans/<session_id>.json`（`{ schema_version: 1, items, updated_at }`，不进 CanvasAgentSession，删会话时一起删，不随项目导出包），写完推 SSE `canvas-agent` 事件 `kind: "plan"`。`GET .../agent/sessions/{session_id}/plan`（仅本机页面）返回这份待办，没写过或文件读不出时为 null，会话不存在 404。
+
+停止、失败、步数超限（两端共用 `canvas_agent_runtime.finish_failed`）：本轮已输出的文字、工具调用及其回执写进会话 history，已发出但没有回执的调用补「调用已中断，未执行。」（确认已启动但结果不明的补 `INTERRUPTED_OUTPUT`），再追加一条程序生成的 assistant 消息「[本轮已停止的执行记录]」，列出本轮新建 / 修改 / 删除的节点、已提交的生成及状态、未执行的调用；面板只显示结论行（停止时「已停止，N 个生成仍在运行」并带可定位引用：画布为节点，创作台为 `output:<job_id>:0`）。还没收到模型输出就被停止时 history 不变。画布的 `run_generation` / `run_generations` / 带 quote 的 `run_group` 按（项目、会话、call_id）在 `canvases/<project_id>/agent/submissions/<session_id>/<sha256>.json` 持锁记回执（执行前记「已开始」，任务 ID 由摘要确定），同一调用再次执行（确认后续跑、服务重启恢复）直接返回首次回执，不新建生成；批量项以下标区分。收尾时回执已写而会话历史里没有该调用的，按回执列入执行记录。停止后批量生成里尚未开始的项不再提交，记 `status: "stopped"`。
 `wait_for_runs`（只读，1–20 个 run_id，去重后按给的顺序）一起等到终态，最长 240 秒；每项返回 run 视图并带 checks，查不到的 run 带 `lookup_error`，`counts` 按状态计数。附图最多 4 张：总数不超过 4 时全附，否则每个 run 只附第一张、取前 4 个 run，`note` 列出没附图的 run；视频联系表也只给前 4 个有产物的 run 做。
 
 主题色是工作区应用级状态，文件真源为 `.config/accent-themes.json`（桌面版与浏览器共用；浏览器 localStorage
@@ -1634,7 +1636,7 @@ Agent 侧（Canvas MCP，ADR-0036，只认 Agent 会话、不挂项目；本机�
 
 ### Studio Agent
 
-首次读取 `session-default-studio` 或列出会话时，服务端在会话锁内创建缺失的默认会话，初始标题为「默认会话」。`GET /api/studio/agent/sessions` 将它列在首位，其余会话按 `updated_at` 倒序。POST 创建普通会话（201，可同时提交模型和创作设置）。详情端点 `/api/studio/agent/sessions/{session_id}` 支持 GET、PATCH。默认会话沿用普通会话的设置、消息、附件和计划接口。删除默认会话返回 400，`detail` 为「默认会话不能删除」。
+首次读取 `session-default-studio` 或列出会话时，服务端在会话锁内创建缺失的默认会话，初始标题为「默认会话」。`GET /api/studio/agent/sessions` 将它列在首位，其余会话按 `updated_at` 倒序。POST 创建普通会话（201，可同时提交模型和创作设置）。详情端点 `/api/studio/agent/sessions/{session_id}` 支持 GET、PATCH。默认会话沿用普通会话的设置、消息和附件接口。删除默认会话返回 400，`detail` 为「默认会话不能删除」。
 
 删除普通会话须在 `If-Match` 中提供客户端看到的 revision。缺失返回 428，版本过期返回 409，原轮次继续运行。匹配后，服务端阻止新的会话写入，停止后台轮次，待其退出后逐个锁定该会话的任务，同时清空会话与轮次字段。全部任务退回默认会话后，才清理会话、计划和附件并返回 204。任务读写失败返回 500，会话文件保留，重试只退回仍属于该会话的任务。已提交的 Studio Job 继续运行，产物和用量保留。会话、计划和附件分别位于数据目录的 `studio-agent/sessions`、`studio-agent/plans`、`studio-agent/uploads/{session_id}`。
 
@@ -1646,7 +1648,7 @@ Agent 侧（Canvas MCP，ADR-0036，只认 Agent 会话、不挂项目；本机�
 - `POST /messages` 接收 `{client_message_id,text,skill?,attachment_ids?,asset_ids?}`，锁内认领轮次并返回 202。同一消息 ID 重放只执行一次。
 - `POST /approvals` 沿用画布的 decisions 与逐项勾选。`GET /approvals/{call_id}/items` 返回批次估价明细。Studio 的逐项明细和确认摘要共用同一估价行，包含模型显示名、实际数量与脱敏提示词的前 40 字，超长以省略号结尾。`POST /cancel` 停止当前轮次。更新维护期间禁发新消息，已接入轮次仍可审批或停止。更新等待同时统计 Studio 的运行中和待审批会话。服务重启时将遗留的运行中轮次记为 interrupted，保留待审批轮次。
 - `GET /jobs` 返回当前会话的 Studio 手动任务和 Agent 任务。默认会话同时包含显式指定默认 ID 的任务和会话字段为空的历史任务。普通会话只包含会话 ID 匹配的任务。Agent 的 `get_run` 与 `read_media` 读取任务时遵守同一归属规则。历史任务文件按原样保留。
-- `GET /plan` 和 `GET /usage` 分别返回当前会话计划和累计对话用量。模型、技能、生成模型、确认金额共用已有 `/api/canvas/agent` 全局端点。
+- `GET /usage` 返回累计对话用量（字段同画布会话 usage）。创作台没有待办，Agent 不提供 `update_plan`。模型、技能、生成模型、确认金额共用已有 `/api/canvas/agent` 全局端点。
 
 Studio Job 的 API 投影提供可选只读字段 `studio_agent_session_id` 与 `studio_agent_turn_id`。只有 studio 命名空间可有会话关联，turn_id 必须随 session_id。关联保存在 Job 文件的 `params._studio_agent` 扩展中，旧版可读取和回写同一任务文件。会话字段为空的 Job 省略此扩展。Agent 提交时写入会话与轮次，手动再次生成时按当次请求确定会话归属。生成用的参考媒体复制到 `.runtime/uploads` 后登记在普通 JobParams 中。每个生成项创建一个 Job，count 存入 n。批次 1–20 项，每项最多 4 份，声明式视频只支持 1 条。视频按实际提交条数乘单价估价，超出协议上限的请求在审批前退回。批次按规范化后的参考和控制参数估价，超过阈值先确认。同一轮内模型复用生成调用 ID 时，相同参数重放复用原 Job；更改生成参数产生新请求，重新估价并应用当前确认规则。提交期间部分成功的任务保留。
 

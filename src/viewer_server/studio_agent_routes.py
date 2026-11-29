@@ -23,7 +23,7 @@ from character_workflow.lib import (
     canvas_agent_runtime as runtime,
 )
 from character_workflow.lib import canvas_agent_skills as skills, studio_agent_sessions as sessions
-from character_workflow.lib.atomic_io import atomic_write_bytes, read_text_with_retry
+from character_workflow.lib.atomic_io import atomic_write_bytes
 from character_workflow.lib.canvas_agent_sessions import with_appended_messages
 from character_workflow.lib.canvas_tool_common import CanvasToolError
 from character_workflow.lib.project_reference_assets import asset_media_content, get_creation_asset
@@ -31,7 +31,6 @@ from character_workflow.lib.jobs import list_jobs
 from character_workflow.lib.schemas import (
     CanvasAgentApprovalsSubmit,
     CanvasAgentMessageCreate,
-    CanvasAgentPlan,
     CanvasAgentSessionId,
     CanvasAgentSessionUpdate,
     StudioAgentTurn,
@@ -137,7 +136,7 @@ def begin(sid, payload):
                     }
                 )
         if payload.skill:
-            content.append({"type": "input_text", "text": skills.selected_skill_prompt(payload.skill)})
+            content.append({"type": "input_text", "text": skills.selected_skill_prompt(payload.skill, session.messages)})
         tid = "turn-" + secrets.token_hex(12)
         msg = CanvasAgentMessageCreate(role="user", text=text, turn_id=tid, title=payload.skill)
         turn = StudioAgentTurn(
@@ -167,28 +166,7 @@ def begin(sid, payload):
 def interrupt(ws, reason):
     session = ws.read()
     if session.status in {"running", "awaiting_approval"}:
-
-        def update(current, now):
-            answered = runtime._answered_call_ids(current.history)
-            dangling = [
-                {
-                    "type": "function_call_output",
-                    "call_id": item["call_id"],
-                    "output": runtime.INTERRUPTED_OUTPUT,
-                }
-                for item in current.history
-                if item.get("type") == "function_call" and item.get("call_id") not in answered
-            ]
-            message = CanvasAgentMessageCreate(role="error", text=reason, turn_id=ws.active_turn)
-            return {
-                **with_appended_messages(current, [message], now),
-                "status": "interrupted",
-                "error": reason,
-                "history": [*current.history, *dangling],
-                "pending_approvals": [],
-            }
-
-        return ws.mutate(update)
+        return runtime.finish_failed(ws, ws.active_turn, "interrupted", reason)
     return session
 
 
@@ -329,17 +307,6 @@ async def delete(
         async with contextmanager_in_threadpool(sessions.delete(session_id, revision)):
             await stop_task(session_id)
         return Response(status_code=204)
-
-
-@router.get(T + "/plan")
-def plan(session_id: CanvasAgentSessionId):
-    sessions.read(session_id)
-    try:
-        return CanvasAgentPlan.model_validate_json(
-            read_text_with_retry(sessions.plan_path(session_id))
-        )
-    except FileNotFoundError:
-        return None
 
 
 @router.get(T + "/usage")

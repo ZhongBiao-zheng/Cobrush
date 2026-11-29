@@ -276,5 +276,7 @@ def load_skills(names: list[str]) -> dict:
     return {"skills": entries}
 
 
-def selected_skill_prompt(name: str) -> str:
+def selected_skill_prompt(name: str, messages) -> str:
+    if any(message.role == "user" and message.title == name for message in messages):
+        return f"已在本会话加载技能 {name}，按其中规则执行"
     return f"[本轮按 Skill「{name}」的说明来做；其中提到的脚本不能执行]\n{read_skill(name)}"

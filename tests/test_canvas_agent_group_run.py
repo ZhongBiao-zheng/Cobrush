@@ -140,3 +140,27 @@ async def test_unverifiable_group_quote_requires_confirmation(nine_yuan_calls, g
     assert await group.needs_approval(ctx, args, ctx.tool_call_id)
     valid = await quoted_group(group, turn, "group")
     assert not await group.needs_approval(ctx, valid, "valid")
+
+
+SID = "session-0123456789abcdef"
+
+
+def test_group_replay_uses_same_coordinator_after_restart(monkeypatch):
+    pid = create_canvas_project("组重放").project_id
+    doc = group_document(pid)
+    (canvas_project_dir(pid) / "canvas.json").write_text(doc.model_dump_json())
+    monkeypatch.setattr(agent.ModelScope, "models", lambda *_: [{"alias": None, "model": "test-model"}])
+    launched = []
+    monkeypatch.setattr(runs, "_launch", lambda pid, rid: launched.append(rid))
+    args = {"group_id": "group"}
+    quote, _ = agent.execute_tool(pid, "run_group", args)
+    args["quote_id"] = quote["quote_id"]
+    def invoke():
+        return agent.run_canvas_call(pid, SID, "c", "run_group", args, agent.ALL_MODELS,
+                                     frozenset(), frozenset(), [])
+    receipt = invoke()
+    assert json.loads(receipt[0])["group_run_id"] == launched[0]
+    assert invoke() == receipt
+    agent._receipt_path(pid, SID, "c").unlink()
+    assert invoke() == receipt
+    assert len(launched) == len(runs.list_runs(pid)) == 1
