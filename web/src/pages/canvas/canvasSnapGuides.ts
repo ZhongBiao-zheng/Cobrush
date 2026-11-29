@@ -275,6 +275,8 @@ interface SnapSession {
   lockDistance: number;
   /** 最近一批拖动中的原始 position change；切换 Shift 时用它就地重算，不等下一次鼠标移动。 */
   lastChanges: NodeChange<Node>[] | null;
+  /** 鼠标已松开：之后的按键不再重算（拖动结束事件若丢失，会话不该靠按 Shift 反复重放旧位移）。 */
+  released: boolean;
   dispose: () => void;
 }
 
@@ -360,6 +362,10 @@ export function createCanvasSnapController() {
       }
       const onKey = (event: KeyboardEvent) => {
         if (!session) return;
+        if (session.released) {
+          end();
+          return;
+        }
         if (event.key === 'Shift') {
           const axisLock = event.type === 'keydown';
           if (session.axisLock === axisLock) return;
@@ -373,8 +379,13 @@ export function createCanvasSnapController() {
         session.disabled = event.type === 'keydown';
         if (session.disabled) setMarks(NO_MARKS);
       };
+      const onRelease = () => {
+        if (session) session.released = true;
+      };
       window.addEventListener('keydown', onKey, true);
       window.addEventListener('keyup', onKey, true);
+      window.addEventListener('pointerup', onRelease, true);
+      window.addEventListener('blur', onRelease);
       session = {
         starts,
         startRect: { x: left, y: top, width: right - left, height: bottom - top },
@@ -386,9 +397,12 @@ export function createCanvasSnapController() {
         lastMove: NO_OFFSET,
         lockDistance: AXIS_LOCK_PX / zoom,
         lastChanges: null,
+        released: false,
         dispose: () => {
           window.removeEventListener('keydown', onKey, true);
           window.removeEventListener('keyup', onKey, true);
+          window.removeEventListener('pointerup', onRelease, true);
+          window.removeEventListener('blur', onRelease);
         },
       };
     },
