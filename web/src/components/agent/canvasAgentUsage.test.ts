@@ -13,20 +13,20 @@ describe('agentUsageLabel', () => {
   });
 
   it('shows tokens and money', () => {
-    expect(agentUsageLabel(usage({}))).toEqual({ text: '1.2万 token · 0.36¥', detail: '输入 1.2万 · 输出 400' });
+    expect(agentUsageLabel(usage({}))).toEqual({ text: '1.2万 token · 0.36¥', detail: '输入 1.2万 · 输出 400 · 缓存：接口未回报' });
   });
 
   it('marks unpriced, partly unpriced and host-settled sessions', () => {
     expect(agentUsageLabel(usage({ cost_cny: null, unpriced: 3 }))?.text).toBe('1.2万 token · 未计价');
-    expect(agentUsageLabel(usage({ unpriced: 1 }))?.detail).toBe('输入 1.2万 · 输出 400 · 1 次未计价');
+    expect(agentUsageLabel(usage({ unpriced: 1 }))?.detail).toBe('输入 1.2万 · 输出 400 · 1 次未计价 · 缓存：接口未回报');
     expect(agentUsageLabel(usage({ source: 'lan', cost_cny: null, unpriced: 3 }))).toEqual({
-      text: '1.2万 token · 主机结算', detail: '输入 1.2万 · 输出 400',
+      text: '1.2万 token · 主机结算', detail: '输入 1.2万 · 输出 400 · 缓存：接口未回报',
     });
   });
 
   it('shows the host-settled amount once it has been fetched', () => {
     expect(agentUsageLabel(usage({ source: 'lan', cost_cny: 0.02, unpriced: 3 }))).toEqual({
-      text: '1.2万 token · 0.02¥', detail: '输入 1.2万 · 输出 400',
+      text: '1.2万 token · 0.02¥', detail: '输入 1.2万 · 输出 400 · 缓存：接口未回报',
     });
   });
 

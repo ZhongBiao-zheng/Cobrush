@@ -587,6 +587,12 @@ export interface CanvasAgentSessionUsage {
   /** 没有价格的请求数；经局域网网关的请求由主机结算，本机都算这里。 */
   unpriced: number;
   source: 'local' | 'lan' | 'mixed';
+  /** 缓存读取 / 写入 token（已含在 input_tokens 里）。 */
+  cached_tokens?: number;
+  cache_write_tokens?: number;
+  /** 上游用量带了缓存字段的请求数，以及这些请求的输入 token（命中率只按它们算）。 */
+  cache_reported_requests?: number;
+  cache_reported_input_tokens?: number;
 }
 
 /** Agent 发起的生成本轮累计估价超过 confirm_above_cny 时，Auto 下也先确认（服务端 canvas_agent_cost）。 */

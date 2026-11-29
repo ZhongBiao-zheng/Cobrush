@@ -16,6 +16,16 @@ export function agentUsageLabel(usage: CanvasAgentSessionUsage | null): { text: 
     ? ` · ${usage.unpriced} 次未计价` : '';
   return {
     text: `${tokens} · ${money}`,
-    detail: `输入 ${formatTokens(usage.input_tokens)} · 输出 ${formatTokens(usage.output_tokens)}${unpriced}`,
+    detail: `输入 ${formatTokens(usage.input_tokens)} · 输出 ${formatTokens(usage.output_tokens)}${unpriced} · ${cacheLabel(usage)}`,
   };
+}
+
+/** 缓存命中 = 缓存读取 / 输入（输入已含缓存部分），只按回报了缓存字段的请求算；都没回报不写 0%。 */
+function cacheLabel(usage: CanvasAgentSessionUsage): string {
+  const reported = usage.cache_reported_requests ?? 0;
+  if (reported === 0) return '缓存：接口未回报';
+  const input = usage.cache_reported_input_tokens ?? 0;
+  const rate = input > 0 ? Math.min(Math.round(((usage.cached_tokens ?? 0) / input) * 100), 100) : 0;
+  const missing = usage.requests - reported;
+  return `缓存命中 ${rate}%${missing > 0 ? `（${missing} 次未回报）` : ''}`;
 }

@@ -63,7 +63,7 @@ def _in_workspace(row: dict, project_id: str | None) -> bool:
 
 def record_request(*, project_id: str | None, session_id: str, key: Any, alias: str, model: str,
                    input_tokens: int, output_tokens: int, cached_tokens: int,
-                   cache_write_tokens: int = 0, at: datetime | None = None) -> dict:
+                   cache_write_tokens: int = 0, cache_reported: bool = True, at: datetime | None = None) -> dict:
     moment = (at or datetime.now(timezone.utc)).astimezone()
     provider = getattr(key, "provider", None)
     cost = request_cost(key, model, input_tokens, output_tokens, cached_tokens, cache_write_tokens)
@@ -73,6 +73,7 @@ def record_request(*, project_id: str | None, session_id: str, key: Any, alias: 
         "source": "lan" if provider == GATEWAY_PROVIDER else "local",
         "input_tokens": input_tokens, "output_tokens": output_tokens,
         "cached_tokens": cached_tokens, "cache_write_tokens": cache_write_tokens,
+        "cache_reported": cache_reported,
         "cost_cny": cost,
         "cost_source": "host" if provider == GATEWAY_PROVIDER
         else "price_table" if cost is not None else None,
@@ -248,6 +249,11 @@ def _number(value: Any) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
 
+def _cache_reported(row: dict) -> bool:
+    return bool(row.get("cache_reported") or _number(row.get("cached_tokens"))
+                or _number(row.get("cache_write_tokens")))
+
+
 def session_totals(project_id: str | None, session_id: str, since: datetime) -> dict:
     """一个会话的累计用量。cost_cny 合计有价格的请求与主机结算行；unpriced 是没有价格的请求数
     （经网关的请求也算在这里：它们的金额只在主机结算行上）。"""
@@ -258,6 +264,11 @@ def session_totals(project_id: str | None, session_id: str, since: datetime) -> 
     sources = {row.get("source") for row in found}
     return {
         "requests": len(rows),
+        "cached_tokens": sum(_number(row.get("cached_tokens")) for row in rows),
+        "cache_write_tokens": sum(_number(row.get("cache_write_tokens")) for row in rows),
+        # 命中率只能按回报了缓存字段的请求算；旧行没有标记，只有非零缓存数能证明回报过。
+        "cache_reported_requests": len(reported := [row for row in rows if _cache_reported(row)]),
+        "cache_reported_input_tokens": sum(_number(row.get("input_tokens")) for row in reported),
         "input_tokens": sum(_number(row.get("input_tokens")) for row in rows),
         "output_tokens": sum(_number(row.get("output_tokens")) for row in rows),
         "cost_cny": round(sum(priced), 6) if priced else None,

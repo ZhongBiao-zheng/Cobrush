@@ -55,7 +55,8 @@ def test_each_request_is_priced_on_its_own(isolated_data_root, priced_text):
     totals = agent_usage.session_totals("canvas-aaaaaaaa", "session-aaaaaaaa",
                                         datetime.now(timezone.utc) - timedelta(hours=1))
     assert totals == {"requests": 2, "input_tokens": 3_000_000, "output_tokens": 500_000,
-                      "cost_cny": 3.0, "unpriced": 0, "source": "local"}
+                      "cached_tokens": 1_000_000, "cache_write_tokens": 0, "cache_reported_requests": 2,
+                      "cache_reported_input_tokens": 3_000_000, "cost_cny": 3.0, "unpriced": 0, "source": "local"}
 
 
 def test_gateway_requests_are_settled_by_the_host(isolated_data_root, priced_text):
@@ -71,7 +72,7 @@ def test_rows_hold_statistics_only(isolated_data_root, priced_text):
     priced = _record(PRICED)
     unpriced = _record(PRICED, model="unpriced-model")
     assert set(priced) == {"time", "project_id", "session_id", "alias", "model", "provider", "source",
-                           "input_tokens", "output_tokens", "cached_tokens", "cache_write_tokens", "cost_cny", "cost_source"}
+                           "input_tokens", "output_tokens", "cached_tokens", "cache_write_tokens", "cache_reported", "cost_cny", "cost_source"}
     assert (priced["cost_source"], unpriced["cost_source"]) == ("price_table", None)
 
 

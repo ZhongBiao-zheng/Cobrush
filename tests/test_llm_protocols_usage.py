@@ -81,3 +81,11 @@ def test_to_chat_round_trips_through_openai_reader():
     chat = to_chat(usage)
     assert chat["prompt_tokens"] == 4096 and chat["total_tokens"] == 4599
     assert from_openai(chat) == usage
+
+
+def test_native_protocols_preserve_zero_vs_missing_cache_details():
+    for parse, raw, cache in ((from_anthropic, {"input_tokens": 3, "output_tokens": 1},
+                               {"cache_creation_input_tokens": 0}),
+                              (from_gemini, {"promptTokenCount": 3}, {"cachedContentTokenCount": 0})):
+        assert "prompt_tokens_details" not in to_chat(parse(raw))
+        assert to_chat(parse({**raw, **cache}))["prompt_tokens_details"]["cached_tokens"] == 0

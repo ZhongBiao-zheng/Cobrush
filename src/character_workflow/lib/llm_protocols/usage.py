@@ -21,6 +21,7 @@ class Usage:
     cache_write: int
     output_total: int  # 含推理 / 思考
     reasoning: int = 0
+    cache_reported: bool = True
 
 
 def _int(value: Any) -> int | None:
@@ -32,6 +33,12 @@ def _int(value: Any) -> int | None:
 def _details(usage: dict, name: str) -> dict:
     value = usage.get(name)
     return value if isinstance(value, dict) else {}
+
+
+def cache_fields_reported(usage: dict) -> bool:
+    return any(_int(_details(usage, group).get(field)) is not None
+               for group in ("input_tokens_details", "prompt_tokens_details")
+               for field in ("cached_tokens", "cache_write_tokens"))
 
 
 def from_openai(usage: Any) -> Usage | None:
@@ -52,6 +59,7 @@ def from_openai(usage: Any) -> Usage | None:
         cache_write=_int(details_in.get("cache_write_tokens")) or 0,
         output_total=total_out,
         reasoning=_int(details_out.get("reasoning_tokens")) or 0,
+        cache_reported=cache_fields_reported(usage),
     )
 
 
@@ -65,7 +73,8 @@ def from_anthropic(usage: Any) -> Usage | None:
     read = _int(usage.get("cache_read_input_tokens")) or 0
     write = _int(usage.get("cache_creation_input_tokens")) or 0
     return Usage(input_total=fresh + read + write, cache_read=read, cache_write=write,
-                 output_total=output)
+                 output_total=output, cache_reported=any(_int(usage.get(field)) is not None for field in
+                                                         ("cache_read_input_tokens", "cache_creation_input_tokens")))
 
 
 def from_gemini(metadata: Any) -> Usage | None:
@@ -82,6 +91,7 @@ def from_gemini(metadata: Any) -> Usage | None:
         cache_write=0,
         output_total=candidates + thoughts,
         reasoning=thoughts,
+        cache_reported=_int(metadata.get("cachedContentTokenCount")) is not None,
     )
 
 
@@ -91,7 +101,7 @@ def to_chat(usage: Usage) -> dict:
         "prompt_tokens": usage.input_total,
         "completion_tokens": usage.output_total,
         "total_tokens": usage.input_total + usage.output_total,
-        "prompt_tokens_details": {"cached_tokens": usage.cache_read,
-                                  "cache_write_tokens": usage.cache_write},
+        **({"prompt_tokens_details": {"cached_tokens": usage.cache_read,
+                                      "cache_write_tokens": usage.cache_write}} if usage.cache_reported else {}),
         "completion_tokens_details": {"reasoning_tokens": usage.reasoning},
     }
