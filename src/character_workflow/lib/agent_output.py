@@ -18,6 +18,8 @@ from character_workflow.lib.schemas import AgentChoices, AgentTurnResult, redact
 RETRY_LIMIT = "这个节点本轮已经重出过一次，把问题告诉用户，由用户决定"
 CHOICE_RECEIPT = "已把选项发给用户"
 CHOICE_BLOCK = "错误：已把选项发给用户，本轮不再提交生成"
+# 选项卡只用于主体不清；本轮已经尝试过生成（含失败、待确认）时不用，失败的下一步写在回复里。
+CHOICE_AFTER_GENERATION = "错误：本轮已经尝试过生成，不用选项卡。在回复里说明结果和原因，用 → 追问给出下一步"
 REUSED = "本轮已提交过，未重复提交"
 
 CHOICE_SCHEMA = {
@@ -60,6 +62,8 @@ def choice_payload(args):
 
 
 def ask_choice(turn, args):
+    if getattr(turn, "generation_tried", False):
+        return CHOICE_AFTER_GENERATION
     try:
         choices = choice_payload(args)
     except ValueError:
@@ -523,7 +527,7 @@ def reconcile(workspace, items, *, turn=None, check_claims=True, inventory=None)
 
 def repair_item(result, reasons, inventory):
     facts = {**inventory, "原因": reasons[:20], "事实": result.model_dump(),
-             "要求": "根据执行记录更正回复，已成功和运行中的项不要重新提交。说明哪些没成，不要声称已完成，由用户决定是否重试。"}
+             "要求": "根据执行记录更正回复，已成功和运行中的项不要重新提交。说明哪些没成，不要声称已完成，由用户决定是否重试；下一步用 → 追问给出，不用选项卡。"}
     return {"role": "user", "content": REPAIR_PREFIX + json.dumps(facts, ensure_ascii=False)}
 
 

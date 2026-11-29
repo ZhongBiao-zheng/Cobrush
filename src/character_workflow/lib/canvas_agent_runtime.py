@@ -116,6 +116,9 @@ CREATION_MODE_PROMPTS = {
 }
 
 
+GENERATION_CALLS = frozenset({*cost.GENERATION_TOOLS, "run_group"})
+
+
 @dataclass
 class TurnContext:
     project_id: str
@@ -138,6 +141,10 @@ class TurnContext:
     stop: threading.Event = field(default_factory=threading.Event)
 
     choices: AgentChoices | None = None
+    # 本轮更早的模型响应里是否调用过生成（含待确认、失败）；为真时 ask_user_choice 被拒，
+    # 见 agent_output.ask_choice。同一次响应里并发的生成不算：那里选项生效、生成被拦（CHOICE_BLOCK）。
+    generation_tried: bool = False
+    last_response_generated: bool = False
     submissions: agent_output.NodeSubmissions = field(default_factory=agent_output.NodeSubmissions)
 
     # An SDK cancellation cannot cancel a filesystem transaction already running in a thread.
@@ -1955,7 +1962,9 @@ async def _prepare_sdk(session, history, buffer):
     context = TurnContext(buffer.workspace.project_id, session.permission_mode,
                           set(getattr(session, "created_node_ids", ())), ModelScope.of(session),
                           session.session_id, session.model_alias or "", session.model or "",
-                          buffer.notify, cost.TurnSpend(session.history), turn=_turn_index(history), media=buffer.turn_media)
+                          buffer.notify, cost.TurnSpend(session.history), turn=_turn_index(history), media=buffer.turn_media,
+                          generation_tried=any(item.get("type") == "function_call" and item.get("name") in GENERATION_CALLS
+                                               for item in _current_turn_items(history)))
     # 中断不返回结果，保留上下文以便核对已启动的调用和正在落盘的写操作。
     if buffer.workspace.project_id:
         context.submissions = await asyncio.to_thread(
@@ -2015,6 +2024,12 @@ def usage_hooks(observe_response=None, responses=None):
                 context.context.writes.pop(context.tool_call_id, None)
 
         async def on_llm_end(self, context, agent, response) -> None:
+            turn = context.context
+            if isinstance(turn, TurnContext):
+                turn.generation_tried |= turn.last_response_generated
+                turn.last_response_generated = any(
+                    getattr(item, "type", None) == "function_call" and getattr(item, "name", None) in GENERATION_CALLS
+                    for item in getattr(response, "output", None) or [])
             if observe_response is not None:
                 observe_response(response)
             from character_workflow.lib.llm_protocols.usage import cache_fields_reported
