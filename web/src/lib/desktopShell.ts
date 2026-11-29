@@ -8,7 +8,15 @@ import type { Theme } from './theme';
 /** 外壳的系统菜单「设置…」等入口：detail.path 是站内路径。 */
 export const DESKTOP_NAVIGATE_EVENT = 'atelier:navigate';
 
-type ShellBridge = { setTheme: (theme: Theme) => void; openLog?: () => void; showDownload?: (id: string) => void };
+/** 交给外壳拖出的文件：页面自己取回的内容（外壳主进程请求本机服务会被同源校验拒绝）。 */
+export interface ShellDragFile { name: string; type: string; data: ArrayBuffer }
+
+type ShellBridge = {
+  setTheme: (theme: Theme) => void;
+  openLog?: () => void;
+  showDownload?: (id: string) => void;
+  startDrag?: (file: ShellDragFile) => void;
+};
 
 function shell(): ShellBridge | null {
   if (!document.documentElement.dataset.shell) return null;
@@ -30,6 +38,12 @@ export function shellLogOpener(): (() => void) | null {
 export function shellDownloadRevealer(): ((id: string) => void) | null {
   const show = shell()?.showDownload;
   return show ? (id) => show(id) : null;
+}
+
+/** 桌面版把文件拖到其他应用（外壳写临时文件后交给系统拖动）；浏览器与旧外壳返回 null。 */
+export function shellFileDragger(): ((file: ShellDragFile) => void) | null {
+  const start = shell()?.startDrag;
+  return start ? (file) => start(file) : null;
 }
 
 /** 只接受站内路径，避免事件被用来导航到别处。 */

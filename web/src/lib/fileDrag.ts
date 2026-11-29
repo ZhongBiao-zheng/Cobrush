@@ -1,5 +1,7 @@
 import type { DragEvent, PointerEvent } from 'react';
 
+import { shellFileDragger } from './desktopShell';
+
 /** 下载按钮按住拖到其他应用（访达、飞书、Photoshop…）就是放下这个文件；点一下照常下载。
  *  桌面外壳里：页面自己取文件（本机服务只认同源页面的请求），把内容交给外壳写成临时文件再拖真实文件；
  *  浏览器里用 Chrome 的 DownloadURL（拖到访达 / 桌面存成文件）。 */
@@ -7,13 +9,6 @@ import type { DragEvent, PointerEvent } from 'react';
 /** 可拖出的下载按钮的提示：点一下下载，按住可以拖进其他应用。 */
 export const FILE_DRAG_HINT = '下载，或拖到其他应用';
 
-interface ShellFileDrag {
-  startDrag?: (file: { name: string; type: string; data: ArrayBuffer }) => void;
-}
-
-function shellDrag(): ShellFileDrag | undefined {
-  return (window as unknown as { atelierShell?: ShellFileDrag }).atelierShell;
-}
 
 const EXTENSIONS: Record<string, string> = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/svg+xml': 'svg',
@@ -71,7 +66,7 @@ export function fileDragProps(url: string, name: string, mimeType: string) {
   return {
     draggable: true,
     onPointerDown: (event: PointerEvent<HTMLElement>) => {
-      if (event.button !== 0 || typeof shellDrag()?.startDrag !== 'function') return;
+      if (event.button !== 0 || !shellFileDragger()) return;
       const started = startPrefetch(url);
       // 松手没拖：是一次点击下载，取消预取。
       window.addEventListener('pointerup', () => {
@@ -85,15 +80,15 @@ export function fileDragProps(url: string, name: string, mimeType: string) {
     onDragStart: (event: DragEvent<HTMLElement>) => {
       event.stopPropagation();
       const absolute = new URL(url, window.location.href).href;
-      const shell = shellDrag();
-      if (typeof shell?.startDrag === 'function') {
+      const startDrag = shellFileDragger();
+      if (startDrag) {
         event.preventDefault();
         draggingOut = true;
         const current = prefetch?.url === url && !prefetch.abort.signal.aborted ? prefetch : startPrefetch(url);
         void current.blob
           .then(async blob => {
             lastDraggedOut = { size: blob.size, type: blob.type, at: Date.now() };
-            shell.startDrag!({ name, type: blob.type, data: await blob.arrayBuffer() });
+            startDrag({ name, type: blob.type, data: await blob.arrayBuffer() });
           })
           .catch(() => undefined)
           .finally(() => {
