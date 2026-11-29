@@ -2,7 +2,7 @@
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from character_workflow.lib.canvas_projects import read_canvas_document
+from character_workflow.lib.canvas_projects import CanvasDocumentError, read_canvas_document
 from character_workflow.lib.canvas_runs import (
     CanvasRunCommandError, submit_canvas_run, submit_image_edit_run, submit_layer_decomposition_run,
 )
@@ -100,7 +100,9 @@ def _submit_borrowed(project_id, request, body, guest, doc, job_id):
                                           body.requested_count, borrow=selection)
     except CanvasRunCommandError as error:
         raise HTTPException(422, detail={"code": error.code, "message": error.message}) from error
-    except (KeyError, ValueError):
+    except (KeyError, ValueError) as error:
+        if isinstance(error, CanvasDocumentError) and error.code == "canvas_node_locked":
+            raise HTTPException(422, detail={"code": error.code, "message": error.message}) from error
         raise HTTPException(422, "模型或生成参数不可用，请检查共享画布的输入") from None
     except RuntimeError as error:
         if str(error).startswith("revision_conflict:"):

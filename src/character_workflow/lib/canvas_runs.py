@@ -20,7 +20,7 @@ from character_workflow.lib.atomic_io import atomic_write_bytes, atomic_write_js
 from character_workflow.lib.callers.declarative import DeclarativePendingError
 from character_workflow.lib.callers.tuzi_async import TuziAsyncPendingError
 from character_workflow.lib.canvas_locks import (
-    _read_locks_unlocked, cover_has_locked_member, effective_locked_node_ids,
+    _read_locks_unlocked, assert_result_stack_regeneration_allowed, cover_has_locked_member, effective_locked_node_ids,
 )
 from character_workflow.lib.canvas_projects import (
     canvas_node_has_pending_run,
@@ -1439,16 +1439,9 @@ def _commit_frozen_run(
     text_revision: CanvasTextRevision | None = None,
     group_run_id: str | None = None,
 ) -> tuple[Job, CanvasDocument]:
-    timestamp = _now()
-    job_id = job_id or new_job_id()
-    run_id = run_id or f"run-{secrets.token_hex(12)}"
     edits_layer = (mode == "image" and transaction_kind != "mask_edit"
                    and surface.id in current.layer_material_node_ids())
-    if edits_layer and canvas_node_has_pending_run(current, surface):
-        raise CanvasRunCommandError("canvas_layer_material_busy", "这个图层素材正在生成，请稍后再试。")
     # 改写的结果写回被改写的节点本身，不论它已有多少正文。
-    if group_run_id and canvas_node_has_pending_run(current, surface):
-        raise ValueError("这个节点正在生成，请在完成后继续")
     use_surface = group_run_id is not None or text_revision is not None or (
         surface.type == "layer_stack" and job_params.layer_decomposition) or edits_layer or (
         allow_surface_reuse
@@ -1456,6 +1449,16 @@ def _commit_frozen_run(
         and surface.type == mode
         and not _surface_has_content(current, surface)
     )
+    # Group execution updates the existing version only; it never settles a new result stack.
+    if use_surface and mode == "image" and not group_run_id:
+        assert_result_stack_regeneration_allowed(current, surface)
+    if edits_layer and canvas_node_has_pending_run(current, surface):
+        raise CanvasRunCommandError("canvas_layer_material_busy", "这个图层素材正在生成，请稍后再试。")
+    if group_run_id and canvas_node_has_pending_run(current, surface):
+        raise ValueError("这个节点正在生成，请在完成后继续")
+    timestamp = _now()
+    job_id = job_id or new_job_id()
+    run_id = run_id or f"run-{secrets.token_hex(12)}"
     result_id = surface.id if use_surface else f"{mode}-{secrets.token_hex(12)}"
     from character_workflow.lib.library_subjects import expand
     final_prompt = expand(final_prompt, job_params, model.id, mode=mode)

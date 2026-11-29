@@ -124,6 +124,10 @@ def _borrowed_operation_error(response) -> dict | None:
         return None
     detail = payload.get("detail") if isinstance(payload, dict) else None
     if isinstance(detail, dict):
+        message = detail.get("message")
+        if (detail.get("code") == "canvas_node_locked" and isinstance(message, str)
+                and re.fullmatch(r"节点已锁定：.{1,120}。请先解锁再重新生成。", message, re.DOTALL)):
+            return {"code": "canvas_node_locked", "message": message}
         for code, message in OPERATION_ERRORS.values():
             if detail.get("code") == code:
                 return {"code": code, "message": message}

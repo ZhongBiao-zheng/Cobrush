@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -10,6 +12,7 @@ from character_workflow.lib import team_library_index as idx
 from character_workflow.lib.project_reference_assets import (
     asset_media_content,
     create_adopted_asset,
+    describe_media_blob,
     find_adopted_asset,
     find_media_asset_by_sha256,
     list_creation_assets,
@@ -145,21 +148,6 @@ def _raw_origin(mount: TeamLibraryMount, entry: TeamLibraryIndexEntry) -> Adopti
     )
 
 
-def _adopt_raw(
-    mount: TeamLibraryMount, entry: TeamLibraryIndexEntry, project_id: str | None
-) -> tuple[CreationAsset, bool]:
-    # 原始文件的 id 只由路径得来，内容会被 SVN update 换掉：只按内容去重，不按来源 id。
-    body = _library_file(mount, entry.relative_path).read_bytes()
-    duplicate = find_media_asset_by_sha256(hashlib.sha256(body).hexdigest())
-    if duplicate is not None:
-        return _join_project(duplicate, project_id), False
-    content = _store(body, Path(entry.relative_path).name, entry.mime_type)
-    return _commit(_new_adopted(
-        kind="media", title=entry.title, tags=[], content=content,
-        project_id=project_id, origin=_raw_origin(mount, entry),
-    ))
-
-
 def _read_team_asset(asset_dir: Path, entry: TeamLibraryIndexEntry) -> TeamAssetFile:
     manifest = idx.asset_dir_file(asset_dir, "asset.json")
     if manifest is None:
@@ -171,7 +159,7 @@ def _read_team_asset(asset_dir: Path, entry: TeamLibraryIndexEntry) -> TeamAsset
 
 
 def _generation_content(
-    asset_dir: Path, team_asset: TeamAssetFile
+    asset_dir: Path, team_asset: TeamAssetFile, store,
 ) -> CreationGenerationAssetContent:
     """两遍：先把成片与全部参考校验完（不落盘），全过才逐个存 blob，失败不留半套。"""
     media, snapshot = team_asset.media, team_asset.snapshot
@@ -183,9 +171,9 @@ def _generation_content(
         (row, *_verified_bytes(asset_dir, row.path, row.sha256, row.mime_type))
         for row in snapshot.inputs
     ]
-    stored_media = _store(output, media.filename, output_mime)
+    stored_media = store(output, media.filename, output_mime)
     for row, body, mime in refs:
-        _store(body, Path(row.path).name, mime)
+        store(body, Path(row.path).name, mime)
     # 快照里的类型跟着实际存下的 blob 走，blob_path_for(sha, mime) 才找得到。
     inputs = [
         {
@@ -205,9 +193,9 @@ def _generation_content(
 
 
 def _shared_copy(
-    mount: TeamLibraryMount, entry: TeamLibraryIndexEntry
+    mount: TeamLibraryMount, entry: TeamLibraryIndexEntry, store=_store,
 ) -> tuple[TeamAssetFile, _LocalContent, AdoptionOrigin, dict[str, bytes]]:
-    """读库内分享资产、校验并把 blob 落进本机：返回 (团队资产, 本机内容, 来源记录)。"""
+    """Verify the shared manifest and prepare its content using the supplied blob writer."""
     try:
         asset_dir = idx.shared_asset_dir(mount, entry)
     except FileNotFoundError:
@@ -215,7 +203,7 @@ def _shared_copy(
     team_asset = _read_team_asset(asset_dir, entry)
     preview_bodies: dict[str, bytes] = {}
     if team_asset.kind == "generation":
-        content = _generation_content(asset_dir, team_asset)
+        content = _generation_content(asset_dir, team_asset, store)
     elif team_asset.kind == "prompt":
         assert team_asset.prompt is not None
         content = CreationPromptAssetContent.model_validate(team_asset.prompt.model_dump())
@@ -227,7 +215,7 @@ def _shared_copy(
         media = team_asset.media
         assert media is not None
         body, mime = _verified_bytes(asset_dir, media.filename, media.sha256, media.mime_type)
-        content = _store(body, media.filename, mime)
+        content = store(body, media.filename, mime)
     origin = AdoptionOrigin(
         library_id=mount.library_id,
         asset_id=team_asset.asset_id,
@@ -239,32 +227,56 @@ def _shared_copy(
     return team_asset, content, origin, preview_bodies
 
 
-def _adopt_shared(
-    mount: TeamLibraryMount, entry: TeamLibraryIndexEntry, project_id: str | None
-) -> tuple[CreationAsset, bool]:
-    existing = find_adopted_asset(mount.library_id, entry.id)
+@dataclass
+class PreparedAdoption:
+    asset: CreationAsset
+    existing: bool
+    finish: Callable[[], tuple[CreationAsset, bool]]
+
+
+def prepare_team_asset_adoption(
+    mount: TeamLibraryMount, entry: TeamLibraryIndexEntry, project_id: str | None, *,
+    staged_blobs: dict[str, tuple[CreationMediaAssetContent, bytes]] | None = None,
+) -> PreparedAdoption:
+    """Resolve source identity and freeze media. A canvas batch stages blobs until its guard passes."""
+    if entry.status != "ready":
+        raise TeamAssetAdoptError("这条资产还没同步完整")
+
+    def store(body, filename, mime):
+        if staged_blobs is None:
+            return _store(body, filename, mime)
+        try:
+            media = describe_media_blob(body, filename, mime)
+        except ValueError as error:
+            raise TeamAssetAdoptError(str(error)) from error
+        staged_blobs[media.path] = (media, body)
+        return media
+
+    if entry.kind == "raw":
+        body = _library_file(mount, entry.relative_path).read_bytes()
+        existing = find_media_asset_by_sha256(hashlib.sha256(body).hexdigest())
+    else:
+        existing = find_adopted_asset(mount.library_id, entry.id)
     if existing is not None:
-        return _join_project(existing, project_id), False
-    team_asset, content, origin, preview_bodies = _shared_copy(mount, entry)
-    return _commit(_new_adopted(
-        kind=team_asset.kind, title=team_asset.title, tags=team_asset.tags, content=content,
-        project_id=project_id, origin=origin,
-        # 类别只给媒体与生成资产：参考库只收这两种，提示词带类别没有去处。
-        category=team_asset.category if team_asset.kind != "prompt" else None,
-    ), preview_bodies)
+        return PreparedAdoption(existing, True, lambda: (_join_project(existing, project_id), False))
+
+    previews = {}
+    if entry.kind == "raw":
+        content = store(body, Path(entry.relative_path).name, entry.mime_type)
+        asset = _new_adopted(kind="media", title=entry.title, tags=[], content=content,
+                             project_id=project_id, origin=_raw_origin(mount, entry))
+    else:
+        team, content, origin, previews = _shared_copy(mount, entry, store)
+        asset = _new_adopted(kind=team.kind, title=team.title, tags=team.tags, content=content,
+                             project_id=project_id, origin=origin,
+                             category=team.category if team.kind != "prompt" else None)
+    return PreparedAdoption(asset, False, lambda: _commit(asset, previews))
 
 
 def adopt_team_asset(
-    *,
-    mount: TeamLibraryMount,
-    entry: TeamLibraryIndexEntry,
-    project_id: str | None,
+    *, mount: TeamLibraryMount, entry: TeamLibraryIndexEntry, project_id: str | None,
 ) -> tuple[CreationAsset, bool]:
-    if entry.status != "ready":
-        raise TeamAssetAdoptError("这条资产还没同步完整")
-    if entry.kind == "raw":
-        return _adopt_raw(mount, entry, project_id)
-    return _adopt_shared(mount, entry, project_id)
+    return prepare_team_asset_adoption(mount, entry, project_id).finish()
 
 
 def _raw_content_unchanged(

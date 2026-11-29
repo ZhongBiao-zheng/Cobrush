@@ -55,8 +55,12 @@ def _read_document_with_locks_unlocked(project_id: str) -> tuple[CanvasDocument,
 def update_canvas_locks(
     project_id: str, action: Literal["lock", "unlock"], node_ids: list[str],
 ) -> CanvasLocks:
-    with file_lock(canvas_project_lock_path(project_id)):
-        _recover_canvas_transactions_unlocked(project_id)
+    from character_workflow.lib.canvas_media_operations import _operation_lock_path, _recover_transactions_owned
+    from character_workflow.lib.canvas_runs import recover_canvas_transactions_unlocked
+
+    with file_lock(_operation_lock_path(project_id)), file_lock(canvas_project_lock_path(project_id)):
+        recover_canvas_transactions_unlocked(project_id)
+        _recover_transactions_owned(project_id)
         document = _read_canvas_document_unlocked(project_id)
         existing = {node.id for node in document.nodes}
         requested = set(node_ids)
@@ -76,6 +80,14 @@ def update_canvas_locks(
         return locks
 
 
+def _inherited_members(node: CanvasNode) -> list[str] | None:
+    if node.type == "group":
+        return node.data.member_node_ids
+    if node.type == "image" and node.data.result_stack is not None:
+        return node.data.result_stack.member_node_ids
+    return None
+
+
 def effective_locked_node_ids(document: CanvasDocument, direct_ids: Iterable[str]) -> set[str]:
     direct = set(direct_ids)
     if not direct:
@@ -85,13 +97,7 @@ def effective_locked_node_ids(document: CanvasDocument, direct_ids: Iterable[str
     locked = set(pending)
     while pending:
         node = nodes[pending.pop()]
-        if node.type == "group":
-            members = node.data.member_node_ids
-        elif node.type == "image" and node.data.result_stack:
-            members = node.data.result_stack.member_node_ids
-        else:
-            continue
-        for member in members:
+        for member in _inherited_members(node) or ():
             if member in nodes and member not in locked:
                 locked.add(member)
                 pending.append(member)
@@ -101,6 +107,20 @@ def effective_locked_node_ids(document: CanvasDocument, direct_ids: Iterable[str
 def cover_has_locked_member(node: CanvasNode, locked: set[str]) -> bool:
     return (node.type == "image" and node.data.result_stack is not None
             and not locked.isdisjoint(node.data.result_stack.member_node_ids))
+
+
+def assert_result_stack_regeneration_allowed(document: CanvasDocument, target: CanvasNode) -> None:
+    """Called with the project lock when the new image batch will reuse this node."""
+    if target.type != "image":
+        return
+    direct = _read_locks_unlocked(document.project_id).node_ids
+    if target.id not in effective_locked_node_ids(document, direct):
+        return
+    if target.data.result_stack is not None or any(
+        node.type == "image" and node.data.result_stack and target.id in node.data.result_stack.member_node_ids
+        for node in document.nodes
+    ):
+        raise CanvasDocumentError("canvas_node_locked", f"节点已锁定：{target.title}。请先解锁再重新生成。")
 
 
 def _same_geometry(before: CanvasNode, after: CanvasNode) -> bool:
@@ -124,8 +144,9 @@ def assert_locked_nodes_preserved(
     for node in current.nodes:
         other = after.get(node.id)
         if node.id in locked:
+            members = _inherited_members(node)
             if (other is None or node.type != other.type or not _same_geometry(node, other)
-                    or (node.type == "group" and node.data.member_node_ids != other.data.member_node_ids)):
+                    or (members is not None and members != _inherited_members(other))):
                 violations.add(node.id)
         elif other is not None and cover_has_locked_member(node, locked) and not _same_geometry(node, other):
             violations.update(locked.intersection(node.data.result_stack.member_node_ids))

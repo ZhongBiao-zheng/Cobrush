@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
+from character_workflow.lib.canvas_agent_layout import node_rect
 from character_workflow.lib.canvas_locks import (
     _read_locks_unlocked, assert_locked_nodes_preserved, cover_has_locked_member, effective_locked_node_ids,
 )
@@ -243,6 +244,21 @@ def _delete_nodes(document, nodes, op, client_id, owner):
                             if edge.source_node_id not in deleted and edge.target_node_id not in deleted]
 
 
+def _detach_locked_members(document, group, nodes, locked):
+    if group.size is None or locked.isdisjoint(group.data.member_node_ids):
+        return
+    frame = node_rect(group, document)
+    kept = []
+    for key in group.data.member_node_ids:
+        if key in locked:
+            member = node_rect(nodes[key], document)
+            if (member.x < frame.x or member.y < frame.y or member.right > frame.right
+                    or member.y + member.height > frame.y + frame.height):
+                continue
+        kept.append(key)
+    group.data.member_node_ids = kept
+
+
 def _apply(document: CanvasDocument, op, client_id: str, actor_name: str, owner: bool, locked: set[str]):
     nodes = {node.id: node for node in document.nodes}
     if isinstance(op, NodeAdd):
@@ -265,14 +281,22 @@ def _apply(document: CanvasDocument, op, client_id: str, actor_name: str, owner:
         node = _update_node(existing, op.patch, op.base_payload)
         _text_versions(document, op, node)
         nodes[node.id] = node
+        if node.type == "group" and node.id not in locked and node.position != existing.position:
+            _detach_locked_members(document, node, nodes, locked)
     elif isinstance(op, NodeMoves):
         if not locked.isdisjoint(op.positions) or any(
             cover_has_locked_member(nodes[key], locked) for key in op.positions if key in nodes
         ):
             raise CollabOpError(403, "节点已锁定，请房主先解锁")
+        moved_groups = []
         for target, position in op.positions.items():
             node = _checked_node(nodes, target)
-            nodes[target] = node.model_copy(update={"position": position})
+            moved = node.model_copy(update={"position": position})
+            nodes[target] = moved
+            if moved.type == "group" and position != node.position:
+                moved_groups.append(moved)
+        for group in moved_groups:
+            _detach_locked_members(document, group, nodes, locked)
     elif isinstance(op, NodeDelete):
         if not locked.isdisjoint(op.node_ids):
             raise CollabOpError(403, "节点已锁定，请房主先解锁")

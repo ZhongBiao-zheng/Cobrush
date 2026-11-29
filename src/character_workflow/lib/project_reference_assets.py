@@ -250,7 +250,7 @@ def _media_mime(body: bytes, declared: str | None, filename: str) -> str:
     return mime_type
 
 
-def store_media_blob(
+def describe_media_blob(
     body: bytes,
     filename: str,
     mime_type: str | None,
@@ -272,9 +272,6 @@ def store_media_blob(
             pass
     digest = hashlib.sha256(body).hexdigest()
     relative = _blob_relative_path(digest, detected_mime)
-    target = data_root.resolve_data_root() / relative
-    if not target.exists():
-        atomic_write_bytes(target, body)
     return CreationMediaAssetContent(
         kind="media",
         path=relative.as_posix(),
@@ -285,6 +282,20 @@ def store_media_blob(
         width=width,
         height=height,
     )
+
+
+def write_media_blob(content: CreationMediaAssetContent, body: bytes) -> None:
+    target = blob_path_for(content.sha256, content.mime_type)
+    if not target.exists():
+        atomic_write_bytes(target, body)
+
+
+def store_media_blob(
+    body: bytes, filename: str, mime_type: str | None,
+) -> CreationMediaAssetContent:
+    content = describe_media_blob(body, filename, mime_type)
+    write_media_blob(content, body)
+    return content
 
 
 def _blob_relative_path(sha256: str, mime_type: str) -> Path:

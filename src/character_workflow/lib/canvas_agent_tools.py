@@ -384,7 +384,12 @@ def apply_changes(principal: Any, payload: ApplyChangesInput) -> dict:
     authorize(principal, payload.project_id, "canvas_edit")
     if any(change.op == "add_asset_node" for change in payload.changes):
         from character_workflow.lib.canvas_agent_library import apply_asset_changes
-        return apply_asset_changes(payload)
+        try:
+            return apply_asset_changes(payload)
+        except CanvasDocumentError as error:
+            if error.code == "canvas_node_locked":
+                raise _node_locked_error() from None
+            raise
     with file_lock(canvas_project_lock_path(payload.project_id)):
         document, locks = _read_document_with_locks_unlocked(payload.project_id)
         if document.revision != payload.expected_revision:
@@ -507,6 +512,8 @@ def run(principal: Any, payload: CurrentRevisionRunInput) -> tuple[dict, Job]:
             raise CanvasToolError("DOCUMENT_CONFLICT", "画布已变化，请重新读取后再改") from None
         raise  # 锁 / IO / 事务恢复失败是服务端问题，不能翻成「参数错」让调用方改参数重试
     except ValueError as error:
+        if isinstance(error, CanvasDocumentError) and error.code == "canvas_node_locked":
+            raise CanvasToolError("NODE_LOCKED", error.message, 422) from None
         raise CanvasToolError("INVALID_PARAMETERS", str(error), 422) from None
     return {"revision": document.revision, **_job_view(job, agent=principal.kind == "agent")}, job
 

@@ -16,7 +16,7 @@ from character_workflow.lib.canvas_projects import (
 )
 from character_workflow.lib.project_reference_assets import (
     _mark_used_if_present, asset_media_content, creation_asset_media_path, get_creation_asset,
-    list_creation_assets, video_dimensions_from_bytes,
+    list_creation_assets, video_dimensions_from_bytes, write_media_blob,
 )
 from character_workflow.lib.file_lock import file_lock
 from character_workflow.lib.schemas import (
@@ -24,7 +24,7 @@ from character_workflow.lib.schemas import (
 )
 from character_workflow.lib.canvas_tool_common import CanvasToolError
 from character_workflow.lib.team_library import reachable_mounts
-from character_workflow.lib.team_library_adopt import TeamAssetAdoptError, adopt_team_asset
+from character_workflow.lib.team_library_adopt import TeamAssetAdoptError, prepare_team_asset_adoption
 from character_workflow.lib.team_library_index import (
     get_entry, parse_instant, query_index, read_index, thumbnail_bytes,
 )
@@ -148,27 +148,29 @@ def search_team(project_id: str, query: str | None, category: str | None, limit:
     return {"assets": rows, "attach_images": [row["asset_id"] for row in rows]}
 
 
-def _adopt_team_refs(payload):
-    """把 add_asset_node 里的团队资产引用换成采用后的创作资产 id；采用可重复调用，已采用过就复用。"""
-    adopted: dict[str, str] = {}
+def _prepare_team_refs(payload, blobs):
+    plans = {}
+    by_digest = {}
     for change in payload.changes:
-        ref = getattr(change, "asset_id", "") if change.op == "add_asset_node" else ""
-        if not ref.startswith(TEAM_ASSET_PREFIX) or ref in adopted:
+        if change.op != "add_asset_node":
+            continue
+        ref = change.asset_id
+        if not ref.startswith(TEAM_ASSET_PREFIX) or ref in plans:
             continue
         mount, entry = team_entry(payload.project_id, ref)
         try:
-            asset, _created = adopt_team_asset(mount=mount, entry=entry, project_id=payload.project_id)
+            plan = prepare_team_asset_adoption(mount, entry, payload.project_id, staged_blobs=blobs)
         except FileNotFoundError:
             raise ValueError("团队资产的文件还没同步到本机") from None
         except (TeamAssetAdoptError, ValidationError) as error:
             raise ValueError(f"团队资产现在不能采用：{error}") from error
-        adopted[ref] = asset.asset_id
-    if not adopted:
-        return payload, adopted
-    changes = [change.model_copy(update={"asset_id": adopted[change.asset_id]})
-               if change.op == "add_asset_node" and change.asset_id in adopted else change
-               for change in payload.changes]
-    return payload.model_copy(update={"changes": changes}), adopted
+        if plan.asset.kind == "media":
+            # Raw files deduplicate by bytes, including media first adopted in this batch.
+            first = by_digest.setdefault(plan.asset.content.sha256, plan)
+            if entry.kind == "raw" and not plan.existing:
+                plan = first
+        plans[ref] = plan
+    return plans
 
 
 def existing_asset_node(document: CanvasDocument, asset_id: str):
@@ -185,21 +187,31 @@ def apply_asset_changes(payload) -> dict:
     from character_workflow.lib.canvas_reproduce import _commit
 
     project_id = payload.project_id
-    payload, team_assets = _adopt_team_refs(payload)
+    staged_blobs = {}
+    team_refs = _prepare_team_refs(payload, staged_blobs)
+    plans = {plan.asset.asset_id: plan for plan in team_refs.values()}
+    changes_with_ids = [
+        change.model_copy(update={"asset_id": team_refs[change.asset_id].asset.asset_id})
+        if change.op == "add_asset_node" and change.asset_id in team_refs else change
+        for change in payload.changes
+    ]
     prepared_assets = {}
-    for change in payload.changes:
+    for change in changes_with_ids:
         if change.op != "add_asset_node" or change.asset_id in prepared_assets:
             continue
         try:
-            asset = get_creation_asset(change.asset_id)
+            plan = plans.get(change.asset_id)
+            asset = plan.asset if plan else get_creation_asset(change.asset_id)
         except KeyError:
             raise ValueError("参考资产不存在") from None
         media = asset_media_content(asset)
         # 采用来的团队资产没有类别也能放：它来自本画布挂载的库，本身就是参考。
-        if project_id not in asset.project_ids or media is None or (not asset.category and asset.adopted_from is None):
+        if ((not plan and project_id not in asset.project_ids) or media is None
+                or (not asset.category and asset.adopted_from is None)):
             raise ValueError("只能添加本项目参考库或本画布团队库的媒体资产")
         try:
-            body = creation_asset_media_path(asset.asset_id).read_bytes()
+            staged = staged_blobs.get(media.path)
+            body = staged[1] if staged else creation_asset_media_path(asset.asset_id).read_bytes()
         except OSError as error:
             raise ValueError("参考资产媒体不可读") from error
         if hashlib.sha256(body).hexdigest() != media.sha256:
@@ -220,7 +232,7 @@ def apply_asset_changes(payload) -> dict:
         requested: set[str] = set()
         node_ids = {node.id for node in document.nodes}
         added_versions = []
-        for change in payload.changes:
+        for change in changes_with_ids:
             if change.op != "add_asset_node":
                 updates = {key: aliases[value] for key, value in change.model_dump().items()
                            if key in {"node_id", "source_node_id", "target_node_id"} and value in aliases}
@@ -267,9 +279,20 @@ def apply_asset_changes(payload) -> dict:
         updated = CanvasDocument.model_validate(updated.model_dump(mode="json") | {
             "revision": document.revision + 1, "updated_at": timestamp,
         })
-        _commit(project_id, updated, writes, timestamp)
+        adopted_ids = {}
+
+        def persist_adoptions():
+            for content, body in staged_blobs.values():
+                write_media_blob(content, body)
+            for planned_id, plan in plans.items():
+                stored, _ = plan.finish()
+                adopted_ids[planned_id] = stored.asset_id
+
+        _commit(project_id, updated, writes, timestamp, before_write=persist_adoptions)
+    team_assets = {ref: adopted_ids[plan.asset.asset_id] for ref, plan in team_refs.items()}
+    asset_nodes = {adopted_ids.get(key, key): value for key, value in asset_nodes.items()}
     for asset_id in used:
-        _mark_used_if_present(asset_id, project_id)
+        _mark_used_if_present(adopted_ids.get(asset_id, asset_id), project_id)
     return {"project_id": project_id, "revision": updated.revision, **created,
             "version_ids": [*added_versions, *created["version_ids"]],
             "asset_nodes": asset_nodes, "node_aliases": aliases, "team_assets": team_assets}

@@ -33,6 +33,7 @@ from character_workflow.lib.atomic_io import (
     read_text_with_retry,
 )
 from character_workflow.lib.canvas_locks import CanvasLocks
+from character_workflow.lib.canvas_projects import CanvasDocumentError
 from character_workflow.lib.callers.openai_image import image_family, is_midjourney_entry
 from character_workflow.lib.file_lock import file_lock
 from character_workflow.lib.job_runner import image_dimensions_from_bytes
@@ -2666,7 +2667,7 @@ def _canvas_document_http_error(error: ValueError) -> HTTPException:
     完整性故障，必须 500，不能是 409。409 在前端的文案是「刷新后重试」，而对着一个不存在的
     canvas.json 重试永远不会成功——原来 GET document 就是 409，画师只会一直刷。
     """
-    from character_workflow.lib.canvas_projects import CanvasDocumentError, CanvasStorageError
+    from character_workflow.lib.canvas_projects import CanvasStorageError
     if isinstance(error, CanvasStorageError):
         logger.warning("canvas storage integrity failure: %s", error.code)
         return HTTPException(500, detail={"code": error.code, "message": error.message})
@@ -3171,6 +3172,8 @@ async def post_canvas_node_media_replace(
             media_kind,
             expected_revision,
         )
+    except CanvasDocumentError as error:
+        raise _canvas_document_http_error(error) from error
     except CanvasMediaReplaceError as error:
         status = 404 if error.code == "canvas_media_node_missing" else 422
         raise HTTPException(
@@ -3233,6 +3236,8 @@ async def post_canvas_media_operation(
 
     try:
         return await run_in_threadpool(execute_canvas_media_operation, project_id, request)
+    except CanvasDocumentError as error:
+        raise _canvas_document_http_error(error) from error
     except CanvasMediaOperationError as error:
         status = 404 if error.code == "canvas_media_source_missing" else 422
         raise HTTPException(
@@ -3678,6 +3683,8 @@ def post_canvas_angle_run(
         )
     except KeyError:
         raise HTTPException(404, detail="找不到这个画布项目或图片节点") from None
+    except CanvasDocumentError as error:
+        raise _canvas_document_http_error(error) from error
     except CanvasRunCommandError as error:
         raise HTTPException(422, detail={
             "code": error.code,
@@ -3716,6 +3723,8 @@ def post_canvas_upscale_run(
         )
     except KeyError:
         raise HTTPException(404, detail="找不到这个画布项目或图片节点") from None
+    except CanvasDocumentError as error:
+        raise _canvas_document_http_error(error) from error
     except CanvasRunCommandError as error:
         raise HTTPException(422, detail={
             "code": error.code,
@@ -3881,6 +3890,8 @@ def post_canvas_run(
         )
     except KeyError:
         raise HTTPException(404, detail="找不到这个画布项目或生成节点") from None
+    except CanvasDocumentError as error:
+        raise _canvas_document_http_error(error) from error
     except CanvasRunCommandError as error:
         raise HTTPException(422, detail={
             "code": error.code,
