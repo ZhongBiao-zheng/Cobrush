@@ -683,6 +683,9 @@ export function mergeRemoteCanvasDocument(
   remote: CanvasDocument,
   pinnedNodeIds: ReadonlySet<string>,
   locked?: ReadonlySet<string>,
+  /** 不论合并结果如何都要留下的节点（撤销本轮时的锁定节点）：服务端那边没有时保留本地的，
+   *  连线按留下后的节点集过滤，接到它们的现有连线不被误删。 */
+  keepNodeIds?: ReadonlySet<string>,
 ): { document: CanvasDocument; keptLocal: boolean } {
   let keptLocal = false;
   const mergeById = <T extends { id: string }>(
@@ -731,6 +734,10 @@ export function mergeRemoteCanvasDocument(
     pinnedNodeIds,
     (baseNode, mine, theirs) => mergeCanvasNode(baseNode, mine, theirs, pinnedNodeIds.has(mine.id)),
   );
+  if (keepNodeIds?.size) {
+    const mergedIds = new Set(nodes.map(node => node.id));
+    nodes.push(...local.nodes.filter(node => keepNodeIds.has(node.id) && !mergedIds.has(node.id)));
+  }
   const nodeIds = new Set(nodes.map(node => node.id));
   // 服务端的连线排在前面，去重时留下的是服务端那条。
   const connectionKeys = new Set<string>();

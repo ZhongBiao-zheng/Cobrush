@@ -135,7 +135,7 @@ import {
 import { canEditCanvasDocument, canvasEditingLost, useCanvasArrangeShortcuts } from './canvas/useCanvasArrangeShortcuts';
 import {
   CANVAS_LOCKED_NOTICE, canvasImmovableIds, canvasKeptLockedNotice, canvasLockedDeletionSuffix, canvasLockOrigins,
-  canvasInheritedLock, canvasLockedLayerViews, canvasLockedResultStackRun, canvasLockToggle, canvasNodeLockView, keepCanvasLockedNodes, partitionCanvasLockedDeletion,
+  canvasInheritedLock, canvasLockedLayerViews, canvasLockedResultStackRun, canvasLockToggle, canvasNodeLockView, canvasUniqueGroupMembership, keepCanvasLockedNodes, partitionCanvasLockedDeletion,
   type CanvasNodeLockView,
 } from './canvas/canvasLock';
 import { useCanvasLocks } from './canvas/useCanvasLocks';
@@ -912,11 +912,19 @@ function CanvasEditorInner({
           && !currentNodeIds.has(node.id)) serverAddedNodeIds.add(node.id);
       }
       const serverAddedNodes = remote.nodes.filter(node => serverAddedNodeIds.has(node.id));
-      // 有效锁按服务端原文算；锁定分组收下服务端的完整成员表（本地没有的节点除外）。
+      // 有效锁按服务端原文算。锁定分组本页没改过成员表时收下服务端的完整成员表（本地没有的节点除外）；
+      // 本页有待存的归属编辑（如撤销把成员还给别的组）时保留本地的，最后统一保证单一归属。
       const remoteLocked = lockedIn(remote.nodes);
+      const baseGroups = new Map((serverBaseDocument.current?.nodes ?? []).flatMap(node => (
+        node.type === 'group' ? [[node.id, node.data.member_node_ids] as const] : [])));
+      const memberEditPending = (node: Extract<CanvasNode, { type: 'group' }>) => {
+        const base = baseGroups.get(node.id);
+        return !base || base.length !== node.data.member_node_ids.length
+          || base.some((id, index) => node.data.member_node_ids[index] !== id);
+      };
       const nodes = [...current.nodes.map(node => {
         const serverNode = remoteNodes.get(node.id);
-        if (node.type === 'group' && serverNode?.type === 'group' && remoteLocked.has(node.id)) {
+        if (node.type === 'group' && serverNode?.type === 'group' && remoteLocked.has(node.id) && !memberEditPending(node)) {
           const members = serverNode.data.member_node_ids.filter(id => currentNodeIds.has(id) || serverAddedNodeIds.has(id));
           return { ...node, data: { ...node.data, member_node_ids: members } };
         }
@@ -971,7 +979,7 @@ function CanvasEditorInner({
         ...current,
         revision: remote.revision,
         updated_at: remote.updated_at,
-        nodes,
+        nodes: canvasUniqueGroupMembership(nodes, remoteLocked),
         connections: [...current.connections, ...serverRunConnections],
         content_versions: acceptServerContentVersions(
           current.content_versions,
@@ -1751,6 +1759,20 @@ function CanvasEditorInner({
     });
   }, [persistNow]);
 
+  /** 一次编辑改变了有效锁范围（成员脱离 / 并入锁定分组或结果组）：这次编辑提交后立即单独落盘，
+   *  不和之后依赖新锁范围的操作合成一次保存（服务端按落盘时的锁范围守卫）。之后的编辑在保存队列里排队。 */
+  const lockScopeFlushPending = useRef(false);
+  const noteLockScopeChange = useCallback((before: ReadonlySet<string>, after: CanvasDocument) => {
+    const next = lockedIn(after.nodes);
+    if (next.size !== before.size || [...next].some(id => !before.has(id))) lockScopeFlushPending.current = true;
+  }, [lockedIn]);
+  useEffect(() => {
+    if (!lockScopeFlushPending.current || !document) return;
+    lockScopeFlushPending.current = false;
+    saveQueued.current = document;
+    void flushSave().catch(() => undefined);
+  }, [document, flushSave]);
+
   const commit = useCallback((updater: (current: CanvasDocument) => CanvasDocument, record = false) => {
     // 新建的空项目一旦有了编辑就不再自动清理（D12）。
     settleFreshCanvasProject(projectIdRef.current);
@@ -1763,13 +1785,15 @@ function CanvasEditorInner({
       } else if (history.current.future.length) {
         history.current.future = [];
       }
-      // 有效锁定的节点存在、位置、尺寸不变：任何本地编辑都不能改到它们（服务端守卫同一条规则）。
+      // 有效锁定的节点存在、位置不变：任何本地编辑都不能改到它们（服务端守卫同一条规则）。
       const locked = lockedIn(current.nodes);
-      return keepCanvasLockedNodes(normalizeCommittedDocument(updater(current), current, locked), current, locked).document;
+      const next = keepCanvasLockedNodes(normalizeCommittedDocument(updater(current), current, locked), current, locked).document;
+      noteLockScopeChange(locked, next);
+      return next;
     });
     dirtyVersion.current += 1;
     setDirtySignal(dirtyVersion.current);
-  }, [lockedIn]);
+  }, [lockedIn, noteLockScopeChange]);
 
   /** 「撤销本轮」：只反转这一轮 Agent 落盘的改动，从后往前逐步三方合并（基准 = 那一步之后，
    *  本页 = 现在，目标 = 那一步之前）。之后用户自己的编辑原样保留；这一轮改过、之后又被改过的节点 /
@@ -1779,12 +1803,14 @@ function CanvasEditorInner({
     const current = latestDocument.current;
     if (!current) return;
     const pinned = new Set([...activeTextEditingNodeIds.current, ...pendingTextVersions.current.keys()]);
+    const locked = lockedIn(current.nodes);
     let reverted = current;
     for (const step of [...round.steps].reverse()) {
-      reverted = mergeRemoteCanvasDocument(step.after, reverted, step.before, pinned, lockedIn(current.nodes)).document;
+      // 锁定节点先确定留下，连线按最终节点集过滤：用户接到它们的新线不被删（旧线照样不补回）。
+      reverted = mergeRemoteCanvasDocument(step.after, reverted, step.before, pinned, locked, locked).document;
     }
     const conflicts = canvasRoundUndoConflicts(round.steps, reverted);
-    const kept = keepCanvasLockedNodes(reverted, current, lockedIn(current.nodes));
+    const kept = keepCanvasLockedNodes(reverted, current, locked);
     commit(() => ({ ...kept.document, viewport: current.viewport }), true);
     if (conflicts > 0) notify.info(`有 ${conflicts} 处在本轮之后又改过，保留了现在的样子`);
     if (kept.kept > 0) notify.info(canvasKeptLockedNotice(kept.kept));
@@ -4517,12 +4543,13 @@ function CanvasEditorInner({
         document.content_versions,
       ),
     });
+    noteLockScopeChange(lockedIn(document.nodes), restored);
     setDocument(restored);
     dirtyVersion.current += 1;
     setDirtySignal(dirtyVersion.current);
     announceHistoryChange('撤销', document, restored);
     if (lockedKept.kept > 0) notify.info(canvasKeptLockedNotice(lockedKept.kept));
-  }, [announceHistoryChange, document, jobsByRunId, restoreKeepingLocked]);
+  }, [announceHistoryChange, document, jobsByRunId, lockedIn, noteLockScopeChange, restoreKeepingLocked]);
   undoToRef.current = undoTo;
   const undo = useCallback(() => undoTo(), [undoTo]);
   // 菜单里的撤销 / 重做按栈是否为空置灰；栈是 ref，跟着文档变化重算即可。
@@ -4545,12 +4572,13 @@ function CanvasEditorInner({
         document.content_versions,
       ),
     });
+    noteLockScopeChange(lockedIn(document.nodes), restored);
     setDocument(restored);
     dirtyVersion.current += 1;
     setDirtySignal(dirtyVersion.current);
     announceHistoryChange('重做', document, restored);
     if (lockedKept.kept > 0) notify.info(canvasKeptLockedNotice(lockedKept.kept));
-  }, [announceHistoryChange, document, jobsByRunId, restoreKeepingLocked]);
+  }, [announceHistoryChange, document, jobsByRunId, lockedIn, noteLockScopeChange, restoreKeepingLocked]);
 
   const groupSelectionRef = useRef(groupSelection);
   groupSelectionRef.current = groupSelection;
@@ -4922,14 +4950,16 @@ function CanvasEditorInner({
     setDocument(document => {
       if (!document) return document;
       const locked = lockedIn(document.nodes);
-      return normalizeCommittedDocument(settled.reduce(
-        (next, { coverId, pending }) => settleResultStack(next, coverId, pending, () => makeId('image'), locked),
+      const next = normalizeCommittedDocument(settled.reduce(
+        (merged, { coverId, pending }) => settleResultStack(merged, coverId, pending, () => makeId('image'), locked),
         document,
       ), document, locked);
+      noteLockScopeChange(locked, next);
+      return next;
     });
     dirtyVersion.current += 1;
     setDirtySignal(dirtyVersion.current);
-  }, [jobsByResultNodeId, lockedIn]);
+  }, [jobsByResultNodeId, lockedIn, noteLockScopeChange]);
 
   const reversePromptConfiguredNodeIds = useMemo(() => {
     const configured = new Set<string>();
