@@ -145,7 +145,7 @@ import {
   renderCanvasSnapshot, type CanvasSnapshotTheme,
 } from './canvas/canvasSnapshot';
 import { canWriteImageToClipboard, imageUrlAsPng, writeImageToClipboard } from '@/lib/clipboardImage';
-import { canvasPromptMatches, replaceCanvasPrompts } from './canvas/canvasPromptReplace';
+import { replaceCanvasPrompts } from './canvas/canvasPromptReplace';
 import { CanvasPromptReplaceDialog } from '@/components/canvas/CanvasPromptReplaceDialog';
 import { composeAnnotatedImage } from '@/components/canvas/annotation/composeAnnotatedImage';
 import { useCopyImageFeedback } from '@/lib/useCopyFeedback';
@@ -7601,11 +7601,23 @@ function CanvasEditorInner({
 
         <CanvasPromptReplaceDialog open={promptReplaceOpen} nodes={document.nodes} scope={promptReplaceScope}
           onClose={() => setPromptReplaceOpen(false)}
+          onCloseAutoFocus={event => {
+            event.preventDefault();
+            canvasMenuTriggerRef.current?.focus();
+          }}
           onReplace={(find, replacement) => {
-            const { matches } = canvasPromptMatches(latestDocument.current?.nodes ?? [], promptReplaceScope, find);
-            commit(current => replaceCanvasPrompts(current, promptReplaceScope, find, replacement, new Date().toISOString()), true);
+            const current = latestDocument.current;
+            if (!current) return;
+            const now = new Date().toISOString();
+            // 计数与提示按最新文档预演；真正写入在 commit 里对当时的文档再做一次，不覆盖期间的其他改动。
+            const result = replaceCanvasPrompts(current, promptReplaceScope, find, replacement, now);
+            if (result.replaced) {
+              commit(latest => replaceCanvasPrompts(latest, promptReplaceScope, find, replacement, now).document, true);
+            }
             setPromptReplaceOpen(false);
-            announceToolNotice(`已替换 ${matches} 处`);
+            const skipped = result.skipped ? `${result.replaced ? '，' : ''}${result.skipped} 个节点没改（会改动 @ 引用或超出长度）` : '';
+            if (result.skipped) notify.info(`${result.replaced ? `已替换 ${result.replaced} 处` : ''}${skipped}`);
+            else announceToolNotice(`已替换 ${result.replaced} 处`);
           }} />
 
         <Dialog open={shortcutsOpen} onOpenChange={open => {
