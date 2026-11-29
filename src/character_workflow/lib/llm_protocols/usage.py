@@ -36,9 +36,9 @@ def _details(usage: dict, name: str) -> dict:
 
 
 def cache_fields_reported(usage: dict) -> bool:
-    return any(_int(_details(usage, group).get(field)) is not None
-               for group in ("input_tokens_details", "prompt_tokens_details")
-               for field in ("cached_tokens", "cache_write_tokens"))
+    """上游回报了缓存读取量（命中率的分子）；只回报写入量的不算。"""
+    return any(_int(_details(usage, group).get("cached_tokens")) is not None
+               for group in ("input_tokens_details", "prompt_tokens_details"))
 
 
 def from_openai(usage: Any) -> Usage | None:
@@ -73,8 +73,7 @@ def from_anthropic(usage: Any) -> Usage | None:
     read = _int(usage.get("cache_read_input_tokens")) or 0
     write = _int(usage.get("cache_creation_input_tokens")) or 0
     return Usage(input_total=fresh + read + write, cache_read=read, cache_write=write,
-                 output_total=output, cache_reported=any(_int(usage.get(field)) is not None for field in
-                                                         ("cache_read_input_tokens", "cache_creation_input_tokens")))
+                 output_total=output, cache_reported=_int(usage.get("cache_read_input_tokens")) is not None)
 
 
 def from_gemini(metadata: Any) -> Usage | None:

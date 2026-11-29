@@ -216,7 +216,7 @@ def test_canvas_replay_uses_original_receipt_after_reload(harness, name):
     expected_count = 1 if name == "run_generation" else 2
     assert len(submitted) == expected_count
     # Simulate process exit after the job transaction, before the call-level receipt was written.
-    runtime._receipt_path(ws.project_id, ws.session_id, approval.call_id).unlink()
+    runtime._receipt_path(ws.project_id, ws.session_id, approval.call_id, 1).unlink()
     recovered = json.loads(approved())
     original = json.loads(old)
     if name == "run_generation":

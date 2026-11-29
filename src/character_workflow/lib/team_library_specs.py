@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from pathlib import Path
 
@@ -135,7 +136,10 @@ def _overall_spec(mount: TeamLibraryMount) -> str:
         if not live and not library_reachable(mount):
             return cached or ""
         if live != cached:
-            atomic_write_text(snapshot, live)
+            try:
+                atomic_write_text(snapshot, live)
+            except OSError:
+                logging.getLogger(__name__).warning("team spec snapshot not saved", exc_info=True)
         return live
 
 

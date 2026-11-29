@@ -126,6 +126,8 @@ class TurnContext:
     notify: Notify | None = None
     spend: cost.TurnSpend = field(default_factory=cost.TurnSpend)
     started_calls: set[str] = field(default_factory=set)
+    # 本轮是会话里第几个用户轮次：厂商的 call_id 可能跨轮复用，回执按（轮次，call_id）区分。
+    turn: int = 0
     # 用户停止后置位：批量生成每项提交前检查，已在提交中的项照常完成并留回执。
     stop: threading.Event = field(default_factory=threading.Event)
 
@@ -505,9 +507,13 @@ def _group_receipt(run):
             "submitted_estimate_cny": run["estimate_cny"]}
 
 
-def _receipt_path(project_id, session_id, call_id):
+def _turn_index(history) -> int:
+    return sum(1 for item in history if isinstance(item, dict) and item.get("role") == "user")
+
+
+def _receipt_path(project_id, session_id, call_id, turn=0):
     """生成类调用的回执：按会话放在项目目录里，删会话一起进回收站，不进项目导出包。"""
-    identity = json.dumps([project_id, session_id, call_id], separators=(",", ":"))
+    identity = json.dumps([project_id, session_id, turn, call_id], separators=(",", ":"))
     digest = hashlib.sha256(identity.encode()).hexdigest()
     return canvas_agent_submissions_dir(project_id, session_id) / f"{digest}.json"
 
@@ -539,7 +545,7 @@ def _submitted_by_key(project_id, digest):
     return runs, groups
 
 
-def run_canvas_call(project_id, session_id, call_id, name, args, scope, created, rejected, prices):
+def run_canvas_call(project_id, session_id, call_id, name, args, scope, created, rejected, prices, turn=0):
     def execute(key=""):
         text, nodes = run_tool_safely(project_id, name, args, scope, created, rejected, key)
         return cost.with_submitted_estimate(text, prices) if prices else text, nodes
@@ -547,16 +553,20 @@ def run_canvas_call(project_id, session_id, call_id, name, args, scope, created,
     paid = name in cost.GENERATION_TOOLS or (name == "run_group" and args.get("quote_id"))
     if not paid or not session_id or not call_id:
         return execute()
-    path = _receipt_path(project_id, session_id, call_id)
+    path = _receipt_path(project_id, session_id, call_id, turn)
     with file_lock(path.with_suffix(".lock")):
         receipt = _read_receipt(path)
         if receipt is not None and "output" in receipt:
             return receipt["output"], receipt["created"]
-        # 先登记「已开始」：执行到一半进程退出，恢复时按摘要找回已建的任务；
-        # 再执行一次时任务 ID 不变，已建的直接复用。
-        atomic_write_json(path, {"call_id": call_id, "tool": name})
-        text, nodes = execute(path.stem)
-        atomic_write_json(path, {"call_id": call_id, "tool": name, "output": text, "created": nodes})
+        # 先登记「已开始」（连同用户在确认卡上拒绝的项）：执行到一半进程退出，恢复时按摘要找回
+        # 已建的任务；再执行一次时任务 ID 不变，已建的直接复用，拒绝过的项仍不提交。
+        if receipt is not None:
+            rejected = rejected | frozenset(receipt.get("rejected") or ())
+        started = {"call_id": call_id, "turn": turn, "tool": name, "rejected": sorted(rejected)}
+        atomic_write_json(path, started)
+        text, nodes = run_tool_safely(project_id, name, args, scope, created, rejected, path.stem)
+        text = cost.with_submitted_estimate(text, prices) if prices else text
+        atomic_write_json(path, {**started, "output": text, "created": nodes})
         return text, nodes
 
 
@@ -860,7 +870,7 @@ def build_tools() -> list:
             tools.TURN_STOP.set(turn.stop)
             text, created = await asyncio.to_thread(
                 run_canvas_call, turn.project_id, turn.session_id, call_id, name, arguments,
-                turn.scope, frozenset(turn.created_node_ids), frozenset(), quotes.pop(call_id, []))
+                turn.scope, frozenset(turn.created_node_ids), frozenset(), quotes.pop(call_id, []), turn.turn)
             if call_id in replayed:
                 replayed.discard(call_id)
             elif name in cost.GENERATION_TOOLS:
@@ -878,7 +888,7 @@ def build_tools() -> list:
         async def approval(ctx, arguments: dict, call_id: str) -> bool:
             turn: TurnContext = ctx.context
             if (turn.session_id and (name in cost.GENERATION_TOOLS or name == "run_group")
-                    and _receipt_path(turn.project_id, turn.session_id, call_id).is_file()):
+                    and _receipt_path(turn.project_id, turn.session_id, call_id, turn.turn).is_file()):
                 replayed.add(call_id)
                 return False
             if not arguments_valid(turn.project_id, name, arguments):
@@ -963,7 +973,7 @@ def user_item(project_id: str, text: str, node_ids: list[str]) -> tuple[dict, li
 
 
 def _output_text(item: dict) -> str:
-    return "".join(part.get("text", "") for part in item.get("content") or []
+    return "".join(part.get("text") or "" for part in item.get("content") or []
                    if isinstance(part, dict) and part.get("type") == "output_text")
 
 
@@ -1490,7 +1500,8 @@ class CanvasWorkspace:
         prices = generation_prices(self.project_id, approval.tool, arguments) if approval.tool in cost.GENERATION_TOOLS else []
         text, nodes = run_canvas_call(self.project_id, self.session_id, getattr(approval, "call_id", None),
                                       approval.tool, arguments, ModelScope.of(session),
-                                      frozenset(session.created_node_ids) | created, rejected, prices)
+                                      frozenset(session.created_node_ids) | created, rejected, prices,
+                                      _turn_index(getattr(session, "history", ())))
         record = generations_record(rows, text) if rows and not is_tool_error(text) else None
         return text, nodes, record
 
@@ -1585,7 +1596,7 @@ async def _run_model(session: CanvasAgentSession, history: list[dict], buffer: D
     context = TurnContext(buffer.workspace.project_id, session.permission_mode,
                           set(getattr(session, "created_node_ids", ())), ModelScope.of(session),
                           session.session_id, session.model_alias or "", session.model or "",
-                          buffer.notify, cost.TurnSpend(session.history))
+                          buffer.notify, cost.TurnSpend(session.history), turn=_turn_index(history))
     # 中断不返回结果，保留上下文以便核对已启动的调用和正在落盘的写操作。
     buffer.context = context
     result = Runner.run_streamed(agent, history, context=context, max_turns=MAX_TURNS,
@@ -1689,7 +1700,7 @@ async def run_workspace_turn(workspace, notify):
         start_host_settlement(session)
 
 async def _finish_model_result(workspace, session, turn_id, base, result, context):
-    new_items = _jsonable(result.to_input_list()[len(base):])
+    new_items = [_sanitize(item) for item in _jsonable(result.to_input_list()[len(base):])]
     pending = []
     calls = [interruption.raw_item for interruption in result.interruptions]
     batch_changes = [change for call in calls if call.name == "apply_changes"
@@ -1806,15 +1817,27 @@ STOPPED_OUTPUT = "调用已中断，未执行。"
 _PLACEHOLDER_OUTPUTS = frozenset({STOPPED_OUTPUT, INTERRUPTED_OUTPUT})
 
 
-def _sanitize(value):
-    """模型输出不受我们控制：会被会话拒收的片段（data URL 等）落盘前替换掉。"""
-    if isinstance(value, str):
-        return redact(value)
-    if isinstance(value, list):
-        return [_sanitize(item) for item in value]
-    if isinstance(value, dict):
-        return {key: _sanitize(item) for key, item in value.items()}
-    return value
+_DATA_URL_PAYLOAD = re.compile(r"data:[a-z0-9.+-]+/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]*", re.IGNORECASE)
+
+
+def _clean_text(text: str) -> str:
+    return redact(_DATA_URL_PAYLOAD.sub(" [已隐藏]", text))
+
+
+def _sanitize(item: dict) -> dict:
+    """模型输出不受我们控制：正文与工具回执里会被会话拒收的片段（整段 data URL 等）落盘前替换掉。
+    只动文字字段：调用参数、协议签名（provider_data）等不透明字段原样保留。"""
+    item = dict(item)
+    if isinstance(item.get("output"), str):
+        item["output"] = _clean_text(item["output"])
+    content = item.get("content")
+    if isinstance(content, str):
+        item["content"] = _clean_text(content)
+    elif isinstance(content, list):
+        item["content"] = [{**part, "text": _clean_text(part["text"])}
+                           if isinstance(part, dict) and isinstance(part.get("text"), str) else part
+                           for part in content]
+    return item
 
 
 def _json_object(raw) -> bool:
@@ -1831,6 +1854,9 @@ def _empty_assistant(item: dict) -> bool:
             and not text.strip() and (isinstance(content, str) or not _has_refusal(item)))
 
 
+_REPLAYABLE = frozenset({None, "message", "function_call", "function_call_output", "reasoning"})
+
+
 def _paired(items: list[dict], fill: Callable[[dict], str]) -> list[dict]:
     """把本轮条目整理成任何协议都能重放的形状。
 
@@ -1845,6 +1871,8 @@ def _paired(items: list[dict], fill: Callable[[dict], str]) -> list[dict]:
     segments: list[list[dict]] = []
     current: list[dict] = []
     for index, item in enumerate(items):
+        if item.get("type") not in _REPLAYABLE:
+            continue  # 本地没有配置的条目（如 computer_call）各协议转换器都不认
         if item.get("type") != "function_call_output":
             current.append(item)
         elif current and (index + 1 == len(items) or items[index + 1].get("type") != "function_call_output"):
@@ -1884,10 +1912,14 @@ def _paired(items: list[dict], fill: Callable[[dict], str]) -> list[dict]:
 
 
 def _rows_runs(result: dict, fallback_node=None) -> dict:
+    """回执里已提交的生成：批量看每项 status=submitted；单个回执的 status 是任务状态，有 run_id 就算。"""
+    batch = isinstance(result.get("items"), list)
     runs = {}
-    for row in result.get("items", [result]):
-        if isinstance(row, dict) and (rid := row.get("run_id") or row.get("job_id")) \
-                and row.get("status", "submitted") == "submitted":
+    for row in result["items"] if batch else [result]:
+        if not isinstance(row, dict) or not (rid := row.get("run_id") or row.get("job_id")):
+            continue
+        if (row.get("status") == "submitted") if batch else (
+                row.get("status") not in {"rejected", "failed", "stopped"}):
             runs[rid] = row.get("result_node_id") or row.get("surface_node_id") or fallback_node
     return runs
 
@@ -1896,7 +1928,11 @@ def _lost_submissions(workspace, history):
     """回执已经写下、会话历史里却没有这次调用：进程在保存历史前退出（Auto 下直接提交的生成）。"""
     if not workspace.project_id:
         return [], {}, {}
-    known = {item.get("call_id") for item in history if item.get("type") == "function_call"}
+    known, turn = set(), 0
+    for item in history:
+        turn += item.get("role") == "user"
+        if item.get("type") == "function_call":
+            known.add((turn, item.get("call_id")))
     folder = canvas_agent_submissions_dir(workspace.project_id, workspace.session_id)
     paths, runs, groups = [], {}, {}
     for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
@@ -1904,7 +1940,8 @@ def _lost_submissions(workspace, history):
             receipt = _read_receipt(path)
         except (OSError, ValueError):
             continue
-        if not isinstance(receipt, dict) or receipt.get("reported") or receipt.get("call_id") in known:
+        if (not isinstance(receipt, dict) or receipt.get("reported")
+                or (receipt.get("turn"), receipt.get("call_id")) in known):
             continue
         found_runs, found_groups = _submitted_by_key(workspace.project_id, path.stem)
         runs.update(found_runs)
@@ -1936,7 +1973,7 @@ def _execution_record(workspace, history, items, pending, context):
         cid, name = call["call_id"], call["name"]
         if workspace.project_id and name in cost.GENERATION_TOOLS | {"run_group"}:
             # 确认后执行时回执先于会话历史落盘：中途重启，回执里有真实结果或至少知道建了哪些任务。
-            path = _receipt_path(workspace.project_id, workspace.session_id, cid)
+            path = _receipt_path(workspace.project_id, workspace.session_id, cid, _turn_index(history))
             try:
                 receipt = _read_receipt(path)
             except (OSError, ValueError):
@@ -2064,7 +2101,7 @@ def finish_failed(workspace, turn_id, status, message, buffer=None, expect=TERMI
             or (workspace.project_id is None and workspace.active_turn != turn_id)):
         return snapshot
     # 查任务与节点标题放在会话锁外（锁顺序：项目 → 会话）。
-    new_items = (_sanitize(buffer.interrupted_items())
+    new_items = ([_sanitize(item) for item in buffer.interrupted_items()]
                  if buffer and len(snapshot.history) == buffer.base_length else [])
     history = [*snapshot.history, *new_items]
     items = _current_turn_items(history)
@@ -2198,10 +2235,12 @@ def resolve_workspace_approvals(workspace, decisions, items=None):
     def update(current: CanvasAgentSession, now: str) -> dict:
         # 认领之后状态应仍是 running；万一已被别处改掉，也要把输出写回，不能留下没有输出的调用。
         # 已被收尾补成「中断」占位的，换成真实回执。
-        entries = [outputs[item["call_id"]] if item.get("type") == "function_call_output"
-                   and item.get("call_id") in outputs and item.get("output") in _PLACEHOLDER_OUTPUTS
-                   else item for item in current.history]
-        answered = _answered_call_ids(entries)
+        start = len(current.history) - len(_current_turn_items(current.history))
+        entries = [*current.history[:start], *(
+            outputs[item["call_id"]] if item.get("type") == "function_call_output"
+            and item.get("call_id") in outputs and item.get("output") in _PLACEHOLDER_OUTPUTS
+            else item for item in current.history[start:])]
+        answered = _answered_call_ids(entries[start:])
         return {**with_appended_messages(current, [results[call_id] for call_id in order], now),
                 "history": [*entries,
                             *(outputs[call_id] for call_id in order if call_id not in answered)],
