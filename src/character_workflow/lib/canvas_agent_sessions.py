@@ -276,9 +276,12 @@ def delete_canvas_agent_session(
             sidecars = [path for path in (canvas_agent_plan_path(project_id, session_id),
                                           canvas_agent_submissions_dir(project_id, session_id))
                         if path.exists()]
-            return trash.move_to_trash(
+            from character_workflow.lib.canvas_agent_runtime import discard_paused_media
+            trash_id = trash.move_to_trash(
                 "conversation",
                 current.title,
                 [_session_path(project_id, session_id), *sidecars],
                 {"workspace": "canvas", "project_id": project_id, "session_id": session_id},
             )
+            discard_paused_media(project_id, session_id)
+            return trash_id

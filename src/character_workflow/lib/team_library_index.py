@@ -12,7 +12,9 @@ from pathlib import Path, PurePath
 from pydantic import ValidationError
 
 from character_workflow.lib import data_root
+from character_workflow.lib.agent_thumbnails import file_version
 from character_workflow.lib.atomic_io import atomic_write_bytes, atomic_write_json, read_text_with_retry
+from character_workflow.lib.file_lock import file_lock
 from character_workflow.lib.schemas import (
     TeamAssetFile,
     PromptPreviewImage,
@@ -402,27 +404,40 @@ def entry_content_path(mount: TeamLibraryMount, entry: TeamLibraryIndexEntry) ->
     return target
 
 
-def _thumb_path(library_id: str, entry: TeamLibraryIndexEntry, width: int) -> Path:
-    # 内容版本进缓存键：SVN 覆盖同名文件后 updated_at 变化，旧缩略图不再命中。
-    version = hashlib.sha1(entry.updated_at.encode("utf-8")).hexdigest()[:10]
-    return cache_dir(library_id) / "thumbs" / f"{entry.id}-{width}-{version}.webp"
+def thumbnail_version(mount, entry):
+    path = entry_content_path(mount, entry)
+    stamp = (path, entry.updated_at, file_version(path, path.stat()))
+    return hashlib.sha256(repr(stamp).encode()).hexdigest()[:24]
 
 
 def thumbnail_bytes(
     mount: TeamLibraryMount, entry: TeamLibraryIndexEntry, width: int
 ) -> bytes | None:
-    from PIL import Image, ImageOps, UnidentifiedImageError
     if not entry.mime_type or not entry.mime_type.startswith("image/"):
         return None
     snapped = next((w for w in _THUMB_WIDTHS if w >= width), _THUMB_WIDTHS[-1])
-    target = _thumb_path(mount.library_id, entry, snapped)
     try:
-        if target.is_file():
-            return target.read_bytes()
-    except OSError:
+        directory = cache_dir(mount.library_id) / "thumbs"
+        prefix = f"{entry.id}-{snapped}-"
+        with file_lock(directory.parent / "thumb-locks" / f"{entry.id}-{snapped}.lock"):
+            version = thumbnail_version(mount, entry)
+            target = directory / f"{prefix}{version}.webp"
+            if target.is_file():
+                return target.read_bytes()
+            data = _write_thumbnail(entry_content_path(mount, entry), snapped, target)
+            if data is not None:
+                for old in directory.glob(f"{prefix}*.webp"):
+                    if old != target:
+                        old.unlink(missing_ok=True)
+            return data
+    except (OSError, ValueError):
         return None
+
+
+def _write_thumbnail(source, snapped, target):
+    from PIL import Image, ImageOps, UnidentifiedImageError
     try:
-        with Image.open(entry_content_path(mount, entry)) as opened:
+        with Image.open(source) as opened:
             image = ImageOps.exif_transpose(opened) or opened
             image.thumbnail((snapped, snapped))
             buffer = BytesIO()

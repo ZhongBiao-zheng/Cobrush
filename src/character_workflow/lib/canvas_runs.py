@@ -1715,12 +1715,38 @@ def commit_canvas_generation_under_lock(
     )
 
 
+STALE_AGENT_DRAFT = "画布在估价后改了，重新调用生成"
+
+
+def generation_draft_digest(document, surface, count, *, produced_inputs=()):
+    draft = _draft_for_node(surface)
+    if draft is None:
+        return ""
+    nodes = {node.id: node for node in document.nodes}
+    inputs = []
+    for role, node_id, annotated in canvas_input_sources(document, surface, draft):
+        data = nodes[node_id].data
+        version = document.content_versions.get(data.current_version_id)
+        # A pending text edit and its eventual transaction can allocate different IDs for identical text.
+        identity = version.text if version and version.kind == "text" else data.current_version_id
+        if version and version.origin.kind == "creation_asset_snapshot":
+            identity = version.sha256
+        annotation = getattr(data, "annotation", None) if annotated else None
+        inputs.append((role, node_id, None if node_id in produced_inputs else identity,
+                       annotation.model_dump() if annotation else None))
+    edges = [(e.source_node_id, e.annotation_delivery) for e in document.connections
+             if e.role == "input" and e.target_node_id == surface.id and e.annotated]
+    material = [surface.id, count, draft.model_dump(exclude={"updated_at"}), inputs, edges]
+    return hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
+
+
 def submit_canvas_run(
     project_id: str,
     surface_node_id: str,
     expected_revision: int | None,
     requested_count: int = 1,
     *, borrow: BorrowedGeneration | None = None, job_id: str | None = None,
+    expected_draft: str | None = None, check_price=None,
 ) -> tuple[Job, CanvasDocument]:
     """Atomically freeze one persisted draft into a Job and visible result surface."""
     with file_lock(canvas_project_lock_path(project_id)):
@@ -1729,6 +1755,13 @@ def submit_canvas_run(
         if expected_revision is not None and current.revision != expected_revision:
             raise RuntimeError(f"revision_conflict:{current.revision}")
         surface = next((node for node in current.nodes if node.id == surface_node_id), None)
+        if expected_draft is not None:
+            try:
+                digest = generation_draft_digest(current, surface, requested_count) if surface else ""
+            except (KeyError, ValueError):
+                digest = ""
+            if not digest or digest != expected_draft:
+                raise ValueError(STALE_AGENT_DRAFT)
         if surface is None:
             raise KeyError(surface_node_id)
         if borrow:
@@ -1736,6 +1769,8 @@ def submit_canvas_run(
         prepared = prepare_canvas_generation(
             project_id, current, surface, requested_count, consume_route=True,
         )
+        if check_price is not None:
+            check_price(surface_node_id, prepared)
         if borrow:
             borrow.attribute(prepared.key, prepared.model, prepared.job_params)
         return commit_canvas_generation_under_lock(project_id, current, surface, prepared,

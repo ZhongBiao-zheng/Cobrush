@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import io
 import logging
 import mimetypes
 import re
@@ -497,14 +496,17 @@ def _job_view(job: Job, *, agent: bool) -> dict:
     }
 
 
-def run(principal: Any, payload: CurrentRevisionRunInput, *, job_id: str | None = None) -> tuple[dict, Job]:
+def run(principal: Any, payload: CurrentRevisionRunInput, *, job_id: str | None = None,
+        expected_draft: str | None = None, check_price=None) -> tuple[dict, Job]:
     """Submit one run; the caller schedules execution (server BackgroundTasks)."""
     from character_workflow.lib.canvas_runs import CanvasRunCommandError, submit_canvas_run
     authorize(principal, payload.project_id, "canvas_generate")
     try:
         job, document = submit_canvas_run(payload.project_id, payload.surface_node_id,
                                           payload.expected_revision if isinstance(payload, RunInput) else None,
-                                          payload.requested_count, **({"job_id": job_id} if job_id else {}))
+                                          payload.requested_count, **({"job_id": job_id} if job_id else {}),
+                                          **({"expected_draft": expected_draft} if expected_draft is not None else {}),
+                                          **({"check_price": check_price} if check_price else {}))
     except KeyError:
         raise CanvasToolError("INVALID_TARGET", "找不到这个生成节点", 404) from None
     except CanvasRunCommandError as error:
@@ -627,18 +629,14 @@ def read_media(principal: Any, payload: CanvasReadMediaInput) -> dict:
         "bytes": version.bytes,
     }
     if version.kind == "image":
-        from PIL import Image, ImageOps
+        from character_workflow.lib.agent_thumbnails import PreviewTooLarge, image_preview
         if version.bytes > 25 * 1024 * 1024:
             raise CanvasToolError("CONTENT_TOO_LARGE", "图片超过安全预览大小", 413)
-        with Image.open(io.BytesIO(path.read_bytes())) as opened:
-            if opened.width * opened.height > 40_000_000:
-                raise CanvasToolError("CONTENT_TOO_LARGE", "图片超过安全预览像素限制", 413)
-            preview = ImageOps.exif_transpose(opened).convert("RGB")
-            preview.thumbnail((1024, 1024))
-            buffer = io.BytesIO()
-            preview.save(buffer, format="JPEG", quality=75)
-        result["preview"] = {"mime_type": "image/jpeg",
-                             "data_base64": base64.b64encode(buffer.getvalue()).decode()}
+        try:
+            url, _, _ = image_preview(path, 1024)
+        except PreviewTooLarge as error:
+            raise CanvasToolError("CONTENT_TOO_LARGE", str(error), 413) from error
+        result["preview"] = {"mime_type": "image/jpeg", "data_base64": url.partition(",")[2]}
     result.setdefault("mime_type", mimetypes.guess_type(path.name)[0] or "application/octet-stream")
     return result
 

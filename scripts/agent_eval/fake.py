@@ -157,6 +157,32 @@ def reply(messages, tools):
     return None, "已完成本轮创作。"
 
 
+def retention_metrics(rows):
+    """Derive retention even for batch-1 reports that stored only byte counts."""
+    # The report driver can use another checkout's venv to evaluate this checkout.
+    from src.character_workflow.lib.agent_context import fold_boundary
+
+    within, across, rates = [], [], []
+    for previous, current in zip(rows, rows[1:]):
+        prefix, size = current.get("prefix_bytes"), previous.get("input_bytes")
+        if prefix is None or not size:
+            continue
+        a, b = previous["turn_index"], current["turn_index"]
+        current["fold_boundary"] = fold_boundary(a) != fold_boundary(b)
+        rate = current["retention_rate"] = prefix / size
+        rates.append(rate)
+        if a == b:
+            within.append(rate)
+        elif not current["fold_boundary"]:
+            across.append(rate)
+
+    def average(values):
+        return sum(values) / len(values) if values else None
+
+    return {"retention_mean": average(rates), "retention_min": min(rates, default=None),
+            "retention_within_turn": average(within), "retention_across_turns": average(across)}
+
+
 class RequestTrace:
     """One case/model pair. Keep only the previous serialized input in memory."""
     def __init__(self):
@@ -192,6 +218,7 @@ class RequestTrace:
             return sum(values) / len(values) if values else None
         rates = [b["prefix_rate"] for _, b in pairs]
         return {
+            **retention_metrics(self.rows),
             "prefix_mean": mean(rates), "prefix_min": min(rates, default=None),
             "prefix_within_turn": mean([b["prefix_rate"] for a, b in pairs if a["turn_index"] == b["turn_index"]]),
             "prefix_across_turns": mean([b["prefix_rate"] for a, b in pairs if a["turn_index"] != b["turn_index"]]),

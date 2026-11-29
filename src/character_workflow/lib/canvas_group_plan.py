@@ -5,7 +5,7 @@ import json
 from character_workflow.lib import canvas_agent_cost as cost
 from character_workflow.lib.callers.openai_image import image_family
 from character_workflow.lib.canvas_projects import read_canvas_document
-from character_workflow.lib.canvas_runs import canvas_input_sources
+from character_workflow.lib.canvas_runs import canvas_input_sources, generation_draft_digest
 from character_workflow.lib.schemas import canvas_allowed_draft_params
 
 
@@ -92,3 +92,18 @@ def group_plan(project_id, group_id, document=None):
             "unpriced": sum(row["estimate_cny"] is None for row in steps),
             "blocked": blocked, "cycle": bool(remaining), "cycle_nodes": _cycle_members(remaining),
             "needs_confirmation": cost.needs_cost_confirmation(total)}
+
+
+def agent_group_quote(project_id, group_id, document=None):
+    document = document or read_canvas_document(project_id)
+    plan = group_plan(project_id, group_id, document)
+    nodes = {node.id: node for node in document.nodes}
+    # Internal references will be supplied by earlier steps in this same run.
+    # At submission they must match the versions those steps actually produced.
+    members = set(plan["order"])
+    digests = {row["node_id"]: generation_draft_digest(document, nodes[row["node_id"]], row["count"],
+                                                       produced_inputs=members)
+               for row in plan["steps"]}
+    material = [quote_id(project_id, group_id, plan), digests]
+    token = hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
+    return plan, token, digests

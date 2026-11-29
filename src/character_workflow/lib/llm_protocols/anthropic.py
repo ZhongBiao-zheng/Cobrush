@@ -182,6 +182,23 @@ def to_upstream(payload: dict) -> dict:
     return body
 
 
+def cache_breakpoints(body: dict) -> tuple[dict, set[str]]:
+    """Place breakpoints on the native blocks after adjacent roles have been merged."""
+    marked = dict(body)
+    paths = set()
+    control = {"type": "ephemeral"}
+    if system := body.get("system"):
+        marked["system"] = [{"type": "text", "text": system, "cache_control": control}]
+        paths.add("system.0.cache_control")
+    if messages := body.get("messages"):
+        last = messages[-1]
+        blocks = last["content"]
+        marked["messages"] = [*messages[:-1], {**last, "content": [
+            *blocks[:-1], {**blocks[-1], "cache_control": control}]}]
+        paths.add(f"messages.{len(messages)-1}.content.{len(blocks)-1}.cache_control")
+    return marked, paths
+
+
 def from_upstream(body: Any) -> dict:
     """Anthropic Messages 非流式响应 → Chat Completions 响应（用量已按含缓存的总输入归一）。"""
     if not isinstance(body, dict):

@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from character_workflow.lib import canvas_projects as projects
 from character_workflow.lib import canvas_run_queue, canvas_runs
 from character_workflow.lib.atomic_io import atomic_write_json, read_text_with_retry
-from character_workflow.lib.canvas_group_plan import group_plan, quote_id
+from character_workflow.lib.canvas_group_plan import agent_group_quote, group_plan, quote_id
 from character_workflow.lib.file_lock import file_lock
 from character_workflow.lib.jobs import JobStatus, new_job_id, read_job
 
@@ -39,10 +39,18 @@ def _path(project_id, run_id):
     return _folder(project_id) / f"{run_id}.json"
 
 
-def list_runs(project_id):
+def _stored_runs(project_id):
     return sorted((_load(project_id, path.stem)
                    for path in _folder(project_id).glob("grun_*.json")),
                   key=lambda run: run["created_at"], reverse=True)
+
+
+def _public_run(run):
+    return {key: value for key, value in run.items() if key != "agent_draft_digests"}
+
+
+def list_runs(project_id):
+    return [_public_run(run) for run in _stored_runs(project_id)]
 
 
 def active_step_jobs():
@@ -76,13 +84,19 @@ def _check_idle(project_id, group_id):
         raise RuntimeError(BUSY)
 
 
-def start(project_id, group_id, order, total_cny, *, confirmed_quote=None, run_id=None):
+def start(project_id, group_id, order, total_cny, *, confirmed_quote=None, run_id=None, agent_quote=False):
     with file_lock(projects.canvas_project_lock_path(project_id)):
         _check_idle(project_id, group_id)
         canvas_runs.recover_canvas_transactions_unlocked(project_id)
         doc = projects._read_canvas_document_unlocked(project_id)
-        plan = group_plan(project_id, group_id, doc)
-        if confirmed_quote is not None and confirmed_quote != quote_id(project_id, group_id, plan):
+        digests = {}
+        if agent_quote:
+            plan, token, digests = agent_group_quote(project_id, group_id, doc)
+            if confirmed_quote != token:
+                raise RuntimeError(canvas_runs.STALE_AGENT_DRAFT)
+        else:
+            plan = group_plan(project_id, group_id, doc)
+        if not agent_quote and confirmed_quote is not None and confirmed_quote != quote_id(project_id, group_id, plan):
             raise RuntimeError(STALE)
         if order != plan["order"] or total_cny != plan["total_cny"]:
             raise RuntimeError(STALE)
@@ -93,9 +107,11 @@ def start(project_id, group_id, order, total_cny, *, confirmed_quote=None, run_i
                "created_at": _now(), "revision": 0, "status": "running",
                "steps": [{**row, "status": "pending", "job_id": None, "error": None}
                          for row in plan["steps"]]}
+        if agent_quote:
+            run["agent_draft_digests"] = digests
         _save(project_id, run)
     _launch(project_id, run["run_id"])
-    return run
+    return _public_run(run)
 
 
 def _load(project_id, run_id):
@@ -127,7 +143,7 @@ def resume(project_id, run_id):
         run["status"] = "running"
         _save(project_id, run)
     _launch(project_id, run_id)
-    return run
+    return _public_run(run)
 
 
 def cancel(project_id, run_id):
@@ -136,14 +152,14 @@ def cancel(project_id, run_id):
         if run["status"] not in {"done", "cancelled"}:
             run["status"] = "cancelled"
             _save(project_id, run)
-        return run
+        return _public_run(run)
 
 
 def recover_group_runs(project_id, resumable):
     """Reattach to reconciled Jobs. An unclaimed next step needs a user's resume."""
     reattach = []
     with file_lock(projects.canvas_project_lock_path(project_id)):
-        for run in list_runs(project_id):
+        for run in _stored_runs(project_id):
             if run["status"] != "running":
                 continue
             step = next((s for s in run["steps"] if s["status"] != "done"), None)
@@ -171,13 +187,22 @@ def _submit_step(project_id, run, step):
     plan = group_plan(project_id, run["group_id"], doc)
     row = next((row for row in plan["steps"] if row["node_id"] == step["node_id"]), None)
     fields = ("model", "mode", "alias", "count", "estimate_cny")
+    digests = run.get("agent_draft_digests")
     if row is None or any(row[k] != step[k] for k in fields):
-        raise ValueError(STALE)
+        raise ValueError(canvas_runs.STALE_AGENT_DRAFT if digests is not None else STALE)
     finished = {s["node_id"] for s in run["steps"] if s["status"] == "done"}
     surface = next(n for n in doc.nodes if n.id == step["node_id"])
     sources = canvas_runs.canvas_input_sources(doc, surface, surface.data.generation_draft)
     if any(src in run["order"] and src not in finished for _, src, _ in sources):
-        raise ValueError(STALE)
+        raise ValueError(canvas_runs.STALE_AGENT_DRAFT if digests is not None else STALE)
+    if digests is not None:
+        digest = canvas_runs.generation_draft_digest(doc, surface, step["count"], produced_inputs=run["order"])
+        produced = {s["node_id"]: s["version_id"] for s in run["steps"] if s["status"] == "done"}
+        nodes = {n.id: n for n in doc.nodes}
+        if digest != digests.get(surface.id) or any(
+            src in produced and nodes[src].data.current_version_id != produced[src] for _, src, _ in sources
+        ):
+            raise ValueError(canvas_runs.STALE_AGENT_DRAFT)
     prepared = canvas_runs.prepare_canvas_generation(
         project_id, doc, surface, step["count"], consume_route=True)
     job, _ = canvas_runs.commit_canvas_generation_under_lock(

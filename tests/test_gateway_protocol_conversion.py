@@ -376,3 +376,25 @@ def test_native_balance_refusal_with_http_400_switches_to_next_member(gateway):
         result = client.post(CHAT, json={"model": "shared", "messages": [{"role": "user", "content": "q"}]})
         assert result.status_code == 200, result.text
         assert len(first.received) == len(second.received) == 1
+
+
+def test_agent_gateway_marks_native_blocks_and_retries_inside_one_admission(gateway, monkeypatch):
+    from tests.test_anthropic_protocol_calls import REPLY
+    vendor, client = gateway
+    member("native", "anthropic-messages", "https://api.anthropic.com", model_id="claude-test")
+    monkeypatch.setattr(gateway_openai.anthropic, "messages_url", lambda _: vendor.url + "/v1/messages")
+    from character_workflow.lib.llm_protocols import agent_cache
+    monkeypatch.setattr(agent_cache, "_disabled", set())
+    vendor.on("POST", "/v1/messages", (400, {"error": {"message": "unknown field: system[0].cache_control"}}),
+              REPLY, REPLY)
+    req = {"model": "claude-test", "messages": [{"role": "system", "content": "rules"},
+                                                {"role": "user", "content": "hello"}]}
+    for revision in (3, 4):
+        response = client.post(CHAT, json=req, headers={"X-Atelier-Call-Tag": f"studio:session:{revision}"})
+        assert response.status_code == 200
+    first, retry, later = [row.json() for row in vendor.calls("POST", "/v1/messages")]
+    assert first["system"][-1]["cache_control"] == first["messages"][-1]["content"][-1]["cache_control"] == {
+        "type": "ephemeral"}
+    assert retry == later and retry["system"] == "rules"
+    assert retry["messages"][-1]["content"] == [{"type": "text", "text": "hello"}]
+    assert len(gateway_tasks.read_usage(gateway_tasks._now().astimezone().strftime("%Y-%m"))) == 2

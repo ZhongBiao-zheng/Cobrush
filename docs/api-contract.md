@@ -541,6 +541,7 @@ Agent 每次调对话模型都在 `.runtime/agent-usage/YYYY-MM.jsonl` 追加一
 不记成 Job（/api/jobs 每个任务文件约 60µs，随 Agent 使用线性变慢）。`GET .../agent/sessions/{session_id}/usage`
 返回会话累计 `{ requests, input_tokens, output_tokens, cached_tokens, cache_write_tokens, cache_reported_requests, cache_reported_input_tokens, cost_cny, unpriced, source }`，`cost_cny` 只合计有价格的请求；`input_tokens` 已含缓存读写，`cached_tokens` / `cache_write_tokens` 为其中缓存读取与写入；`cache_reported_requests` / `cache_reported_input_tokens` 为上游用量带了缓存字段的请求数及其输入 token（旧行只有非零缓存数才算），命中率按后者算，为 0 时界面写「接口未回报」；
 `GET /api/usage?scope=mine` 与 `/api/usage/tasks` 把这些行按会话、日期、模型合成 `kind: "text"` 的记录。
+Agent 对话请求的缓存（`llm_protocols/agent_cache.py`，能力按供应商 × 地址 × 模型 × 协议登记）：Anthropic 原生协议在 system 与最后一条消息各放一个 `cache_control: {type: ephemeral}` 断点；OpenRouter 上的 Claude / Gemini（Chat 协议）在 system 与末条消息内容块上放 `cache_control`，连同已有断点不超过 4 个；OpenAI 官方与 OpenRouter 的 `openai/*` 发 `prompt_cache_key = 会话 ID`；其他聚合商不发。上游以 400/422 明确指向本次插入的字段拒绝时，去掉标记重发一次（与直连退避共用发送次数），并在本进程内对该供应商 × 地址 × 模型停发。局域网网关按主机侧 KEY 的能力在转发时加标记，成员端不加。回放：用户附图与工具附图在同一用户轮次内只追加，首次投递的图片字节或缺图决定本轮固定；附图按张数与编码后字节限额，超额的写成可 `read_media` 读回的引用；进入下一轮时上一轮的工具附图换成引用。
 `GET / PUT /api/canvas/agent/settings`（仅本机页面）读写 `{ confirm_above_cny }`（0–10000，默认 10，存 `.config/canvas-agent.json`）：
 Agent 本次生成估价加上本轮已提交的估价超过它时，Auto 下也停在待确认；估价与界面模型菜单同源，未计价不拦。
 `run_generation` 待确认摘要第二行为「模型 · 预计 X¥」或「模型 · 未计价」，超过时第三行写「超过确认金额 X¥」。

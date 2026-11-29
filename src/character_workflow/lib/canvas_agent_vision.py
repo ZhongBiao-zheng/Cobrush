@@ -3,7 +3,7 @@
 Chat Completions 的工具结果只收文本（SDK 默认丢掉图片），各家对「工具消息带图」支持不一。
 所以工具结果里只写 `attach_images: [version_id]` 标记，每次调模型前由 call_model_input_filter
 在那批工具结果后面插一条带缩略图的 user 消息。插入只影响这一次请求，不进会话历史；
-只给最近 MAX_ATTACH_OUTPUTS 批、最多 MAX_ATTACH_IMAGES 张，旧结果靠文字描述，控制上下文成本。
+本轮按出现顺序分配图片额度，早期轮次和超额批次只保留引用。
 """
 from __future__ import annotations
 
@@ -12,12 +12,13 @@ import base64
 import binascii
 import json
 import re
+import sys
 import threading
 import time
 import uuid
 from typing import Any, Callable
 
-from character_workflow.lib import data_root
+from character_workflow.lib import agent_context, data_root
 
 ATTACH_KEY = "attach_images"
 # 插件工具返回的预览图（不是画布版本）存这里，attach_images 里写 PREVIEW_PREFIX + 文件名（ADR-0043）。
@@ -41,7 +42,9 @@ def _next_preview_seq() -> int:
     with _preview_seq_lock:
         _last_preview_seq = max(time.time_ns(), _last_preview_seq + 1)
         return _last_preview_seq
-MAX_ATTACH_OUTPUTS = 2
+
+
+MAX_TURN_IMAGES = 24
 MAX_ATTACH_IMAGES = 4
 WAIT_SECONDS = 240
 POLL_SECONDS = 3
@@ -112,39 +115,164 @@ def attached_ids(item: Any) -> list[str]:
     return [str(v) for v in ids] if isinstance(ids, list) else []
 
 
+# Ordinary tools and user images have separate allowances; explicit reads can use remaining wire space.
+# At most half the tool bytes can be spent on searches. The rest of the envelope
+# is available for tool definitions, system instructions, history and JSON framing.
+USER_IMAGE_BYTES = 8 * 1024 * 1024
+TOOL_IMAGE_BYTES = 12 * 1024 * 1024
+SEARCH_IMAGE_BYTES = TOOL_IMAGE_BYTES // 2
+WIRE_LIMIT = 32 * 1024 * 1024
+WIRE_HEADROOM = 1024 * 1024  # SDK message wrappers, reference labels, and protocol-specific fields.
+SINGLE_READ_BYTES = 4 * 1024 * 1024  # Includes a 2 MiB plugin image after base64 encoding.
+
+
+
+def _omitted(refs):
+    media_refs = [ref for ref in refs if not ref.startswith("frames:")]
+    instructions = ["read_media：" + "、".join(media_refs)] if media_refs else []
+    instructions.extend("read_video_frames " + ref.removeprefix("frames:")
+                        for ref in refs if ref.startswith("frames:"))
+    return {"type": "input_text", "text": "未附图，需要时 " + "；".join(instructions)}
+
+
+class TurnMedia:
+    """Frozen positive and negative resolutions for one user turn, including approval resumes."""
+    def __init__(self):
+        self.pinned = {}
+        self.batches = {}
+        self.user_slots = {}
+        self.user_bytes = 0
+        self.read_bytes = 0
+        self.image_limit = WIRE_LIMIT - WIRE_HEADROOM
+        self.attached = {True: set(), False: set()}
+        self.bytes = {True: 0, False: 0}
+
+    @property
+    def remaining(self):
+        return self.image_limit - self.user_bytes - self.read_bytes - sum(self.bytes.values())
+
+    @property
+    def ordinary_remaining(self):
+        # Keep space for one explicit read when ordinary previews fill the packet.
+        return self.remaining - min(SINGLE_READ_BYTES, max(0, self.image_limit // 4))
+
+    def snapshot_size(self):
+        # Data URLs can be shared by several slots and batches; count their storage once.
+        seen = set()
+        def size(value):
+            if id(value) in seen:
+                return 0
+            seen.add(id(value))
+            total = sys.getsizeof(value)
+            if isinstance(value, dict):
+                total += sum(size(k) + size(v) for k, v in value.items())
+            elif isinstance(value, (list, set, tuple)):
+                total += sum(size(v) for v in value)
+            return total
+        return size(vars(self))
+
+    def resolve(self, ref, load):
+        if ref in self.pinned:
+            return self.pinned[ref]
+        url = load(ref)
+        if not url:
+            self.pinned[ref] = None
+        return url
+
+    def hydrate(self, items, load, missing):
+        ordinal = 0
+
+        def resolve(ref):
+            nonlocal ordinal
+            slot = (ordinal, ref)
+            ordinal += 1
+            if slot not in self.user_slots:
+                url = self.resolve(ref, load)
+                if url and len(url) <= min(self.ordinary_remaining, USER_IMAGE_BYTES - self.user_bytes):
+                    self.user_bytes += len(url)
+                    self.pinned[ref] = url
+                    self.user_slots[slot] = url
+                else:
+                    self.user_slots[slot] = _omitted([ref]) if url else None
+            return self.user_slots[slot]
+
+        return agent_context.hydrate_user_images(items, resolve, missing)
+
+    def batch(self, key, refs, search, load, *, explicit=False):
+        if key in self.batches:
+            return self.batches[key]
+        available = self.remaining
+        if not explicit:
+            available = min(self.ordinary_remaining, TOOL_IMAGE_BYTES - sum(self.bytes.values()))
+        if search:
+            available = min(available, SEARCH_IMAGE_BYTES - self.bytes[True])
+        slots = MAX_TURN_IMAGES - len(self.attached[search])
+        new_refs = set()
+        images = []
+        size = 0
+        for ref in refs:
+            url = self.resolve(ref, load)
+            if url:
+                size += len(url)
+                images.append((ref, url))
+                if ref not in self.attached[search]:
+                    new_refs.add(ref)
+                if explicit and len(url) > SINGLE_READ_BYTES:
+                    self.batches[key] = [{"type": "input_text", "text": "单张预览过大，请缩小图片：" + ref}]
+                    return self.batches[key]
+                if explicit and size > available:
+                    self.batches[key] = [{"type": "input_text", "text":
+                        "当前请求没有足够空间显示原图，请在新一轮用 read_media 读取：" + ref}]
+                    return self.batches[key]
+                if size > available or (not explicit and len(new_refs) > slots):
+                    self.batches[key] = [_omitted(refs)]
+                    return self.batches[key]
+        parts = []
+        for ref, url in images:
+            self.pinned[ref] = url
+            parts.extend([{"type": "input_text", "text": ref},
+                          {"type": "input_image", "detail": "auto", "image_url": url}])
+        if explicit:
+            self.read_bytes += size
+        else:
+            self.attached[search].update(new_refs)
+            self.bytes[search] += size
+        self.batches[key] = parts
+        return parts
+
+
 def with_attached_images(items: list[Any], data_url: Callable[[str], str | None], *,
-                         attachment_source: list[Any] | None = None) -> list[Any]:
-    """Insert a user image message after each of the latest tool-output blocks carrying
-    attach_images. data_url maps a version id to a thumbnail data URL, or None if gone."""
-    # Folded tool text may no longer contain its attachment markers. Item positions are unchanged.
+                         attachment_source: list[Any] | None = None, media: TurnMedia | None = None) -> list[Any]:
+    """Append previews after complete tool-result blocks, before the next assistant step."""
     source = items if attachment_source is None else attachment_source
-    marked = [index for index, item in enumerate(source) if attached_ids(item)]
-    chosen = set(marked[-MAX_ATTACH_OUTPUTS:])
-    if not chosen:
-        return items
-    result: list[Any] = []
-    pending: list[str] = []
+    turns = agent_context.user_turn_starts(source)
+    last_turn = turns[-1] if turns else 0
+    media = media or TurnMedia()
+    calls = {}
+    result = []
+    content = []
     for index, item in enumerate(items):
         result.append(item)
-        if index in chosen:
-            pending.extend(attached_ids(source[index]))
+        original = source[index]
+        if isinstance(original, dict) and original.get("type") == "function_call":
+            calls[original.get("call_id")] = original.get("name")
+        refs = list(dict.fromkeys(attached_ids(original)))
+        if refs:
+            call_id = original.get("call_id")
+            name = calls.get(call_id)
+            search = name in {"search_library", "search_team"} or (
+                name is None and all(ref.startswith(("asset:", "team:")) for ref in refs))
+            refs = refs[:12 if search else MAX_ATTACH_IMAGES]
+            if index < last_turn:
+                content.append(_omitted(refs))
+            else:
+                content.extend(media.batch((index, call_id), refs, search, data_url, explicit=name == "read_media"))
         following = items[index + 1] if index + 1 < len(items) else None
-        block_ends = not (isinstance(following, dict)
-                          and following.get("type") == "function_call_output")
-        if pending and block_ends:
-            content: list[dict] = [{"type": "input_text", "text": "上面工具结果里的图片："}]
-            # 项目库与团队库各返回至多 12 张候选；同一批两边都搜时全给，模型才能放在一起比。
-            libraries = {value.split(":", 1)[0] for value in pending if value.startswith(("asset:", "team:"))}
-            limit = 12 * len(libraries) if libraries else MAX_ATTACH_IMAGES
-            for version_id in list(dict.fromkeys(pending))[:limit]:
-                url = data_url(version_id)
-                if url:
-                    content.append({"type": "input_text", "text": version_id})
-                    content.append({"type": "input_image", "detail": "auto", "image_url": url})
-            if len(content) > 1:
-                result.append({"role": "user", "content": content})
-            pending = []
-    return result
+        if content and not (isinstance(following, dict) and following.get("type") == "function_call_output"):
+            result.append({"role": "user", "content": [
+                {"type": "input_text", "text": "上面工具结果里的图片："}, *content]})
+            content = []
+    return items if len(result) == len(items) else result
 
 
 def _previews_dir():

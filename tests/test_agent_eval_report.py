@@ -190,7 +190,10 @@ def test_request_trace_measures_utf8_prefixes_and_keeps_raw_tool_args():
     assert b["prefix_bytes"] == a["input_bytes"] - 1 and c["prefix_bytes"] == b["input_bytes"] - 1
     within = (a["input_bytes"] - 1) / b["input_bytes"]
     across = (b["input_bytes"] - 1) / c["input_bytes"]
-    assert trace.metrics() == {"prefix_mean": (within + across) / 2, "prefix_min": min(within, across),
+    retained = [b["prefix_bytes"] / a["input_bytes"], c["prefix_bytes"] / b["input_bytes"]]
+    assert trace.metrics() == {"retention_mean": sum(retained) / 2, "retention_min": min(retained),
+                               "retention_within_turn": retained[0], "retention_across_turns": retained[1],
+                               "prefix_mean": (within + across) / 2, "prefix_min": min(within, across),
                                "prefix_within_turn": within, "prefix_across_turns": across}
     step = {"call_id": "abc", "turn_index": 1, "tool": "load_skill", "arguments": None}
     trace.fill_steps([step])
@@ -211,3 +214,14 @@ def test_compare_includes_request_metrics_and_arguments(tmp_path):
     comparison = compare(before, after, tmp_path / "diff")
     assert "前缀稳定率 · 平均  |  0.25  |  0.5" in comparison
     assert "请求 1" in comparison and "load_skill" in comparison
+
+
+def test_fold_boundary_is_visible_and_excluded_only_from_cross_turn_retention():
+    from scripts.agent_eval.fake import retention_metrics
+
+    rows = [{"turn_index": turn, "input_bytes": 100, "prefix_bytes": prefix}
+            for turn, prefix in ((5, None), (6, 10), (6, 99), (7, 90))]
+    metrics = retention_metrics(rows)
+    assert [r.get("fold_boundary") for r in rows] == [None, True, False, False]
+    assert metrics == {"retention_min": 0.1, "retention_mean": pytest.approx(1.99 / 3),
+                       "retention_within_turn": 0.99, "retention_across_turns": 0.9}

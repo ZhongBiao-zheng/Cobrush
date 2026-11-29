@@ -1,14 +1,13 @@
 """Project and team reference lookup and atomic asset-to-canvas change sets."""
 from __future__ import annotations
 
-import base64
 import hashlib
-import io
 import secrets
 from datetime import datetime, timezone
 
 from pydantic import ValidationError
 
+from character_workflow.lib.agent_thumbnails import image_preview, team_image_preview
 from character_workflow.lib.canvas_agent_schema import AddMediaNodeChange, CanvasPointInput
 from character_workflow.lib.canvas_projects import (
     _display_image_dimensions, _read_canvas_document_unlocked, _recover_canvas_transactions_unlocked,
@@ -48,21 +47,6 @@ def preview(project_id: str, asset_id: str) -> tuple[str, int, int]:
     return image_preview(creation_asset_media_path(asset_id))
 
 
-def image_preview(path) -> tuple[str, int, int]:
-    from PIL import Image, ImageOps
-    if path.stat().st_size > 25 * 1024 * 1024:
-        raise ValueError("图片超过安全预览大小")
-    with Image.open(path) as opened:
-        if opened.width * opened.height > 40_000_000:
-            raise ValueError("图片超过安全预览像素限制")
-        rendered = ImageOps.exif_transpose(opened).convert("RGB")
-        width, height = rendered.size
-        rendered.thumbnail((512, 512))
-        buffer = io.BytesIO()
-        rendered.save(buffer, format="JPEG", quality=75)
-    return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode(), width, height
-
-
 def search_library(project_id: str | None, category: str | None, limit: int) -> dict:
     rows = []
     for asset in list_creation_assets(project_id=project_id, has_category=True).assets:
@@ -95,19 +79,8 @@ def team_entry(project_id: str, ref: str):
 
 
 def team_preview(project_id: str, ref: str) -> str:
-    from PIL import Image, UnidentifiedImageError
     mount, entry = team_entry(project_id, ref)
-    data = thumbnail_bytes(mount, entry, 512)
-    if data is None:
-        raise ValueError("团队资产没有可用缩略图")
-    try:
-        with Image.open(io.BytesIO(data)) as opened:
-            rendered = opened.convert("RGB")
-    except (OSError, UnidentifiedImageError) as error:
-        raise ValueError("团队资产缩略图不可读") from error
-    buffer = io.BytesIO()
-    rendered.save(buffer, format="JPEG", quality=75)
-    return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode()
+    return team_image_preview(mount, entry, 512, thumbnail_bytes)
 
 
 def reference_preview(project_id: str, ref: str) -> str | None:
@@ -181,7 +154,7 @@ def existing_asset_node(document: CanvasDocument, asset_id: str):
     return None
 
 
-def apply_asset_changes(payload) -> dict:
+def apply_asset_changes(payload, *, preview_only=False) -> dict | CanvasDocument:
     from character_workflow.lib.canvas_locks import _read_locks_unlocked
     from character_workflow.lib.canvas_agent_tools import _apply, _now
     from character_workflow.lib.canvas_reproduce import _commit
@@ -279,6 +252,8 @@ def apply_asset_changes(payload) -> dict:
         updated = CanvasDocument.model_validate(updated.model_dump(mode="json") | {
             "revision": document.revision + 1, "updated_at": timestamp,
         })
+        if preview_only:
+            return updated
         adopted_ids = {}
 
         def persist_adoptions():

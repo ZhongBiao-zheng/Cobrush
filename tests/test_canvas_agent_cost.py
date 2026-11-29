@@ -146,7 +146,7 @@ def test_confirm_amount_defaults_to_ten_and_survives_a_broken_file(isolated_data
     ("get_canvas", "review", True, False),
 ])
 def test_confirmation_rules(monkeypatch, tool, mode, over, expected):
-    monkeypatch.setattr(runtime, "generation_prices", lambda *_args: [11 if over else 0])
+    monkeypatch.setattr(runtime, "generation_quote", lambda *_args: {"rows": [{"estimate_cny": 11 if over else 0}]})
     remove = {"changes": [{"op": "remove_node", "node_id": "cat-1"}]}
     args = {"surface_node_id": "cat-1"} if tool == "run_generation" else remove
     assert confirmation_required("canvas-aaaaaaaa", tool, args, mode) is expected
@@ -330,14 +330,20 @@ def test_settings_and_session_usage_routes(isolated_data_root, priced_text):
         assert client.get(f"{base}/session-zzzzzzzz/usage").status_code == 404
 
 
-def test_deleted_canvas_keeps_its_agent_spending(isolated_data_root, priced_text):
+def test_deleted_canvas_keeps_its_agent_spending(isolated_data_root, priced_text, monkeypatch):
     with _client(isolated_data_root) as client:
         project_id = _project(client)
         _record(PRICED, project=project_id, session="session-gonegone")
         from character_workflow.lib.canvas_packages import delete_canvas_project
         from character_workflow.lib.canvas_projects import read_canvas_document
 
+        from collections import OrderedDict
+        monkeypatch.setattr(runtime, "_paused_media", OrderedDict())
+        for owner in (project_id, "another-project"):
+            for sid in ("first", "second"):
+                runtime._save_paused_media((owner, sid), 1, runtime.vision.TurnMedia())
         delete_canvas_project(project_id, read_canvas_document(project_id).revision)
+        assert list(runtime._paused_media) == [("another-project", "first"), ("another-project", "second")]
         [row] = [r for r in client.get("/api/usage/tasks", params={"scope": "mine"}).json()["rows"]
                  if r["kind"] == "text"]
     assert (row["cost_cny"], row["project_label"], row["prompt"]) == (

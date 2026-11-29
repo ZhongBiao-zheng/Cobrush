@@ -41,7 +41,7 @@ def test_ten_turns_resolve_only_the_last_two_user_attachments():
                             f"[早期参考图已省略：media_ref=upload:image-{turn}，需要时调用 read_media]"}
         else:
             assert part == {"type": "input_image", "detail": "auto", "image_url": "data:image/png;base64,AAAA"}
-    assert resolved == ["upload:image-8", "upload:image-9"]
+    assert resolved == ["upload:image-9", "upload:image-8"]
     assert len(result) == len(original) and history == original
 
 
@@ -49,7 +49,7 @@ def test_ten_turns_resolve_only_the_last_two_user_attachments():
 def test_text_only_users_count_and_unavailable_recent_media_uses_workspace_message(missing):
     history = history_with_models(2) + [{"role": "user", "content": "继续"}]
     result = context.hydrate_user_images(history, lambda _: None, missing)
-    assert "media_ref=upload:image-0" in result[0]["content"][-1]["text"]
+    assert result[0]["content"][-1] == {"type": "input_text", "text": missing}
     assert result[3]["content"][-1] == {"type": "input_text", "text": missing}
 
 
@@ -123,7 +123,7 @@ def test_unrecognized_output_falls_back_and_threshold_is_strict(name, output):
 
 
 @pytest.mark.asyncio
-async def test_tool_image_window_uses_original_markers_even_after_output_folding():
+async def test_previous_tool_images_keep_references_even_after_output_folding():
     from types import SimpleNamespace
     from character_workflow.lib import canvas_agent_runtime as runtime
 
@@ -134,9 +134,10 @@ async def test_tool_image_window_uses_original_markers_even_after_output_folding
     data = SimpleNamespace(model_data=SimpleNamespace(input=history, instructions="instructions"))
     result = await runtime._run_config(workspace).call_model_input_filter(data)
     assert result.instructions == "instructions"
-    tool_images = [item["content"][-1]["image_url"] for item in result.input
-                   if item.get("role") == "user" and item["content"][0].get("text") == "上面工具结果里的图片："]
-    assert tool_images == ["data:image/png;base64,v1", "data:image/png;base64,v2"]
+    placeholders = [item["content"][-1]["text"] for item in result.input
+                    if item.get("role") == "user" and item["content"][0].get("text") == "上面工具结果里的图片："]
+    assert placeholders == [f"未附图，需要时 read_media：v{i}" for i in range(3)]
+
 
 @pytest.mark.parametrize("name", ["load_skill", "read_skill_file"])
 @pytest.mark.parametrize("data", [{"name": "a", "content": "x" * 1200}, {"error": "x" * 1200}])
@@ -145,3 +146,33 @@ def test_skill_results_remain_verbatim_past_the_folding_boundary(name, data):
     history[1]["name"] = name
     history[2]["output"] = json.dumps(data)
     assert context.fold_tool_outputs(history)[2] == history[2]
+
+
+@pytest.mark.asyncio
+async def test_six_turns_three_tool_batches_are_message_prefixes():
+    from types import SimpleNamespace
+    from agents.models.chatcmpl_converter import Converter
+    from character_workflow.lib import canvas_agent_runtime as runtime
+
+    def resolve(ref):
+        return f"data:image/png;base64,{ref}"
+    workspace = SimpleNamespace(media=resolve, missing_image="missing")
+    history = []
+    async def messages():
+        data = SimpleNamespace(model_data=SimpleNamespace(input=history, instructions="rules"))
+        return Converter.items_to_messages((await runtime._run_config(workspace).call_model_input_filter(data)).input)
+
+    for turn in range(6):
+        history.append(history_with_models(6)[turn * 3])
+        previous = await messages()
+        for batch in range(3):
+            cid = f"call_{turn}_{batch}"
+            history.extend([{"type": "function_call", "name": "read_media", "call_id": cid, "arguments": "{}"},
+                            {"type": "function_call_output", "call_id": cid,
+                             "output": json.dumps({"attach_images": [cid]})}])
+            current = await messages()
+            assert current[:len(previous)] == previous
+            assert current == await messages()
+            previous = current
+        wire = json.dumps(previous)
+        assert wire.count("data:image/") == turn + 1 - context.fold_boundary(turn + 1) + 3

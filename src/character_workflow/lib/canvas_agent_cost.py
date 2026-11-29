@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ from character_workflow.lib.atomic_io import atomic_write_text
 
 DEFAULT_CONFIRM_ABOVE_CNY = 10.0
 MAX_CONFIRM_ABOVE_CNY = 10_000.0
+RECONFIRM_PRICE = "执行估价已上涨且本轮累计超过确认金额，请重新调用生成并确认"
 
 
 def settings_file() -> Path:
@@ -84,6 +86,26 @@ def _estimate(kind: str, alias: str | None, model: str, params: dict, calls: int
     return None if unit is None else unit * calls
 
 
+def prepared_estimate(prepared):
+    """Price the selected member, normalized count and resolved reference modalities."""
+    from character_workflow.lib.callers.openai_image import image_family
+    from character_workflow.lib.canvas_runs import MJ_REFERENCE_ROLES
+    from character_workflow.lib.generation_pricing import estimate_submission
+
+    if prepared.kind.value not in {"image", "video"}:
+        return None
+    params = prepared.job_params.model_dump(exclude_none=True)
+    for kind, field in (("image", "reference_images"), ("video", "reference_videos")):
+        params.setdefault(field, [item.version_id for item in prepared.inputs
+                                  if item.kind == kind and item.source not in MJ_REFERENCE_ROLES])
+    calls = 1
+    if prepared.kind.value == "image" and image_family(prepared.model.id) != "midjourney":
+        calls = prepared.requested_count
+        params["n"] = 1
+    unit = estimate_submission(prepared.key, prepared.model.id, prepared.kind.value, params)
+    return None if unit is None else round(unit * calls, 6)
+
+
 def generation_estimate(project_id: str, node_id: str, count: int,
                         pending_changes: list[dict] | None = None, *,
                         individual_image_calls: bool = False) -> dict[str, Any]:
@@ -124,32 +146,44 @@ class TurnSpend:
     def __init__(self, history=()):
         self.submitted = 0.0
         self.reserved = {}
+        self.lock = threading.Lock()
         generation_ids = set()
-        counted = set()
+        self.counted = set()
         for item in history:
             if item.get("role") == "user":
                 self.submitted = 0.0
                 generation_ids.clear()
-                counted.clear()
+                self.counted.clear()
             call_id = item.get("call_id")
             if item.get("type") == "function_call" and item.get("name") in GENERATION_TOOLS | {"run_group"}:
                 generation_ids.add(call_id)
-            if item.get("type") == "function_call_output" and call_id in generation_ids - counted:
+            if item.get("type") == "function_call_output" and call_id in generation_ids - self.counted:
                 self.submitted += submitted_estimate(item.get("output"))
-                counted.add(call_id)
+                self.counted.add(call_id)
 
     def requires_approval(self, call_id, prices):
         amount = sum(value for value in prices if value is not None)
-        self.reserved.pop(call_id, None)
-        pending = sum(self.reserved.values())
-        if amount and needs_cost_confirmation(round(self.submitted + pending + amount, 6)):
-            return True
-        self.reserved[call_id] = amount
-        return False
+        with self.lock:
+            self.reserved.pop(call_id, None)
+            if amount and needs_cost_confirmation(round(self.submitted + sum(self.reserved.values()) + amount, 6)):
+                return True
+            self.reserved[call_id] = amount
+            return False
+
+    def check_execution(self, call_id, card, amount):
+        with self.lock:
+            other = self.submitted + sum(v for k, v in self.reserved.items() if k != call_id)
+            if round(amount - card, 6) > 0 and needs_cost_confirmation(round(other + amount, 6)):
+                raise ValueError(RECONFIRM_PRICE)
+            self.reserved[call_id] = amount
 
     def finish(self, call_id, output):
-        self.reserved.pop(call_id, None)
-        self.submitted += submitted_estimate(output)
+        with self.lock:
+            self.reserved.pop(call_id, None)
+            if call_id is None or call_id not in self.counted:
+                self.submitted += submitted_estimate(output)
+                if call_id is not None:
+                    self.counted.add(call_id)
 
 
 def submitted_estimate(output):

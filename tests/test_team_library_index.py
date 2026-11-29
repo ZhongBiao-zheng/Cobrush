@@ -32,10 +32,6 @@ def _shared_asset(folder, author="老王", title="董卓 待机", kind="media"):
     return asset_dir
 
 
-def _version(entry) -> str:
-    return __import__("hashlib").sha1(entry.updated_at.encode("utf-8")).hexdigest()[:10]
-
-
 def _mount(tmp_path):
     folder = tmp_path / "lib"
     folder.mkdir()
@@ -179,7 +175,7 @@ def test_thumbnail_is_cached_outside_library(isolated_data_root, tmp_path):
     data = idx.thumbnail_bytes(mount, entry, 256)
     assert data and data[:4] == b"RIFF"
     thumbs = list((idx.cache_dir(mount.library_id) / "thumbs").iterdir())
-    assert [p.name for p in thumbs] == [f"{entry.id}-256-{_version(entry)}.webp"]
+    assert [p.name for p in thumbs] == [f"{entry.id}-256-{idx.thumbnail_version(mount, entry)}.webp"]
     assert sorted(p.name for p in folder.iterdir()) == [tl.MANIFEST_NAME, "a.png"]
 
 
@@ -187,12 +183,20 @@ def test_thumbnail_cache_key_versions_on_updated_at(isolated_data_root, tmp_path
     """SVN 覆盖同名文件后 updated_at 变化 → 缓存键变化，不会永久命中旧图。"""
     folder, mount = _mount(tmp_path)
     (folder / "a.png").write_bytes(_PNG)
-    entry = scan_and_cache(mount).entries[0]
+    (folder / "b.png").write_bytes(_PNG)
+    entry, other = scan_and_cache(mount).entries
+    assert idx.thumbnail_bytes(mount, entry, 128)
+    assert idx.thumbnail_bytes(mount, other, 256)
+    directory = idx.cache_dir(mount.library_id) / "thumbs"
+    unrelated = set(directory.iterdir())
     assert idx.thumbnail_bytes(mount, entry, 256)
     newer = entry.model_copy(update={"updated_at": "2030-01-01T00:00:00+00:00"})
     assert idx.thumbnail_bytes(mount, newer, 256)
-    thumbs = sorted(p.name for p in (idx.cache_dir(mount.library_id) / "thumbs").iterdir())
-    assert len(thumbs) == 2 and all(name.startswith(f"{entry.id}-256-") for name in thumbs)
+    latest = directory / f"{entry.id}-256-{idx.thumbnail_version(mount, newer)}.webp"
+    assert set(directory.iterdir()) == unrelated | {latest}
+    idx.entry_content_path(mount, entry).write_bytes(b"broken image")
+    assert idx.thumbnail_bytes(mount, newer, 256) is None
+    assert set(directory.iterdir()) == unrelated | {latest}
 
 
 def test_thumbnail_returns_none_on_decompression_bomb(isolated_data_root, tmp_path, monkeypatch):

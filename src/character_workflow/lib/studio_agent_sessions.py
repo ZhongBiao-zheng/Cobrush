@@ -215,6 +215,8 @@ def delete(sid, revision):
         try:
             trash.move_to_trash("conversation", title, paths,
                                 {"workspace": "studio", "session_id": sid, "jobs": returned})
+            from character_workflow.lib.canvas_agent_runtime import discard_paused_media
+            discard_paused_media(None, sid)
         except PermissionError:
             # Windows 可能仍有附件正在读取：整条移回原处，保留会话入口让用户能重试。
             _reclaim_jobs(sid, returned)

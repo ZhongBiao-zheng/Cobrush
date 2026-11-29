@@ -1,6 +1,8 @@
 """直连文本请求的重发边界（ADR-0044）。"""
 from __future__ import annotations
 
+import json
+
 from asyncio import sleep as _async_pause
 from collections.abc import AsyncIterator, Callable
 from email.utils import parsedate_to_datetime
@@ -62,15 +64,29 @@ class _ResponseStream(httpx.AsyncByteStream):
 
 
 class DirectTextTransport(httpx.AsyncBaseTransport):
-    def __init__(self, inner: httpx.AsyncBaseTransport) -> None:
+    def __init__(self, inner: httpx.AsyncBaseTransport, *, cache_policy=None, session_id="") -> None:
+        self.cache_policy = cache_policy
+        self.session_id = session_id
         self.inner = inner
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        policy = self.cache_policy
+        original = request
+        paths = set()
+        if policy and self.session_id and request.method == "POST" and policy.cache_field():
+            body = json.loads(await request.aread())
+            marked, paths = policy.apply(body, self.session_id)
+            if marked is not body:
+                headers = request.headers.copy()
+                headers.pop("content-length", None)
+                request = httpx.Request(request.method, request.url, headers=headers,
+                                        json=marked, extensions=request.extensions)
+        unmarked_retry = False
         for attempt in range(len(BACKOFF) + 1):
             try:
                 response = await self.inner.handle_async_request(request)
             except (httpx.ConnectError, httpx.ConnectTimeout) as error:
-                if attempt == len(BACKOFF) or not (
+                if unmarked_retry or attempt == len(BACKOFF) or not (
                     isinstance(error, httpx.ConnectTimeout) or never_sent(error)
                 ):
                     raise
@@ -78,9 +94,17 @@ class DirectTextTransport(httpx.AsyncBaseTransport):
             except _INTERRUPTED_ERRORS as error:
                 raise TextInterrupted() from error
             else:
-                delay = _retry_delay(response, attempt)
+                response.stream = _ResponseStream(response.stream)
+                if paths and response.status_code in (400, 422) and policy.reject(
+                    response.status_code, await response.aread(), paths
+                ):
+                    if attempt == len(BACKOFF):
+                        return response
+                    await response.aclose()
+                    request, paths, unmarked_retry = original, set(), True
+                    continue
+                delay = None if unmarked_retry else _retry_delay(response, attempt)
                 if delay is None:
-                    response.stream = _ResponseStream(response.stream)
                     return response
                 await response.aclose()
             await _async_pause(delay)

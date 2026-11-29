@@ -207,6 +207,8 @@ def test_canvas_replay_uses_original_receipt_after_reload(harness, name):
     args = rows[0] if name == "run_generation" else {"items": rows}
     approval = runtime.CanvasAgentApproval(call_id="replay", tool=name, arguments=json.dumps(args), summary="生成")
 
+    ws.save_approval_quote(ws.read(), approval.call_id, args, [])
+
     def approved():
         reopened = runtime.CanvasWorkspace(ws.project_id, ws.session_id)
         return reopened.execute_approved(reopened.read(), approval, set(), frozenset())[0]
@@ -288,3 +290,48 @@ async def test_sdk_raw_usage_distinguishes_missing_and_zero(harness, details, re
     assert totals["requests"] == 1 and totals["cache_reported_requests"] == int(reported)
     assert totals["cached_tokens"] == (details or {}).get("cached_tokens", 0)
     assert totals["cache_write_tokens"] == (details or {}).get("cache_write_tokens", 0)
+
+
+async def test_approval_resume_uses_same_user_image_bytes(harness, monkeypatch):
+    setup, _, requests, replies = harness
+    ws, begin = setup("canvas")
+    ws.mutate(lambda *_: {"permission_mode": "review"})
+    begin("先看图再修改")
+    from character_workflow.lib import agent_context
+    ws.mutate(lambda session, _: {"history": [*session.history[:-1], {"role": "user", "content": [
+        {"type": "input_text", "text": "先看图再修改"},
+        {"type": "input_image", "image_url": agent_context.MEDIA_SCHEME + "ref"}]}]})
+    calls = []
+    def resolve(ref):
+        calls.append(ref)
+        return "data:image/jpeg;base64,AAAA"
+    monkeypatch.setattr(ws, "media", resolve)
+    replies.extend([batch_script("canvas")[0], _chat_text()])
+    await runtime.run_workspace_turn(ws, lambda *_: None)
+    assert ws.read().status == "awaiting_approval"
+    runtime.resolve_workspace_approvals(ws, {"call_chat1": False})
+    reopened = runtime.CanvasWorkspace(ws.project_id, ws.session_id)
+    monkeypatch.setattr(reopened, "media", lambda ref: None)
+    await runtime.run_workspace_turn(reopened, lambda *_: None)
+    assert ws.read().status == "idle" and calls == ["ref"]
+    assert requests[1]["messages"][:len(requests[0]["messages"])] == requests[0]["messages"]
+
+
+async def test_plugin_preview_can_be_reopened_only_by_owning_session(harness):
+    from types import SimpleNamespace
+    from character_workflow.lib import canvas_agent_vision as vision
+    setup, *_ = harness
+    owner, begin = setup("canvas")
+    begin("插件预览")
+    ref = vision.store_preview({"mime_type": "image/jpeg", "data_base64": "AAAA"})
+    args = json.dumps({"version_id": ref})
+    owner.mutate(lambda current, _: {"history": [*current.history,
+        {"type": "function_call", "name": "plugin_preview", "call_id": "p", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "p", "output": json.dumps({"attach_images": [ref]})}]})
+    other = create_canvas_agent_session(owner.project_id, "另一个会话")
+    tool = next(t for t in runtime.build_tools() if t.name == "read_media")
+    def ctx(sid):
+        return SimpleNamespace(context=runtime.TurnContext(owner.project_id, "auto", session_id=sid),
+                               tool_call_id="read")
+    assert json.loads(await tool.on_invoke_tool(ctx(owner.session_id), args))["attach_images"] == [ref]
+    assert "不属于当前会话" in await tool.on_invoke_tool(ctx(other.session_id), args)

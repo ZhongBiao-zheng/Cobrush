@@ -13,7 +13,11 @@ def user_turn_starts(items: list) -> list[int]:
     return [i for i, item in enumerate(items) if isinstance(item, dict) and item.get("role") == "user"]
 
 
-def hydrate_user_images(items: list, resolve: Callable[[str], str | None], missing: str) -> list:
+def fold_boundary(user_turns: int) -> int:
+    return max(0, (user_turns - RECENT_USER_TURNS) // FOLD_BATCH * FOLD_BATCH)
+
+
+def hydrate_user_images(items: list, resolve: Callable[[str], str | dict | None], missing: str) -> list:
     def image_part(part, recent):
         if not isinstance(part, dict) or part.get("type") != "input_image":
             return part
@@ -24,16 +28,20 @@ def hydrate_user_images(items: list, resolve: Callable[[str], str | None], missi
         if not recent:
             return {"type": "input_text", "text": f"[早期参考图已省略：media_ref={ref}，需要时调用 read_media]"}
         data_url = resolve(ref)
+        if isinstance(data_url, dict):
+            return data_url
         if data_url is None:
             return {"type": "input_text", "text": missing}
         return {**part, "image_url": data_url}
 
     result = list(items)
     turns = user_turn_starts(items)
-    for turn, start in enumerate(turns):
+    boundary = fold_boundary(len(turns))
+    for turn in reversed(range(len(turns))):
+        start = turns[turn]
         item = items[start]
         if isinstance(item.get("content"), list):
-            recent = turn >= len(turns) - RECENT_USER_TURNS
+            recent = turn >= boundary
             result[start] = {**item, "content": [image_part(part, recent) for part in item["content"]]}
     return result
 
@@ -99,7 +107,7 @@ def _summarize_output(name: str | None, output: str) -> str:
 
 def fold_tool_outputs(items: list) -> list:
     turns = user_turn_starts(items)
-    boundary = max(0, (len(turns) - RECENT_USER_TURNS) // FOLD_BATCH * FOLD_BATCH)
+    boundary = fold_boundary(len(turns))
     if not boundary:
         return items
     result = list(items)

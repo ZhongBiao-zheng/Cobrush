@@ -72,8 +72,8 @@ def test_user_and_tool_images_reach_model_but_only_refs_are_saved(
     assert json.loads(output["output"])["attach_images"] == [ref]
 
     # Once the attachment ages out, read_media accepts the reference shown in the placeholder.
-    for index in (2, 3):
-        responses = [_chat_text("继续")] if index == 2 else [_chat_tool("read_media", args), _chat_text("看到了")]
+    for index in range(2, 7):
+        responses = [_chat_text("继续")] if index < 6 else [_chat_tool("read_media", args), _chat_text("看到了")]
         vendor.on("POST", CHAT, *responses)
         followup = {"text": "再看一遍"}
         if workspace == "studio":
@@ -87,3 +87,27 @@ def test_user_and_tool_images_reach_model_but_only_refs_are_saved(
     outputs = [json.loads(item["output"]) for item in saved if item.get("type") == "function_call_output"]
     assert outputs[-1]["attach_images"] == [ref]
     assert "data:" not in json.dumps(saved)
+
+
+def test_parallel_read_outputs_follow_call_order(local_chat):
+    from tests.test_llm_protocols_gemini_agent import _chat
+
+    api, vendor = local_chat
+    _, _, url = _session(api)
+    assert api.patch(url, json={"model": "gpt-test", "model_alias": "local"}).status_code == 200
+    calls = [{"index": i, "id": f"read-{i}", "type": "function",
+              "function": {"name": name, "arguments": "{}"}}
+             for i, name in enumerate(("get_canvas", "list_models"))]
+    frame = {"id": "chat", "object": "chat.completion.chunk", "created": 1, "model": "gpt-test"}
+    reply = _chat({**frame, "choices": [{"index": 0, "delta": {"role": "assistant", "tool_calls": calls},
+                                         "finish_reason": None}]},
+                  {**frame, "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})
+    vendor.on("POST", CHAT, reply, _chat_text())
+    assert api.post(url + "/messages", json={"text": "读取画布和模型"}).status_code == 202
+    assert settle(api, url)["status"] == "idle"
+    first, second = vendor.calls("POST", CHAT)
+    messages = second.json()["messages"]
+    assert messages[:len(first.json()["messages"])] == first.json()["messages"]
+    results = [m for m in messages if m["role"] == "tool"]
+    assert [m["tool_call_id"] for m in results] == ["read-0", "read-1"]
+    assert "nodes" in json.loads(results[0]["content"]) and "models" in json.loads(results[1]["content"])

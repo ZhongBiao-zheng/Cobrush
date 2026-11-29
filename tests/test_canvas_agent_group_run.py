@@ -44,7 +44,7 @@ def test_stale_agent_quote_cannot_start(monkeypatch):
     plan, _ = agent.execute_tool(pid, "run_group", {"group_id": "group"})
     monkeypatch.setattr(agent.cost, "_estimate", lambda *args: 6)
     response, _ = agent.run_tool_safely(pid, "run_group", {"group_id": "group", "quote_id": plan["quote_id"]})
-    assert runs.STALE in response
+    assert agent.STALE_AGENT_DRAFT in response
     assert not runs.list_runs(pid)
 
 
@@ -164,3 +164,21 @@ def test_group_replay_uses_same_coordinator_after_restart(monkeypatch):
     agent._receipt_path(pid, SID, "c").unlink()
     assert invoke() == receipt
     assert len(launched) == len(runs.list_runs(pid)) == 1
+
+
+def test_agent_group_step_rechecks_draft_under_lock(monkeypatch):
+    pid = create_canvas_project("分组草稿确认").project_id
+    doc = group_document(pid, drafts=["a"])
+    path = canvas_project_dir(pid) / "canvas.json"
+    path.write_text(doc.model_dump_json())
+    from character_workflow.lib.canvas_group_plan import agent_group_quote
+    plan, token, _ = agent_group_quote(pid, "group")
+    monkeypatch.setattr(runs, "_launch", lambda *_: None)
+    run = runs.start(pid, "group", plan["order"], plan["total_cny"], confirmed_quote=token, agent_quote=True)
+    doc.nodes[0].data.generation_draft.prompt += " after confirmation"
+    path.write_text(doc.model_dump_json())
+    assert runs._advance(pid, run["run_id"]) == "stop"
+    failed = runs._load(pid, run["run_id"])["steps"][0]
+    assert failed["error"] == agent.STALE_AGENT_DRAFT
+    with pytest.raises(FileNotFoundError):
+        runs.read_job(failed["job_id"])

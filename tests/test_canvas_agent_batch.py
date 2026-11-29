@@ -32,6 +32,8 @@ def fake_estimate(monkeypatch):
     prices = {"seedream": 6.0, "cheap": 0.2}
     monkeypatch.setattr(cost, "_estimate", lambda _kind, _alias, model, params:
                         None if model not in prices else round(prices[model] * params.get("n", 1), 6))
+    monkeypatch.setattr("character_workflow.lib.generation_pricing.estimate_submission",
+                        lambda key, model, kind, params: prices.get(model))
     return prices
 
 
@@ -430,7 +432,7 @@ def _paused_batch(client, monkeypatch, batch: dict, extra_calls: list | None = N
     return project_id, session_id, base, calls
 
 
-def test_card_items_are_computed_now_and_include_drafts_from_the_same_batch(client, fake_estimate,
+def test_card_items_keep_the_confirmed_quote_and_include_drafts_from_the_same_batch(client, fake_estimate,
                                                                            monkeypatch):
     draft_c = SimpleNamespace(call_id="m1", name="apply_changes", arguments=json.dumps({"changes": [
         {"op": "set_draft", "node_id": "c", "mode": "image", "prompt": "x", "model": "cheap",
@@ -450,9 +452,9 @@ def test_card_items_are_computed_now_and_include_drafts_from_the_same_batch(clie
         {"index": 1, "node_id": "c", "title": "角色2", "model": "cheap", "count": 3, "estimate_cny": 0.6,
          "prompt": "x", "references": []},
     ]}
-    # 现算：等待期间 a 的 draft 改了，卡片拿到的是新估价。
+    # 等待期间的修改不会覆盖用户看到的原报价。
     _set_model(project_id, "a", "cheap")
-    assert client.get(f"{base}/approvals/g1/items").json()["items"][0]["estimate_cny"] == 0.2
+    assert client.get(f"{base}/approvals/g1/items").json()["items"][0]["estimate_cny"] == 6.0
     # 不是批量的调用、不存在的调用都是 404。
     assert client.get(f"{base}/approvals/m1/items").status_code == 404
     assert client.get(f"{base}/approvals/nope/items").status_code == 404
@@ -484,17 +486,18 @@ def test_card_items_are_gone_once_decided_and_closed_to_agent_connections(client
     assert client.get(f"{base}/approvals/g1/items").status_code == 404  # 会话已不在待确认
 
 
-def test_record_marks_each_item_and_totals_at_execution_time(client, fake_estimate, scheduled,
+def test_record_marks_each_item_using_execution_price(client, fake_estimate, scheduled,
                                                              monkeypatch):
     project_id, session_id, base, _calls = _paused_batch(
         client, monkeypatch, _batch(("a", 1), ("b", 2), ("missing", 1)))
     _surfaces(project_id, {"a": "gpt-image-2", "b": "gpt-image-2"})
+    fake_estimate["gpt-image-2"] = 0.75
     client.post(f"{base}/messages", json={"text": "出图"})
     paused = _wait_status(project_id, session_id, {"awaiting_approval", "failed"})
     card = next(a for a in paused.pending_approvals if a.tool == "run_generations")
-    assert "未计价" in card.summary.splitlines()[1]
-    # 卡片生成之后估价变了（价格表更新）：执行记录用执行那一刻的估价。
-    monkeypatch.setattr(cost, "_estimate", lambda _kind, _alias, model, params: 1.5 * params.get("n", 1))
+    assert "0.75¥" in card.summary.splitlines()[1]
+    # 提交项记录涨价后的金额，未勾选项保留展示价。
+    fake_estimate["gpt-image-2"] = 1.5
     decided = client.post(f"{base}/approvals", json={"decisions": [
         {"call_id": "g1", "approve": True, "items": [0, 2]}]})
     assert decided.status_code == 202
@@ -502,8 +505,8 @@ def test_record_marks_each_item_and_totals_at_execution_time(client, fake_estima
     record = next(m.text for m in done.messages if m.title == "run_generations").splitlines()
     assert record[0] == "已提交 1 项，已拒绝 1 项，失败 1 项"
     assert record[1] == "1. 角色1 · gpt-image-2 · 1 张 · 预计 1.5¥ — 已提交"
-    assert record[2] == "2. 角色2 · gpt-image-2 · 2 张 · 预计 3¥ — 已拒绝"
-    assert record[3] == "3. missing · 读不到生成配置 · 1 张 · 未计价 — 失败：INVALID_TARGET：找不到这个生成节点"
+    assert record[2] == "2. 角色2 · gpt-image-2 · 2 张 · 预计 1.5¥ — 已拒绝"
+    assert record[3] == "3. missing · 读不到生成配置 · 1 张 · 未计价 — 失败：INVALID_PARAMETERS：画布在估价后改了，重新调用生成"
     assert record[4] == "已提交项合计预计 1.5¥"
 
 
@@ -512,3 +515,101 @@ def _set_model(project_id: str, node_id: str, model: str) -> None:
         project_id=project_id, expected_revision=read_canvas_document(project_id).revision,
         changes=[{"op": "set_draft", "node_id": node_id, "mode": "image", "prompt": "一只猫",
                   "model": model, "alias": "img", "params": {}}]))
+
+
+@pytest.mark.parametrize("batch", [False, True])
+async def test_auto_quote_refuses_draft_changed_before_transaction(client, scheduled, monkeypatch, batch):
+    from character_workflow.lib import canvas_runs
+    project = _project(client)
+    _surfaces(project, {"a": "gpt-image-2"})
+    name = "run_generations" if batch else "run_generation"
+    args = _batch(("a", 1)) if batch else {"surface_node_id": "a"}
+    tool = next(t for t in runtime.build_tools() if t.name == name)
+    turn = runtime.TurnContext(project, "auto")
+    ctx = SimpleNamespace(context=turn, tool_call_id="gen")
+    assert not await tool.needs_approval(ctx, args, "gen")
+    # Simulate the edit winning the project lock after tool preflight but before submit.
+    submit = canvas_runs.submit_canvas_run
+    def submit_after_edit(*args, **kwargs):
+        tools.apply_changes(runtime.LOCAL, ApplyChangesInput(project_id=project,
+            expected_revision=read_canvas_document(project).revision, changes=[{
+                "op": "set_draft", "node_id": "a", "mode": "image", "model": "gpt-image-2",
+                "alias": "img", "prompt": "different prompt", "params": {}}]))
+        return submit(*args, **kwargs)
+    monkeypatch.setattr(canvas_runs, "submit_canvas_run", submit_after_edit)
+    reply = await tool.on_invoke_tool(ctx, json.dumps(args))
+    assert canvas_runs.STALE_AGENT_DRAFT in reply
+    assert scheduled == [] and turn.spend.submitted == 0
+
+
+def test_edit_after_approval_card_cannot_submit(client, scheduled, monkeypatch):
+    project, sid, base, _ = _paused_batch(client, monkeypatch, _batch(("a", 1)))
+    _surfaces(project, {"a": "gpt-image-2"})
+    client.post(f"{base}/messages", json={"text": "出图"})
+    paused = _wait_status(project, sid, {"awaiting_approval", "failed"})
+    assert paused.status == "awaiting_approval"
+    _set_model(project, "a", "gpt-image-2")
+    assert client.post(f"{base}/approvals", json={"decisions": [
+        {"call_id": "g1", "approve": True}]}).status_code == 202
+    done = _wait_status(project, sid, {"idle", "failed"})
+    assert any("画布在估价后改了，重新调用生成" in msg.text for msg in done.messages)
+    assert not scheduled
+
+
+@pytest.mark.parametrize(("selected", "new_price", "paid"), [([0], 9, 9), ([0], 11, 0), ([0, 1], 4, 0)])
+def test_reprice_checked_subset_before_jobs(client, fake_estimate, scheduled, monkeypatch, selected, new_price, paid):
+    pid, sid, base, _ = _paused_batch(client, monkeypatch, _batch(("a", 1), ("b", 2)))
+    _surfaces(pid, {"a": "gpt-image-2", "b": "gpt-image-2"})
+    fake_estimate["gpt-image-2"] = 1
+    client.post(base + "/messages", json={"text": "生成"})
+    assert _wait_status(pid, sid, {"awaiting_approval", "failed"}).status == "awaiting_approval"
+    fake_estimate["gpt-image-2"] = new_price
+    decided = client.post(base + "/approvals", json={"decisions": [
+        {"call_id": "g1", "approve": True, "items": selected}]})
+    assert decided.status_code == 202
+    done = _wait_status(pid, sid, {"idle", "failed"})
+    spend = cost.TurnSpend(done.history)
+    assert spend.submitted == paid and len(scheduled) == int(bool(paid))
+    if paid:
+        assert spend.requires_approval("next", [2])
+    else:
+        assert any("重新调用生成并确认" in item.get("output", "") for item in done.history)
+
+
+def test_price_uses_channel_selected_at_job_creation(client, scheduled, monkeypatch):
+    from character_workflow.lib import canvas_runs
+    pid, sid, base, _ = _paused_batch(client, monkeypatch, _batch(("a", 1)))
+    _surfaces(pid, {"a": "gpt-image-2"})
+    def price(key, model, kind, params):
+        assert (model, kind, params["n"]) == ("gpt-image-2", "image", 1)
+        return 12 if key.alias == "expensive" else 1
+    monkeypatch.setattr("character_workflow.lib.generation_pricing.estimate_submission", price)
+    client.post(base + "/messages", json={"text": "生成"})
+    assert _wait_status(pid, sid, {"awaiting_approval", "failed"}).status == "awaiting_approval"
+    prepare = canvas_runs.prepare_canvas_generation
+    def change_channel(*args, **kwargs):
+        prepared = prepare(*args, **kwargs)
+        assert kwargs["consume_route"]
+        prepared.key = prepared.key.model_copy(update={"alias": "expensive"})
+        return prepared
+    monkeypatch.setattr(canvas_runs, "prepare_canvas_generation", change_channel)
+    client.post(base + "/approvals", json={"decisions": [{"call_id": "g1", "approve": True}]})
+    done = _wait_status(pid, sid, {"idle", "failed"})
+    assert not scheduled and cost.TurnSpend(done.history).submitted == 0
+    assert any("重新调用生成并确认" in item.get("output", "") for item in done.history)
+
+
+def test_second_approval_counts_first_calls_execution_price(client, fake_estimate, scheduled, monkeypatch):
+    first = SimpleNamespace(call_id="first", name="run_generation", arguments=json.dumps({"surface_node_id": "a"}))
+    pid, sid, base, _ = _paused_batch(client, monkeypatch, _batch(("b", 1)), [first])
+    _surfaces(pid, {"a": "gpt-image-2", "b": "gpt-image-2"})
+    fake_estimate["gpt-image-2"] = 1
+    client.post(base + "/messages", json={"text": "生成"})
+    assert _wait_status(pid, sid, {"awaiting_approval", "failed"}).status == "awaiting_approval"
+    fake_estimate["gpt-image-2"] = 6
+    client.post(base + "/approvals", json={"decisions": [
+        {"call_id": "first", "approve": True}, {"call_id": "g1", "approve": True}]})
+    done = _wait_status(pid, sid, {"idle", "failed"})
+    assert len(scheduled) == 1 and cost.TurnSpend(done.history).submitted == 6
+    assert any(m.title == "run_generation" and "预计 6¥" in m.text for m in done.messages)
+    assert any("重新调用生成并确认" in item.get("output", "") for item in done.history)

@@ -397,6 +397,11 @@ def machine_checks(row):
 METRICS = {
     "total_cost_cny": ("费用 / 元", 4),
     "tokens": ("Token", 0),
+    "request_count": ("模型请求次数", 1),
+    "retention_mean": ("保留率 · 平均", 6),
+    "retention_min": ("保留率 · 最小", 6),
+    "retention_within_turn": ("同轮平均保留率", 6),
+    "retention_across_turns": ("跨轮平均保留率（折叠边界除外）", 6),
     "prefix_mean": ("前缀稳定率 · 平均", 4),
     "prefix_min": ("前缀稳定率 · 最小", 4),
     "prefix_within_turn": ("同轮平均前缀稳定率", 4),
@@ -411,6 +416,8 @@ def _metric(row, key):
     usage = row.get("usage") or {}
     if row.get("status") == "not_applicable":
         return None
+    if key == "request_count":
+        return len(row["model_requests"]) if row.get("model_requests") is not None else usage.get("requests")
     if key == "tokens":
         parts = [usage.get("input_tokens"), usage.get("output_tokens")]
         return sum(parts) if all(x is not None for x in parts) else None
@@ -658,6 +665,9 @@ def _case_html(root, row):
         body.append(f'<div class="copy">{_e(turn.get("say", ""))}</div>')
         if turn.get("attachments"):
             body.append(f"<p>附件 · {_e('、'.join(turn['attachments']))}</p>")
+    for request in row.get("model_requests") or []:
+        if request.get("fold_boundary"):
+            body.append(f"<p>请求 {_e(request['request_index'])} · 折叠边界</p>")
     body.append(_human_check(row))
     body.append(f'<h3>最终回复</h3><div class="copy">{_e(row.get("final_reply") or "—")}</div>')
     for job in row.get("generations") or []:
@@ -754,6 +764,10 @@ def write_report(out, rows):
                     "status",
                     "turn_outcomes",
                     "model_requests",
+                    "retention_mean",
+                    "retention_min",
+                    "retention_within_turn",
+                    "retention_across_turns",
                     "prefix_mean",
                     "prefix_min",
                     "prefix_within_turn",
@@ -787,6 +801,9 @@ def _read_run(directory):
             key = _identity(row)
             if key in rows:
                 raise ValueError("结果目录包含相同需求与对话模型的重复记录")
+            if row.get("model_requests"):
+                from .fake import retention_metrics
+                row.update(retention_metrics(row["model_requests"]))
             rows[key] = row
     return rows
 
@@ -889,9 +906,10 @@ def _compare_case(key, cases, scores):
                 continue
             req = requests[i]
             cells.append(_json({k: req.get(k) for k in ("turn_index", "input_tokens", "cached_tokens",
-                                                        "cache_write_tokens", "prefix_rate",
+                                                        "cache_write_tokens", "prefix_rate", "retention_rate", "fold_boundary",
                                                         "input_tool_calls", "output_tool_calls")}))
-        table.append([f"请求 {i + 1}", *cells])
+        boundary = any(i < len(trace) and trace[i].get("fold_boundary") for trace in traces)
+        table.append([f"请求 {i + 1}" + (" · 折叠边界" if boundary else ""), *cells])
     for field in SCORE_FIELDS:
         table.append(
             [

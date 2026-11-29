@@ -463,3 +463,32 @@ def test_catalog_prices_default_generation_without_submitting(canvas, monkeypatc
     assert catalog.model_rows("image")[0]["estimated_cost_cny"] == 0
     assert catalog.model_rows("video")[0]["estimated_cost_cny"] == 1.25
     assert priced == [("image", {}), ("video", {"duration": 5, "resolution": "720p", "ratio": "16:9"})]
+
+
+def test_replay_library_references_stay_scoped_to_the_canvas(canvas, team):
+    from character_workflow.lib import canvas_agent_runtime as runtime
+
+    pid = canvas.project.project_id
+    adopted = tools.apply_changes(canvas.agent, ApplyChangesInput(project_id=pid, expected_revision=0,
+        changes=[{"op": "add_asset_node", "asset_id": team.ref, "node_id": "hero"}]))
+    for ref in [team.ref, "asset:" + adopted["team_assets"][team.ref]]:
+        args = {"version_id": ref}
+        result, _ = runtime.execute_tool(pid, "read_media", args)
+        assert result["attach_images"] == [ref] and runtime._media_data_url(pid, ref)
+        with pytest.raises(CanvasToolError, match="不属于本项目"):
+            runtime.execute_tool(canvas.other.project_id, "read_media", args)
+
+
+def test_quote_projects_pending_team_asset_without_persisting_it(canvas, team):
+    from character_workflow.lib import canvas_agent_runtime as runtime
+    from character_workflow.lib.project_reference_assets import list_creation_assets
+    pid = canvas.project.project_id
+    args = {"surface_node_id": "out"}
+    changes = [{"op": "add_asset_node", "asset_id": team.ref, "node_id": "hero"},
+               {"op": "add_surface", "kind": "image", "node_id": "out", "title": "out"},
+               {"op": "set_draft", "node_id": "out", "prompt": "portrait", "mode": "image", "model": "m", "alias": "a"},
+               {"op": "connect", "source_node_id": "hero", "target_node_id": "out"}]
+    quote = runtime.generation_quote(pid, args, changes)
+    assert quote["digests"]["out"] and not list_creation_assets().assets
+    runtime.execute_tool(pid, "apply_changes", {"changes": changes})
+    assert quote["digests"] == runtime.generation_quote(pid, args)["digests"]

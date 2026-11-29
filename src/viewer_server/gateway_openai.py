@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from character_workflow.lib import gateway_access, gateway_tasks, model_routes
 from character_workflow.lib.callers.openai_compat import key_api_root
 from character_workflow.lib.llm_protocols import ANTHROPIC_MESSAGES, GEMINI_GENERATE_CONTENT, ProtocolError, anthropic, detect, gemini, translated_chunks
+from character_workflow.lib.llm_protocols.agent_cache import CachePolicy
 from character_workflow.lib.gateway_text import (
     CALL_TAG_HEADER, TextCall, input_tokens_estimate, valid_call_tag,
 )
@@ -174,10 +175,13 @@ async def _relay(request, owner, endpoint):
     # 不能在网关事件循环里做：锁被图片任务的调度 / 结算占着时，整个网关端口（轮询、健康检查）一起停。
     picked = await asyncio.to_thread(_pick, owner, route_id, [], params=payload,
                                      freeze_order=route_order, consume=True, endpoint=endpoint)
+    call_tag = valid_call_tag(request.headers.get(CALL_TAG_HEADER))
+    session_id, _, revision = (call_tag or "").removeprefix("studio:").rpartition(":")
+    agent_session = session_id if revision.isdecimal() else ""
     call = await asyncio.to_thread(TextCall, owner, route_id, picked,
                                    input_tokens_estimate(payload, body_size), streaming,
                                    route_order=route_order,
-                                   call_tag=valid_call_tag(request.headers.get(CALL_TAG_HEADER)))
+                                   call_tag=call_tag)
     if streaming and endpoint == "chat/completions":
         payload["stream_options"] = {"include_usage": True, **payload.get("stream_options", {})}
     handed_off = False
@@ -197,8 +201,14 @@ async def _relay(request, owner, endpoint):
                     auth = gemini.headers(key.access_key)
                 else:
                     url, auth = f"{key_api_root(key)}/{endpoint}", {"Authorization": f"Bearer {key.access_key}"}
+                inserted_paths = set()
+                policy = CachePolicy(key.provider, key_api_root(key), model.id, model.protocol)
+                if agent_session and body.get("tools") and policy.capabilities.parallel:
+                    body.setdefault("parallel_tool_calls", True)
                 if adapter:
                     body = adapter.to_upstream(body)
+                if agent_session:
+                    body, inserted_paths = policy.apply(body, agent_session)
                 response = await stack.enter_async_context(client.stream(
                     "POST", url, headers={**auth, "Content-Type": "application/json",
                                          "Accept": "text/event-stream" if streaming else "application/json"},
@@ -210,6 +220,9 @@ async def _relay(request, owner, endpoint):
                         detail.extend(chunk[:65536 - len(detail)])
                         if len(detail) >= 65536:
                             break
+                    if policy.reject(response.status_code, bytes(detail), inserted_paths):
+                        await stack.aclose()
+                        continue  # Same admitted call and member; retry without the rejected markers.
                     body_text = detail.decode("utf-8", errors="replace")
                     if adapter:
                         # The member must never mistake a provider's error for host admission (updating).

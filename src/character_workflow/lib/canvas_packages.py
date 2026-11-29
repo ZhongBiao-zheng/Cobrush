@@ -1297,7 +1297,9 @@ def delete_canvas_project(
                 {"project_id": project_id, "mounts": mounts,
                  "asset_ids": canvas_project_asset_ids(project_id)},
             )
+        from character_workflow.lib.canvas_agent_runtime import discard_paused_media
         from character_workflow.lib.collab_config import disable_share
+        discard_paused_media(project_id)
         stopped_share = disable_share(project_id)
     if stopped_share:
         from viewer_server.collab_app import collab_server
