@@ -50,8 +50,11 @@ export function replaceInPrompt(prompt: string, find: string, replacement: strin
   const next = promptSegments(prompt)
     .map(segment => (segment.token ? segment.text : segment.text.split(find).join(replacement)))
     .join('');
-  if (promptTokens(next) !== promptTokens(prompt)) return null;
+  // 先判长度：超长的结果不再做引用扫描。
   if (Array.from(next).length > PROMPT_MAX_CHARS) return null;
+  // 「@[」个数变了（拼出或删掉了引用开头，含没闭合的）或完整引用序列变了，都不改。
+  if (next.split('@[').length !== prompt.split('@[').length) return null;
+  if (promptTokens(next) !== promptTokens(prompt)) return null;
   return next;
 }
 
