@@ -4,18 +4,20 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-/** 只收媒体；扩展名由外壳按类型定，不用页面给的。 */
+/** 只收媒体（与画布能存的类型一致，canvas_projects.py）；扩展名由外壳按类型定，不用页面给的。 */
 const EXTENSIONS = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
   'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm',
   'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a',
+  'audio/aac': 'aac', 'audio/flac': 'flac', 'audio/pcm': 'pcm',
 };
 const MAX_BYTES = 512 * 1024 * 1024;
 /** 最近拖出的文件留着（接收方可能放下后才去读）；更早的整个目录删掉。 */
 const KEPT = 30;
 
 export function dragExtension(type) {
-  return typeof type === 'string' ? EXTENSIONS[type.toLowerCase()] ?? null : null;
+  const key = typeof type === 'string' ? type.toLowerCase() : '';
+  return Object.hasOwn(EXTENSIONS, key) ? EXTENSIONS[key] : null;
 }
 
 /** 文件名：只留文件名本身，去掉系统不允许的字符与原扩展名，换成类型对应的扩展名。 */

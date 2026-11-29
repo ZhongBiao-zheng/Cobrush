@@ -19,12 +19,14 @@ const EXTENSIONS: Record<string, string> = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/svg+xml': 'svg',
   'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm',
   'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a',
+  'audio/aac': 'aac', 'audio/flac': 'flac', 'audio/pcm': 'pcm',
 };
 
 /** 文件名：去掉系统不允许的字符，补上与类型对应的扩展名。 */
 export function dragFileName(title: string, mimeType: string) {
   const base = title.replace(/[\\/:*?"<>|\n\r\t]+/g, ' ').trim().slice(0, 80) || '文件';
-  const extension = EXTENSIONS[mimeType] ?? mimeType.split('/')[1]?.replace(/[^a-z0-9]/gi, '');
+  const extension = (Object.hasOwn(EXTENSIONS, mimeType) ? EXTENSIONS[mimeType] : null)
+    ?? mimeType.split('/')[1]?.replace(/[^a-z0-9]/gi, '');
   return extension && !base.toLowerCase().endsWith(`.${extension}`) ? `${base}.${extension}` : base;
 }
 
@@ -53,11 +55,15 @@ function startPrefetch(url: string) {
 
 /** 刚拖出去的文件：从下载按钮拖回本页画布时，上传要认出来并跳过（外壳拖的是真实文件，页面看到的是普通外部文件）。 */
 let lastDraggedOut: { size: number; type: string; at: number } | null = null;
-const DRAGGED_OUT_MEMORY_MS = 2 * 60_000;
+/** 只认拖出后很快又在本页松手的情况；更晚的、或从别处拖进来的同一文件照常导入。 */
+const DRAGGED_OUT_MEMORY_MS = 10_000;
 
+/** 命中一次就忘掉：同一次拖回只跳过一个文件，之后再拖进来照常导入。 */
 export function isFileJustDraggedOut(file: File) {
-  return Boolean(lastDraggedOut && Date.now() - lastDraggedOut.at < DRAGGED_OUT_MEMORY_MS
+  const hit = Boolean(lastDraggedOut && Date.now() - lastDraggedOut.at < DRAGGED_OUT_MEMORY_MS
     && file.size === lastDraggedOut.size && file.type === lastDraggedOut.type);
+  if (hit) lastDraggedOut = null;
+  return hit;
 }
 
 /** 给下载链接加上「拖出文件」：url 是站内地址，name 带扩展名。 */
@@ -69,7 +75,11 @@ export function fileDragProps(url: string, name: string, mimeType: string) {
       const started = startPrefetch(url);
       // 松手没拖：是一次点击下载，取消预取。
       window.addEventListener('pointerup', () => {
-        window.setTimeout(() => { if (prefetch === started && !draggingOut) started.abort.abort(); }, 0);
+        window.setTimeout(() => {
+          if (prefetch !== started || draggingOut) return;
+          started.abort.abort();
+          prefetch = null;
+        }, 0);
       }, { once: true, capture: true });
     },
     onDragStart: (event: DragEvent<HTMLElement>) => {

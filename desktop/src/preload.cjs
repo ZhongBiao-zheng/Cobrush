@@ -27,9 +27,7 @@ if (protocol === 'http:' && hostname === '127.0.0.1') {
     setTheme: (theme) => ipcRenderer.send('atelier:set-theme', theme === 'light' ? 'light' : 'dark'),
     openLog: () => ipcRenderer.send('atelier:page-open-log'),
     showDownload: (id) => ipcRenderer.send('atelier:show-download', String(id)),
-    startDrag: (file) => ipcRenderer.send('atelier:start-drag', {
-      name: String(file?.name ?? ''), type: String(file?.type ?? ''), data: file?.data,
-    }),
+    startDrag: (file) => ipcRenderer.send('atelier:start-drag', { name: String(file?.name ?? ''), type: String(file?.type ?? ''), data: file?.data }),
   });
 } else if (protocol === 'file:' && pathname.endsWith('/ui/index.html')) {
   contextBridge.exposeInMainWorld('atelierLoading', {
