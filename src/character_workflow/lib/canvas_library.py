@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from character_workflow.lib.atomic_io import atomic_write_json
 from character_workflow.lib.canvas_projects import (
-    _document_path,
+    _write_canvas_document_unlocked,
     _project_path,
     _read_canvas_document_unlocked,
     _recover_canvas_transactions_unlocked,
@@ -305,9 +305,7 @@ def insert_canvas_asset(
             "updated_at": timestamp,
             "nodes": [*current.nodes, node],
         })
-        project = read_canvas_project(project_id).model_copy(update={"updated_at": timestamp})
-        atomic_write_json(_project_path(project_id), project.model_dump(mode="json"))
-        atomic_write_json(_document_path(project_id), updated.model_dump(mode="json"))
+        _write_canvas_document_unlocked(project_id, updated, timestamp=timestamp, current=current)
         return updated
 
 
@@ -343,7 +341,5 @@ def insert_canvas_prompt(
             "nodes": [*current.nodes, node],
             "content_versions": {**current.content_versions, version_id: version},
         })
-        project = read_canvas_project(project_id).model_copy(update={"updated_at": timestamp})
-        atomic_write_json(_project_path(project_id), project.model_dump(mode="json"))
-        atomic_write_json(_document_path(project_id), updated.model_dump(mode="json"))
+        _write_canvas_document_unlocked(project_id, updated, timestamp=timestamp, current=current)
         return updated

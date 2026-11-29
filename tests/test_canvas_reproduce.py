@@ -16,7 +16,7 @@ from character_workflow.lib.canvas_projects import (
 from character_workflow.lib.canvas_reproduce import reproduce_generation_asset_into_canvas
 from character_workflow.lib.canvas_runs import canvas_input_sources
 from character_workflow.lib.keys import KeySpec, KeysDB, ModelSpec, write_keys_db
-from character_workflow.lib import canvas_reproduce
+from character_workflow.lib import canvas_projects, canvas_reproduce
 from character_workflow.lib.canvas_runs import prepare_canvas_generation
 from character_workflow.lib.project_reference_assets import (
     CreationAssetStateError,
@@ -334,14 +334,14 @@ def test_failed_commit_removes_written_bytes_and_keeps_canvas_json(monkeypatch):
     asset = _asset([(_REF_A, "reference"), (_REF_B, "reference")])
     project_dir = canvas_project_dir(project.project_id)
     before = (project_dir / "canvas.json").read_bytes()
-    real_write_json = canvas_reproduce.atomic_write_json
+    real_write_json = canvas_projects.atomic_write_json
 
     def failing_write_json(path, payload):
         if path.name == "canvas.json":
             raise OSError("disk full")
         real_write_json(path, payload)
 
-    monkeypatch.setattr(canvas_reproduce, "atomic_write_json", failing_write_json)
+    monkeypatch.setattr(canvas_projects, "atomic_write_json", failing_write_json)
 
     with pytest.raises(OSError, match="disk full"):
         _reproduce(project.project_id, asset.asset_id)

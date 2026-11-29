@@ -5,10 +5,10 @@ import json
 import hashlib
 import re
 import secrets
+from collections.abc import Callable, Collection
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
-from typing import Callable
 
 from pydantic import ValidationError
 
@@ -301,6 +301,32 @@ def read_canvas_document(project_id: str) -> CanvasDocument:
         return _read_canvas_document_unlocked(project_id)
 
 
+def _write_canvas_document_unlocked(
+    project_id: str,
+    document: CanvasDocument,
+    *,
+    timestamp: str | None = None,
+    current: CanvasDocument | None = None,
+    before_write: Callable[[], None] | None = None,
+    replay: bool = False,
+) -> None:
+    """Caller holds the project lock. Check before publishing a journal, job or referenced bytes."""
+    from character_workflow.lib.canvas_locks import _read_locks_unlocked, assert_locked_nodes_preserved
+
+    if not replay:
+        direct = _read_locks_unlocked(project_id).node_ids
+        if direct:
+            if current is None:
+                current = _read_canvas_document_unlocked(project_id)
+            assert_locked_nodes_preserved(current, document, direct)
+    if before_write:
+        before_write()
+    if timestamp is not None:
+        project = read_canvas_project(project_id).model_copy(update={"updated_at": timestamp})
+        atomic_write_json(_project_path(project_id), project.model_dump(mode="json"))
+    atomic_write_json(_document_path(project_id), document.model_dump(mode="json"))
+
+
 def _draft_sanitized_nodes(nodes: list[CanvasNode]) -> list[CanvasNode]:
     """Strip params no browser may submit from every Draft on the submitted document.
 
@@ -324,6 +350,7 @@ def _normalized_web_document(
     current: CanvasDocument,
     submitted: CanvasDocument,
     timestamp: str,
+    direct_ids: Collection[str] = (),
 ) -> CanvasDocument:
     if submitted.project_id != current.project_id:
         raise CanvasDocumentError(
@@ -332,6 +359,10 @@ def _normalized_web_document(
         )
     if submitted.revision != current.revision:
         raise RuntimeError(f"revision_conflict:{current.revision}")
+
+    if direct_ids:
+        from character_workflow.lib.canvas_locks import assert_locked_nodes_preserved
+        assert_locked_nodes_preserved(current, submitted, direct_ids)
 
     previous_nodes = {node.id: node for node in current.nodes}
     submitted_ids = {node.id for node in submitted.nodes}
@@ -502,23 +533,26 @@ def save_canvas_document(
     document: CanvasDocument,
     expected_revision: int,
 ) -> CanvasDocument:
+    from character_workflow.lib.canvas_locks import _read_document_with_locks_unlocked
     with file_lock(canvas_project_lock_path(project_id)):
-        _recover_canvas_transactions_unlocked(project_id)
-        project = read_canvas_project(project_id)
-        current = _read_canvas_document_unlocked(project_id)
-        if expected_revision != document.revision:
-            raise CanvasDocumentError(
-                "canvas_if_match_mismatch",
-                "If-Match 的 revision 和提交内容里的 revision 不一致，没有保存。",
-            )
-        timestamp = _now()
-        updated = _normalized_web_document(current, document, timestamp)
-        updated.sync_layer_materials()
-        _check_new_plugin_connections(current, updated)
-        touched = project.model_copy(update={"updated_at": timestamp})
-        atomic_write_json(_project_path(project_id), touched.model_dump(mode="json"))
-        atomic_write_json(_document_path(project_id), updated.model_dump(mode="json"))
-        return updated
+        current, locks = _read_document_with_locks_unlocked(project_id)
+        return _save_canvas_document_unlocked(current, document, expected_revision, locks.node_ids)
+
+
+def _save_canvas_document_unlocked(
+    current: CanvasDocument, document: CanvasDocument, expected_revision: int, direct_ids: Collection[str],
+) -> CanvasDocument:
+    if expected_revision != document.revision:
+        raise CanvasDocumentError(
+            "canvas_if_match_mismatch",
+            "If-Match 的 revision 和提交内容里的 revision 不一致，没有保存。",
+        )
+    timestamp = _now()
+    updated = _normalized_web_document(current, document, timestamp, direct_ids)
+    updated.sync_layer_materials()
+    _check_new_plugin_connections(current, updated)
+    _write_canvas_document_unlocked(current.project_id, updated, current=current, timestamp=timestamp)
+    return updated
 
 
 def canvas_output_dir(project_id: str, job_id: str) -> Path:
@@ -542,7 +576,6 @@ def save_canvas_upload(
     Agent 重读重试就重复导入同一文件。"""
     with file_lock(canvas_project_lock_path(project_id)):
         _recover_canvas_transactions_unlocked(project_id)
-        project = read_canvas_project(project_id)
         current = _read_canvas_document_unlocked(project_id)
         if current.revision != expected_revision:
             raise RuntimeError(f"revision_conflict:{current.revision}")
@@ -557,7 +590,7 @@ def save_canvas_upload(
             "content_versions": {**current.content_versions, version.version_id: version},
             "nodes": nodes,
         }).model_dump(mode="json"))
-        _commit_canvas_upload(project_id, project, updated, target, body, timestamp)
+        _commit_canvas_upload(project_id, updated, target, body, timestamp)
         return version, updated, _display_filename(raw_name)
 
 
@@ -572,7 +605,6 @@ def save_canvas_upload_batch(
     插件结果组用它：封面与成员分多次提交时，中间撞 revision 会留下半组。"""
     with file_lock(canvas_project_lock_path(project_id)):
         _recover_canvas_transactions_unlocked(project_id)
-        project = read_canvas_project(project_id)
         current = _read_canvas_document_unlocked(project_id)
         if current.revision != expected_revision:
             raise RuntimeError(f"revision_conflict:{current.revision}")
@@ -587,15 +619,15 @@ def save_canvas_upload_batch(
         }).model_dump(mode="json"))
         updated.sync_layer_materials()
         targets = [target for _, target in created]
-        try:
+
+        def write_uploads() -> None:
             for target, (_, body, _) in zip(targets, uploads, strict=True):
                 atomic_write_bytes(target, body)
-            atomic_write_json(
-                _project_path(project_id),
-                project.model_copy(update={"updated_at": timestamp}).model_dump(mode="json"),
+
+        try:
+            _write_canvas_document_unlocked(
+                project_id, updated, current=current, timestamp=timestamp, before_write=write_uploads,
             )
-            # canvas.json 是提交点：引用的字节和元数据先落盘。
-            atomic_write_json(_document_path(project_id), updated.model_dump(mode="json"))
         except BaseException:
             for target in targets:
                 target.unlink(missing_ok=True)
@@ -626,7 +658,6 @@ def replace_canvas_node_media(
     """Create an immutable upload version and point one same-kind media node at it."""
     with file_lock(canvas_project_lock_path(project_id)):
         _recover_canvas_transactions_unlocked(project_id)
-        project = read_canvas_project(project_id)
         current = _read_canvas_document_unlocked(project_id)
         if current.revision != expected_revision:
             raise RuntimeError(f"revision_conflict:{current.revision}")
@@ -679,7 +710,7 @@ def replace_canvas_node_media(
             "nodes": [replaced_node if candidate.id == node_id else candidate for candidate in current.nodes],
             "content_versions": {**current.content_versions, version.version_id: version},
         })
-        _commit_canvas_upload(project_id, project, updated, target, body, timestamp)
+        _commit_canvas_upload(project_id, updated, target, body, timestamp)
         return version, updated, _display_filename(raw_name)
 
 
@@ -728,7 +759,6 @@ def _new_upload_version(
 
 def _commit_canvas_upload(
     project_id: str,
-    project: CanvasProject,
     document: CanvasDocument,
     target: Path,
     body: bytes,
@@ -737,13 +767,9 @@ def _commit_canvas_upload(
     """Commit upload bytes and metadata before the canvas document reference."""
     document.sync_layer_materials()
     try:
-        atomic_write_bytes(target, body)
-        atomic_write_json(
-            _project_path(project_id),
-            project.model_copy(update={"updated_at": timestamp}).model_dump(mode="json"),
+        _write_canvas_document_unlocked(
+            project_id, document, timestamp=timestamp, before_write=lambda: atomic_write_bytes(target, body),
         )
-        # canvas.json is the command commit point; referenced bytes and metadata land first.
-        atomic_write_json(_document_path(project_id), document.model_dump(mode="json"))
     except BaseException:
         target.unlink(missing_ok=True)
         raise

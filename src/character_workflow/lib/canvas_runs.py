@@ -19,11 +19,14 @@ from character_workflow.lib.collab_borrow import (
 from character_workflow.lib.atomic_io import atomic_write_bytes, atomic_write_json
 from character_workflow.lib.callers.declarative import DeclarativePendingError
 from character_workflow.lib.callers.tuzi_async import TuziAsyncPendingError
+from character_workflow.lib.canvas_locks import (
+    _read_locks_unlocked, cover_has_locked_member, effective_locked_node_ids,
+)
 from character_workflow.lib.canvas_projects import (
     canvas_node_has_pending_run,
     canvas_project_dir,
     canvas_project_lock_path,
-    read_canvas_project,
+    _write_canvas_document_unlocked,
 )
 from character_workflow.lib.canvas_ui import (
     CanvasUiPreferencesError,
@@ -145,10 +148,6 @@ def _document_path(project_id: str) -> Path:
     return canvas_project_dir(project_id) / "canvas.json"
 
 
-def _project_path(project_id: str) -> Path:
-    return canvas_project_dir(project_id) / "project.json"
-
-
 def _transactions_dir(project_id: str) -> Path:
     target = canvas_project_dir(project_id) / ".runtime" / "transactions"
     target.mkdir(parents=True, exist_ok=True)
@@ -174,15 +173,6 @@ def _canonical_sha(value: Any) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-def _write_project_state_unlocked(project_id: str, document: CanvasDocument) -> None:
-    document.sync_layer_materials()
-    project = read_canvas_project(project_id)
-    touched = project.model_copy(update={"updated_at": document.updated_at})
-    atomic_write_json(_project_path(project_id), touched.model_dump(mode="json"))
-    # canvas.json is the command commit point and must be written last.
-    atomic_write_json(_document_path(project_id), document.model_dump(mode="json"))
-
-
 def _transaction_path(project_id: str, run_id: str) -> Path:
     return _transactions_dir(project_id) / f"{run_id}.json"
 
@@ -197,7 +187,7 @@ def _prepare_transaction(
     artifacts: list[dict[str, Any]] | None = None,
 ) -> Path:
     job_payload = job.model_dump(mode="json")
-    document_payload = document.sync_layer_materials().model_dump(mode="json")
+    document_payload = document.model_dump(mode="json")
     transaction = {
         "schema_version": 2,
         "state": "prepared",
@@ -231,8 +221,8 @@ def _commit_transaction_unlocked(
 ) -> None:
     mark_borrowed_result(job, document)
 
-    def commit() -> None:
-        path = _prepare_transaction(
+    def prepare() -> None:
+        _prepare_transaction(
             project_id,
             run_id,
             kind,
@@ -243,7 +233,11 @@ def _commit_transaction_unlocked(
         )
         _install_transaction_artifacts(project_id, artifacts or [])
         write_job_under_lock(job)
-        _write_project_state_unlocked(project_id, document)
+
+    def commit() -> None:
+        document.sync_layer_materials()
+        _write_canvas_document_unlocked(project_id, document, timestamp=document.updated_at, before_write=prepare)
+        path = _transaction_path(project_id, run_id)
         atomic_write_json(
             path,
             {
@@ -433,7 +427,7 @@ def recover_canvas_transactions_unlocked(project_id: str) -> None:
                     _install_transaction_artifacts(project_id, artifacts)
                     if not job_matches or recovered_job != job:
                         write_job_under_lock(recovered_job)
-                    _write_project_state_unlocked(project_id, target)
+                    _write_canvas_document_unlocked(project_id, target, timestamp=target.updated_at, replay=True)
                     path.unlink(missing_ok=True)
                     continue
                 if (
@@ -2891,7 +2885,7 @@ def create_reverse_prompt_config(
             "nodes": nodes,
             "connections": connections,
         })
-        _write_project_state_unlocked(project_id, updated)
+        _write_canvas_document_unlocked(project_id, updated.sync_layer_materials(), timestamp=timestamp, current=current)
         return updated
 
 
@@ -3165,6 +3159,18 @@ def _uses_incremental_candidates(job: Job) -> bool:
     return image_family(job.model) != "midjourney"
 
 
+def _keep_locked_result_frame(document, node, context):
+    if node.type in {"image", "video"} and not node.data.display.free_resize:
+        direct = _read_locks_unlocked(document.project_id).node_ids
+        locked = effective_locked_node_ids(document, direct)
+        if node.id in locked or cover_has_locked_member(node, locked):
+            # Version changes may otherwise resize a material node during synchronization.
+            return node.model_copy(update={"data": node.data.model_copy(update={
+                "display": node.data.display.model_copy(update={"free_resize": True}),
+            })})
+    return _keep_group_frame(document, node, context)
+
+
 def _keep_group_frame(document, node, context):
     if (not context.snapshot.normalized_params.get("group_run")
             or node.type not in {"image", "video"} or node.data.display.free_resize):
@@ -3281,7 +3287,7 @@ def _commit_canvas_candidate_attempt(
                     and node.data.active_run_id == context.run_id
                     and version is not None and not had_success
                 ):
-                    node = _keep_group_frame(current, node, context)
+                    node = _keep_locked_result_frame(current, node, context)
                     node = node.model_copy(update={
                         "data": node.data.model_copy(update={
                             "current_version_id": version.version_id,
@@ -3780,7 +3786,7 @@ def _finalize_canvas_run_under_locks(
             # run 已终结：active_run_id 归 None（#96），产物挂在 current_version_id 上。
             data_update: dict[str, object] = {"active_run_id": None}
             if should_display_version:
-                node = _keep_group_frame(current, node, context)
+                node = _keep_locked_result_frame(current, node, context)
                 data_update["current_version_id"] = (
                     text_primary.version_id
                     if job.kind == JobKind.TEXT and text_primary is not None
@@ -3835,6 +3841,12 @@ def _finalize_canvas_run_under_locks(
             if existing_index is None:
                 nodes.append(candidate_node)
             else:
+                existing = nodes[existing_index]
+                locked = effective_locked_node_ids(current, _read_locks_unlocked(project_id).node_ids)
+                if existing.id in locked:
+                    candidate_node = candidate_node.model_copy(update={
+                        "position": existing.position, "size": existing.size,
+                    })
                 nodes[existing_index] = candidate_node
             for item in source_inputs:
                 if item.node_id not in {node.id for node in nodes}:

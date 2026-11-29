@@ -178,6 +178,8 @@ POST /api/canvas/projects/import/inspect
 POST /api/canvas/projects/import/commit
 DELETE /api/canvas/projects/{project_id}
 GET /api/canvas/projects/{project_id}/document
+GET /api/canvas/projects/{project_id}/locks
+POST /api/canvas/projects/{project_id}/locks
 POST /api/canvas/projects/{project_id}/versions/{version_id}/reproduce
 PUT /api/canvas/projects/{project_id}/document
 GET /api/canvas/projects/{project_id}/agent/sessions

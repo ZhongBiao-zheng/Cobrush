@@ -75,8 +75,14 @@ class CanvasDocumentsHandler(GuardedHandler):
     def on_created(self, event: FileSystemEvent) -> None:
         self._emit(event.src_path, event.is_directory)
 
+    def on_deleted(self, event: FileSystemEvent) -> None:
+        if not event.is_directory and Path(event.src_path).name == "locks.json":
+            self._emit(event.src_path, False)
+
     def on_moved(self, event: FileSystemEvent) -> None:
         dest = getattr(event, "dest_path", "") or event.src_path
+        if Path(event.src_path).name == "locks.json" and dest != event.src_path:
+            self.on_deleted(event)
         self._emit(dest, event.is_directory)
 
     def _emit(self, raw_path: str, is_dir: bool) -> None:
@@ -86,6 +92,9 @@ class CanvasDocumentsHandler(GuardedHandler):
         if p.parent.name == "group-runs" and p.suffix == ".json" and p.stem.startswith("grun_"):
             hub.broadcast("canvas-group-run-changed", {"project_id": p.parent.parent.name,
                                                        "run_id": p.stem})
+            return
+        if p.name == "locks.json" and p.parent.parent == data_root.canvases_dir():
+            hub.broadcast("canvas-locks-changed", {"project_id": p.parent.name})
             return
         if p.name != "canvas.json":
             return
