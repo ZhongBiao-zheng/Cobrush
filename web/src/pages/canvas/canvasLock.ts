@@ -102,7 +102,7 @@ function sameSize(left: CanvasNode['size'], right: CanvasNode['size']) {
  *  （契约 v2.1：锁定 = 存在 + 位置不变）。快照里没有的锁定节点把节点本身放回，不补连线、不改它的成员表；
  *  快照里有的只改回位置，其余字段（标题、草稿、成员表、尺寸等）用快照的。含锁定成员的结果组封面在快照里
  *  仍存在时保留当前位置与尺寸（成员位置绑定封面），不存在时不放回——未锁封面可以单独删除。
- *  唯一例外是分组的单一归属（schema 不变式）：见 canvasUniqueGroupMembership。kept 只数锁定节点。 */
+ *  唯一的归属处理：补回的锁定分组只保留快照里没被别的分组占用的成员。kept 只数锁定节点。 */
 export function keepCanvasLockedNodes(
   target: CanvasDocument,
   current: CanvasDocument,
@@ -131,29 +131,12 @@ export function keepCanvasLockedNodes(
     if (isLocked) kept += 1;
   }
   if (!replaced.size && !inserted.length) return { document: target, kept: 0 };
-  const nodes = canvasUniqueGroupMembership(
-    [...target.nodes.map(node => replaced.get(node.id) ?? node), ...inserted], locked);
-  return { document: { ...target, nodes }, kept };
-}
-
-/** 分组的单一归属（与服务端 schema 同一规则）：一个节点只登记在一个分组里。锁定分组先认领成员，
- *  其余分组按文档顺序认领；后来者摘掉已被认领的成员，分组本身、标题与连线保留（空分组合法）。
- *  没有冲突时原样返回同一个数组。 */
-export function canvasUniqueGroupMembership(nodes: CanvasNode[], locked: ReadonlySet<string>): CanvasNode[] {
-  const groups = nodes.filter((node): node is Extract<CanvasNode, { type: 'group' }> => node.type === 'group');
-  const ordered = [...groups.filter(group => locked.has(group.id)), ...groups.filter(group => !locked.has(group.id))];
-  const claimed = new Set<string>();
-  const trimmed = new Map<string, string[]>();
-  for (const group of ordered) {
-    const members = group.data.member_node_ids.filter(id => !claimed.has(id));
-    members.forEach(id => claimed.add(id));
-    if (members.length !== group.data.member_node_ids.length) trimmed.set(group.id, members);
-  }
-  if (!trimmed.size) return nodes;
-  return nodes.map(node => {
-    const members = trimmed.get(node.id);
-    return members && node.type === 'group' ? { ...node, data: { ...node.data, member_node_ids: members } } : node;
-  });
+  // 补回的锁定分组只认领快照里没被别的分组占用的成员（分组单一归属）；其余分组的成员表一律不动。
+  const occupied = new Set(target.nodes.flatMap(node => node.type === 'group' ? node.data.member_node_ids : []));
+  const restored = inserted.map(node => node.type === 'group' && node.data.member_node_ids.some(id => occupied.has(id))
+    ? { ...node, data: { ...node.data, member_node_ids: node.data.member_node_ids.filter(id => !occupied.has(id)) } }
+    : node);
+  return { document: { ...target, nodes: [...target.nodes.map(node => replaced.get(node.id) ?? node), ...restored] }, kept };
 }
 
 export function canvasKeptLockedNotice(kept: number): string {
