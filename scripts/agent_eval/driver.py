@@ -436,7 +436,7 @@ def stop_work(api, url, project, jobs, notices, in_flight, *, unknown_delivery=F
 
 
 def run_case(
-    api, case: dict, model: str, fixtures: Path, directory: Path, remaining: float | None
+    api, case: dict, model: str, fixtures: Path, directory: Path, remaining: float | None, trace=None
 ) -> dict:
     directory.mkdir(parents=True, exist_ok=True)
     start = time.monotonic()
@@ -538,6 +538,8 @@ def run_case(
             raise Unsupported("缺少对话用量接口，无法约束真实预算")
         usage = response.json() if response.ok else {}
         for turn_index, turn in enumerate(case["turns"], 1):
+            if trace is not None:
+                trace.turn = turn_index
             payload = prepare_turn(api, url, project, turn, fixtures, row)
             turn_started = time.monotonic()
             if turn_started - start >= limits["max_seconds"]:
@@ -745,8 +747,12 @@ def run_case(
             )
             for step in row["steps"]
         )
+        if trace is not None:
+            trace.fill_steps(row["steps"])
+            row["model_requests"] = trace.rows
+            row.update(trace.metrics())
         row["loaded_skills"] = skills_from(row["steps"]) if session else None
-        if session and "history" not in session:
+        if session and "history" not in session and any(s.get("arguments") is None for s in row["steps"]):
             notices.add("该会话接口仅返回可见工具步骤与摘要，未公开的原始工具参数记为 null")
         collected = {entry["job_id"] for entry in row["generations"]}
         for index, job in enumerate(sorted(jobs, key=lambda j: j.get("submitted_at", "")), 1):

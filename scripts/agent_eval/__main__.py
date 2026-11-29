@@ -15,7 +15,7 @@ import yaml
 
 from .cases_io import inspect_cases, load_cases
 from .driver import run_case
-from .fake import FakeProvider
+from .fake import FakeProvider, RequestTrace
 from .host import serve
 from .preflight import preflight
 from .report import compare, write_report
@@ -80,6 +80,9 @@ def run(args):
                             break
                         suffix = hashlib.sha256(model.encode()).hexdigest()[:12]
                         folder = f"{case['id']}-{suffix}"
+                        trace = None
+                        if vendor is not None:
+                            trace = vendor.trace = RequestTrace()
                         row = run_case(
                             api,
                             case,
@@ -87,6 +90,7 @@ def run(args):
                             args.fixtures,
                             out / folder,
                             float(budget - spent) if budget is not None else None,
+                            trace,
                         )
                         row.update(
                             directory=folder,

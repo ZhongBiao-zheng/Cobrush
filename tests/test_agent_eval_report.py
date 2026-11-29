@@ -165,3 +165,49 @@ def test_canvas_grades_observed_result_connections(connected, verdict):
     row.update(case_id='13-canvas-turnaround', surface='canvas', expect={'on_canvas': True})
     row['generations'][0]['on_canvas'] = connected
     assert machine_checks(row)['on_canvas']['status'] == verdict
+
+
+def test_request_trace_measures_utf8_prefixes_and_keeps_raw_tool_args():
+    from scripts.agent_eval.fake import RequestTrace
+
+    trace = RequestTrace()
+    usage = {"prompt_tokens": 120, "prompt_tokens_details": {"cached_tokens": 0}}
+    call = {"id": "abc", "function": {"name": "load_skill", "arguments": '{"names":["a"]}'}}
+    system = {"role": "system", "content": "规则"}
+    user = {"role": "user", "content": "猫"}
+    body = {"messages": [system, user], "tools": [{"b": 2, "a": 1}]}
+    trace.turn = 1
+    trace.record(body, usage, {"tool_calls": [call]})
+    body["tools"] = [{"a": 1, "b": 2}]
+    body["messages"].append({"role": "assistant", "tool_calls": [call]})
+    trace.record(body, usage, {})
+    trace.turn = 2
+    body["messages"].append({"role": "user", "content": "继续"})
+    trace.record(body, usage, {})
+    a, b, c = trace.rows
+    assert a["prefix_rate"] is None and a["cached_tokens"] == 0 and a["cache_write_tokens"] is None
+    assert a["output_tool_calls"] == b["input_tool_calls"] == [call]
+    assert b["prefix_bytes"] == a["input_bytes"] - 1 and c["prefix_bytes"] == b["input_bytes"] - 1
+    within = (a["input_bytes"] - 1) / b["input_bytes"]
+    across = (b["input_bytes"] - 1) / c["input_bytes"]
+    assert trace.metrics() == {"prefix_mean": (within + across) / 2, "prefix_min": min(within, across),
+                               "prefix_within_turn": within, "prefix_across_turns": across}
+    step = {"call_id": "abc", "turn_index": 1, "tool": "load_skill", "arguments": None}
+    trace.fill_steps([step])
+    assert step["arguments"] == {"names": ["a"]}
+
+
+def test_compare_includes_request_metrics_and_arguments(tmp_path):
+    before, after = tmp_path / "before", tmp_path / "after"
+    for root, prefix in [(before, 0.25), (after, 0.5)]:
+        row = _row()
+        row.update(generations=[], prefix_mean=prefix, model_requests=[{
+            "turn_index": 1, "input_tokens": 120, "cached_tokens": 0, "cache_write_tokens": None,
+            "prefix_rate": None, "input_tool_calls": [], "output_tool_calls": [
+                {"id": "c1", "function": {"name": "load_skill", "arguments": '{"names":["a"]}'}}]}])
+        write_report(root, [row])
+        transcript = json.loads((root / row["directory"] / "transcript.json").read_text())
+        assert transcript["model_requests"] == row["model_requests"]
+    comparison = compare(before, after, tmp_path / "diff")
+    assert "前缀稳定率 · 平均  |  0.25  |  0.5" in comparison
+    assert "请求 1" in comparison and "load_skill" in comparison

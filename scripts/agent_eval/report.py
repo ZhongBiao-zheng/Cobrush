@@ -397,6 +397,10 @@ def machine_checks(row):
 METRICS = {
     "total_cost_cny": ("费用 / 元", 4),
     "tokens": ("Token", 0),
+    "prefix_mean": ("前缀稳定率 · 平均", 4),
+    "prefix_min": ("前缀稳定率 · 最小", 4),
+    "prefix_within_turn": ("同轮平均前缀稳定率", 4),
+    "prefix_across_turns": ("跨轮平均前缀稳定率", 4),
     "elapsed_seconds": ("耗时 / 秒", 2),
     "step_count": ("步数", 1),
     "validation_errors": ("参数退回", 1),
@@ -695,6 +699,7 @@ def _case_html(root, row):
             {
                 "messages": row.get("messages"),
                 "steps": row.get("steps"),
+                "model_requests": row.get("model_requests"),
                 "approvals": row.get("approvals"),
                 "usage": row.get("usage"),
                 "unobservable": row.get("unobservable"),
@@ -748,6 +753,11 @@ def write_report(out, rows):
                     "final_reply",
                     "status",
                     "turn_outcomes",
+                    "model_requests",
+                    "prefix_mean",
+                    "prefix_min",
+                    "prefix_within_turn",
+                    "prefix_across_turns",
                     "reason",
                     "unobservable",
                 )
@@ -870,6 +880,18 @@ def _compare_case(key, cases, scores):
         table.append([label, *(VERDICTS[g["status"]] if g else "—" for g in pair)])
     for metric, (label, places) in METRICS.items():
         table.append([label, *(_number(_metric(r, metric), places) if r else "—" for r in cases)])
+    traces = [(row or {}).get("model_requests") or [] for row in cases]
+    for i in range(max(map(len, traces))):
+        cells = []
+        for requests in traces:
+            if i >= len(requests):
+                cells.append("—")
+                continue
+            req = requests[i]
+            cells.append(_json({k: req.get(k) for k in ("turn_index", "input_tokens", "cached_tokens",
+                                                        "cache_write_tokens", "prefix_rate",
+                                                        "input_tool_calls", "output_tool_calls")}))
+        table.append([f"请求 {i + 1}", *cells])
     for field in SCORE_FIELDS:
         table.append(
             [

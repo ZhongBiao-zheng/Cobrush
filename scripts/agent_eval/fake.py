@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+import os
 import re
 import secrets
 import threading
@@ -156,6 +157,55 @@ def reply(messages, tools):
     return None, "已完成本轮创作。"
 
 
+class RequestTrace:
+    """One case/model pair. Keep only the previous serialized input in memory."""
+    def __init__(self):
+        self.turn = 0
+        self.rows = []
+        self.previous = b""
+
+    def record(self, body, usage, delta):
+        system, messages = [], []
+        for message in body["messages"]:
+            target = system if message["role"] in ("system", "developer") else messages
+            target.append(message)
+        current = b"".join(json.dumps(value, sort_keys=True, ensure_ascii=False,
+                                      separators=(",", ":")).encode()
+                           for value in (system, body.get("tools", []), messages))
+        prefix = len(os.path.commonprefix([self.previous, current]))
+        details = usage.get("prompt_tokens_details") or {}
+        self.rows.append({
+            "request_index": len(self.rows) + 1, "turn_index": self.turn,
+            "input_tokens": usage.get("prompt_tokens"), "cached_tokens": details.get("cached_tokens"),
+            "cache_write_tokens": details.get("cache_write_tokens"),
+            "input_bytes": len(current), "prefix_bytes": prefix if self.rows else None,
+            "prefix_rate": prefix / len(current) if self.rows else None,
+            "input_tool_calls": [call for msg in messages if msg["role"] == "assistant"
+                                 for call in msg.get("tool_calls") or []],
+            "output_tool_calls": delta.get("tool_calls", []),
+        })
+        self.previous = current
+
+    def metrics(self):
+        pairs = list(zip(self.rows, self.rows[1:]))
+        def mean(values):
+            return sum(values) / len(values) if values else None
+        rates = [b["prefix_rate"] for _, b in pairs]
+        return {
+            "prefix_mean": mean(rates), "prefix_min": min(rates, default=None),
+            "prefix_within_turn": mean([b["prefix_rate"] for a, b in pairs if a["turn_index"] == b["turn_index"]]),
+            "prefix_across_turns": mean([b["prefix_rate"] for a, b in pairs if a["turn_index"] != b["turn_index"]]),
+        }
+
+    def fill_steps(self, steps):
+        by_id = {(row["turn_index"], call["id"]): call["function"]
+                 for row in self.rows for call in row["output_tool_calls"]}
+        for step in steps:
+            call = by_id.get((step.get("turn_index"), step.get("call_id")))
+            if call and step.get("arguments") is None and step["tool"] == call["name"]:
+                step["arguments"] = json.loads(call["arguments"])
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -250,6 +300,8 @@ class Handler(BaseHTTPRequestHandler):
                 "usage": {"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150},
             },
         ]
+        if self.server.trace is not None:
+            self.server.trace.record(body, chunks[-1]["usage"], delta)
         stream = "".join("data: " + json.dumps({**frame, **c}) + "\n\n" for c in chunks)
         self.send_payload((stream + "data: [DONE]\n\n").encode(), "text/event-stream")
 
@@ -257,6 +309,7 @@ class Handler(BaseHTTPRequestHandler):
 class FakeProvider(ThreadingHTTPServer):
     def __init__(self, models):
         super().__init__(("127.0.0.1", 0), Handler)
+        self.trace = None
         channels = {"eval": []}
         for entry in models:
             alias, model = entry.split("/", 1)
