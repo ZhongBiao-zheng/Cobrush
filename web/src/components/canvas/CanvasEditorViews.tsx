@@ -126,6 +126,7 @@ import {
   videoReferenceLimits,
   type VideoReferenceLimits,
 } from '@/lib/videoControlCaps';
+import { dragFileName, FILE_DRAG_HINT, fileDragProps } from '@/lib/fileDrag';
 import { cn } from '@/lib/utils';
 import { presentCanvasCandidates, type CanvasCandidateEntry } from '@/lib/canvasCandidates';
 import { pendingResultStack } from '@/lib/canvasResultStacks';
@@ -1872,6 +1873,7 @@ function CanvasNodeToolbar({
           label={`下载 ${node.title}`}
           text="下载"
           href={canvasDownloadUrl(context.projectId, content.version_id)}
+          file={{ name: dragFileName(node.title, content.mime_type), mimeType: content.mime_type }}
         >
           <DownloadIcon />
         </MediaToolLink>
@@ -2052,6 +2054,8 @@ type ImageToolbarAction = {
   disabled?: boolean;
   destructive?: boolean;
   href?: string;
+  /** 下载链接可拖出的文件名与类型。 */
+  file?: { name: string; mimeType: string };
   run: () => void;
   /** 有菜单的按钮点击后展开选项，不直接执行 run。 */
   menu?: Array<{ id: string; title: string; detail: string; onSelect: () => void }>;
@@ -2137,6 +2141,7 @@ function ImageNodeToolbar({
       icon: <Icon />,
       disabled: !currentVersionId,
       href: currentVersionId ? canvasDownloadUrl(context.projectId, currentVersionId) : undefined,
+      file: imageContent ? { name: dragFileName(node.title, imageContent.mime_type), mimeType: imageContent.mime_type } : undefined,
       run: () => undefined,
     };
     if (definition.id === 'resize') action = {
@@ -2267,6 +2272,7 @@ function ImageNodeToolbar({
           label={action.label}
           text={action.text}
           href={action.href}
+          file={action.file}
         >
           <SwapIcon swapKey={action.text}>{action.icon}</SwapIcon>
         </MediaToolLink>
@@ -3702,16 +3708,19 @@ const MediaToolButton = forwardRef<HTMLButtonElement, {
   },
 );
 
-function MediaToolLink({ label, text, href, children }: {
+function MediaToolLink({ label, text, href, file, children }: {
   label: string;
   text: string;
   href: string;
+  /** 有它时这个链接还能直接拖到其他应用，放下的就是这个文件。 */
+  file?: { name: string; mimeType: string };
   children: React.ReactNode;
 }) {
   return (
-    <Hint label={text || label}><a
+    <Hint label={file ? FILE_DRAG_HINT : text || label}><a
       href={href}
       aria-label={label}
+      {...(file ? fileDragProps(href, file.name, file.mimeType) : { draggable: false })}
       className="nodrag grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
       onClick={event => event.stopPropagation()}
     >

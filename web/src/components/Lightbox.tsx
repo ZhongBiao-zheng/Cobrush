@@ -12,6 +12,7 @@ import { ModelBrandIcon } from '@/components/ModelBrandIcon';
 import { MetaTag } from '@/components/MetaTag';
 import { modelBrand } from '@/lib/modelCatalog';
 import { useCopyFeedback, useCopyImageFeedback } from '@/lib/useCopyFeedback';
+import { FILE_DRAG_HINT, fileDragProps } from '@/lib/fileDrag';
 import { MOTION_DURATION, motionAvailable } from '@/lib/motion';
 import { LIGHTBOX_ZOOM_STEP, useLightboxZoom } from './useLightboxZoom';
 import { ZOOM_DOCK_BUTTON_CLASS, ZOOM_DOCK_PERCENT_CLASS } from './zoomDock';
@@ -478,7 +479,8 @@ export function Lightbox({
                   </Button>
                 ) : downloadName && (
                   <Button variant="secondary" size="sm" asChild className="gap-1.5">
-                    <a href={src} download={downloadName} aria-label="下载图片">
+                    <a href={src} download={downloadName} aria-label="下载图片"
+                      {...fileDragProps(src, downloadName, 'application/octet-stream')}>
                       <DownloadIcon size="sm" aria-hidden />下载
                     </a>
                   </Button>
@@ -541,10 +543,11 @@ export function Lightbox({
           <Button variant="ghost" size="icon" type="button" aria-label="下载图片" onClick={onDownload} className={ACTION_CLASS}>
             <DownloadIcon size="lg" aria-hidden />
           </Button>
-        </Hint> : downloadName && <Hint label="下载">
+        </Hint> : downloadName && <Hint label={FILE_DRAG_HINT}>
           <a
             href={src}
             download={downloadName}
+            {...fileDragProps(src, downloadName, 'application/octet-stream')}
             aria-label="下载图片"
             className={`${ACTION_CLASS} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary`}
           >

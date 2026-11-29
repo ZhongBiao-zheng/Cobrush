@@ -149,6 +149,7 @@ import { replaceCanvasPrompts } from './canvas/canvasPromptReplace';
 import { CanvasPromptReplaceDialog } from '@/components/canvas/CanvasPromptReplaceDialog';
 import { composeAnnotatedImage } from '@/components/canvas/annotation/composeAnnotatedImage';
 import { useCopyImageFeedback } from '@/lib/useCopyFeedback';
+import { dragFileName, FILE_DRAG_HINT, fileDragProps } from '@/lib/fileDrag';
 import { canvasShownEndpoint, useCanvasLinkNavigation } from './canvas/useCanvasLinkNavigation';
 import { ChevronLeftIcon, ChevronRightIcon } from '@/components/ui/icons';
 import { CANVAS_ARRANGE_ACTIONS, CanvasArrangeMenu } from '@/components/canvas/CanvasArrangeMenu';
@@ -7918,8 +7919,11 @@ function CanvasPreview({
             </SwapIcon>
           </Button>
         </Hint>
-        <Hint label="下载"><Button size="icon" variant="ghost" asChild className="size-8 rounded-full">
-          <a href={canvasDownloadUrl(projectId, version.version_id)} aria-label="下载原文件"><DownloadIcon size="sm" /></a>
+        <Hint label={FILE_DRAG_HINT}><Button size="icon" variant="ghost" asChild className="size-8 rounded-full">
+          <a href={canvasDownloadUrl(projectId, version.version_id)} aria-label="下载原文件"
+            {...fileDragProps(canvasDownloadUrl(projectId, version.version_id), dragFileName(preview.title, version.mime_type), version.mime_type)}>
+            <DownloadIcon size="sm" />
+          </a>
         </Button></Hint>
       </>} />;
   }
