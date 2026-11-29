@@ -11,6 +11,8 @@ export interface CanvasArrangeShortcutHandlers {
   duplicate: () => void;
   /** ⌘⇧L：锁定 / 解锁选中节点。 */
   toggleLock: () => void;
+  /** ⌘⇧C：选中节点复制为图片（只读也能用）。 */
+  copyAsImage: () => void;
   zoomIn: () => void;
   zoomOut: () => void;
   zoomToActual: () => void;
@@ -83,6 +85,11 @@ export function useCanvasArrangeShortcuts(
       if (mod && !event.altKey && !event.shiftKey && event.code === 'KeyD') {
         event.preventDefault();
         if (canEditCanvasDocument()) current.duplicate();
+        return;
+      }
+      if (mod && event.shiftKey && !event.altKey && event.code === 'KeyC') {
+        event.preventDefault();
+        if (!event.repeat) current.copyAsImage();
         return;
       }
       if (mod && event.shiftKey && !event.altKey && event.code === 'KeyL') {

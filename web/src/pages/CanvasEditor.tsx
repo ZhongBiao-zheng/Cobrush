@@ -37,7 +37,7 @@ import {
   useStore,
   useStoreApi,
 } from '@xyflow/react';
-import { BrushIcon, AddImageIcon, AddIcon, AiIcon, AudioFileIcon, MusicFileIcon, BackIcon, BlankIcon, ChevronDownIcon, CloseIcon, CompareIcon, CopyIcon, DeleteIcon, DotGridIcon, DownloadIcon, EditIcon, ExpandIcon, FitScreenIcon, GridIcon, HelpIcon, HideIcon, ImageFileIcon, InfoIcon, LayersIcon, LibraryIcon, LoadingIcon, LockIcon, MinimapIcon, MinusIcon, MoreIcon, ParamsIcon, RedoIcon, SearchIcon, SelectIcon, SettingsIcon, ShowIcon, TextFileIcon, TextIcon, TidyGridIcon, UndoIcon, UnlockIcon, UploadIcon, VideoFileIcon } from '@/components/ui/icons';
+import { BrushIcon, AddImageIcon, AddIcon, AiIcon, AudioFileIcon, MusicFileIcon, BackIcon, BlankIcon, ChevronDownIcon, CloseIcon, CompareIcon, CopyIcon, DeleteIcon, DotGridIcon, DownloadIcon, EditIcon, ExpandIcon, ExportFileIcon, FitScreenIcon, GridIcon, HelpIcon, HideIcon, ImageFileIcon, ImageIcon, InfoIcon, LayersIcon, LibraryIcon, LoadingIcon, LockIcon, MinimapIcon, MinusIcon, MoreIcon, ParamsIcon, RedoIcon, SearchIcon, SelectIcon, SettingsIcon, ShowIcon, TextFileIcon, TextIcon, TidyGridIcon, UndoIcon, UnlockIcon, UploadIcon, VideoFileIcon } from '@/components/ui/icons';
 import { currentHostNodeType, isHostPluginId, loadHostPlugin, useHostPlugins, type HostPluginApi } from '@/plugin-host/hostPlugins';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
@@ -140,6 +140,10 @@ import {
 } from './canvas/canvasLock';
 import { useCanvasLocks } from './canvas/useCanvasLocks';
 import { canvasViewableVersionId, isCanvasViewKey, useCanvasViewShortcut } from './canvas/useCanvasViewShortcut';
+import {
+  canvasImageAsPng, canvasSnapshotFileName, canvasSnapshotLayout, canvasSnapshotNodes, downloadCanvasBlob,
+  renderCanvasSnapshot, writeCanvasImageToClipboard, type CanvasSnapshotTheme,
+} from './canvas/canvasSnapshot';
 import { canvasShownEndpoint, useCanvasLinkNavigation } from './canvas/useCanvasLinkNavigation';
 import { ChevronLeftIcon, ChevronRightIcon } from '@/components/ui/icons';
 import { CANVAS_ARRANGE_ACTIONS, CanvasArrangeMenu } from '@/components/canvas/CanvasArrangeMenu';
@@ -532,6 +536,8 @@ type CanvasLibraryMode = 'assets' | 'prompts' | 'team' | 'templates';
 interface CanvasNoticeAction { label: string; run: () => void }
 
 const TOOL_NOTICE_MS = 1800;
+/** 复制 / 导出图片超过这么久才弹「正在生成」。 */
+const CANVAS_SNAPSHOT_SLOW_MS = 400;
 /** 撤销 / 重做的边缘胶囊停留时长（Q7）。 */
 const CANVAS_HISTORY_HINT_MS = 1500;
 /** 读得比这快就不显示加载转圈（Q12：延迟 300ms 后显示）。 */
@@ -2595,6 +2601,11 @@ function CanvasEditorInner({
         { key: command, label, icon: <Icon />, shortcut,
           disabled: !canvasArrangeAvailable(command, count), onSelect: () => arrangeSelection(command) },
       ]));
+    }
+    if (selected.length) {
+      items.push('separator',
+        { key: 'copy-image', label: '复制为图片', icon: <ImageIcon />, shortcut: CANVAS_COPY_IMAGE_KEYS, onSelect: () => snapshotSelection('copy') },
+        { key: 'export-image', label: '导出为图片', icon: <ExportFileIcon />, onSelect: () => snapshotSelection('download') });
     }
     if (version && version.kind !== 'text') {
       items.push({ key: 'download', label: '下载', icon: <DownloadIcon />, href: canvasDownloadUrl(projectId, version.version_id) });
@@ -4661,17 +4672,23 @@ function CanvasEditorInner({
     return { id: node.id, ...node.position, ...size };
   }
 
+  /** 结果组封面 → 展开着的成员（收起的不算）。 */
+  function shownStackMembersByCover(nodes: readonly CanvasNode[]) {
+    const shown = new Map<string, CanvasNode[]>();
+    for (const node of nodes) {
+      const coverId = resultStackOwnerById.get(node.id);
+      if (!coverId || collapsedStackMemberIds.has(node.id)) continue;
+      shown.set(coverId, [...(shown.get(coverId) ?? []), node]);
+    }
+    return shown;
+  }
+
   /** 整理为网格占的格子：沿「分组 → 封面 → 展开的结果组成员」算占用外框，排完不压到下一格。
    *  成员索引一次建好，不逐个目标扫全图。 */
   function tidyBoxes(targets: readonly CanvasNode[]): CanvasArrangeBox[] {
     const nodes = latestDocument.current?.nodes ?? [];
     const byId = new Map(nodes.map(node => [node.id, node]));
-    const shownStackMembers = new Map<string, CanvasNode[]>();
-    for (const node of nodes) {
-      const coverId = resultStackOwnerById.get(node.id);
-      if (!coverId || collapsedStackMemberIds.has(node.id)) continue;
-      shownStackMembers.set(coverId, [...(shownStackMembers.get(coverId) ?? []), node]);
-    }
+    const shownStackMembers = shownStackMembersByCover(nodes);
     const occupied = (node: CanvasNode) => [node, ...(shownStackMembers.get(node.id) ?? [])];
     return targets.map(node => {
       const parts = node.type === 'group'
@@ -4736,6 +4753,7 @@ function CanvasEditorInner({
     nudge: nudgeSelection,
     duplicate: duplicateSelection,
     toggleLock: toggleSelectionLocked,
+    copyAsImage: () => snapshotSelection('copy'),
     zoomIn: zoomInStep,
     zoomOut: zoomOutStep,
     zoomToActual,
@@ -4990,6 +5008,72 @@ function CanvasEditorInner({
     return Boolean(target);
   };
   useCanvasViewShortcut(viewSelectedNode, isCanvasShortcutBlockedTarget, editorRegionRef);
+
+  /** 导出图片用的配色：从当前主题的同名样式类读出实际颜色（深浅色都跟着画布走）。 */
+  function canvasSnapshotTheme(): CanvasSnapshotTheme {
+    const region = editorRegionRef.current ?? window.document.body;
+    const probe = (className: string, property: 'color' | 'backgroundColor' | 'borderTopColor') => {
+      const element = window.document.createElement('span');
+      element.className = className;
+      element.hidden = true;
+      region.appendChild(element);
+      const value = getComputedStyle(element)[property];
+      element.remove();
+      return value;
+    };
+    let background = probe('bg-background', 'backgroundColor');
+    for (let element: HTMLElement | null = region.querySelector<HTMLElement>('.react-flow') ?? region; element; element = element.parentElement) {
+      const color = getComputedStyle(element).backgroundColor;
+      if (color && color !== 'transparent' && !/rgba\(.*,\s*0\)$/.test(color)) { background = color; break; }
+    }
+    return {
+      background,
+      card: probe('bg-card', 'backgroundColor'),
+      border: probe('border border-border', 'borderTopColor'),
+      groupFill: probe('bg-secondary/40', 'backgroundColor'),
+      foreground: probe('text-foreground', 'color'),
+      muted: probe('text-muted-foreground', 'color'),
+      fontFamily: getComputedStyle(region).fontFamily,
+    };
+  }
+
+  /** 复制为图片 / 导出为图片：单张图片节点用原图；其余（多选、分组、文本、视频）按画布摆放合成一张。
+   *  剪贴板要在手势里同步发起，所以先拿到生成中的 Promise 再写。 */
+  function snapshotSelection(intent: 'copy' | 'download') {
+    const current = latestDocument.current;
+    const ids = latestSelectedNodeIds.current;
+    if (!current || !ids.size) return;
+    const single = viewableSelection();
+    let png: Promise<Blob>;
+    let name: string;
+    if (single?.node.type === 'image' && !single.node.hidden) {
+      png = canvasImageAsPng(canvasMediaUrlAtWidth(projectId, single.versionId, null));
+      name = single.node.title;
+    } else {
+      const nodes = canvasSnapshotNodes(current.nodes, ids, shownStackMembersByCover(current.nodes), collapsedStackMemberIds);
+      const pieces = nodes.map(node => ({ node, box: arrangeBox(node) }));
+      const layout = canvasSnapshotLayout(pieces, current.content_versions);
+      if (!layout) return;
+      png = renderCanvasSnapshot({
+        pieces, layout, versions: current.content_versions, theme: canvasSnapshotTheme(),
+        mediaUrl: (versionId, width) => canvasMediaUrlAtWidth(projectId, versionId, width),
+      });
+      name = nodes.length === 1 ? nodes[0].title : projectName;
+    }
+    // 快的时候不闪提示；超过一小会儿才说正在生成。
+    let toastId: string | number | null = null;
+    const slow = window.setTimeout(() => { toastId = notify.info('正在生成图片'); }, CANVAS_SNAPSHOT_SLOW_MS);
+    const done = intent === 'copy'
+      ? writeCanvasImageToClipboard(png)
+      : png.then(blob => downloadCanvasBlob(blob, canvasSnapshotFileName(name)));
+    void done
+      .then(() => announceToolNotice(intent === 'copy' ? '已复制为图片' : '已导出图片'))
+      .catch(snapshotError => notify.error(`${intent === 'copy' ? '复制' : '导出'}失败：${errorText(snapshotError)}`))
+      .finally(() => {
+        window.clearTimeout(slow);
+        if (toastId !== null) notify.dismiss(toastId);
+      });
+  }
 
   const previewLayerStack = useCallback((nodeId: string) => setLayerPreviewId(nodeId), []);
 
@@ -6675,6 +6759,10 @@ function CanvasEditorInner({
       available: () => latestSelectedNodeIds.current.size > 0, run: () => { fitSelectedNodes(); } },
     { id: 'view', label: '查看大图', icon: ShowIcon, aliases: ['view', 'preview', 'fullscreen'], shortcut: 'F',
       available: () => viewableSelection() !== null, run: () => { viewSelectedNode(); } },
+    { id: 'copy-image', label: '复制为图片', icon: ImageIcon, aliases: ['copy as png', 'copy image', 'screenshot'],
+      shortcut: CANVAS_COPY_IMAGE_KEYS, available: () => latestSelectedNodeIds.current.size > 0, run: () => snapshotSelection('copy') },
+    { id: 'export-image', label: '导出为图片', icon: ExportFileIcon, aliases: ['export', 'png', 'save image'],
+      available: () => latestSelectedNodeIds.current.size > 0, run: () => snapshotSelection('download') },
     { id: 'jump-downstream', label: '跳到下游节点', icon: ChevronRightIcon, aliases: ['next', 'downstream'], shortcut: ']',
       available: () => linkNavigation.canNavigate('downstream'), run: () => linkNavigation.navigate('downstream') },
     { id: 'jump-upstream', label: '跳到上游节点', icon: ChevronLeftIcon, aliases: ['previous', 'upstream'], shortcut: '[',
@@ -7626,6 +7714,7 @@ const CANVAS_MOD_KEY = /Mac/i.test(navigator.userAgent) ? '⌘' : 'Ctrl';
 const CANVAS_UNDO_KEYS = `${CANVAS_MOD_KEY} Z`;
 const CANVAS_REDO_KEYS = `${CANVAS_MOD_KEY} ⇧ Z`;
 const CANVAS_LOCK_KEYS = `${CANVAS_MOD_KEY} ⇧ L`;
+const CANVAS_COPY_IMAGE_KEYS = `${CANVAS_MOD_KEY} ⇧ C`;
 
 /** 菜单项右侧的快捷键提示。 */
 function MenuShortcut({ keys }: { keys: string }) {
@@ -7643,6 +7732,7 @@ const CANVAS_SHORTCUTS = [
   { keys: ['⌘ / Ctrl', 'A'], label: '全选节点' },
   { keys: ['⌘ / Ctrl', 'G / Shift L'], label: '打组 / 锁定或解锁' },
   { keys: ['⌘ / Ctrl', 'C / V / D'], label: '复制 / 粘贴 / 创建副本' },
+  { keys: ['⌘ / Ctrl', 'Shift C'], label: '复制为图片' },
   { keys: ['⌥ / Alt', 'A / H / D'], label: '左对齐 / 水平居中 / 右对齐' },
   { keys: ['⌥ / Alt', 'W / V / S'], label: '顶对齐 / 垂直居中 / 底对齐' },
   { keys: ['⌥ / Alt', 'Shift', 'H / V'], label: '水平 / 垂直分布' },
