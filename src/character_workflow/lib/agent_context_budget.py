@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 
-from character_workflow.lib.agent_context import MAX_OUTPUT_CHARS, MEDIA_SCHEME, user_turn_starts
+from character_workflow.lib.agent_context import RECENT_USER_TURNS, MAX_OUTPUT_CHARS, MEDIA_SCHEME, user_turn_starts
 from character_workflow.lib.atomic_io import read_text_with_retry
 
 TOO_LONG = "对话太长，开一个新对话继续"
@@ -181,6 +181,28 @@ def _loads(items):
         if item.get("type") == "function_call":
             calls[item.get("call_id")] = item.get("name")
         yield from _skill_parts(item, calls.get(item.get("call_id")))
+
+
+def selected_body_resident(history, name, body, compacted):
+    """只在原边界及本轮可推进的新边界都保留同一正文时省略重复点选。"""
+    items = [*history, {"role": "user", "content": []}]
+    starts = user_turn_starts(items)
+    furthest = max(0, len(starts) - RECENT_USER_TURNS)
+    # 最近一轮在本轮的两种预算边界下都原样投递，连续点选无需重放早期历史。
+    protected = dict(_loads(items[starts[furthest]:]))
+    if name in protected:
+        return protected[name] == body
+    for boundary in {compacted, furthest}:
+        prefix, offset, _ = compact_prefix(items, boundary, boundary)
+        resident = None
+        if prefix:
+            resident = json.loads(prefix[0]["content"]).get("会话技能", {}).get(name)
+        for skill, content in _loads(items[offset:]):
+            if skill == name:
+                resident = content
+        if resident != body:
+            return False
+    return True
 
 
 def skill_overflow(resident_sizes, eligible, protected):

@@ -17,6 +17,7 @@ from character_workflow.lib import agent_usage
 from character_workflow.lib import canvas_agent_cost as cost
 from character_workflow.lib import canvas_agent_runtime as runtime
 from character_workflow.lib import canvas_agent_skills as skills
+from character_workflow.lib.agent_skill_catalog import SkillCatalog
 from character_workflow.lib.canvas_agent_models import list_chat_models
 from character_workflow.lib.canvas_agent_sessions import (
     mutate_canvas_agent_session, public_session, read_canvas_agent_session,
@@ -259,8 +260,11 @@ async def post_cancel(project_id: str, session_id: str) -> CanvasAgentSession:
 
 @router.get("/agent/skills")
 async def get_skills() -> dict:
-    rows = await asyncio.to_thread(skills.list_skills)
-    return {"skills": [row.as_dict() for row in rows]}
+    def listing():
+        rows = skills.list_skills()
+        _, omitted = SkillCatalog.capture(rows).directory()
+        return {"skills": [row.as_dict() for row in rows], "omitted_count": omitted}
+    return await asyncio.to_thread(listing)
 
 
 async def _read_upload(upload: UploadFile, budget: int) -> bytes:
@@ -277,8 +281,8 @@ async def import_skill(
     replace: bool = Form(default=False),
 ) -> dict:
     """zip（单个 .zip 文件）、文件夹（paths 与 files 一一对应的相对路径）或单个 SKILL.md。"""
-    if len(files) > skills.MAX_FILES:
-        raise CanvasToolError("CONTENT_TOO_LARGE", skills.TOO_LARGE, 413)
+    if len(files) > skills.MAX_SCANNED_ENTRIES:
+        raise CanvasToolError("CONTENT_TOO_LARGE", "Skill 包条目过多", 413)
     if len(files) == 1 and (files[0].filename or "").lower().endswith(".zip"):
         payload = await _read_upload(files[0], skills.MAX_TOTAL_BYTES)
         contents = await asyncio.to_thread(skills.files_from_zip, payload)
@@ -289,7 +293,10 @@ async def import_skill(
         for index, upload in enumerate(files):
             data = await _read_upload(upload, budget)
             budget -= len(data)
-            contents[paths[index] if paths else (upload.filename or "SKILL.md")] = data
+            path = paths[index] if paths else (upload.filename or "SKILL.md")
+            if path in contents:
+                raise CanvasToolError("INVALID_PARAMETERS", f"重复的文件路径 {path}", 422)
+            contents[path] = data
     info = await asyncio.to_thread(lambda: skills.install_skill(contents, replace=replace))
     return info.as_dict()
 

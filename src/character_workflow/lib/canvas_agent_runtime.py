@@ -17,11 +17,13 @@ import threading
 import time
 from collections import OrderedDict
 from dataclasses import asdict, dataclass, field, replace
+from functools import cached_property
 from pathlib import PurePosixPath
 from types import SimpleNamespace
 from typing import Any, Awaitable, Callable
 
 from character_workflow.lib.agent_instructions import CORE
+from character_workflow.lib.agent_skill_catalog import SKILL_TOOLS, SkillCatalog
 from character_workflow.lib import agent_context, agent_context_budget as budget, agent_usage, canvas_templates
 from character_workflow.lib.atomic_io import atomic_write_json, read_text_with_retry
 from character_workflow.lib.file_lock import file_lock
@@ -43,7 +45,7 @@ from character_workflow.lib.canvas_agent_schema import (
 )
 from character_workflow.lib.canvas_agent_sessions import (
     canvas_agent_submissions_dir, context_budget_path, mutate_canvas_agent_session, read_canvas_agent_session,
-    with_appended_messages,
+    skill_catalog as session_skill_catalog, with_appended_messages,
 )
 from character_workflow.lib.canvas_projects import read_canvas_document
 from character_workflow.lib.schemas import (
@@ -63,7 +65,7 @@ LOCAL = SimpleNamespace(kind="local", session_id="canvas-chat", grant_id=None)
 
 READ_TOOLS = frozenset({"get_canvas", "list_templates", "list_models", "get_run", "check_run", "read_media",
                         "read_video_frames",
-                        "load_skill",
+                        "list_skills", "load_skill",
                         "read_skill_file", "wait_for_run", "wait_for_runs", "read_spec",
                         "search_library", "update_plan",
                         "search_team"})
@@ -364,11 +366,13 @@ def _with_draft_aliases(changes: list, scope: ModelScope) -> list:
 def execute_tool(project_id: str, tool: str, arguments: dict, scope: ModelScope = ALL_MODELS,
                  created_ids: frozenset[str] = frozenset(),
                  rejected: frozenset[int] = frozenset(), submission_key: str = "",
-                 expected_drafts=None, check_price=None) -> tuple[dict, list[str]]:
+                 expected_drafts=None, check_price=None, skill_catalog=None) -> tuple[dict, list[str]]:
     """Run one tool call; returns (result, node ids it created). Raises CanvasToolError.
 
     created_ids: 本会话已建的节点，新节点排位时用来找「上一次出图」。
     rejected: run_generations 里用户在确认卡上拒绝的项（下标）。"""
+    if tool in SKILL_TOOLS:
+        return (skill_catalog or SkillCatalog.capture()).execute(tool, arguments), []
     if tool == "search_library":
         return tools.search_library(LOCAL, CanvasSearchLibraryInput(project_id=project_id, **arguments)), []
     if tool == "search_team":
@@ -426,11 +430,6 @@ def execute_tool(project_id: str, tool: str, arguments: dict, scope: ModelScope 
             raise CanvasToolError("CONTENT_TOO_LARGE", "联系表太大，减少帧数后重试", 413)
         result[vision.ATTACH_KEY] = [ref]
         return result, []
-    if tool == "load_skill":
-        return skills.load_skills(arguments.get("names")), []
-    if tool == "read_skill_file":
-        return {"path": arguments["path"],
-                "content": skills.read_skill_file(arguments["name"], arguments["path"])}, []
     if tool == "apply_changes":
         def apply(revision: int) -> dict:
             # 新节点的位置不用模型给的，按「上一次出图右侧、不重叠」重新排（见 canvas_agent_layout）。
@@ -626,7 +625,12 @@ def _submitted_by_key(project_id, digest):
 
 
 def run_canvas_call(project_id, session_id, call_id, name, args, scope, created, rejected, prices,
-                    turn=0, expected_drafts=None, spend=None):
+                    turn=0, expected_drafts=None, spend=None, skill_catalog=None):
+    if name in SKILL_TOOLS:
+        if skill_catalog is None and session_id:
+            skill_catalog = session_skill_catalog(project_id, session_id)
+        return run_tool_safely(project_id, name, args, skill_catalog=skill_catalog)
+
     def execute(key="", saved=None, persist=None):
         check_price = None
         if spend is not None and prices and name in cost.GENERATION_TOOLS:
@@ -692,11 +696,11 @@ def run_canvas_call(project_id, session_id, call_id, name, args, scope, created,
 def run_tool_safely(project_id: str, tool: str, arguments: dict, scope: ModelScope = ALL_MODELS,
                     created_ids: frozenset[str] = frozenset(),
                     rejected: frozenset[int] = frozenset(), submission_key: str = "",
-                    expected_drafts=None, check_price=None) -> tuple[str, list[str]]:
+                    expected_drafts=None, check_price=None, skill_catalog=None) -> tuple[str, list[str]]:
     """Tool output text for the model; errors become text the model can react to."""
     try:
         result, created = execute_tool(project_id, tool, arguments, scope, created_ids, rejected, submission_key,
-                                      expected_drafts, check_price)
+                                      expected_drafts, check_price, skill_catalog)
     except CanvasToolError as error:
         return f"错误（{error.code}）：{error.message}", []
     except (KeyError, TypeError, ValueError) as error:
@@ -823,11 +827,13 @@ TOOL_SPECS: dict[str, tuple[str, dict]] = {
                                 "title": {"type": "string", "minLength": 1, "maxLength": 80},
                                 "status": {"type": "string",
                                            "enum": ["pending", "in_progress", "completed"]}}}}}}),
-    "load_skill": ("一次读取 1 到 3 个 Skill 的说明（名称见系统提示里的 Skill 列表）。",
+    "list_skills": ("列技能及描述，续传 next_cursor。",
+                    {"type": "object", "properties": {"cursor": {"type": "string"}}}),
+    "load_skill": ("读取技能正文。",
                    {"type": "object", "required": ["names"], "properties": {
                        "names": {"type": "array", "minItems": 1, "maxItems": 3,
                                  "items": {"type": "string"}}}}),
-    "read_skill_file": ("读取 Skill 附带的参考文件（路径见 load_skill 结果末尾的清单）。",
+    "read_skill_file": ("按资源清单读取文本或图片。",
                         {"type": "object", "required": ["name", "path"],
                          "properties": {"name": {"type": "string"},
                                         "path": {"type": "string"}}}),
@@ -975,8 +981,23 @@ def _attach_video_preview(result, video):
     return result
 
 
-def build_tools() -> list:
+async def read_session_preview(ref, turn, read_session):
+    if ref not in turn.preview_refs:
+        session = await asyncio.to_thread(read_session)
+        if not any(ref in vision.attached_ids(item) for item in session.history):
+            return "参数错误：预览不属于当前会话"
+    pinned = turn.media.pinned if turn.media else {}
+    url = pinned[ref] if ref in pinned else await asyncio.to_thread(vision.preview_data_url, ref)
+    if not url:
+        return "参数错误：预览已过期"
+    return json.dumps({vision.ATTACH_KEY: [ref]})
+
+
+def build_tools(skill_catalog=None) -> list:
     from agents import FunctionTool
+
+    if skill_catalog is None:
+        skill_catalog = SkillCatalog.capture()
 
     def make(name: str, description: str, schema: dict) -> FunctionTool:
         quotes = {}
@@ -990,16 +1011,8 @@ def build_tools() -> list:
             if name == "wait_for_run":
                 return await _wait_for_run(turn.project_id, str(arguments.get("run_id", "")))
             if name == "read_media" and str(arguments.get("version_id", "")).startswith(vision.PREVIEW_PREFIX):
-                ref = arguments["version_id"]
-                if ref not in turn.preview_refs:
-                    session = await asyncio.to_thread(read_canvas_agent_session, turn.project_id, turn.session_id)
-                    if not any(ref in vision.attached_ids(item) for item in session.history):
-                        return "参数错误：预览不属于当前会话"
-                pinned = turn.media.pinned if turn.media else {}
-                url = pinned[ref] if ref in pinned else await asyncio.to_thread(vision.preview_data_url, ref)
-                if not url:
-                    return "参数错误：预览已过期"
-                return json.dumps({vision.ATTACH_KEY: [ref]})
+                return await read_session_preview(
+                    arguments["version_id"], turn, lambda: read_canvas_agent_session(turn.project_id, turn.session_id))
             if name == "update_plan":
                 return await asyncio.to_thread(_update_plan, turn, arguments)
             if name == "wait_for_runs":
@@ -1011,7 +1024,8 @@ def build_tools() -> list:
             text, created = await asyncio.to_thread(
                 run_canvas_call, turn.project_id, turn.session_id, call_id, name, arguments,
                 turn.scope, frozenset(turn.created_node_ids), frozenset(), prices,
-                turn.turn, quote.get("digests", {}) if name in cost.GENERATION_TOOLS else None, turn.spend)
+                turn.turn, quote.get("digests", {}) if name in cost.GENERATION_TOOLS else None,
+                turn.spend, skill_catalog)
             if name in cost.GENERATION_TOOLS:
                 turn.spend.finish(call_id, text)
             elif name == "run_group" and arguments.get("quote_id"):
@@ -1067,8 +1081,9 @@ def build_tools() -> list:
     # 每次组装 Agent 时读一遍已启用的插件：启停在下一轮对话生效。
     contributed = plugin_tools()
     read_only_plugin_tools = {name for name, spec in contributed.items() if spec["read_only"]}
-    return [make(name, desc, _params_schema(name, schema))
-            for name, (desc, schema) in TOOL_SPECS.items()] + [
+    return [make(name, desc, skill_catalog.schema(name, _params_schema(name, schema)))
+            for name, (desc, schema) in TOOL_SPECS.items()
+            if skill_catalog.descriptions or name not in {"load_skill", "read_skill_file"}] + [
         make(name, spec["description"], spec["parameters"]) for name, spec in contributed.items()]
 
 
@@ -1133,7 +1148,7 @@ def _arguments(raw: str | None) -> dict:
     return value if isinstance(value, dict) else {}
 
 
-READ_LABELS = {"list_templates": "查看模板", "get_canvas": "读取画布", "list_models": "查看可用模型", "get_run": "查询生成进度",
+READ_LABELS = {"list_skills": "查看技能目录", "list_templates": "查看模板", "get_canvas": "读取画布", "list_models": "查看可用模型", "get_run": "查询生成进度",
                "read_video_frames": "查看视频画面", "check_run": "核对生成结果",
                "read_media": "读取媒体信息", "wait_for_run": "等待生成结果",
                "wait_for_runs": "等待多个生成结果", "update_plan": "更新待办",
@@ -1370,7 +1385,7 @@ def describe_changes(changes: list, titles: dict[str, str]) -> str:
     return "\n".join([*removals, *lines])
 
 
-def display_messages(items: list[dict], turn_id: str, *, describe=summarize_call, canvas_references=True) -> list[CanvasAgentMessageCreate]:
+def display_messages(items: list[dict], turn_id: str, *, describe=summarize_call, project_id=None) -> list[CanvasAgentMessageCreate]:
     """Model-side items (this run's new ones) → messages the panel shows.
 
     待确认的调用（还没有 output）不在这里出现：面板用确认卡展示它，裁决后由 resolve_approvals
@@ -1380,6 +1395,7 @@ def display_messages(items: list[dict], turn_id: str, *, describe=summarize_call
     outputs = {call_id: str(item.get("output", "")) for call_id, item in item_by_call.items()}
     messages: list[CanvasAgentMessageCreate] = []
     reasoning: list[str] = []
+    versions = None
     for item in items:
         kind = item.get("type")
         if kind == "reasoning":
@@ -1400,7 +1416,11 @@ def display_messages(items: list[dict], turn_id: str, *, describe=summarize_call
             if is_tool_error(output):
                 text = f"{tool_error_label(output)}\n{text}"
             # 附给模型看的图同时作为引用显示在对话里（面板按 version_id 出缩略图）。
-            images = vision.attached_ids(item_by_call.get(item.get("call_id"), {})) if canvas_references else []
+            images = vision.attached_ids(item_by_call.get(item.get("call_id"), {})) if project_id else []
+            if images:
+                if versions is None:
+                    versions = read_canvas_document(project_id).content_versions
+                images = [vid for vid in images if vid in versions]
             messages.append(CanvasAgentMessageCreate(
                 role="tool", turn_id=turn_id, title=name, text=redact(text),
                 references=[CanvasAgentReference(reference_id=vid, kind="content", version_id=vid,
@@ -1601,16 +1621,21 @@ class CanvasWorkspace:
     def mutate(self, update):
         return mutate_canvas_agent_session(self.project_id, self.session_id, update)
 
+    @cached_property
+    def catalog(self):
+        return session_skill_catalog(self.project_id, self.session_id) if self.session_id else SkillCatalog.capture()
+
     def instructions(self, session):
-        return (INSTRUCTIONS + skills.skills_prompt() + team_library_specs.agent_instructions(self.project_id))
+        return INSTRUCTIONS + self.catalog.directory()[0] + team_library_specs.agent_instructions(self.project_id)
 
     def tools(self):
-        return build_tools()
+        return build_tools(self.catalog)
 
     def media(self, ref):
         return _media_data_url(self.project_id, ref)
 
-    messages = staticmethod(display_messages)
+    def messages(self, items, turn_id):
+        return display_messages(items, turn_id, project_id=self.project_id)
 
     missing_image = "（引用的图片已不在画布上）"
 
@@ -2472,7 +2497,9 @@ def begin_user_turn(project_id: str, session_id: str, text: str, node_ids: list[
         if not current.model or not current.model_alias:
             raise CanvasToolError("INVALID_PARAMETERS", "请先选择对话模型", 422)
         if skill:
-            item["content"].append({"type": "input_text", "text": skills.selected_skill_prompt(skill, current.messages)})
+            checkpoint = budget.ReplayBudget.load(context_budget_path(project_id, session_id))
+            prompt = skills.selected_skill_prompt(skill, current.history, compacted=checkpoint.compacted)
+            item["content"].append({"type": "input_text", "text": prompt})
         message = CanvasAgentMessageCreate(
             role="user", text=redact(text), title=skill,
             references=[CanvasAgentReference(**ref) for ref in references],

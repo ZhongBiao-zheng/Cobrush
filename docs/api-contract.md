@@ -1656,7 +1656,7 @@ Studio Job 的 API 投影提供可选只读字段 `studio_agent_session_id` 与 
 
 对话模型用量沿用 `.runtime/agent-usage/YYYY-MM.jsonl`。Studio 请求、待结算项和主机结算行都标记 `workspace=studio`、`project_id=null`，网关调用标记为 `studio:<session_id>:<revision>`。缺少 workspace 的旧行属于画布。读取单个 Studio 会话只结算该工作区、该会话的用量。
 
-两个工作区共用的 Agent Skill 列表与导入结果含布尔字段 `builtin`。内置 Skill 同名导入返回 422，删除返回 403。工具 `load_skill({names})` 接受 1–3 个名称，按顺序返回 `skills`，每项含名称和带标签的正文或单项错误。
+两个工作区共用的 Agent Skill 列表与导入结果含布尔字段 `builtin`。内置 Skill 同名导入返回 422，删除返回 403。工具 `load_skill({names})` 接受 1–3 个名称，按顺序返回 `skills`，每项含名称和带标签的正文或单项错误。正文去掉 frontmatter，包在 `<skill_content name="…">` 里，后附资源清单（相对路径、字节数、MIME），不预读资源。系统提示的 Skill 目录与 `load_skill` / `read_skill_file` 的名称枚举在会话创建时按快照固定（`skill-catalogs/<session_id>.json`），同一会话内字节不变；每条描述单独限长（句子边界截断），总量超限时按「用户导入优先、最近用过优先、名称」整条取舍，目录末尾写明省略数，模型用只读工具 `list_skills` 分页查完整描述。本会话新导入的 Skill 只能由用户点选，下一个会话起进目录。`read_skill_file` 读 PNG / JPEG / WebP / GIF 时按 512px 预览走附图通道与限额，其他二进制返回「不支持的文件类型」。列表与导入结果每项带 `diagnostics: string[]`（只读不执行脚本、frontmatter 宽松解析原因、跳过的文件等，只是提示，不阻止导入）；`GET /api/canvas/agent/skills` 另有顶层 `omitted_count`（新建会话时会被目录省略的项数）。
 
 Auto 确认金额按最近一条用户消息之后已提交的生成估价累计。并行调用预占估价，批量只累计成功提交的项，未计价项不计金额。生成工具结果的可选字段 `submitted_estimate_cny` 供确认后恢复本轮合计。批量确认明细可带 `turn_estimate_cny`（此前已提交估价，元）。
 

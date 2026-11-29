@@ -9,6 +9,7 @@ import json
 import re
 from collections import defaultdict, deque
 from contextlib import aclosing
+from functools import cached_property
 from pathlib import Path
 from typing import Literal
 
@@ -17,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from character_workflow.lib import canvas_agent_cost as cost
 from character_workflow.lib import canvas_agent_library as library
 from character_workflow.lib import canvas_agent_runtime as runtime
-from character_workflow.lib import canvas_agent_skills as skills
+from character_workflow.lib.agent_skill_catalog import SKILL_TOOLS, SkillCatalog
 from character_workflow.lib import canvas_agent_vision as vision
 from character_workflow.lib import studio_agent_sessions as sessions
 from character_workflow.lib.canvas_agent_schema import MAX_BATCH_GENERATIONS
@@ -518,13 +519,19 @@ class StudioWorkspace:
     def address(self):
         return {"session_id": self.session_id, "turn_id": self.active_turn}
 
+    @cached_property
+    def catalog(self):
+        return sessions.skill_catalog(self.session_id) if self.session_id else SkillCatalog.capture()
+
     def instructions(self, session):
-        return INSTRUCTIONS + runtime.CREATION_MODE_PROMPTS[session.creation_mode] + skills.skills_prompt()
+        return INSTRUCTIONS + runtime.CREATION_MODE_PROMPTS[session.creation_mode] + self.catalog.directory()[0]
 
     missing_image = "（引用的素材已不可用）"
 
     def media(self, ref):
         try:
+            if ref.startswith(vision.PREVIEW_PREFIX):
+                return vision.preview_data_url(ref)
             if ref.startswith("frames:"):
                 from character_workflow.lib import canvas_agent_video as video
 
@@ -583,7 +590,7 @@ class StudioWorkspace:
 
     def messages(self, items, turn_id):
         return runtime.display_messages(
-            items, turn_id, describe=self.describe_tool, canvas_references=False
+            items, turn_id, describe=self.describe_tool
         )
 
     @staticmethod
@@ -685,13 +692,8 @@ class StudioWorkspace:
             if not 1 <= limit <= 12:
                 raise ValueError("limit 需为 1–12")
             return library.search_library(None, args.get("category"), limit)
-        if name == "load_skill":
-            return skills.load_skills(args.get("names"))
-        if name == "read_skill_file":
-            return {
-                "name": args["name"],
-                "content": skills.read_skill_file(args["name"], args["path"]),
-            }
+        if name in SKILL_TOOLS:
+            return self.catalog.execute(name, args)
         if name in {"get_run", "check_run"}:
             return result_view(sid, args["job_id"], name == "check_run")
         if name in {"read_media", "read_video_frames"}:
@@ -788,6 +790,7 @@ class StudioWorkspace:
         names = (
             "list_models",
             "search_library",
+            "list_skills",
             "load_skill",
             "read_skill_file",
             "get_run",
@@ -832,6 +835,9 @@ class StudioWorkspace:
                     )
                     if call_id in invalid_calls:
                         output = invalid_calls.pop(call_id)
+                    elif name == "read_media" and str(args.get("media_ref", "")).startswith(vision.PREVIEW_PREFIX):
+                        output = await runtime.read_session_preview(
+                            args["media_ref"], ctx.context, lambda: sessions.read(self.session_id))
                     elif name.startswith("wait_for_"):
                         ids = args["job_ids"] if name == "wait_for_runs" else [args["job_id"]]
                         output = json.dumps(await self.wait(ids), ensure_ascii=False)
@@ -847,6 +853,9 @@ class StudioWorkspace:
                             output = await work
                 except (OSError, ValueError, KeyError, TypeError) as error:
                     output = tool_error(error)
+                if name == "read_skill_file":
+                    refs = vision.attached_ids({"type": "function_call_output", "output": output})
+                    ctx.context.preview_refs.update(ref for ref in refs if ref.startswith(vision.PREVIEW_PREFIX))
                 if name in cost.GENERATION_TOOLS:
                     ctx.context.spend.finish(call_id, output)
                 await asyncio.to_thread(self.finish_step, call_id, name, output)
@@ -870,10 +879,11 @@ class StudioWorkspace:
             return FunctionTool(
                 name=name,
                 description=description,
-                params_json_schema=schema,
+                params_json_schema=self.catalog.schema(name, schema),
                 strict_json_schema=False,
                 on_invoke_tool=invoke,
                 needs_approval=approval if name.startswith("run_generation") else False,
             )
 
-        return [build(name) for name in names]
+        return [build(name) for name in names
+                if self.catalog.descriptions or name not in {"load_skill", "read_skill_file"}]

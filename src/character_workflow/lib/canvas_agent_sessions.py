@@ -16,6 +16,7 @@ from typing import Callable
 from pydantic import ValidationError
 
 from character_workflow.lib import data_root
+from character_workflow.lib.agent_skill_catalog import SkillCatalog
 from character_workflow.lib.atomic_io import atomic_write_json
 from character_workflow.lib.canvas_projects import (
     canvas_project_dir,
@@ -61,6 +62,18 @@ def canvas_agent_plan_path(project_id: str, session_id: str) -> Path:
 
 def context_budget_path(project_id, session_id):
     return _sessions_dir(project_id).parent / "context-budget" / f"{_validate_session_id(session_id)}.json"
+
+
+def _catalog_path(project_id, session_id):
+    return _sessions_dir(project_id).parent / "skill-catalogs" / f"{_validate_session_id(session_id)}.json"
+
+
+def skill_catalog(project_id, session_id):
+    with file_lock(_session_lock_path(project_id, session_id)):
+        if not _session_path(project_id, session_id).is_file():
+            return SkillCatalog.capture()
+        return SkillCatalog.for_session(_catalog_path(project_id, session_id),
+                                     created_at=lambda: _read_session_unlocked(project_id, session_id).created_at)
 
 
 def canvas_agent_submissions_dir(project_id: str, session_id: str) -> Path:
@@ -174,6 +187,7 @@ def create_canvas_agent_session(project_id: str, title: str) -> CanvasAgentSessi
         with file_lock(_session_lock_path(project_id, session_id)):
             if path.exists():  # pragma: no cover - collision after allocation
                 raise RuntimeError("Canvas Agent session id was claimed concurrently")
+            SkillCatalog.for_session(_catalog_path(project_id, session_id))
             atomic_write_json(path, session.model_dump(mode="json"))
         return session
 
@@ -278,6 +292,7 @@ def delete_canvas_agent_session(
             if current.revision != expected_revision:
                 raise RuntimeError(f"revision_conflict:{current.revision}")
             sidecars = [path for path in (canvas_agent_plan_path(project_id, session_id),
+                                          _catalog_path(project_id, session_id),
                                           context_budget_path(project_id, session_id),
                                           canvas_agent_submissions_dir(project_id, session_id))
                         if path.exists()]

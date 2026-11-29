@@ -77,8 +77,10 @@ export function CanvasAgentSkillPicker({ skills, selected, triggerClassName, dir
         if (!await ask('覆盖 Skill？', error.reason ?? '已有同名 Skill', '覆盖')) return;
         installed = await importCanvasAgentSkill(files, paths, true);
       }
+      const notes = installed.diagnostics ?? (installed.has_scripts ? ['自带脚本不会执行'] : []);
+      const extra = notes.length > 1 ? ` 等 ${notes.length} 条` : '';
       setNotice({
-        text: installed.has_scripts ? `已导入 ${installed.name}（自带脚本不会执行）` : `已导入 ${installed.name}`,
+        text: notes.length ? `已导入 ${installed.name}（${notes[0]}${extra}）` : `已导入 ${installed.name}`,
         error: false,
       });
       onChanged();

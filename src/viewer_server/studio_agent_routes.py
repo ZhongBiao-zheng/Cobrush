@@ -136,7 +136,9 @@ def begin(sid, payload):
                     }
                 )
         if payload.skill:
-            content.append({"type": "input_text", "text": skills.selected_skill_prompt(payload.skill, session.messages)})
+            checkpoint = runtime.budget.ReplayBudget.load(sessions.context_budget_path(sid))
+            prompt = skills.selected_skill_prompt(payload.skill, session.history, compacted=checkpoint.compacted)
+            content.append({"type": "input_text", "text": prompt})
         tid = "turn-" + secrets.token_hex(12)
         msg = CanvasAgentMessageCreate(role="user", text=text, turn_id=tid, title=payload.skill)
         turn = StudioAgentTurn(

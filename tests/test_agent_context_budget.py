@@ -214,3 +214,16 @@ def test_mixed_receipts_keep_only_failed_rows_and_budget_successful_bodies(summa
         assert row["failed_items"] == {"skills": [failed_skill]}
     assert receipts[-1]["failed_items"] == {"runs": {"job-b": failed_job}, "note": "不要重复提交"}
     assert receipts[-1]["runs"][0]["media_refs"] == ["output:job-a:0"]
+
+
+def test_skill_reselection_checks_total_resident_budget_and_replaced_body(monkeypatch):
+    from character_workflow.lib import agent_context_budget as budget
+    body = "技能正文" * 20
+    def user(name):
+        return {"role": "user", "content": [{"type": "input_text", "text":
+                f"[本轮按 Skill「{name}」的说明来做；其中提到的脚本不能执行]\n{body}"}]}
+    history = [user("first"), user("second"), {"role": "user", "content": "继续"}]
+    monkeypatch.setattr(budget, "SKILLS_TOTAL", budget.text_tokens(body))
+    assert not budget.selected_body_resident(history, "first", body, 0)
+    assert budget.selected_body_resident(history, "second", body, 1)
+    assert not budget.selected_body_resident(history, "second", body + "更新", 1)

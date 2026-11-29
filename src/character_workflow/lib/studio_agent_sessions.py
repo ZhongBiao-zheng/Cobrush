@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from character_workflow.lib import data_root, jobs, trash
+from character_workflow.lib.agent_skill_catalog import SkillCatalog
 from character_workflow.lib.atomic_io import atomic_write_json, read_text_with_retry
 from character_workflow.lib.canvas_agent_sessions import _validate_session_id
 from character_workflow.lib.canvas_tool_common import CanvasToolError
@@ -54,6 +55,18 @@ def context_budget_path(sid):
     return root() / "context-budget" / f"{_validate_session_id(sid)}.json"
 
 
+def _catalog_path(sid):
+    return root() / "skill-catalogs" / f"{_validate_session_id(sid)}.json"
+
+
+def skill_catalog(sid):
+    with _lock(sid):
+        if not session_path(sid).is_file():
+            raise CanvasToolError("NOT_FOUND", "找不到这个对话", 404)
+        return SkillCatalog.for_session(_catalog_path(sid),
+                                     created_at=lambda: _read(sid).created_at)
+
+
 def upload_dir(sid):
     return root() / "uploads" / _validate_session_id(sid)
 
@@ -76,6 +89,7 @@ def _create_locked(sid, settings):
         updated_at=timestamp,
         **({"title": "新对话"} | settings),
     )
+    SkillCatalog.for_session(_catalog_path(sid))
     _save(session)
     return session
 
@@ -215,7 +229,7 @@ def delete(sid, revision):
         except (OSError, ValueError) as error:
             raise CanvasToolError("JOB_REASSIGN_FAILED", "任务退回默认对话失败，请重试", 500) from error
         # 对话移进回收站（30 天内可还原），作品已留在默认对话里。
-        paths = [path for path in (session_path(sid), plan_path(sid), context_budget_path(sid), upload_dir(sid)) if path.exists()]
+        paths = [path for path in (session_path(sid), plan_path(sid), context_budget_path(sid), _catalog_path(sid), upload_dir(sid)) if path.exists()]
         try:
             trash.move_to_trash("conversation", title, paths,
                                 {"workspace": "studio", "session_id": sid, "jobs": returned})

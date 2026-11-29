@@ -335,3 +335,26 @@ async def test_plugin_preview_can_be_reopened_only_by_owning_session(harness):
                                tool_call_id="read")
     assert json.loads(await tool.on_invoke_tool(ctx(owner.session_id), args))["attach_images"] == [ref]
     assert "不属于当前会话" in await tool.on_invoke_tool(ctx(other.session_id), args)
+
+
+@pytest.mark.parametrize("surface", ["canvas", "studio"])
+@pytest.mark.parametrize("compacted", [0, 1])
+async def test_reselect_late_skill_restores_body_after_budget_eviction(harness, surface, compacted):
+    from character_workflow.lib.atomic_io import atomic_write_json
+    setup, _, requests, replies = harness
+    ws, begin = setup(surface)
+    body = "技" * 5500
+    runtime.skills.install_skill({"SKILL.md": ("---\nname: late\ndescription: 说明\n---\n" + body).encode()})
+    assert "late" not in ws.catalog.descriptions
+    for prompt, selected in [("首次", "late"), ("第二轮", None), ("第三轮", None)]:
+        begin(prompt, selected)
+        ws.mutate(lambda *_: {"status": "idle"})
+    if compacted:
+        atomic_write_json(ws.budget_path(), {"compacted": compacted, "summarized": compacted})
+    begin("再次", "late")
+    assert body in ws.read().history[-1]["content"][-1]["text"]
+    replies.append(_chat_text())
+    await runtime.run_workspace_turn(ws, lambda *_: None)
+    assert ws.read().status == "idle"
+    wire = json.dumps(requests[-1]["messages"], ensure_ascii=False)
+    assert wire.count(body) == 1

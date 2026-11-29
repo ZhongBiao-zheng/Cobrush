@@ -63,9 +63,9 @@ class PreviewCache:
 _cache = PreviewCache(MAX_CACHE_BYTES)
 
 
-def _encode(source, size: int, quality: int) -> Preview:
+def _encode(source, size: int, quality: int, formats=None) -> Preview:
     from PIL import Image, ImageOps
-    with Image.open(source) as opened:
+    with Image.open(source, formats=formats) as opened:
         if opened.width * opened.height > 40_000_000:
             raise PreviewTooLarge("图片超过安全预览像素限制")
         rendered = ImageOps.exif_transpose(opened).convert("RGB")
@@ -89,12 +89,13 @@ def file_version(path, stat):
     return identity
 
 
-def image_preview(path: Path, size: int = PREVIEW_EDGE, quality: int = QUALITY) -> Preview:
+def image_preview(path: Path, size: int = PREVIEW_EDGE, quality: int = QUALITY, *,
+                  formats: tuple[str, ...] | None = None) -> Preview:
     stat = path.stat()
     if stat.st_size > 25 * 1024 * 1024:
         raise PreviewTooLarge("图片超过安全预览大小")
-    key = (path.absolute(), file_version(path, stat), size, quality)
-    return _cache.get(key, lambda: _encode(path, size, quality))
+    key = (path.absolute(), file_version(path, stat), size, quality, formats)
+    return _cache.get(key, lambda: _encode(path, size, quality, formats))
 
 
 def team_image_preview(mount, entry, size, load_thumbnail):

@@ -576,6 +576,8 @@ export interface CanvasAgentSkill {
   /** 带脚本的 Skill 只用文字说明，脚本不执行。 */
   has_scripts: boolean;
   builtin: boolean;
+  /** 导入诊断：只读说明不执行脚本、frontmatter 宽松解析的原因等，只是提示。 */
+  diagnostics?: string[];
 }
 
 /** 会话调对话模型的累计用量（服务端 agent_usage.session_totals）。cost_cny 只合计有价格的请求。 */

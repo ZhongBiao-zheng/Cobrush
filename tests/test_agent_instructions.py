@@ -18,6 +18,8 @@ def test_both_workspaces_share_core_and_only_add_tool_sections():
 
 def test_core_ends_every_turn_with_output_and_leaves_confirmation_to_permissions():
     assert "早期内容只留引用时，用引用按需读取（get_canvas / read_media / load_skill），不要凭记忆复述" in CORE
+    assert "目录有省略时先 list_skills" in CORE
+    assert "复用上下文中的 <skill_content> 正文" in CORE
     assert "## 每一轮都要有产出" in CORE
     assert "不要问「要不要生成」" in CORE
     assert "以 `→ ` 开头" in CORE
@@ -42,7 +44,9 @@ def test_revising_a_result_uses_it_as_reference():
 
 
 def test_workspace_tool_instructions_match_registered_tools():
-    studio_tools = {tool.name for tool in studio.StudioWorkspace("session", None).tools()}
+    studio_tools = {tool.name for tool in studio.StudioWorkspace("", None).tools()}
     assert "update_plan" not in studio_tools and "update_plan" not in studio.INSTRUCTIONS
-    assert "update_plan" in {tool.name for tool in canvas.build_tools()}
+    canvas_tools = {tool.name for tool in canvas.build_tools()}
+    assert "update_plan" in canvas_tools
+    assert {"list_skills", "load_skill", "read_skill_file"} <= studio_tools & canvas_tools
     assert "选择理由" not in canvas.TOOL_SPECS["search_team"][0]
