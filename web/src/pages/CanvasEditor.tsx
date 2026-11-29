@@ -5044,7 +5044,10 @@ function CanvasEditorInner({
    *  剪贴板要在手势里同步发起，所以先拿到生成中的 Promise 再写。 */
   function snapshotSelection(intent: 'copy' | 'download') {
     const current = latestDocument.current;
-    const ids = latestSelectedNodeIds.current;
+    // 没有选中时导出整张画布（Figma 的导出同样按「有选择用选择，没有用整页」）。
+    const ids = latestSelectedNodeIds.current.size
+      ? latestSelectedNodeIds.current
+      : new Set(current?.nodes.map(node => node.id) ?? []);
     if (!current || !ids.size) return;
     const verb = intent === 'copy' ? '复制' : '导出';
     if (intent === 'copy' && !canWriteImageToClipboard()) {
@@ -5059,11 +5062,12 @@ function CanvasEditorInner({
     if (single?.node.type === 'image' && !single.node.hidden && !shownMembers.get(single.node.id)?.length) {
       // 单张图片：原图（带着画布上显示的标注）。
       const src = canvasMediaUrlAtWidth(projectId, single.versionId, null);
-      const version = current.content_versions[single.versionId];
+      const content = current.content_versions[single.versionId];
+      const version = content?.kind === 'image' ? content : null;
       const annotation = single.node.data.annotation;
+      // 与画布一致：版本缺宽高时标注按 1024 计。
       png = annotation?.visible && annotation.version_id === single.versionId && annotation.elements.length
-        && version?.kind === 'image' && version.width && version.height
-        ? composeAnnotatedImage(src, annotation.elements, version.width, version.height)
+        ? composeAnnotatedImage(src, annotation.elements, version?.width ?? 1024, version?.height ?? 1024)
         : imageUrlAsPng(src);
       name = single.node.title;
     } else {
@@ -5074,6 +5078,10 @@ function CanvasEditorInner({
       png = renderCanvasSnapshot({
         pieces, layout, versions: current.content_versions, theme: canvasSnapshotTheme(),
         mediaUrl: (versionId, width) => canvasMediaUrlAtWidth(projectId, versionId, width),
+        compareSides: nodeId => {
+          const sides = compareInputsByNodeId.get(nodeId);
+          return { before: sides?.before?.versionId ?? null, after: sides?.after?.versionId ?? null };
+        },
       }).then(result => {
         missing = result.missing;
         return result.blob;
@@ -6782,10 +6790,12 @@ function CanvasEditorInner({
       available: () => latestSelectedNodeIds.current.size > 0, run: () => { fitSelectedNodes(); } },
     { id: 'view', label: '查看大图', icon: ShowIcon, aliases: ['view', 'preview', 'fullscreen'], shortcut: 'F',
       available: () => viewableSelection() !== null, run: () => { viewSelectedNode(); } },
-    { id: 'copy-image', label: '复制为图片', icon: ImageIcon, aliases: ['copy as png', 'copy image', 'screenshot'],
-      shortcut: CANVAS_COPY_IMAGE_KEYS, available: () => latestSelectedNodeIds.current.size > 0, run: () => snapshotSelection('copy') },
-    { id: 'export-image', label: '导出为图片', icon: ExportFileIcon, aliases: ['export', 'png', 'save image'],
-      available: () => latestSelectedNodeIds.current.size > 0, run: () => snapshotSelection('download') },
+    { id: 'copy-image', label: selectedNodeIds.size ? '复制为图片' : '整张画布复制为图片', icon: ImageIcon,
+      aliases: ['copy as png', 'copy image', 'screenshot'], shortcut: CANVAS_COPY_IMAGE_KEYS,
+      available: () => Boolean(latestDocument.current?.nodes.length), run: () => snapshotSelection('copy') },
+    { id: 'export-image', label: selectedNodeIds.size ? '导出为图片' : '整张画布导出为图片', icon: ExportFileIcon,
+      aliases: ['export', 'png', 'save image'],
+      available: () => Boolean(latestDocument.current?.nodes.length), run: () => snapshotSelection('download') },
     { id: 'jump-downstream', label: '跳到下游节点', icon: ChevronRightIcon, aliases: ['next', 'downstream'], shortcut: ']',
       available: () => linkNavigation.canNavigate('downstream'), run: () => linkNavigation.navigate('downstream') },
     { id: 'jump-upstream', label: '跳到上游节点', icon: ChevronLeftIcon, aliases: ['previous', 'upstream'], shortcut: '[',
@@ -7821,13 +7831,13 @@ function CanvasPreview({
   const [showSource, setShowSource] = useState(false);
   const [showMask, setShowMask] = useState(false);
   useEffect(() => { setShowMask(false); setShowSource(false); }, [version.version_id]);
-  const [imageCopyState, copyImage] = useCopyImageFeedback();
   const maskId = job?.canvas_run?.snapshot.mask_version_id;
   const edit = job?.canvas_run?.snapshot.normalized_params.image_edit as {
     source_version_id?: string; mode?: string; width?: number; height?: number; x?: number; y?: number;
     source_width?: number; source_height?: number;
   } | undefined;
   const src = version.kind === 'text' ? null : localCanvasTransport.mediaUrl(projectId, version.version_id);
+  const [imageCopyState, copyImage] = useCopyImageFeedback(src ?? '');
   const metadata = <>
     <dl className="grid gap-2 rounded-lg border border-border bg-background p-4 text-sm sm:grid-cols-2">
       <MetadataItem label="类型" value={contentKindLabel(version.kind)} />

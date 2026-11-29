@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AnnotationLayer } from './AnnotationLayer';
 import type { AnnotationElement } from './annotationModel';
+const SOURCE_TIMEOUT_MS = 30_000;
 /** 标注层画成与原图同尺寸的透明图（解码完成后可直接 drawImage）。 */
 export async function annotationOverlayImage(elements: AnnotationElement[], width: number, height: number): Promise<HTMLImageElement> {
   await document.fonts?.ready;
@@ -21,7 +22,7 @@ function toPngFile(canvas: HTMLCanvasElement, name: string) {
 }
 /** 原图 + 标注一起烙进一张 PNG（合成图），给不认 markup 的模型。 */
 export async function composeAnnotatedImage(sourceUrl: string, elements: AnnotationElement[], width: number, height: number): Promise<File> {
-  const response = await fetch(sourceUrl);
+  const response = await fetch(sourceUrl, { signal: AbortSignal.timeout(SOURCE_TIMEOUT_MS) });
   if (!response.ok) throw new Error('读取标注原图失败');
   const sourceUrlObject = URL.createObjectURL(await response.blob());
   try {

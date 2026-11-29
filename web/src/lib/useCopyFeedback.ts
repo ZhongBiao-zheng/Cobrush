@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { imageUrlAsPng, writeImageToClipboard } from './clipboardImage';
+import { canWriteImageToClipboard, imageUrlAsPng, writeImageToClipboard } from './clipboardImage';
+import { errorText } from './errorText';
+import { notify } from './notify';
 
 export type CopyState = 'idle' | 'copied' | 'failed';
 const FEEDBACK_MS = 1500;
@@ -16,13 +18,24 @@ export function useCopyFeedback(): [CopyState, (text: string) => void] {
   return [state, copy];
 }
 
-/** 同上，复制的是图片地址指向的图片（转成 PNG）。剪贴板写入在点击里同步发起。 */
-export function useCopyImageFeedback(): [CopyState, (src: string) => void] {
+/** 同上，复制的是图片地址指向的图片（转成 PNG）。剪贴板写入在点击里同步发起。
+ *  反馈只对应发起时的那张图：翻到别的图后旧结果不显示；失败另弹提示（图标按钮的悬浮提示点一下就关了）。 */
+export function useCopyImageFeedback(currentSrc: string): [CopyState, (src: string) => void] {
   const [state, setState] = useFeedbackState();
+  const [copiedSrc, setCopiedSrc] = useState<string | null>(null);
   const copy = useCallback((src: string) => {
-    writeImageToClipboard(imageUrlAsPng(src)).then(() => setState('copied'), () => setState('failed'));
+    setCopiedSrc(src);
+    const fail = (error: unknown) => {
+      setState('failed');
+      notify.error(`复制失败：${errorText(error)}`);
+    };
+    if (!canWriteImageToClipboard()) {
+      fail(new Error('当前浏览器不支持复制图片'));
+      return;
+    }
+    writeImageToClipboard(imageUrlAsPng(src)).then(() => setState('copied'), fail);
   }, [setState]);
-  return [state, copy];
+  return [copiedSrc === currentSrc ? state : 'idle', copy];
 }
 
 function useFeedbackState() {

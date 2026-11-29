@@ -138,7 +138,7 @@ export function Lightbox({
   const srcRef = useRef(src);
   srcRef.current = src;
   const [copyState, copy] = useCopyFeedback();
-  const [imageCopyState, copyImage] = useCopyImageFeedback();
+  const [imageCopyState, copyImage] = useCopyImageFeedback(src);
 
   const requestClose = useCallback(() => {
     if (closingRef.current) return;
