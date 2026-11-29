@@ -32,6 +32,7 @@ from character_workflow.lib.atomic_io import (
     atomic_write_json,
     read_text_with_retry,
 )
+from character_workflow.lib.canvas_locks import CanvasLocks
 from character_workflow.lib.callers.openai_image import image_family, is_midjourney_entry
 from character_workflow.lib.file_lock import file_lock
 from character_workflow.lib.job_runner import image_dimensions_from_bytes
@@ -2580,6 +2581,37 @@ def delete_canvas_project_route(
 
     sync_team_library_watches()
     return {"trash_id": trash_id}
+
+
+class CanvasLocksUpdate(BaseModel):
+    action: Literal["lock", "unlock"]
+    node_ids: list[str] = Field(min_length=1, max_length=500)
+
+
+@router.get("/canvas/projects/{project_id}/locks")
+def get_canvas_locks(project_id: str) -> CanvasLocks:
+    from character_workflow.lib.canvas_locks import read_document_with_locks
+    try:
+        _, locks = read_document_with_locks(project_id)
+        return locks
+    except KeyError:
+        raise HTTPException(404, detail="找不到这个画布项目（可能已被删除）") from None
+    except ValueError as error:
+        raise _canvas_document_http_error(error) from error
+
+
+@router.post("/canvas/projects/{project_id}/locks")
+def post_canvas_locks(project_id: str, payload: CanvasLocksUpdate) -> CanvasLocks:
+    from character_workflow.lib.canvas_locks import update_canvas_locks
+    from viewer_server.sse import hub
+    try:
+        locks = update_canvas_locks(project_id, payload.action, payload.node_ids)
+    except KeyError:
+        raise HTTPException(404, detail="找不到这个画布项目（可能已被删除）") from None
+    except ValueError as error:
+        raise _canvas_document_http_error(error) from error
+    hub.broadcast("canvas-locks-changed", {"project_id": project_id})
+    return locks
 
 
 @router.get("/canvas/projects/{project_id}/document", response_model=CanvasDocument)

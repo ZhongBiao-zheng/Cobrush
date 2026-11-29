@@ -26,14 +26,13 @@ def save_image_edit(project_id, payload, mask_body=None, *, authorize=None, crea
     import hashlib
     import io
     import secrets
-    from .atomic_io import atomic_write_json
     from .file_lock import file_lock
     from .canvas_masks import _decode_mask, _source_display_size, CanvasMaskError, _MAX_MASK_BYTES
     from .canvas_media_operations import _placement_shift
     from .canvas_projects import (
-        canvas_project_lock_path, canvas_project_dir, read_canvas_project,
+        canvas_project_lock_path, canvas_project_dir,
         _recover_canvas_transactions_unlocked, _read_canvas_document_unlocked,
-        _commit_canvas_upload, _document_path, _project_path, _now, _draft_sanitized_nodes,
+        _commit_canvas_upload, _write_canvas_document_unlocked, _now, _draft_sanitized_nodes,
     )
     from .schemas import (
         CanvasDocument, CanvasImageNode, CanvasImageEditNode, CanvasImageEditNodeData,
@@ -154,16 +153,12 @@ def save_image_edit(project_id, payload, mask_body=None, *, authorize=None, crea
             "nodes": _draft_sanitized_nodes(nodes), "connections": connections,
             "content_versions": versions,
         }).model_dump(mode="json"))
-        project = read_canvas_project(project_id)
         if authorize:
             authorize()
         if target:
-            _commit_canvas_upload(project_id, project, updated, target, normalized_body, timestamp)
+            _commit_canvas_upload(project_id, updated, target, normalized_body, timestamp)
         else:
-            atomic_write_json(_project_path(project_id), project.model_copy(update={
-                "updated_at": timestamp,
-            }).model_dump(mode="json"))
-            atomic_write_json(_document_path(project_id), updated.model_dump(mode="json"))
+            _write_canvas_document_unlocked(project_id, updated, current=current, timestamp=timestamp)
         if on_committed:
             on_committed(current, updated)
         return updated, node_id

@@ -180,6 +180,7 @@ def existing_asset_node(document: CanvasDocument, asset_id: str):
 
 
 def apply_asset_changes(payload) -> dict:
+    from character_workflow.lib.canvas_locks import _read_locks_unlocked
     from character_workflow.lib.canvas_agent_tools import _apply, _now
     from character_workflow.lib.canvas_reproduce import _commit
 
@@ -262,7 +263,7 @@ def apply_asset_changes(payload) -> dict:
             node_ids.add(change.node_id)
             asset_nodes[asset.asset_id] = change.node_id
         prepared = document.model_copy(update={"content_versions": versions})
-        updated, created = _apply(prepared, changes, timestamp)
+        updated, created = _apply(prepared, changes, timestamp, _read_locks_unlocked(project_id).node_ids)
         updated = CanvasDocument.model_validate(updated.model_dump(mode="json") | {
             "revision": document.revision + 1, "updated_at": timestamp,
         })

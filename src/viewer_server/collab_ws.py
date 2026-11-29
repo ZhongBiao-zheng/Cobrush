@@ -68,12 +68,12 @@ async def _room_socket(ws, project_id, member, authorize):
     try:
         def snapshot():
             authorize(False)
-            doc = room.refresh()
             entry = collab_access.share_entry(project_id)
-            return doc, entry
-        document, entry = await asyncio.to_thread(snapshot)
+            with room.lock:
+                return room.refresh(), room.locked_node_ids, entry
+        document, locked, entry = await asyncio.to_thread(snapshot)
         await ws.send_json({"type": "hello_snapshot", "document": document, "revision": document["revision"],
-                            "client_id": member.client_id, "members": room.list_members(), "mode": entry.mode,
+                            "locked_node_ids": locked, "client_id": member.client_id, "members": room.list_members(), "mode": entry.mode,
                             "allow_borrow_provider": entry.allow_borrow_provider})
 
         async def receive():
@@ -109,7 +109,7 @@ async def _room_socket(ws, project_id, member, authorize):
             previous = entry.mode, entry.allow_borrow_provider
             while True:
                 await asyncio.sleep(.4)
-                _, policy = await asyncio.to_thread(snapshot)
+                _, _, policy = await asyncio.to_thread(snapshot)
                 current = policy.mode, policy.allow_borrow_provider
                 if current != previous:
                     previous = current

@@ -6,8 +6,15 @@ import threading
 from dataclasses import dataclass, field
 
 from character_workflow.lib import data_root
-from character_workflow.lib.canvas_projects import canvas_project_dir
-from character_workflow.lib.collab_sanitize import public_document
+from character_workflow.lib.canvas_locks import _read_document_with_locks_unlocked
+from character_workflow.lib.canvas_projects import canvas_project_dir, canvas_project_lock_path
+from character_workflow.lib.file_lock import file_lock
+from character_workflow.lib.collab_sanitize import public_document_with_locks
+
+
+def _file_stamp(path):
+    stat = path.stat()
+    return stat.st_ino, stat.st_mtime_ns, stat.st_size
 
 
 @dataclass(eq=False)
@@ -44,6 +51,7 @@ class Room:
         self.revision = -1
         self.mtime = None
         self.document = None
+        self.locked_node_ids: list[str] = []
 
     def join(self, member):
         with self.lock:
@@ -79,14 +87,23 @@ class Room:
     def refresh(self, *, notify=True):
         """Local editor, runner and Agent all publish through the same atomic document file."""
         with self.lock:
-            path = canvas_project_dir(self.project_id) / "canvas.json"
-            stat = path.stat()
-            stamp = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
-            if self.mtime == stamp and self.document is not None:
-                return self.document
-            doc = public_document(self.project_id)
+            with file_lock(canvas_project_lock_path(self.project_id)):
+                root = canvas_project_dir(self.project_id)
+                try:
+                    lock_stamp = _file_stamp(root / "locks.json")
+                except FileNotFoundError:
+                    lock_stamp = None
+                stamp = (_file_stamp(root / "canvas.json"), lock_stamp)
+                if self.mtime == stamp and self.document is not None:
+                    return self.document
+                document, locks = _read_document_with_locks_unlocked(self.project_id)
+            doc, locked = public_document_with_locks(document, locks)
+            if self.document is not None and (self.locked_node_ids != locked or self.mtime[1] != lock_stamp):
+                self.broadcast({"type": "locks_changed", "locked_node_ids": locked})
+            self.locked_node_ids = locked
             if notify and self.revision >= 0 and self.revision != doc["revision"]:
-                self.broadcast({"type": "document_sync", "document": doc, "revision": doc["revision"]})
+                self.broadcast({"type": "document_sync", "document": doc, "revision": doc["revision"],
+                                "locked_node_ids": locked})
             self.mtime, self.revision, self.document = stamp, doc["revision"], doc
             return doc
 

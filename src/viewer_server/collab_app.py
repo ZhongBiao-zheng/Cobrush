@@ -114,10 +114,11 @@ def create_collab_app() -> FastAPI:
 
     @app.get(PREFIX + "/document")
     def document(project_id: str, request: Request):
-        from character_workflow.lib.collab_sanitize import public_document
+        from character_workflow.lib.canvas_locks import read_document_with_locks
+        from character_workflow.lib.collab_sanitize import public_document_with_locks
         collab_access.require_guest(request, project_id)
         try:
-            result = public_document(project_id)
+            result, locked = public_document_with_locks(*read_document_with_locks(project_id))
             project = read_canvas_project(project_id)
         except (KeyError, FileNotFoundError):
             raise HTTPException(404, "找不到画布") from None
@@ -125,7 +126,7 @@ def create_collab_app() -> FastAPI:
             raise HTTPException(422, "画布内容无法共享") from None
         collab_access.require_guest(request, project_id)
         entry = collab_access.share_entry(project_id)
-        return {"document": result, "name": public_text(project.name), "owner_display_name": owner_name(),
+        return {"document": result, "locked_node_ids": locked, "name": public_text(project.name), "owner_display_name": owner_name(),
                 "mode": entry.mode, "allow_borrow_provider": entry.allow_borrow_provider,
                 "protocol_version": config.COLLAB_PROTOCOL_VERSION}
 

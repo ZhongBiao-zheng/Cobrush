@@ -252,8 +252,16 @@ def merge_storyboard_edit(original, before, after):
 
 def public_document(project_id: str) -> dict:
     from character_workflow.lib.canvas_projects import read_canvas_document
+    return _public_document(read_canvas_document(project_id))
+
+
+def public_document_with_locks(document, locks) -> tuple[dict, list[str]]:
+    return _public_document(document), [public_text(node_id) for node_id in locks.node_ids]
+
+
+def _public_document(document) -> dict:
     from character_workflow.lib.collab_provenance import hydrate_document_provenance
-    document = hydrate_document_provenance(project_id, read_canvas_document(project_id))
+    document = hydrate_document_provenance(document.project_id, document)
     if any(public_text(key) != key for key in document.content_versions):
         raise ValueError("内容版本编号无效")
     records = {}

@@ -21,7 +21,7 @@ from character_workflow.lib.canvas_projects import (
     canvas_node_has_pending_run,
     canvas_project_dir,
     canvas_project_lock_path,
-    read_canvas_project,
+    _write_canvas_document_unlocked,
     resolve_canvas_media,
 )
 from character_workflow.lib.file_lock import file_lock, try_file_lock
@@ -103,10 +103,6 @@ def _document_path(project_id: str) -> Path:
     return canvas_project_dir(project_id) / "canvas.json"
 
 
-def _project_path(project_id: str) -> Path:
-    return canvas_project_dir(project_id) / "project.json"
-
-
 def _read_document_unlocked(project_id: str) -> CanvasDocument:
     document = CanvasDocument.model_validate_json(
         _document_path(project_id).read_text(encoding="utf-8")
@@ -114,14 +110,6 @@ def _read_document_unlocked(project_id: str) -> CanvasDocument:
     if document.project_id != project_id:
         raise ValueError("canvas document project_id does not match its directory")
     return document
-
-
-def _write_project_state_unlocked(project_id: str, document: CanvasDocument) -> None:
-    document.sync_layer_materials()
-    project = read_canvas_project(project_id)
-    touched = project.model_copy(update={"updated_at": document.updated_at})
-    atomic_write_json(_project_path(project_id), touched.model_dump(mode="json"))
-    atomic_write_json(_document_path(project_id), document.model_dump(mode="json"))
 
 
 def _canonical_sha(value: Any) -> str:
@@ -196,7 +184,7 @@ def _recover_transactions_owned(project_id: str) -> None:
                 continue
             _validate_manifest(derived, list(raw["outputs"]))
             if current.revision == int(raw["before_revision"]):
-                _write_project_state_unlocked(project_id, target)
+                _write_canvas_document_unlocked(project_id, target, timestamp=target.updated_at, replay=True)
             elif not _document_has_operation(current, operation_id):
                 raise RuntimeError("canvas media transaction cannot be recovered safely")
             shutil.rmtree(transaction, ignore_errors=True)
@@ -703,23 +691,29 @@ def execute_canvas_media_operation(
                     }
                     for item in outputs
                 ]
-                atomic_write_json(journal_path, {
-                    "schema_version": 1,
-                    "state": "prepared",
-                    "project_id": project_id,
-                    "operation_id": operation_id,
-                    "before_revision": current.revision,
-                    "target_revision": updated.revision,
-                    "document": document_payload,
-                    "document_sha256": _canonical_sha(document_payload),
-                    "outputs": manifest,
-                })
-                prepared = True
-                derived = canvas_project_dir(project_id) / "derived" / operation_id
-                if derived.exists():
-                    raise RuntimeError("canvas media operation output already exists")
-                stage.replace(derived)
-                _write_project_state_unlocked(project_id, updated)
+
+                def prepare() -> None:
+                    nonlocal prepared
+                    atomic_write_json(journal_path, {
+                        "schema_version": 1,
+                        "state": "prepared",
+                        "project_id": project_id,
+                        "operation_id": operation_id,
+                        "before_revision": current.revision,
+                        "target_revision": updated.revision,
+                        "document": document_payload,
+                        "document_sha256": _canonical_sha(document_payload),
+                        "outputs": manifest,
+                    })
+                    prepared = True
+                    derived = canvas_project_dir(project_id) / "derived" / operation_id
+                    if derived.exists():
+                        raise RuntimeError("canvas media operation output already exists")
+                    stage.replace(derived)
+
+                _write_canvas_document_unlocked(
+                    project_id, updated, current=current, timestamp=updated.updated_at, before_write=prepare,
+                )
 
             shutil.rmtree(transaction, ignore_errors=True)
             return CanvasMediaOperationResponse(

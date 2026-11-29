@@ -9,7 +9,11 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
+from character_workflow.lib.canvas_locks import (
+    _read_locks_unlocked, assert_locked_nodes_preserved, cover_has_locked_member, effective_locked_node_ids,
+)
 from character_workflow.lib.canvas_projects import (
+    CanvasDocumentError,
     _check_new_plugin_connections, _normalized_web_document, _now, _read_canvas_document_unlocked,
     _recover_canvas_transactions_unlocked, canvas_project_lock_path,
 )
@@ -239,7 +243,7 @@ def _delete_nodes(document, nodes, op, client_id, owner):
                             if edge.source_node_id not in deleted and edge.target_node_id not in deleted]
 
 
-def _apply(document: CanvasDocument, op, client_id: str, actor_name: str, owner: bool):
+def _apply(document: CanvasDocument, op, client_id: str, actor_name: str, owner: bool, locked: set[str]):
     nodes = {node.id: node for node in document.nodes}
     if isinstance(op, NodeAdd):
         if op.node.id in nodes:
@@ -262,9 +266,16 @@ def _apply(document: CanvasDocument, op, client_id: str, actor_name: str, owner:
         _text_versions(document, op, node)
         nodes[node.id] = node
     elif isinstance(op, NodeMoves):
+        if not locked.isdisjoint(op.positions) or any(
+            cover_has_locked_member(nodes[key], locked) for key in op.positions if key in nodes
+        ):
+            raise CollabOpError(403, "节点已锁定，请房主先解锁")
         for target, position in op.positions.items():
-            nodes[target] = _checked_node(nodes, target).model_copy(update={"position": position})
+            node = _checked_node(nodes, target)
+            nodes[target] = node.model_copy(update={"position": position})
     elif isinstance(op, NodeDelete):
+        if not locked.isdisjoint(op.node_ids):
+            raise CollabOpError(403, "节点已锁定，请房主先解锁")
         _delete_nodes(document, nodes, op, client_id, owner)
         return
     elif isinstance(op, ConnectionAdd):
@@ -275,6 +286,12 @@ def _apply(document: CanvasDocument, op, client_id: str, actor_name: str, owner:
             raise CollabOpError(409, "连线已删除")
         document.connections = edges
     document.nodes = list(nodes.values())
+
+
+def _locked_op_error(op) -> CollabOpError:
+    if isinstance(op, Restore):
+        return CollabOpError(409, "节点已被房主锁定，无法撤回")
+    return CollabOpError(403, "节点已锁定，请房主先解锁")
 
 
 def _changes(before, after):
@@ -324,12 +341,19 @@ def apply_op(
                 for e in history.entries
             ):
                 raise CollabOpError(409, "该节点已被他人修改，无法撤回")
+        direct = _read_locks_unlocked(project_id).node_ids
         document = current.model_copy(deep=True)
         if isinstance(op, Restore):
             document.nodes = _restore(document.nodes, previous.old_nodes)
             document.connections = _restore(document.connections, previous.old_edges)
         else:
-            _apply(document, op, client_id, actor_name, owner)
+            _apply(document, op, client_id, actor_name, owner, effective_locked_node_ids(current, direct))
+        # Inspect the proposed change before graph validation (a restored/deleted group member
+        # may already invalidate the graph), and again at commit after normalization.
+        try:
+            assert_locked_nodes_preserved(current, document, direct)
+        except CanvasDocumentError:
+            raise _locked_op_error(op) from None
         stamp = _now()
         checked = CanvasDocument.model_validate(document.model_dump(mode="json"))
         checked = _normalized_web_document(current, checked, stamp)
@@ -343,7 +367,12 @@ def apply_op(
         )
         authorize()
         if checked.revision != current.revision:
-            _commit(project_id, checked, [], stamp)
+            try:
+                _commit(project_id, checked, [], stamp)
+            except CanvasDocumentError as error:
+                if error.code != "canvas_node_locked":
+                    raise
+                raise _locked_op_error(op) from None
         history.entries.append(_Entry(op.op_id, client_id, checked.revision, touched,
                                       _changes(current.nodes, checked.nodes),
                                       _changes(current.connections, checked.connections)))

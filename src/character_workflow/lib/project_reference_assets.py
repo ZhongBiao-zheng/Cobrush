@@ -951,11 +951,9 @@ def insert_creation_asset_into_canvas(
     from character_workflow.lib.canvas_projects import (
         _commit_canvas_upload,
         _display_image_dimensions,
-        _document_path,
-        _project_path,
+        _write_canvas_document_unlocked,
         _recover_canvas_transactions_unlocked,
         canvas_project_dir,
-        read_canvas_project,
     )
 
     values = variable_values or {}
@@ -1042,13 +1040,11 @@ def insert_creation_asset_into_canvas(
             "connections": connections,
             "content_versions": {**current.content_versions, version_id: canvas_version},
         })
-        project = read_canvas_project(project_id).model_copy(update={"updated_at": timestamp})
         if write_target is not None:
             assert media_body is not None
-            _commit_canvas_upload(project_id, project, updated, write_target, media_body, timestamp)
+            _commit_canvas_upload(project_id, updated, write_target, media_body, timestamp)
         else:
-            atomic_write_json(_project_path(project_id), project.model_dump(mode="json"))
-            atomic_write_json(_document_path(project_id), updated.model_dump(mode="json"))
+            _write_canvas_document_unlocked(project_id, updated, current=current, timestamp=timestamp)
 
     _mark_used_if_present(asset_id, project_id)
     return updated

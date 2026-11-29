@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from character_workflow.lib import data_root
 from character_workflow.lib.atomic_io import atomic_write_json
-from character_workflow.lib.canvas_projects import canvas_project_lock_path
+from character_workflow.lib.canvas_projects import _write_canvas_document_unlocked, canvas_project_lock_path
 from character_workflow.lib.file_lock import file_lock
 from character_workflow.lib.jobs import job_lock, write_job_under_lock
 from character_workflow.lib.schemas import CanvasDocument, CreationAssetCatalog, Job
@@ -212,7 +212,7 @@ def _migrate_canvases(title_by_id: dict[str, str], backup_root: Path) -> int:
             if document.project_id != path.parent.name:
                 raise ValueError("canvas directory name does not match project_id")
             _backup_file(path, backup_root / "canvases" / path.parent.name / path.name)
-            atomic_write_json(path, document.model_dump(mode="json"))
+            _write_canvas_document_unlocked(document.project_id, document)
             changed += 1
     return changed
 

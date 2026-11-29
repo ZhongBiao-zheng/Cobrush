@@ -20,10 +20,14 @@ from typing import Any
 from pydantic import ValidationError
 
 from character_workflow.lib import data_root, plugin_server
+from character_workflow.lib.canvas_locks import (
+    _read_document_with_locks_unlocked, cover_has_locked_member, effective_locked_node_ids,
+    read_document_with_locks,
+)
 from character_workflow.lib.canvas_projects import (
     AUDIO_UPLOAD_EXTS, IMAGE_UPLOAD_EXTS, VIDEO_UPLOAD_EXTS, CanvasDocumentError,
     list_canvas_project_options, read_canvas_document, read_canvas_project, resolve_canvas_media,
-    save_canvas_document, save_canvas_upload, upload_max_bytes,
+    _save_canvas_document_unlocked, canvas_project_lock_path, save_canvas_upload, upload_max_bytes,
 )
 from character_workflow.lib.canvas_agent_schema import (
     MAX_BATCH_GENERATIONS, RunBatchInput, ApplyChangesInput, CanvasListModelsInput, CanvasListProjectsInput, CanvasProjectInput,
@@ -31,6 +35,7 @@ from character_workflow.lib.canvas_agent_schema import (
     CanvasReadMediaInput, CanvasReadVideoFramesInput, CurrentRevisionRunInput, GetRunInput, ImportMediaInput, RunInput,
 )
 from character_workflow.lib.canvas_agent_vision import TERMINAL_STATUSES
+from character_workflow.lib.file_lock import file_lock
 from character_workflow.lib.jobs import list_jobs
 from character_workflow.lib.schemas import (
     CanvasAudioNode, CanvasConnection, CanvasContentNodeData, CanvasDocument,
@@ -114,12 +119,14 @@ def _draft_view(draft: CanvasGenerationDraft | None) -> dict | None:
             "params": canvas_allowed_draft_params(draft.mode, draft.params)}
 
 
-def document_view(document: CanvasDocument) -> dict:
+def document_view(document: CanvasDocument, direct_ids: list[str]) -> dict:
+    locked = effective_locked_node_ids(document, direct_ids)
     nodes = []
     for node in document.nodes:
         row: dict[str, Any] = {
             "id": node.id, "type": node.type, "title": node.title,
             "position": node.position.model_dump(),
+            "locked": node.id in locked,
             "size": node.size.model_dump() if node.size else None,
         }
         if node.type in {"text", "image", "video", "audio"}:
@@ -147,12 +154,13 @@ def document_view(document: CanvasDocument) -> dict:
         for edge in document.connections
     ]
     return {"project_id": document.project_id, "revision": document.revision, "nodes": nodes,
-            "connections": connections, "media_versions": media}
+            "connections": connections, "media_versions": media, "locked_node_ids": direct_ids}
 
 
 def get_document(principal: Any, payload: CanvasProjectInput) -> dict:
     authorize(principal, payload.project_id, "canvas_read")
-    return document_view(read_canvas_document(payload.project_id))
+    document, locks = read_document_with_locks(payload.project_id)
+    return document_view(document, locks.node_ids)
 
 
 def list_models(principal: Any, payload: CanvasListModelsInput) -> dict:
@@ -189,7 +197,14 @@ def _media_node(kind: str, node_id: str, title: str, position: CanvasPoint,
                            data=CanvasContentNodeData(current_version_id=version_id))
 
 
-def _apply(document: CanvasDocument, changes: list, timestamp: str) -> tuple[CanvasDocument, dict]:
+def _node_locked_error() -> CanvasToolError:
+    return CanvasToolError("NODE_LOCKED", "节点已锁定，请用户先在画布上解锁", 422)
+
+
+def _apply(
+    document: CanvasDocument, changes: list, timestamp: str, direct_ids: list[str],
+) -> tuple[CanvasDocument, dict]:
+    locked = effective_locked_node_ids(document, direct_ids)
     nodes: list[CanvasNode] = list(document.nodes)
     connections: list[CanvasConnection] = list(document.connections)
     versions = dict(document.content_versions)
@@ -296,9 +311,13 @@ def _apply(document: CanvasDocument, changes: list, timestamp: str) -> tuple[Can
             connections = [e for e in connections if e.id != edge.id]
         elif change.op == "move":
             node = _find_node(document.model_copy(update={"nodes": nodes}), change.node_id)
+            if node.id in locked or cover_has_locked_member(node, locked):
+                raise _node_locked_error()
             replace(node.id, node.model_copy(update={
                 "position": CanvasPoint(**change.position.model_dump())}))
         elif change.op == "remove_node":
+            if change.node_id in locked:
+                raise _node_locked_error()
             _find_node(document.model_copy(update={"nodes": nodes}), change.node_id)
             nodes = [n for n in nodes if n.id != change.node_id]
             for edge in connections:
@@ -361,29 +380,24 @@ def _sync_prompt_references(
     return result
 
 
-def _save(project_id: str, updated: CanvasDocument, expected_revision: int) -> CanvasDocument:
-    try:
-        return save_canvas_document(project_id, updated, expected_revision)
-    except RuntimeError as error:
-        if str(error).startswith("revision_conflict:"):
-            raise CanvasToolError("DOCUMENT_CONFLICT", "画布已变化，请重新读取后再改") from None
-        raise
-    except CanvasDocumentError as error:
-        raise CanvasToolError("INVALID_PARAMETERS", error.message, 422) from None
-    except ValueError as error:
-        raise CanvasToolError("INVALID_PARAMETERS", str(error), 422) from None
-
-
 def apply_changes(principal: Any, payload: ApplyChangesInput) -> dict:
     authorize(principal, payload.project_id, "canvas_edit")
     if any(change.op == "add_asset_node" for change in payload.changes):
         from character_workflow.lib.canvas_agent_library import apply_asset_changes
         return apply_asset_changes(payload)
-    document = read_canvas_document(payload.project_id)
-    if document.revision != payload.expected_revision:
-        raise CanvasToolError("DOCUMENT_CONFLICT", "画布已变化，请重新读取后再改")
-    updated, created = _apply(document, payload.changes, _now())
-    saved = _save(payload.project_id, updated, payload.expected_revision)
+    with file_lock(canvas_project_lock_path(payload.project_id)):
+        document, locks = _read_document_with_locks_unlocked(payload.project_id)
+        if document.revision != payload.expected_revision:
+            raise CanvasToolError("DOCUMENT_CONFLICT", "画布已变化，请重新读取后再改")
+        updated, created = _apply(document, payload.changes, _now(), locks.node_ids)
+        try:
+            saved = _save_canvas_document_unlocked(document, updated, payload.expected_revision, locks.node_ids)
+        except CanvasDocumentError as error:
+            if error.code == "canvas_node_locked":
+                raise _node_locked_error() from None
+            raise CanvasToolError("INVALID_PARAMETERS", error.message, 422) from None
+        except ValueError as error:
+            raise CanvasToolError("INVALID_PARAMETERS", str(error), 422) from None
     return {"project_id": saved.project_id, "revision": saved.revision, **created}
 
 

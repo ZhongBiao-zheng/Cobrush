@@ -10,18 +10,16 @@ import secrets
 from dataclasses import dataclass
 from pathlib import Path
 
-from character_workflow.lib.atomic_io import atomic_write_bytes, atomic_write_json
+from character_workflow.lib.atomic_io import atomic_write_bytes
 from character_workflow.lib.canvas_library import _content_node
 from character_workflow.lib.canvas_projects import (
     _display_image_dimensions,
-    _document_path,
+    _write_canvas_document_unlocked,
     _now,
-    _project_path,
     _read_canvas_document_unlocked,
     _recover_canvas_transactions_unlocked,
     canvas_project_dir,
     canvas_project_lock_path,
-    read_canvas_project,
 )
 from character_workflow.lib.project_reference_assets import (
     CreationAssetStateError,
@@ -153,13 +151,14 @@ def _draft(recipe: GenerationRecipe, title: str, model: str | None, alias: str |
 def _commit(project_id: str, document: CanvasDocument, writes: list[tuple[Path, bytes]],
             timestamp: str) -> None:
     """先落全部参考字节与 project.json，canvas.json 最后写（命令提交点）；中途失败清掉已写字节。"""
-    project = read_canvas_project(project_id).model_copy(update={"updated_at": timestamp})
     document.sync_layer_materials()
-    try:
+
+    def write_files() -> None:
         for target, body in writes:
             atomic_write_bytes(target, body)
-        atomic_write_json(_project_path(project_id), project.model_dump(mode="json"))
-        atomic_write_json(_document_path(project_id), document.model_dump(mode="json"))
+
+    try:
+        _write_canvas_document_unlocked(project_id, document, timestamp=timestamp, before_write=write_files)
     except BaseException:
         for target, _body in writes:
             target.unlink(missing_ok=True)
