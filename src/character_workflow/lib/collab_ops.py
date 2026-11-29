@@ -287,9 +287,7 @@ def _apply(document: CanvasDocument, op, client_id: str, actor_name: str, owner:
         if node.type == "group" and node.id not in locked and node.position != existing.position:
             _detach_locked_members(document, node, nodes, locked)
     elif isinstance(op, NodeMoves):
-        if not locked.isdisjoint(op.positions) or any(
-            cover_has_locked_member(nodes[key], locked) for key in op.positions if key in nodes
-        ):
+        if not locked.isdisjoint(op.positions):
             raise CollabOpError(403, "节点已锁定，请房主先解锁")
         moved_groups = []
         for target, position in op.positions.items():

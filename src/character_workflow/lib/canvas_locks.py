@@ -135,16 +135,15 @@ def assert_locked_nodes_preserved(
     if not locked:
         return
     after = {node.id: node for node in submitted.nodes}
-    violations = set()
+    violations = []
     for node in current.nodes:
+        if node.id not in locked:
+            continue
         other = after.get(node.id)
-        if node.id in locked:
-            if other is None or not _same_position(node, other):
-                violations.add(node.id)
-        elif other is not None and cover_has_locked_member(node, locked) and not _same_position(node, other):
-            violations.update(locked.intersection(node.data.result_stack.member_node_ids))
+        if other is None or not _same_position(node, other):
+            violations.append(node.title)
     if violations:
-        titles = "、".join([node.title for node in current.nodes if node.id in violations][:3])
+        titles = "、".join(violations[:3])
         if len(violations) > 3:
             titles += f"等 {len(violations)} 个节点"
         raise CanvasDocumentError("canvas_node_locked", f"节点已锁定：{titles}。请先解锁再修改。")

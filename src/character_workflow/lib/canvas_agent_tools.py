@@ -21,7 +21,7 @@ from pydantic import ValidationError
 
 from character_workflow.lib import data_root, plugin_server
 from character_workflow.lib.canvas_locks import (
-    _read_document_with_locks_unlocked, cover_has_locked_member, effective_locked_node_ids,
+    _read_document_with_locks_unlocked, effective_locked_node_ids,
     read_document_with_locks,
 )
 from character_workflow.lib.canvas_projects import (
@@ -311,7 +311,7 @@ def _apply(
             connections = [e for e in connections if e.id != edge.id]
         elif change.op == "move":
             node = _find_node(document.model_copy(update={"nodes": nodes}), change.node_id)
-            if node.id in locked or cover_has_locked_member(node, locked):
+            if node.id in locked:
                 raise _node_locked_error()
             replace(node.id, node.model_copy(update={
                 "position": CanvasPoint(**change.position.model_dump())}))
