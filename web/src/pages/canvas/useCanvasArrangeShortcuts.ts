@@ -9,6 +9,8 @@ export interface CanvasArrangeShortcutHandlers {
   /** startStep 为真时这一下开启新的撤销步；同一串连按只记一步。 */
   nudge: (dx: number, dy: number, startStep: boolean) => boolean;
   duplicate: () => void;
+  /** ⌘⇧L：锁定 / 解锁选中节点。 */
+  toggleLock: () => void;
   zoomIn: () => void;
   zoomOut: () => void;
   zoomToActual: () => void;
@@ -50,7 +52,7 @@ function isNudgeTarget(target: EventTarget | null, region: HTMLElement | null) {
   return target.matches('.react-flow__node, article[data-canvas-node-id], .react-flow__nodesselection-rect, .react-flow, .react-flow__renderer, .react-flow__pane');
 }
 
-/** 画布的排列与视口快捷键：⌥ 对齐 / 分布、⌃⌥T 整理、方向键微移、⌘D 创建副本、⇧0/1/2 与 ⌘± 缩放。 */
+/** 画布的排列与视口快捷键：⌥ 对齐 / 分布、⌃⌥T 整理、方向键微移、⌘D 创建副本、⌘⇧L 锁定、⇧0/1/2 与 ⌘± 缩放。 */
 export function useCanvasArrangeShortcuts(
   handlers: CanvasArrangeShortcutHandlers,
   regionRef: React.RefObject<HTMLElement | null>,
@@ -81,6 +83,11 @@ export function useCanvasArrangeShortcuts(
       if (mod && !event.altKey && !event.shiftKey && event.code === 'KeyD') {
         event.preventDefault();
         if (canEditCanvasDocument()) current.duplicate();
+        return;
+      }
+      if (mod && event.shiftKey && !event.altKey && event.code === 'KeyL') {
+        event.preventDefault();
+        if (!event.repeat && canEditCanvasDocument()) current.toggleLock();
         return;
       }
       if (event.shiftKey && !mod && !event.altKey && /^Digit[012]$/.test(event.code)) {

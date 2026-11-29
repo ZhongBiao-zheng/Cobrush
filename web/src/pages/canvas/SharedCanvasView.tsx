@@ -10,6 +10,11 @@ import { SharedPluginNodeBody } from '@/components/canvas/SharedPluginNodeBody';
 import { orderedLayerStackParts } from '@/components/canvas/canvasLayerOrder';
 import { SharedAnnotation, SharedImageEdit, SharedLayerOrder, SharedNodeEdit } from './SharedNodeTools';
 import { useCollabRoom, type RoomMember } from './useCollabRoom';
+import {
+  CANVAS_LOCKED_NOTICE, canvasImmovableIds, canvasLockedDeletionSuffix, canvasLockOrigins, canvasNodeLockView,
+  partitionCanvasLockedDeletion, type CanvasNodeLockView,
+} from './canvasLock';
+import { CanvasNodeLockButton } from '@/components/canvas/CanvasNodeLockButton';
 import { RoomPresence, memberColor } from './RoomPresence';
 import { dragPositions, groupSharedNodes, newSharedNode, sharedNodeNames, type SharedNodeKind } from './sharedGraph';
 import { FileInput } from '@/components/ui/file-input';
@@ -46,7 +51,7 @@ import type { remoteCanvasTransport } from './canvasTransport';
 type Transport = ReturnType<typeof remoteCanvasTransport>;
 type SharedNode = Node<{
   node: CanvasNode; version?: CanvasContentVersion; url?: string; member?: RoomMember; editable:boolean;
-  stackTotal:number; stackExpanded:boolean; toggleStack:(id:string)=>void;
+  stackTotal:number; stackExpanded:boolean; toggleStack:(id:string)=>void; lock?:CanvasNodeLockView['badge'];
   doc:CanvasDocument; projectId:string; mediaUrl:(id:string)=>string; onPayloadChange:(payload:JsonValue,basePayload:JsonValue)=>void;
 }, 'shared'>;
 const nodeTypes = { shared: SharedNodeCard };
@@ -80,7 +85,10 @@ function SharedNodeCard({data, selected}: NodeProps<SharedNode>) {
   return <div ref={shell} className={cn('relative h-full w-full rounded-lg border border-border bg-card', selected && 'ring-2 ring-primary',
     node.type === 'group' && 'border-dashed bg-transparent')} style={member ? {outline:'2px solid '+memberColor(member)} : undefined}>
     {member && <span className="absolute bottom-full right-0 z-10 rounded bg-card px-1 text-xs" style={{color:memberColor(member)}}>{member.display_name}</span>}
-    <div className="absolute inset-x-0 bottom-full truncate pb-1 text-sm font-medium">{node.title}</div>
+    <div className="absolute inset-x-0 bottom-full flex items-center pb-1 text-sm font-medium">
+      <span className="truncate">{node.title}</span>
+      {data.lock && <CanvasNodeLockButton badge={data.lock} title={node.title} />}
+    </div>
     <SharedGenerationStatus run={node.collab_run} />
     {node.hidden ? <p className="p-3 text-sm text-muted-foreground">内容已遮盖</p>
       : node.type === 'compare' ? <CanvasCompareSurface projectId={projectId} title={node.title} beforeVersionId={inputs.before ?? null}
@@ -250,7 +258,14 @@ export function SharedCanvasView({ transport, projectId, onBack, zoomDock }: {
     if (toast && liveRoom.undoTop !== toast.opId) { notify.dismiss(toast.id); deleteToast.current = null; }
   }, [liveRoom.undoTop]);
   const shownTool = toolSession?.value.split(':')[0];
-  const deletable = editable && selectedIds.length > 0 && selectedIds.every(id =>
+  // 房主锁定的节点访客只读：不能拖、不能删，访客也改不了锁。
+  const directLocked = liveRoom.lockedNodeIds ?? (room as (CollabDocument & { locked_node_ids?: string[] }) | null)?.locked_node_ids;
+  const lockOrigins = useMemo(() => canvasLockOrigins(doc?.nodes ?? [], directLocked ?? []), [doc?.nodes, directLocked]);
+  const lockedIds = useMemo<ReadonlySet<string>>(() => new Set(lockOrigins.keys()), [lockOrigins]);
+  const immovableIds = useMemo(() => canvasImmovableIds(doc?.nodes ?? [], lockedIds), [doc?.nodes, lockedIds]);
+  const { deletable: removable, lockedCount } = partitionCanvasLockedDeletion(selectedIds, lockedIds);
+  const removableIds = [...removable];
+  const deletable = editable && removableIds.length > 0 && removableIds.every(id =>
     doc?.nodes.find(node => node.id === id)?.created_by_client === liveRoom.clientId);
   const nodes = useMemo(() => doc?.nodes.map<SharedNode>(node => {
     const version = nodeVersion(node, doc);
@@ -259,16 +274,16 @@ export function SharedCanvasView({ transport, projectId, onBack, zoomDock }: {
     const position = dragging[node.id] ?? remote ?? node.position;
     return { id: node.id, type: 'shared', position, hidden:collapsedMembers.has(node.id),
       className: remote ? 'shared-remote-moving' : undefined,
-      draggable:editable && !owners.has(node.id), zIndex: node.type === 'group' ? -1 : node.z_index,
+      draggable:editable && !owners.has(node.id) && !immovableIds.has(node.id), zIndex: node.type === 'group' ? -1 : node.z_index,
       style: canvasNodeRenderedSize(node, doc.content_versions), selected: selectedIds.includes(node.id),
-      data: {node,version,editable,doc,projectId,
+      data: {node,version,editable,doc,projectId,lock:canvasNodeLockView(lockOrigins.get(node.id), false)?.view.badge,
         stackTotal:node.type === 'image' && node.data.result_stack ? 1 + resultStackMembers(doc,node).length : 0,
         stackExpanded:expandedStacks.has(node.id), toggleStack, member:others.find(member=>member.selected_node_ids.includes(node.id)),
         url:version?.kind === 'image' ? transport.mediaUrl(projectId, version.version_id,400) : undefined,
         mediaUrl:id=>transport.mediaUrl(projectId,id,400),
         onPayloadChange:(payload,basePayload)=>submit({kind:'plugin_payload_update',node_id:node.id,base_payload:basePayload,patch:{data:{payload}}})},
     };
-  }) ?? [], [doc, projectId, transport, selectedIds, dragging, editable, members, clientId, submit, owners, collapsedMembers, expandedStacks, toggleStack]);
+  }) ?? [], [doc, projectId, transport, selectedIds, dragging, editable, members, clientId, submit, owners, immovableIds, lockOrigins, collapsedMembers, expandedStacks, toggleStack]);
   const edges = useMemo(() => doc?.connections.flatMap(edge => {
     const source = collapsedMembers.get(edge.source_node_id) ?? edge.source_node_id;
     const target = collapsedMembers.get(edge.target_node_id) ?? edge.target_node_id;
@@ -390,10 +405,12 @@ export function SharedCanvasView({ transport, projectId, onBack, zoomDock }: {
       removeWithUndo({kind:'connection_delete',connection_id:selectedEdge}, '已删除连线');
       setSelectedEdge(null);
     } else if (deletable) {
-      removeWithUndo({kind:'node_delete',node_ids:selectedIds},
-        selectedIds.length === 1 ? '已删除节点' : `已删除 ${selectedIds.length} 个节点`);
-      setSelectedIds([]);
-    } else if (selectedIds.length) notify.info('仅房主可删除他人创建的节点');
+      const suffix = canvasLockedDeletionSuffix(lockedCount);
+      removeWithUndo({kind:'node_delete',node_ids:removableIds},
+        `${removableIds.length === 1 ? '已删除节点' : `已删除 ${removableIds.length} 个节点`}${suffix ? `，${suffix}` : ''}`);
+      setSelectedIds(selectedIds.filter(id => lockedIds.has(id)));
+    } else if (selectedIds.length && !removableIds.length) notify.info(CANVAS_LOCKED_NOTICE);
+    else if (selectedIds.length) notify.info('仅房主可删除他人创建的节点');
   }
   useEffect(() => {
     if (!editable || tool || detailId) return;
@@ -430,9 +447,9 @@ export function SharedCanvasView({ transport, projectId, onBack, zoomDock }: {
       }}
       onNodeClick={(_,node)=>{setSelectedEdge(null); if (!editable && !_.ctrlKey && !_.metaKey && !_.shiftKey) setSelectedIds([node.id]);}}
       onNodeDragStart={()=>{dragRevision.current=doc.revision;}}
-      onNodeDrag={(_,node,moved)=>{const positions=dragPositions(doc,moved.length ? moved : [node]);
+      onNodeDrag={(_,node,moved)=>{const positions=dragPositions(doc,moved.length ? moved : [node],immovableIds);
         setDragging(positions);updatePresence(Object.keys(positions),positions);}}
-      onNodeDragStop={(_,node,moved)=>{liveRoom.submit({kind:'node_move_batch',positions:dragPositions(doc,moved.length ? moved : [node])},dragRevision.current);
+      onNodeDragStop={(_,node,moved)=>{liveRoom.submit({kind:'node_move_batch',positions:dragPositions(doc,moved.length ? moved : [node],immovableIds)},dragRevision.current);
         setDragging({});updatePresence(selectedIds);}}
       onEdgeClick={(_,edge)=>{if (editable) {setSelectedEdge(edge.id);setSelectedIds([]);}}}
       onConnectStart={()=>setConnecting(true)} onConnectEnd={()=>setConnecting(false)}

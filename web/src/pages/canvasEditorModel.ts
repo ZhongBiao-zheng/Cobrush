@@ -205,10 +205,13 @@ export function canvasNodeRenderedSize(
  *    的判据来源，没有 previous（首次加载 / 服务端合并）时只做移出。
  *
  *  成员顺序每次都按画布阅读顺序重排：成员关系已经是空间关系了，顺序再按别的来只会对不上
- *  眼睛看到的。这个顺序就是它当素材包时的参考编号顺序。 */
+ *  眼睛看到的。这个顺序就是它当素材包时的参考编号顺序。
+ *
+ *  有效锁定的分组（locked）成员表不变：不移出成员，也不吞入路过的节点。 */
 export function normalizeCanvasGroups(
   document: CanvasDocument,
   previous?: CanvasDocument | null,
+  locked?: ReadonlySet<string>,
 ): CanvasDocument {
   document = syncLayerMaterials(document);
   const versions = document.content_versions;
@@ -237,6 +240,10 @@ export function normalizeCanvasGroups(
   const memberIds = new Map<string, string[]>();
   for (const group of document.nodes) {
     if (group.type !== 'group') continue;
+    if (locked?.has(group.id)) {
+      memberIds.set(group.id, [...group.data.member_node_ids]);
+      continue;
+    }
     const kept = group.data.member_node_ids.filter(id => {
       const member = byId.get(id);
       if (!member || member.type === 'group') return false;
@@ -248,7 +255,7 @@ export function normalizeCanvasGroups(
     memberIds.set(group.id, kept);
   }
   for (const group of document.nodes) {
-    if (group.type !== 'group' || !group.size) continue;
+    if (group.type !== 'group' || !group.size || locked?.has(group.id)) continue;
     const kept = memberIds.get(group.id) ?? [];
     for (const node of document.nodes) {
       if (node.type === 'group' || claimed.has(node.id)) continue;

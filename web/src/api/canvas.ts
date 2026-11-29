@@ -317,6 +317,35 @@ export function saveCanvasDocument(projectId: string, document: CanvasDocument):
   );
 }
 
+export interface CanvasLockState {
+  node_ids: string[];
+  revision: number;
+}
+
+/** 直接锁定的节点（locks.json，已过滤孤儿 id）。锁定状态不在画布文档里。 */
+export function getCanvasLocks(projectId: string): Promise<CanvasLockState> {
+  return requestJson<CanvasLockState>(
+    `/api/canvas/projects/${encodeURIComponent(projectId)}/locks`,
+    '读取锁定',
+  );
+}
+
+export function updateCanvasLocks(
+  projectId: string,
+  action: 'lock' | 'unlock',
+  nodeIds: readonly string[],
+): Promise<CanvasLockState> {
+  return requestJson<CanvasLockState>(
+    `/api/canvas/projects/${encodeURIComponent(projectId)}/locks`,
+    action === 'lock' ? '锁定' : '解锁',
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action, node_ids: [...new Set(nodeIds)] }),
+    },
+  );
+}
+
 export async function uploadCanvasMedia(
   projectId: string,
   file: File,

@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react';
 import { planGroupRun, startGroupRun, updateGroupRun, type GroupPlan } from '@/api/canvasGroupRuns';
 import { CanvasGroupRunDialog } from './CanvasGroupRunDialog';
 import { CanvasNodeFlash } from './canvasNodeAttention';
+import { CanvasNodeLockButton } from './CanvasNodeLockButton';
+import type { CanvasNodeLockView } from '@/pages/canvas/canvasLock';
 import { AddIcon, CheckIcon, LoadingIcon, PlayIcon, SaveAssetIcon } from '@/components/ui/icons';
 import { Button } from '@/components/ui/button';
 import { SwapIcon } from '@/components/ui/swap-icon';
@@ -14,8 +16,8 @@ import type { CanvasNodeContextValue } from './CanvasEditorViews';
 import { EditableText } from '@/components/ui/editable-text';
 import { Hint } from '@/components/ui/tooltip';
 
-export function CanvasGroupFrame({ node, context, selected }: {
-  node: CanvasGroupNode; context: CanvasNodeContextValue; selected: boolean;
+export function CanvasGroupFrame({ node, context, selected, lock }: {
+  node: CanvasGroupNode; context: CanvasNodeContextValue; selected: boolean; lock?: CanvasNodeLockView;
 }) {
   const [plan, setPlan] = useState<GroupPlan | null>(null);
   const [pending, setPending] = useState<'plan' | 'start' | 'resume' | 'cancel' | null>(null);
@@ -65,7 +67,7 @@ export function CanvasGroupFrame({ node, context, selected }: {
         的节点不会被吞进来（要吞得去碰那个节点），见 normalizeCanvasGroups。 */}
     <CanvasNodeFlash nodeId={node.id} fast />
     <NodeResizer
-      isVisible={selected && !context.multiSelectionActive}
+      isVisible={selected && !lock?.frozen && !context.multiSelectionActive}
       minWidth={160} minHeight={120}
       color="var(--primary)"
       handleClassName="canvas-node-resize-handle pointer-events-auto"
@@ -92,6 +94,8 @@ export function CanvasGroupFrame({ node, context, selected }: {
       <EditableText value={node.title} maxLength={120} triggerLabel={`重命名分组 ${node.title}`}
         className="text-muted-foreground hover:text-foreground"
         onSave={title => context.renameNode(node.id, title)} />
+      {lock?.badge && <CanvasNodeLockButton badge={lock.badge} title={node.title}
+        onUnlock={context.unlockNode && (() => context.unlockNode?.(node.id))} onLocate={context.locateNode} />}
       {toolbar.mounted && <div role="toolbar" aria-label={`${node.title} 节点工具`} data-canvas-node-toolbar={node.id}
         data-phase={toolbar.phase} className="canvas-toolbar-presence nodrag nopan flex shrink-0 items-center">
         {!resumable && <Hint label={hasDraft ? '整体执行' : '组里没有可生成的节点'}>
@@ -105,7 +109,7 @@ export function CanvasGroupFrame({ node, context, selected }: {
         </Hint>}
         {context.saveGroupTemplate && <Button size="sm" variant="ghost" className="h-7"
           onClick={() => context.saveGroupTemplate?.({ id: node.id, title: node.title })}><SaveAssetIcon />存为模板</Button>}
-        <Hint label="解散分组，保留成员节点"><Button size="sm" variant="ghost" className="h-7" aria-label={`解散分组 ${node.title}`} onClick={() => context.deleteNode(node.id)}>解散</Button></Hint>
+        {!lock?.badge && <Hint label="解散分组，保留成员节点"><Button size="sm" variant="ghost" className="h-7" aria-label={`解散分组 ${node.title}`} onClick={() => context.deleteNode(node.id)}>解散</Button></Hint>}
       </div>}
       {progress && <Hint key={resumable ? run?.status : 'active'} label={run?.steps[failed]?.error}>
         <span role="status" tabIndex={failed >= 0 && resumable ? 0 : undefined}

@@ -27,6 +27,7 @@ export function useCanvasJobSync({
   mergeRunDocument,
   onError,
   onDocumentChanged,
+  onLocksChanged,
   onCanvasAgent,
   refreshGroupRuns,
 }: {
@@ -35,6 +36,8 @@ export function useCanvasJobSync({
   onError: (message: string) => void;
   /** 本项目的画布文档在服务端落盘（含 Agent 改动）→ 带上新 revision；由编辑器决定重载还是提示。 */
   onDocumentChanged?: (revision: number | null) => void;
+  /** 本画布的锁定变了（SSE canvas-locks-changed），以及 SSE 重连后补一次。 */
+  onLocksChanged?: () => void;
   refreshGroupRuns?: () => void;
   /** 本项目画布 Agent 的会话事件；借这条常驻连接给 Agent 按钮的状态点用，不再另开一条 SSE。 */
   onCanvasAgent?: (data: CanvasAgentEventPayload) => void;
@@ -43,6 +46,8 @@ export function useCanvasJobSync({
   onCanvasAgentRef.current = onCanvasAgent;
   const onDocumentChangedRef = useRef(onDocumentChanged);
   onDocumentChangedRef.current = onDocumentChanged;
+  const onLocksChangedRef = useRef(onLocksChanged);
+  onLocksChangedRef.current = onLocksChanged;
   const [jobs, setJobs] = useState<Job[]>([]);
   // 每一次本地乐观写入都推进 epoch。轮询在发请求前拍下 epoch，响应落地时若 epoch 变了，
   // 说明这份列表已经落后于本地，只能并进去，不能整体赋值。见 acceptCanvasJobs。
@@ -203,6 +208,9 @@ export function useCanvasJobSync({
         setJobs(current => acceptCanvasJobs(current, canvasJobs));
       }, () => undefined);
     },
+    onCanvasLocksChanged: data => {
+      if (data.project_id === projectId) onLocksChangedRef.current?.();
+    },
     onCanvasAgent: data => {
       if (data.project_id === projectId) onCanvasAgentRef.current?.(data);
     },
@@ -213,7 +221,7 @@ export function useCanvasJobSync({
     },
     // 重连后全量补一次：断连期间 / 队列满丢掉的事件靠这一下补齐。
     onGroupRunChanged: id => { if (id === projectId) refreshGroupRuns?.(); },
-    onConnect: () => { requestJobSync.current(); refreshGroupRuns?.(); },
+    onConnect: () => { requestJobSync.current(); refreshGroupRuns?.(); onLocksChangedRef.current?.(); },
   });
 
   return { jobs, acceptJobs, applyLocalJob, reset };

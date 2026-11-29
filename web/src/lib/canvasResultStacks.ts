@@ -5,6 +5,7 @@
  *  - 拆成节点的时机：这次生成结束时（页面在场）或第一次点「展开」时（旧数据）。
  *    `result_stack.run_id` 记住已拆过的那次生成，成员被删后不会按同一批结果长回来。
  *  - 重新生成替换旧成员；连了线、做过标注或被图层引用的旧成员移出结果组，保留为普通节点。
+ *  - 有效锁定的成员（locked）位置不动：换批、删封面时与「在用」的旧成员一样移出结果组，原地保留。
  */
 import type { CanvasDocument, CanvasImageNode, CanvasNode } from '@/schema/canvas';
 import type { Job } from '@/schema/jobs';
@@ -13,6 +14,8 @@ import { canvasNodeRenderedSize } from '@/pages/canvasEditorModel';
 
 /** 展开后相邻两张之间的间距（画布坐标）。 */
 export const RESULT_STACK_GAP = 16;
+
+const NO_LOCKS: ReadonlySet<string> = new Set();
 
 type ImageNode = CanvasImageNode;
 
@@ -80,11 +83,13 @@ export function settleResultStack(
   coverId: string,
   pending: { runId: string; versionIds: string[] },
   makeNodeId: () => string,
+  locked: ReadonlySet<string> = NO_LOCKS,
 ): CanvasDocument {
   const cover = document.nodes.find(node => node.id === coverId);
   if (!isImage(cover)) return document;
   const previous = resultStackMembers(document, cover);
-  const removed = new Set(previous.filter(member => !memberInUse(document, member)).map(member => member.id));
+  const removed = new Set(previous.filter(member => !locked.has(member.id) && !memberInUse(document, member))
+    .map(member => member.id));
   const created: ImageNode[] = pending.versionIds.map((versionId, index) => ({
     id: makeNodeId(),
     type: 'image',
@@ -113,11 +118,15 @@ export function settleResultStack(
     if (node.id === coverId) return [nextCover];
     return [node];
   });
-  return layoutResultStack({ ...document, nodes: [...nodes, ...created] }, coverId);
+  return layoutResultStack({ ...document, nodes: [...nodes, ...created] }, coverId, locked);
 }
 
-/** 成员在封面右侧一字排开、与封面顶端对齐。 */
-export function layoutResultStack(document: CanvasDocument, coverId: string): CanvasDocument {
+/** 成员在封面右侧一字排开、与封面顶端对齐；锁定的成员占着自己的格子但不改坐标。 */
+export function layoutResultStack(
+  document: CanvasDocument,
+  coverId: string,
+  locked: ReadonlySet<string> = NO_LOCKS,
+): CanvasDocument {
   const cover = document.nodes.find(node => node.id === coverId);
   if (!isImage(cover)) return document;
   const members = resultStackMembers(document, cover);
@@ -125,7 +134,7 @@ export function layoutResultStack(document: CanvasDocument, coverId: string): Ca
   const positions = new Map<string, { x: number; y: number }>();
   let x = cover.position.x + canvasNodeRenderedSize(cover, document.content_versions).width + RESULT_STACK_GAP;
   for (const member of members) {
-    positions.set(member.id, { x, y: cover.position.y });
+    if (!locked.has(member.id)) positions.set(member.id, { x, y: cover.position.y });
     x += canvasNodeRenderedSize(member, document.content_versions).width + RESULT_STACK_GAP;
   }
   let changed = false;
@@ -139,15 +148,19 @@ export function layoutResultStack(document: CanvasDocument, coverId: string): Ca
 }
 
 /** 每次提交后维持结果组的不变式：
- *  - 封面被删，成员连同它们的连线一起删（结果组是一个组件）；
+ *  - 封面被删，成员连同它们的连线一起删（结果组是一个组件）；锁定的成员原地保留为普通图片、连线保留；
  *  - 成员始终排在封面右侧：封面移动、改尺寸、换图、成员被删后都重新排一次。 */
-export function normalizeResultStacks(next: CanvasDocument, previous: CanvasDocument): CanvasDocument {
+export function normalizeResultStacks(
+  next: CanvasDocument,
+  previous: CanvasDocument,
+  locked: ReadonlySet<string> = NO_LOCKS,
+): CanvasDocument {
   const nextIds = new Set(next.nodes.map(node => node.id));
   const orphaned = new Set<string>();
   for (const node of previous.nodes) {
     if (!isImage(node) || nextIds.has(node.id)) continue;
     for (const id of node.data.result_stack?.member_node_ids ?? []) {
-      if (nextIds.has(id)) orphaned.add(id);
+      if (nextIds.has(id) && !locked.has(id)) orphaned.add(id);
     }
   }
   let document = orphaned.size ? {
@@ -159,14 +172,19 @@ export function normalizeResultStacks(next: CanvasDocument, previous: CanvasDocu
   } : next;
   for (const node of document.nodes) {
     if (isImage(node) && node.data.result_stack?.member_node_ids.length) {
-      document = layoutResultStack(document, node.id);
+      document = layoutResultStack(document, node.id, locked);
     }
   }
   return document;
 }
 
 /** 设为封面：封面与该成员交换图片（连同标注与打码），各自的连线跟着图片走。 */
-export function swapResultStackCover(document: CanvasDocument, coverId: string, memberId: string): CanvasDocument {
+export function swapResultStackCover(
+  document: CanvasDocument,
+  coverId: string,
+  memberId: string,
+  locked: ReadonlySet<string> = NO_LOCKS,
+): CanvasDocument {
   const cover = document.nodes.find(node => node.id === coverId);
   const member = document.nodes.find(node => node.id === memberId);
   if (!isImage(cover) || !isImage(member)) return document;
@@ -191,5 +209,5 @@ export function swapResultStackCover(document: CanvasDocument, coverId: string, 
       return source === edge.source_node_id && target === edge.target_node_id
         ? edge : { ...edge, source_node_id: source, target_node_id: target };
     }),
-  }, coverId);
+  }, coverId, locked);
 }

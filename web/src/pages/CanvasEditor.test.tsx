@@ -361,6 +361,8 @@ vi.mock('@/api/canvas', () => ({
   createCanvasReversePromptConfig: vi.fn(),
   dismissCanvasCandidate: vi.fn(),
   getCanvasDocument: vi.fn(),
+  getCanvasLocks: vi.fn(async () => ({ node_ids: [], revision: 0 })),
+  updateCanvasLocks: vi.fn(),
   listCanvasJobs: vi.fn(),
   listCanvasProjects: vi.fn(),
   renameCanvasProject: vi.fn(),

@@ -147,8 +147,13 @@ export function canvasArrangeTargets(
   return selected.filter(node => !carried.has(node.id));
 }
 
-/** 把节点移到新位置；分组移动时它的成员（没单独给位置的）跟着平移，与拖动分组一致。 */
-export function moveCanvasNodes(document: CanvasDocument, positions: ReadonlyMap<string, CanvasPoint>): CanvasDocument {
+/** 把节点移到新位置；分组移动时它的成员（没单独给位置的）跟着平移，与拖动分组一致。
+ *  immovable 里的节点（锁定的、含锁定成员的结果组封面）原地不动。 */
+export function moveCanvasNodes(
+  document: CanvasDocument,
+  positions: ReadonlyMap<string, CanvasPoint>,
+  immovable?: ReadonlySet<string>,
+): CanvasDocument {
   if (!positions.size) return document;
   const byId = new Map(document.nodes.map(node => [node.id, node]));
   const next = new Map(positions);
@@ -159,9 +164,10 @@ export function moveCanvasNodes(document: CanvasDocument, positions: ReadonlyMap
     const dy = position.y - group.position.y;
     for (const memberId of group.data.member_node_ids) {
       const member = byId.get(memberId);
-      if (member && !next.has(memberId)) next.set(memberId, { x: member.position.x + dx, y: member.position.y + dy });
+      if (member && !next.has(memberId) && !immovable?.has(memberId)) next.set(memberId, { x: member.position.x + dx, y: member.position.y + dy });
     }
   }
+  immovable?.forEach(id => next.delete(id));
   return {
     ...document,
     nodes: document.nodes.map(node => {

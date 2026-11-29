@@ -29,14 +29,15 @@ export function groupSharedNodes(doc:CanvasDocument, ids:string[]):CanvasNode {
     data:{member_node_ids:members.sort((a,b) => a.position.y-b.position.y || a.position.x-b.position.x).map(node=>node.id)}};
 }
 
-export function dragPositions(doc:CanvasDocument, moved:{id:string;position:CanvasPoint}[]) {
+/** 拖动的节点加上跟着走的成员；immovable（房主锁定的）不带上，否则整批会被房主拒绝。 */
+export function dragPositions(doc:CanvasDocument, moved:{id:string;position:CanvasPoint}[], immovable?:ReadonlySet<string>) {
   const positions:Record<string,CanvasPoint> = Object.fromEntries(moved.map(node => [node.id,node.position]));
   for (const group of doc.nodes) {
     if (group.type !== 'group' || !positions[group.id]) continue;
     const end = positions[group.id];
     for (const id of group.data.member_node_ids) {
       const member = doc.nodes.find(node => node.id === id);
-      if (member && !positions[id]) positions[id] = {x:member.position.x+end.x-group.position.x,y:member.position.y+end.y-group.position.y};
+      if (member && !positions[id] && !immovable?.has(id)) positions[id] = {x:member.position.x+end.x-group.position.x,y:member.position.y+end.y-group.position.y};
     }
   }
   for (const cover of doc.nodes) {
@@ -44,8 +45,10 @@ export function dragPositions(doc:CanvasDocument, moved:{id:string;position:Canv
     const dx = positions[cover.id].x - cover.position.x;
     const dy = positions[cover.id].y - cover.position.y;
     for (const member of resultStackMembers(doc,cover)) {
+      if (immovable?.has(member.id)) continue;
       positions[member.id] = {x:member.position.x + dx, y:member.position.y + dy};
     }
   }
+  immovable?.forEach(id => { delete positions[id]; });
   return positions;
 }

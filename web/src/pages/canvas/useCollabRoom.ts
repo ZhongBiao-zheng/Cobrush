@@ -75,6 +75,8 @@ export class PerUserUndoStack {
 
 export function useCollabRoom(path: string | null, onRevision?: (revision:number) => void) {
   const [document, setDocument] = useState<CanvasDocument | null>(null);
+  /** 房主直接锁定的节点（协作消息顶层 locked_node_ids）；null = 这条连接还没收到过（旧房主不发）。 */
+  const [lockedNodeIds, setLockedNodeIds] = useState<string[] | null>(null);
   const [members, setMembers] = useState<RoomMember[]>([]);
   const [clientId, setClientId] = useState('');
   const [mode, setMode] = useState<CollabMode>('view');
@@ -107,6 +109,7 @@ export function useCollabRoom(path: string | null, onRevision?: (revision:number
     const confirmedOps = confirmed.current;
     latest.current = null;
     setDocument(null);
+    setLockedNodeIds(null);
     setClosed('');
     setReconnecting(false);
     const pendingOps = pending.current;
@@ -124,6 +127,8 @@ export function useCollabRoom(path: string | null, onRevision?: (revision:number
       socket.onmessage = ({data}) => {
         if (!active) return;
         const event = JSON.parse(data);
+        if (Array.isArray(event.locked_node_ids)) setLockedNodeIds(event.locked_node_ids);
+        if (event.type === 'locks_changed') return;
         if (event.type === 'hello_snapshot') {
           tries = 0;
           self = event.client_id;
@@ -245,7 +250,7 @@ export function useCollabRoom(path: string | null, onRevision?: (revision:number
     history.current.applied({opId:result.op_id,revision:result.revision,touched:result.touched_node_ids},null);
     setHistoryTick(value=>value+1);
   }
-  return {recordCommand,document, members, clientId, mode, allowBorrow:borrow, connected, closed, reconnecting, submit, submitAndWait, updatePresence,
+  return {recordCommand,document, lockedNodeIds, members, clientId, mode, allowBorrow:borrow, connected, closed, reconnecting, submit, submitAndWait, updatePresence,
     undo:() => restore('past'), redo:() => restore('future'), canUndo:history.current.available('past'),
     /** 撤销栈顶那一步的 op_id：撤销提示据此判断「撤销」还指不指向它那一次。 */
     undoTop:history.current.past.at(-1)?.opId ?? null,

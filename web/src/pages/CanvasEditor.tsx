@@ -37,7 +37,7 @@ import {
   useStore,
   useStoreApi,
 } from '@xyflow/react';
-import { BrushIcon, AddImageIcon, AddIcon, AiIcon, AudioFileIcon, MusicFileIcon, BackIcon, BlankIcon, ChevronDownIcon, CloseIcon, CompareIcon, CopyIcon, DeleteIcon, DotGridIcon, DownloadIcon, EditIcon, ExpandIcon, FitScreenIcon, GridIcon, HelpIcon, HideIcon, ImageFileIcon, InfoIcon, LayersIcon, LibraryIcon, LoadingIcon, MinimapIcon, MinusIcon, MoreIcon, ParamsIcon, RedoIcon, SearchIcon, SelectIcon, SettingsIcon, ShowIcon, TextFileIcon, TextIcon, TidyGridIcon, UndoIcon, UploadIcon, VideoFileIcon } from '@/components/ui/icons';
+import { BrushIcon, AddImageIcon, AddIcon, AiIcon, AudioFileIcon, MusicFileIcon, BackIcon, BlankIcon, ChevronDownIcon, CloseIcon, CompareIcon, CopyIcon, DeleteIcon, DotGridIcon, DownloadIcon, EditIcon, ExpandIcon, FitScreenIcon, GridIcon, HelpIcon, HideIcon, ImageFileIcon, InfoIcon, LayersIcon, LibraryIcon, LoadingIcon, LockIcon, MinimapIcon, MinusIcon, MoreIcon, ParamsIcon, RedoIcon, SearchIcon, SelectIcon, SettingsIcon, ShowIcon, TextFileIcon, TextIcon, TidyGridIcon, UndoIcon, UnlockIcon, UploadIcon, VideoFileIcon } from '@/components/ui/icons';
 import { currentHostNodeType, isHostPluginId, loadHostPlugin, useHostPlugins, type HostPluginApi } from '@/plugin-host/hostPlugins';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
@@ -133,6 +133,11 @@ import {
   type CanvasArrangeBox, type CanvasArrangeCommand,
 } from './canvas/canvasArrange';
 import { canEditCanvasDocument, canvasEditingLost, useCanvasArrangeShortcuts } from './canvas/useCanvasArrangeShortcuts';
+import {
+  CANVAS_LOCKED_NOTICE, canvasImmovableIds, canvasKeptLockedNotice, canvasLockedDeletionSuffix, canvasLockOrigins,
+  canvasInheritedLock, canvasLockedLayerViews, canvasLockToggle, canvasNodeLockView, keepCanvasLockedNodes, partitionCanvasLockedDeletion,
+} from './canvas/canvasLock';
+import { useCanvasLocks } from './canvas/useCanvasLocks';
 import { canvasViewableVersionId, isCanvasViewKey, useCanvasViewShortcut } from './canvas/useCanvasViewShortcut';
 import { canvasShownEndpoint, useCanvasLinkNavigation } from './canvas/useCanvasLinkNavigation';
 import { ChevronLeftIcon, ChevronRightIcon } from '@/components/ui/icons';
@@ -735,6 +740,7 @@ function CanvasEditorInner({
     liveLayout: LiveNodeLayout | undefined;
     hidden: boolean;
     stackMember: boolean;
+    lockKey: string;
     shownVersionId: string | null;
     flowNode: FlowNode;
   }>());
@@ -997,11 +1003,17 @@ function CanvasEditorInner({
   }, [agentIndicator]);
   const { latest: groupRuns, steps: groupSteps, refresh: refreshGroupRuns } = useCanvasGroupRuns(
     projectId, !!document?.nodes.some(node => node.type === 'group'));
+  // 锁定状态只来自 locks.json：与文档并行读取，SSE canvas-locks-changed 或重连后重读。
+  const persistNowRef = useRef<() => Promise<boolean>>(async () => false);
+  const {
+    directIds: directLockedIds, refresh: refreshLocks, write: writeLocks, effectiveIn: lockedIn,
+  } = useCanvasLocks(projectId, () => persistNowRef.current());
   const { jobs, acceptJobs, applyLocalJob, reset: resetJobSync } = useCanvasJobSync({
     projectId,
     mergeRunDocument,
     onError: setError,
     onDocumentChanged: revision => remoteDocumentChanged.current(revision),
+    onLocksChanged: () => void refreshLocks(),
     onCanvasAgent: onAgentEvent,
     refreshGroupRuns,
   });
@@ -1414,6 +1426,16 @@ function CanvasEditorInner({
           void reloadDocumentRef.current().catch(reloadError => setError(errorText(reloadError)));
           throw saveError;
         }
+        if (saveError instanceof ApiError && saveError.code === 'canvas_node_locked') {
+          // 改到了锁定节点（锁在别处刚加上）：重试只会一直被拒。停掉退避，按服务端的锁与文档重载，
+          // 锁定节点回到服务端的样子，其余本地改动合并后再存。
+          clearSaveRetry();
+          notify.error(saveError.reason ?? errorText(saveError));
+          void refreshLocks()
+            .then(() => reloadDocumentRef.current())
+            .catch(reloadError => setError(errorText(reloadError)));
+          throw saveError;
+        }
         // 不再弹报错条：按退避自动重试，状态只在顶栏胶囊里（规格 2.4）。原因放在胶囊的 Hint 里。
         setSaveErrorDetail(errorText(saveError));
         scheduleSaveRetry();
@@ -1425,7 +1447,7 @@ function CanvasEditorInner({
     });
     saveInFlight.current = promise;
     return promise;
-  }, [projectId]);
+  }, [projectId, refreshLocks]);
   const flushSaveRef = useRef(flushSave);
   flushSaveRef.current = flushSave;
   useEffect(() => {
@@ -1499,7 +1521,8 @@ function CanvasEditorInner({
     const merge = sameProject && before && base
       ? mergeRemoteCanvasDocument(base, before, remoteDocument, pinned)
       : { document: remoteDocument, keptLocal: false };
-    const reloaded = merge.document;
+    // 合并会留下本页对锁定节点的改动；锁以服务端为准，锁定节点一律取服务端的样子。
+    const reloaded = keepCanvasLockedNodes(merge.document, remoteDocument, lockedIn(remoteDocument.nodes)).document;
     const keptPending = new Map([...pendingTextVersions.current].filter(([nodeId, versionId]) => (
       reloaded.nodes.some(node => node.id === nodeId && isContentNode(node) && node.data.current_version_id === versionId)
     )));
@@ -1526,7 +1549,7 @@ function CanvasEditorInner({
     setSaveErrorDetail(null);
     setError(null);
     setErrorAction(null);
-  }, [projectId, recordExternalRound, sharedOwner]);
+  }, [lockedIn, projectId, recordExternalRound, sharedOwner]);
   reloadDocumentRef.current = reloadDocumentFromServer;
   remoteDocumentChanged.current = (revision: number | null) => {
     if (revision === null || revision <= serverRevision.current) return;
@@ -1661,6 +1684,7 @@ function CanvasEditorInner({
     }
     return true;
   }, [flushSave]);
+  persistNowRef.current = persistNow;
 
   /** 离开画布前先存；存不进去时报错条给「仍然离开」（明说会丢掉未保存的改动），不把人困在画布里。 */
   const leaveCanvas = useCallback((go: () => void) => {
@@ -1693,11 +1717,13 @@ function CanvasEditorInner({
       } else if (history.current.future.length) {
         history.current.future = [];
       }
-      return normalizeCommittedDocument(updater(current), current);
+      // 有效锁定的节点存在、位置、尺寸不变：任何本地编辑都不能改到它们（服务端守卫同一条规则）。
+      const locked = lockedIn(current.nodes);
+      return keepCanvasLockedNodes(normalizeCommittedDocument(updater(current), current, locked), current, locked).document;
     });
     dirtyVersion.current += 1;
     setDirtySignal(dirtyVersion.current);
-  }, []);
+  }, [lockedIn]);
 
   /** 「撤销本轮」：只反转这一轮 Agent 落盘的改动，从后往前逐步三方合并（基准 = 那一步之后，
    *  本页 = 现在，目标 = 那一步之前）。之后用户自己的编辑原样保留；这一轮改过、之后又被改过的节点 /
@@ -1712,9 +1738,11 @@ function CanvasEditorInner({
       reverted = mergeRemoteCanvasDocument(step.after, reverted, step.before, pinned).document;
     }
     const conflicts = canvasRoundUndoConflicts(round.steps, reverted);
-    commit(() => ({ ...reverted, viewport: current.viewport }), true);
+    const kept = keepCanvasLockedNodes(reverted, current, lockedIn(current.nodes));
+    commit(() => ({ ...kept.document, viewport: current.viewport }), true);
     if (conflicts > 0) notify.info(`有 ${conflicts} 处在本轮之后又改过，保留了现在的样子`);
-  }, [commit]);
+    if (kept.kept > 0) notify.info(canvasKeptLockedNotice(kept.kept));
+  }, [commit, lockedIn]);
   undoExternalRoundRef.current = undoExternalRound;
 
   const previewNodeResize = useCallback((nodeId: string, layout: Omit<LiveNodeLayout, 'nodeId'>) => {
@@ -1778,6 +1806,10 @@ function CanvasEditorInner({
     });
   }, [collapsedStackMemberIds]);
 
+  // 有效锁（含继承）与不能移动的节点（再加上含锁定成员的结果组封面）。
+  const lockOrigins = useMemo(() => canvasLockOrigins(document?.nodes ?? [], directLockedIds), [directLockedIds, document?.nodes]);
+  const effectiveLockedIds = useMemo<ReadonlySet<string>>(() => new Set(lockOrigins.keys()), [lockOrigins]);
+  const immovableIds = useMemo(() => canvasImmovableIds(document?.nodes ?? [], effectiveLockedIds), [document?.nodes, effectiveLockedIds]);
   const pendingHandleNode = createMenu?.compareSlot ? undefined : createMenu?.sourceId;
   const pendingHandleClass = createMenu?.sourceHandle === 'target' ? 'canvas-pending-left' : 'canvas-pending-right';
   const flowNodes = useMemo<FlowNode[]>(() => {
@@ -1790,6 +1822,8 @@ function CanvasEditorInner({
       const selected = selectedNodeIds.has(node.id);
       const liveLayout = liveNodeLayout?.nodeId === node.id ? liveNodeLayout : undefined;
       const stackMember = resultStackOwnerById.has(node.id);
+      const lock = canvasNodeLockView(lockOrigins.get(node.id), immovableIds.has(node.id));
+      const lockKey = lock?.key ?? '';
       const hidden = collapsedStackMemberIds.has(node.id);
       const currentImageVersionId = node.type === 'image' ? node.data.current_version_id : null;
       if (node.type === 'image' && !revealedImageVersions.current.has(node.id)) {
@@ -1805,6 +1839,7 @@ function CanvasEditorInner({
         && cached.liveLayout === liveLayout
         && cached.hidden === hidden
         && cached.stackMember === stackMember
+        && cached.lockKey === lockKey
         && cached.shownVersionId === shownVersionId
       ) return cached.flowNode;
       const sizedNode = node.type === 'image' && shownVersionId !== currentImageVersionId
@@ -1826,11 +1861,11 @@ function CanvasEditorInner({
         },
         selected,
         hidden,
-        // 成员的位置由封面决定（拖封面整组移动），自己不能单独拖走。
-        draggable: !stackMember,
-        data: { domain: node },
+        // 成员的位置由封面决定（拖封面整组移动），自己不能单独拖走；锁定的、含锁定成员的封面不能拖。
+        draggable: !stackMember && !lock?.view.frozen,
+        data: lock ? { domain: node, lock: lock.view } : { domain: node },
       };
-      flowNodeCache.current.set(node.id, { node, selected, liveLayout, hidden, stackMember, shownVersionId, flowNode });
+      flowNodeCache.current.set(node.id, { node, selected, liveLayout, hidden, stackMember, lockKey, shownVersionId, flowNode });
       return flowNode;
     });
     for (const id of flowNodeCache.current.keys()) {
@@ -1861,7 +1896,7 @@ function CanvasEditorInner({
       });
     }
     return next;
-  }, [pendingHandleNode, pendingHandleClass, collapsedStackMemberIds, document?.content_versions, document?.nodes, liveNodeLayout, mediaPlaceholders, resultStackOwnerById, revealRevision, selectedNodeIds]);
+  }, [pendingHandleNode, pendingHandleClass, collapsedStackMemberIds, document?.content_versions, document?.nodes, immovableIds, liveNodeLayout, lockOrigins, mediaPlaceholders, resultStackOwnerById, revealRevision, selectedNodeIds]);
 
   const activeNodeId = hoveredNodeId ?? (
     selectedNodeIds.size === 1 ? selectedNodeIds.values().next().value ?? null : null
@@ -1992,9 +2027,11 @@ function CanvasEditorInner({
       // 同阶，于是 O(n²)，而且拖动期间每一帧都要跑一次。
       const movedTo = new Map<string, XYPosition>();
       const removedNodeIds = new Set<string>();
+      const locked = lockedIn(current.nodes);
+      const immovable = canvasImmovableIds(current.nodes, locked);
       for (const change of graphChanges) {
-        if (change.type === 'position' && change.position) movedTo.set(change.id, change.position);
-        if (change.type === 'remove') removedNodeIds.add(change.id);
+        if (change.type === 'position' && change.position && !immovable.has(change.id)) movedTo.set(change.id, change.position);
+        if (change.type === 'remove' && !locked.has(change.id)) removedNodeIds.add(change.id);
       }
       for (const group of current.nodes) {
         if (group.type !== 'group') continue;
@@ -2004,7 +2041,7 @@ function CanvasEditorInner({
         const dy = destination.y - group.position.y;
         for (const id of group.data.member_node_ids) {
           const member = current.nodes.find(node => node.id === id);
-          if (member && !movedTo.has(id)) movedTo.set(id, { x: member.position.x + dx, y: member.position.y + dy });
+          if (member && !movedTo.has(id) && !immovable.has(id)) movedTo.set(id, { x: member.position.x + dx, y: member.position.y + dy });
         }
       }
       const nodes: CanvasNode[] = [];
@@ -2026,7 +2063,7 @@ function CanvasEditorInner({
       resizePreviewFrame.current = null;
       setLiveNodeLayout(null);
     }
-  }, [commit, snapController, updateMediaPlaceholders]);
+  }, [commit, lockedIn, snapController, updateMediaPlaceholders]);
 
   const onConnect = useCallback((connection: Connection) => {
     const document = latestDocument.current;
@@ -2482,6 +2519,12 @@ function CanvasEditorInner({
     if (current && sameKindKey && canvasSameKindIds(current.nodes, sameKindKey, collapsedStackMemberIdsRef.current).length > 1) {
       items.push({ key: 'select-same', label: '选择同类节点', icon: <SelectIcon />, onSelect: () => selectSameKind(sameKindKey) });
     }
+    const lockToggle = selectionLockToggle(selectedNodeIds);
+    if (lockToggle) {
+      items.push({ key: 'lock', label: lockToggle.action === 'lock' ? '锁定' : '解锁',
+        icon: lockToggle.action === 'lock' ? <LockIcon /> : <UnlockIcon />, shortcut: CANVAS_LOCK_KEYS,
+        onSelect: toggleSelectionLocked });
+    }
     if (selected.length > 1) {
       items.push({ key: 'group', label: '分组', icon: <LayersIcon />, shortcut: `${CANVAS_MOD_KEY} G`, onSelect: () => groupSelectionRef.current() });
     }
@@ -2550,11 +2593,18 @@ function CanvasEditorInner({
   const cancelRunRef = useRef<(runId: string) => Promise<void>>(async () => undefined);
 
   const deleteCanvasItems = useCallback((
-    nodeIds: ReadonlySet<string>,
+    requestedNodeIds: ReadonlySet<string>,
     connectionIds: ReadonlySet<string>,
   ) => {
-    if (nodeIds.size === 0 && connectionIds.size === 0) return;
+    if (requestedNodeIds.size === 0 && connectionIds.size === 0) return;
     const nodes = latestDocument.current?.nodes ?? [];
+    // 有效锁定的节点跳过，其余照删；全是锁定的就只提示。
+    const { deletable: nodeIds, lockedCount } = partitionCanvasLockedDeletion(requestedNodeIds, lockedIn(nodes));
+    const lockedSuffix = canvasLockedDeletionSuffix(lockedCount);
+    if (nodeIds.size === 0 && lockedCount) {
+      notify.info(CANVAS_LOCKED_NOTICE);
+      if (connectionIds.size === 0) return;
+    }
     const blocked = canvasDeletionBlockedMessage(nodes, nodeIds, jobsByRunId);
     if (blocked) {
       setError(blocked);
@@ -2581,7 +2631,7 @@ function CanvasEditorInner({
       // 按删除前后实际少了多少个节点计数：删收起的结果组封面会连带成员，只数选中的会少报。
       const removed = Math.max(nodeIds.size, snapshot.nodes.length - (latestDocument.current?.nodes.length ?? snapshot.nodes.length));
       const message = nodeIds.size
-        ? removed === 1 ? '已删除节点' : `已删除 ${removed} 个节点`
+        ? `${removed === 1 ? '已删除节点' : `已删除 ${removed} 个节点`}${lockedSuffix ? `，${lockedSuffix}` : ''}`
         : connectionIds.size === 1 ? '已删除连线' : `已删除 ${connectionIds.size} 条连线`;
       notify.undo(message, () => undoToRef.current(snapshot));
     };
@@ -2610,10 +2660,10 @@ function CanvasEditorInner({
       return { ...next, nodes: next.nodes.filter(node => !nodeIds.has(node.id)) };
     }, true);
     window.requestAnimationFrame(() => announce(snapshot));
-    setSelectedNodeIds(new Set());
+    setSelectedNodeIds(lockedCount ? new Set([...requestedNodeIds].filter(id => !nodeIds.has(id))) : new Set());
     setSelectedConnectionIds(new Set());
     requestAnimationFrame(() => editorRegionRef.current?.focus());
-  }, [commit, jobsByRunId]);
+  }, [commit, jobsByRunId, lockedIn]);
 
   const deleteSelection = useCallback(() => {
     deleteCanvasItems(selectedNodeIds, selectedConnectionIds);
@@ -3747,6 +3797,10 @@ function CanvasEditorInner({
   }, [commit]);
 
   const deleteNode = useCallback((nodeId: string) => {
+    if (lockedIn(latestDocument.current?.nodes ?? []).has(nodeId)) {
+      notify.info(CANVAS_LOCKED_NOTICE);
+      return;
+    }
     const blocked = canvasDeletionBlockedMessage(
       latestDocument.current?.nodes ?? [],
       new Set([nodeId]),
@@ -3769,7 +3823,10 @@ function CanvasEditorInner({
       return next;
     });
     requestAnimationFrame(() => editorRegionRef.current?.focus());
-  }, [commit, jobsByRunId]);
+  }, [commit, jobsByRunId, lockedIn]);
+
+  /** 节点标题旁的锁：点一下解锁（图标消失即反馈，不另弹提示）。 */
+  const unlockNode = useCallback((nodeId: string) => { void writeLocks('unlock', [nodeId], false); }, [writeLocks]);
 
   const reportError = useCallback((message: string) => setError(message), []);
 
@@ -4121,7 +4178,10 @@ function CanvasEditorInner({
     history.current.past.push(current);
     history.current.past = history.current.past.slice(-50);
     history.current.future = [];
-    const next = normalizeCommittedDocument(withLayerStackFromSource(current, stack, source.id), current);
+    const locked = lockedIn(current.nodes);
+    const next = keepCanvasLockedNodes(
+      normalizeCommittedDocument(withLayerStackFromSource(current, stack, source.id), current, locked), current, locked,
+    ).document;
     latestDocument.current = next;
     setDocument(next);
     dirtyVersion.current += 1;
@@ -4130,7 +4190,7 @@ function CanvasEditorInner({
     setSelectedConnectionIds(new Set());
     setSelectedNodeIds(new Set([stack.id]));
     await submitLayerDecomposition(stack.id);
-  }, [submitLayerDecomposition]);
+  }, [lockedIn, submitLayerDecomposition]);
 
   const cancelRun = useCallback(async (runId: string) => {
     setError(null);
@@ -4305,6 +4365,16 @@ function CanvasEditorInner({
   const expandLayerStack = useCallback((nodeId: string) => {
     const current = latestDocument.current;
     if (!current) return;
+    // 已展开过、且展开的分组或素材在有效锁内：不重排（不改位置尺寸），只把视口带过去。
+    const lockedViews = canvasLockedLayerViews(current, nodeId, lockedIn(current.nodes));
+    if (lockedViews.length) {
+      const bounds = canvasArrangeBounds(lockedViews.map(node => ({
+        id: node.id, ...node.position, ...canvasNodeRenderedSize(node, current.content_versions),
+      })));
+      if (bounds) void runViewportCommand(() => fitBounds(bounds, { duration: viewportMotionMs(MOTION_DURATION.fast), padding: 0.14 }));
+      notify.info('图层已锁定，未重排');
+      return;
+    }
     try {
       const expanded = expandCanvasLayerStack(current, nodeId, makeId);
       const replaced = new Set(expanded.nodes.map(node => node.id));
@@ -4328,7 +4398,7 @@ function CanvasEditorInner({
     } catch (error) {
       setError((error as Error).message);
     }
-  }, [commit, fitBounds, runViewportCommand]);
+  }, [commit, fitBounds, lockedIn, runViewportCommand]);
 
   /** 撤销 / 重做之后点出变化在哪（Q7）：视口里的受影响节点闪一圈描边；一处都看不到时边缘给胶囊。 */
   const announceHistoryChange = useCallback((action: '撤销' | '重做', before: CanvasDocument, after: CanvasDocument) => {
@@ -4350,6 +4420,17 @@ function CanvasEditorInner({
     if (historyHintTimer.current !== null) window.clearTimeout(historyHintTimer.current);
   }, []);
 
+  /** 撤销 / 重做恢复快照时，当前有效锁定的节点保留现在的存在、位置与尺寸（锁定 / 解锁不进撤销栈）。
+   *  有保留时按空间关系重算一次分组成员（只移出），锁定分组的成员表不动。 */
+  const restoreKeepingLocked = useCallback((snapshot: CanvasDocument, current: CanvasDocument) => {
+    const locked = lockedIn(current.nodes);
+    const kept = keepCanvasLockedNodes(snapshot, current, locked);
+    if (!kept.kept) return kept;
+    // 分组整理里的 syncLayerMaterials 会改素材尺寸：整理完再按锁收一次。
+    const regrouped = normalizeCanvasGroups(kept.document, null, locked);
+    return { document: keepCanvasLockedNodes(regrouped, current, locked).document, kept: kept.kept };
+  }, [lockedIn]);
+
   /** 撤销到撤销栈里的某一步（不传 = 上一步）。Agent 一轮的「撤销本轮」传那一轮之前的快照：
    *  之后用户又做过的编辑一并退回，重做一次即可回到撤销前。 */
   const undoTo = useCallback((target?: CanvasDocument) => {
@@ -4366,8 +4447,9 @@ function CanvasEditorInner({
     }
     history.current.past = past.slice(0, index);
     history.current.future.push(document);
+    const lockedKept = restoreKeepingLocked(restoreImageEditRunState(previous, document, jobsByRunId), document);
     const restored = syncDraftLayerStackSources({
-      ...restoreImageEditRunState(previous, document, jobsByRunId),
+      ...lockedKept.document,
       revision: document.revision,
       updated_at: new Date().toISOString(),
       // 镜头既不进撤销栈也不被撤销还原：撤销时把用户当前的取景留住，不要把画布甩回快照拍下时
@@ -4382,7 +4464,8 @@ function CanvasEditorInner({
     dirtyVersion.current += 1;
     setDirtySignal(dirtyVersion.current);
     announceHistoryChange('撤销', document, restored);
-  }, [announceHistoryChange, document, jobsByRunId]);
+    if (lockedKept.kept > 0) notify.info(canvasKeptLockedNotice(lockedKept.kept));
+  }, [announceHistoryChange, document, jobsByRunId, restoreKeepingLocked]);
   undoToRef.current = undoTo;
   const undo = useCallback(() => undoTo(), [undoTo]);
   // 菜单里的撤销 / 重做按栈是否为空置灰；栈是 ref，跟着文档变化重算即可。
@@ -4394,8 +4477,9 @@ function CanvasEditorInner({
     if (!next || !document) return;
     if (blockedHistory.current.has(next)) {notify.info('该节点已被他人修改，无法重做');return;}
     history.current.past.push(document);
+    const lockedKept = restoreKeepingLocked(restoreImageEditRunState(next, document, jobsByRunId), document);
     const restored = syncDraftLayerStackSources({
-      ...restoreImageEditRunState(next, document, jobsByRunId),
+      ...lockedKept.document,
       revision: document.revision,
       updated_at: new Date().toISOString(),
       viewport: document.viewport,
@@ -4408,7 +4492,8 @@ function CanvasEditorInner({
     dirtyVersion.current += 1;
     setDirtySignal(dirtyVersion.current);
     announceHistoryChange('重做', document, restored);
-  }, [announceHistoryChange, document, jobsByRunId]);
+    if (lockedKept.kept > 0) notify.info(canvasKeptLockedNotice(lockedKept.kept));
+  }, [announceHistoryChange, document, jobsByRunId, restoreKeepingLocked]);
 
   const groupSelectionRef = useRef(groupSelection);
   groupSelectionRef.current = groupSelection;
@@ -4468,10 +4553,32 @@ function CanvasEditorInner({
     }, true);
   }
 
-  /** 对齐、分布、微移要动的节点：结果组成员跟着封面走，不单独动；分组带着成员走。 */
+  /** 对齐、分布、微移要动的节点：结果组成员跟着封面走，不单独动；分组带着成员走；锁定的原地不动。 */
   function arrangeTargets(selection: ReadonlySet<string> = latestSelectedNodeIds.current) {
     return canvasArrangeTargets(latestDocument.current?.nodes ?? [], selection,
-      id => resultStackOwnerById.has(id));
+      id => resultStackOwnerById.has(id) || immovableIds.has(id));
+  }
+
+  /** 选区的锁定切换：有未锁定的就锁上它们，否则解开其中直接锁定的；只剩继承锁时为 null。 */
+  function selectionLockToggle(selection: ReadonlySet<string> = latestSelectedNodeIds.current) {
+    return canvasLockToggle(selection, directLockedIds, lockedIn(latestDocument.current?.nodes ?? []));
+  }
+
+  /** ⌘⇧L / 右键 / ⌘K：锁定或解锁选中节点。锁定不进撤销栈，toast 的「撤销」= 解锁。 */
+  function toggleSelectionLocked() {
+    if (!canEditCanvasDocument() || !latestSelectedNodeIds.current.size) return;
+    const toggle = selectionLockToggle();
+    if (toggle) {
+      void writeLocks(toggle.action, toggle.ids);
+      return;
+    }
+    const [first] = latestSelectedNodeIds.current;
+    notify.info(canvasInheritedLock(lockOrigins.get(first))?.label ?? CANVAS_LOCKED_NOTICE);
+  }
+
+  /** 移动节点时跟着走的分组成员里，锁定的留在原地。 */
+  function moveUnlockedNodes(current: CanvasDocument, positions: ReadonlyMap<string, XYPosition>) {
+    return moveCanvasNodes(current, positions, canvasImmovableIds(current.nodes, lockedIn(current.nodes)));
   }
 
   /** 节点在画布坐标里的外框：优先用 xyflow 实测尺寸。 */
@@ -4517,14 +4624,14 @@ function CanvasEditorInner({
       const box = boxById.get(id)!;
       return [id, { x: node.position.x + point.x - box.x, y: node.position.y + point.y - box.y }] as const;
     }));
-    commit(current => moveCanvasNodes(current, positions), true);
+    commit(current => moveUnlockedNodes(current, positions), true);
   }
 
   function nudgeSelection(dx: number, dy: number, startStep: boolean) {
     const targets = arrangeTargets();
     if (!targets.length) return false;
     const positions = new Map(targets.map(node => [node.id, { x: node.position.x + dx, y: node.position.y + dy }]));
-    commit(current => moveCanvasNodes(current, positions), startStep);
+    commit(current => moveUnlockedNodes(current, positions), startStep);
     return true;
   }
 
@@ -4557,6 +4664,7 @@ function CanvasEditorInner({
     arrange: arrangeSelection,
     nudge: nudgeSelection,
     duplicate: duplicateSelection,
+    toggleLock: toggleSelectionLocked,
     zoomIn: zoomInStep,
     zoomOut: zoomOutStep,
     zoomToActual,
@@ -4681,7 +4789,8 @@ function CanvasEditorInner({
     });
     if (opening) {
       const pending = pendingResultStack(cover, jobsByResultNodeIdRef.current.get(coverId));
-      if (pending) commit(current => settleResultStack(current, coverId, pending, () => makeId('image')), true);
+      if (pending) commit(current => settleResultStack(current, coverId, pending, () => makeId('image'),
+        lockedIn(current.nodes)), true);
       // 现场拆出的成员要等新文档提交后才存在：入场起点在提交后的 layout effect 里按同一份文档算。
       resultStackEntranceQueue.current.add(coverId);
       setExpandedResultStackIds(current => new Set(current).add(coverId));
@@ -4705,7 +4814,7 @@ function CanvasEditorInner({
       // 成员此时已卸载；万一还挂着（比如正在重新生成），别把透明态留在外壳上。
       window.requestAnimationFrame(() => clearStackMemberMotion(shells));
     });
-  }, [commit, resultStackMemberMotions]);
+  }, [commit, lockedIn, resultStackMemberMotions]);
 
   // 展开后的这次提交里登记成员入场：成员节点挂载（xyflow 在之后的 effect 里同步节点）时各取一次。
   useLayoutEffect(() => {
@@ -4720,9 +4829,14 @@ function CanvasEditorInner({
   }, [document, expandedResultStackIds, resultStackMemberMotions]);
 
   const setResultStackCover = useCallback((coverId: string, memberId: string) => {
-    commit(current => swapResultStackCover(current, coverId, memberId), true);
+    const locked = lockedIn(latestDocument.current?.nodes ?? []);
+    if (locked.has(coverId) || locked.has(memberId)) {
+      notify.info(CANVAS_LOCKED_NOTICE);
+      return;
+    }
+    commit(current => swapResultStackCover(current, coverId, memberId, lockedIn(current.nodes)), true);
     setSelectedNodeIds(new Set([coverId]));
-  }, [commit]);
+  }, [commit, lockedIn]);
 
   // 生成在页面上结束时，把这一批的其余结果拆成结果组成员（替换上一批）。只认这次会话里
   // 亲眼看到从「生成中」变成结束的那次：打开画布时早已结束的旧数据留到点「展开」再拆。
@@ -4748,13 +4862,17 @@ function CanvasEditorInner({
     }
     if (!settled.length) return;
     // 和服务端合并结果一样，不进撤销历史、也不清掉重做。
-    setDocument(document => document ? normalizeCommittedDocument(settled.reduce(
-      (next, { coverId, pending }) => settleResultStack(next, coverId, pending, () => makeId('image')),
-      document,
-    ), document) : document);
+    setDocument(document => {
+      if (!document) return document;
+      const locked = lockedIn(document.nodes);
+      return normalizeCommittedDocument(settled.reduce(
+        (next, { coverId, pending }) => settleResultStack(next, coverId, pending, () => makeId('image'), locked),
+        document,
+      ), document, locked);
+    });
     dirtyVersion.current += 1;
     setDirtySignal(dirtyVersion.current);
-  }, [jobsByResultNodeId]);
+  }, [jobsByResultNodeId, lockedIn]);
 
   const reversePromptConfiguredNodeIds = useMemo(() => {
     const configured = new Set<string>();
@@ -6206,6 +6324,7 @@ function CanvasEditorInner({
     editVideo,
     saveImageToolbarPreferences: persistImageToolbarPreferences,
     deleteNode,
+    unlockNode,
     runFailureAction,
   }), [
     groupRuns, groupSteps, refreshGroupRuns,
@@ -6227,6 +6346,7 @@ function CanvasEditorInner({
     locateNode,
     createLayerDecomposition,
     deleteNode,
+    unlockNode,
     dismissedGenerationPanelNodeId,
     dismissGenerationPanel,
     dismissCandidate,
@@ -6490,6 +6610,12 @@ function CanvasEditorInner({
       shortcut: CANVAS_ARRANGE_ACTIONS.find(action => action.command === 'tidy')?.shortcut,
       available: () => canEditCanvasDocument() && canvasArrangeAvailable('tidy', arrangeTargets().length),
       run: () => arrangeSelection('tidy') },
+    { id: 'lock', label: '锁定选中节点', icon: LockIcon, aliases: ['lock'], shortcut: CANVAS_LOCK_KEYS,
+      available: () => canWriteCanvas() && selectionLockToggle()?.action === 'lock',
+      run: toggleSelectionLocked },
+    { id: 'unlock', label: '解锁选中节点', icon: UnlockIcon, aliases: ['unlock'], shortcut: CANVAS_LOCK_KEYS,
+      available: () => canWriteCanvas() && selectionLockToggle()?.action === 'unlock',
+      run: toggleSelectionLocked },
     { id: 'select-all', label: '全选节点', icon: SelectIcon, aliases: ['select all'], shortcut: `${CANVAS_MOD_KEY} A`,
       available: () => canWriteCanvas() && Boolean(latestDocument.current?.nodes.length),
       run: () => {
@@ -6604,7 +6730,7 @@ function CanvasEditorInner({
             snapController.begin(
               flowStore.getState(),
               draggedIds,
-              canvasSnapFollowerIds(latestDocument.current?.nodes ?? [], new Set(draggedIds)),
+              canvasSnapFollowerIds(latestDocument.current?.nodes ?? [], new Set(draggedIds), immovableIds),
               { altKey: event.altKey, shiftKey: event.shiftKey },
               changes => {
                 onNodesChange(changes as NodeChange<FlowNode>[]);
@@ -7426,6 +7552,7 @@ function CanvasCreateMenuItems({ allowedTypes, allowEmptyNodes, allowUpload, rej
 const CANVAS_MOD_KEY = /Mac/i.test(navigator.userAgent) ? '⌘' : 'Ctrl';
 const CANVAS_UNDO_KEYS = `${CANVAS_MOD_KEY} Z`;
 const CANVAS_REDO_KEYS = `${CANVAS_MOD_KEY} ⇧ Z`;
+const CANVAS_LOCK_KEYS = `${CANVAS_MOD_KEY} ⇧ L`;
 
 /** 菜单项右侧的快捷键提示。 */
 function MenuShortcut({ keys }: { keys: string }) {
@@ -7441,7 +7568,7 @@ const CANVAS_SHORTCUTS = [
   { keys: ['Shift / ⌘', '点击'], label: '追加选择节点' },
   { keys: ['⌘ / Ctrl', 'K'], label: '搜索与命令' },
   { keys: ['⌘ / Ctrl', 'A'], label: '全选节点' },
-  { keys: ['⌘ / Ctrl', 'G'], label: '选中节点打组' },
+  { keys: ['⌘ / Ctrl', 'G / Shift L'], label: '打组 / 锁定或解锁' },
   { keys: ['⌘ / Ctrl', 'C / V / D'], label: '复制 / 粘贴 / 创建副本' },
   { keys: ['⌥ / Alt', 'A / H / D'], label: '左对齐 / 水平居中 / 右对齐' },
   { keys: ['⌥ / Alt', 'W / V / S'], label: '顶对齐 / 垂直居中 / 底对齐' },
@@ -8028,11 +8155,15 @@ function cloneCanvasDraft(
 }
 
 /** 所有本地编辑的统一收尾：传 previous 进去当「谁动过」的判据，只有自己刚动过的节点会被分组吞进去。 */
-function normalizeCommittedDocument(next: CanvasDocument, previous: CanvasDocument): CanvasDocument {
+function normalizeCommittedDocument(
+  next: CanvasDocument,
+  previous: CanvasDocument,
+  locked?: ReadonlySet<string>,
+): CanvasDocument {
   return {
     ...normalizeCanvasGroups(normalizeCanvasCompareConnections(detachMissingImageEditNodes(syncDraftLayerStackSources(
-      normalizeResultStacks(next, previous),
-    ))), previous),
+      normalizeResultStacks(next, previous, locked),
+    ))), previous, locked),
     updated_at: new Date().toISOString(),
   };
 }

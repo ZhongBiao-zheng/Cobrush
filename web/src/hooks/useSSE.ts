@@ -34,6 +34,8 @@ interface UseSSEOptions {
   onGroupRunChanged?: (projectId: string) => void;
   /** 画布文档落盘（浏览器保存、Agent 经 MCP 改动都算）→ {project_id, revision}；只发回调，不触发全局刷新信号。 */
   onCanvasDocumentChanged?: (data: CanvasDocumentChangedPayload) => void;
+  /** 画布锁定（locks.json）变化 → {project_id}；只发回调。 */
+  onCanvasLocksChanged?: (data: { project_id?: string }) => void;
   /** 团队库索引有条目增删改（watcher 重扫后按 diff 逐条广播）；只发回调，不触发全局刷新信号。 */
   onTeamLibraryChanged?: (event: TeamLibraryChangeEvent) => void;
   /** 画布 Agent 会话的流式文字与落盘通知；只发回调，不触发全局刷新信号。 */
@@ -52,6 +54,8 @@ export function useSSE(options?: UseSSEOptions): number {
   onJobChangedRef.current = options?.onJobChanged;
   const onCanvasDocumentChangedRef = useRef(options?.onCanvasDocumentChanged);
   onCanvasDocumentChangedRef.current = options?.onCanvasDocumentChanged;
+  const onCanvasLocksChangedRef = useRef(options?.onCanvasLocksChanged);
+  onCanvasLocksChangedRef.current = options?.onCanvasLocksChanged;
   const onTeamLibraryChangedRef = useRef(options?.onTeamLibraryChanged);
   onTeamLibraryChangedRef.current = options?.onTeamLibraryChanged;
   const onStudioAgentRef = useRef(options?.onStudioAgent);
@@ -100,6 +104,9 @@ export function useSSE(options?: UseSSEOptions): number {
           }
           if (event === 'canvas-document-changed') {
             try { onCanvasDocumentChangedRef.current?.(JSON.parse(data) as CanvasDocumentChangedPayload); } catch { /* Malformed payload: the next save or reload resyncs. */ }
+          }
+          if (event === 'canvas-locks-changed') {
+            try { onCanvasLocksChangedRef.current?.(JSON.parse(data) as { project_id?: string }); } catch { /* Resync on reconnect. */ }
           }
           if (event === 'studio-agent') {
             try { onStudioAgentRef.current?.(JSON.parse(data)); } catch { /* Polling resyncs. */ }

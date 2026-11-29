@@ -201,7 +201,11 @@ export function snapMovingRect(
  * 跟着被拖节点一起动的节点不能当候选，否则会吸到自己身上。逐层收：
  * 分组成员 → 成员里结果组封面的成员 → ……
  */
-export function canvasSnapFollowerIds(nodes: readonly CanvasNode[], draggedIds: ReadonlySet<string>): Set<string> {
+export function canvasSnapFollowerIds(
+  nodes: readonly CanvasNode[],
+  draggedIds: ReadonlySet<string>,
+  immovable?: ReadonlySet<string>,
+): Set<string> {
   const byId = new Map(nodes.map(node => [node.id, node]));
   const followers = new Set<string>();
   const pending = [...draggedIds];
@@ -211,7 +215,7 @@ export function canvasSnapFollowerIds(nodes: readonly CanvasNode[], draggedIds: 
       ? node.data.member_node_ids
       : node?.type === 'image' ? node.data.result_stack?.member_node_ids ?? [] : [];
     for (const member of members) {
-      if (draggedIds.has(member) || followers.has(member)) continue;
+      if (draggedIds.has(member) || followers.has(member) || immovable?.has(member)) continue;
       followers.add(member);
       pending.push(member);
     }

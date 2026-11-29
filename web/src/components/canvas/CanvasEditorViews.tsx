@@ -58,6 +58,7 @@ import {
   type CanvasLayerExportFormat,
 } from '@/api/canvas';
 import { CanvasGroupFrame } from './CanvasGroupFrame';
+import { CanvasNodeLockButton } from './CanvasNodeLockButton';
 import { CanvasAudioPlayer } from './CanvasAudioPlayer';
 import { audioCapsOf } from '@/lib/audioCaps';
 import { CanvasLayerStackList } from './CanvasLayerStackList';
@@ -176,6 +177,7 @@ import {
   canvasUpscaleAutoChoice,
 } from '@/pages/canvasEditorModel';
 import { isSavableCanvasVersion, isShareableCanvasVersion } from '@/pages/canvasTeamActions';
+import type { CanvasNodeLockView } from '@/pages/canvas/canvasLock';
 import { SwapIcon } from '@/components/ui/swap-icon';
 import { SwapLabel } from '@/components/ui/swap-label';
 import { EditableText } from '@/components/ui/editable-text';
@@ -185,7 +187,7 @@ import { Hint } from '@/components/ui/tooltip';
 import { Label } from '@/components/ui/label';
 import { Segmented, SegmentedItem } from '@/components/ui/segmented';
 
-export type CanvasFlowNode = Node<{ domain: CanvasNode }, 'canvasNode'>;
+export type CanvasFlowNode = Node<{ domain: CanvasNode; lock?: CanvasNodeLockView }, 'canvasNode'>;
 /** 本地媒体操作（抠图 / 裁剪 / 切图 / 放大）进行中的占位节点：不在文档里，结果节点落地即撤。 */
 export type CanvasPlaceholderFlowNode = Node<Pick<CanvasMediaOperationPlaceholder, 'label' | 'leaving' | 'preview'>, 'canvasPlaceholder'>;
 export type FlowNode = CanvasFlowNode | CanvasPlaceholderFlowNode;
@@ -340,6 +342,8 @@ export interface CanvasNodeContextValue {
   editVideo: (node: CanvasContentNode) => void;
   saveImageToolbarPreferences: (value: CanvasImageToolbarPreferences) => Promise<void>;
   deleteNode: (id: string) => void;
+  /** 点标题旁的锁解锁；没有编辑权时不给。 */
+  unlockNode?: (id: string) => void;
 }
 
 export const CanvasNodeContext = createContext<CanvasNodeContextValue | null>(null);
@@ -541,7 +545,7 @@ export function CanvasNodeCard({ data, selected, dragging = false }: NodeProps<C
     onError: message => context?.reportError?.(message),
   });
   if (!context) return null;
-  if (node.type === 'group') return <CanvasGroupFrame node={node} context={context} selected={Boolean(selected)} />;
+  if (node.type === 'group') return <CanvasGroupFrame node={node} context={context} selected={Boolean(selected)} lock={data.lock} />;
   const renameNode = context.renameNode;
   const content = nodeContent;
   // 拆分图层节点没有单一 content：尺寸取底图，大小是底图 + 全部图层文件之和。
@@ -631,7 +635,7 @@ export function CanvasNodeCard({ data, selected, dragging = false }: NodeProps<C
     >
       <CanvasNodeFlash nodeId={node.id} />
       <NodeResizer
-        isVisible={selected && !stackCoverId && !annotating && !context.multiSelectionActive && !replacingMedia}
+        isVisible={selected && !data.lock?.frozen && !stackCoverId && !annotating && !context.multiSelectionActive && !replacingMedia}
         keepAspectRatio={(node.type === 'image' && !node.data.display.free_resize) || node.type === 'image_edit'}
         minWidth={node.type === 'text' ? 220 : node.type === 'layer_stack' ? 560 : 240}
         minHeight={node.type === 'text' ? 120 : node.type === 'layer_stack' ? 320 : 150}
@@ -681,6 +685,8 @@ export function CanvasNodeCard({ data, selected, dragging = false }: NodeProps<C
         {groupQueuePosition > 0 && <span className="content-swap-in ml-2 shrink-0 rounded-full bg-secondary px-1.5 text-xs tabular-nums text-muted-foreground">排队第 {groupQueuePosition} 位</span>}
         {groupStep?.status === 'done' && <CheckIcon size="sm" role="img" aria-label="整体执行已完成"
           className={cn(groupRun?.status === 'done' ? 'group-run-finished' : 'content-swap-in', 'ml-1 text-status-done')} />}
+        {data.lock?.badge && <CanvasNodeLockButton badge={data.lock.badge} title={node.title}
+          onUnlock={context.unlockNode && (() => context.unlockNode?.(node.id))} onLocate={context.locateNode} />}
       </header>
       <NodeToolbar
         isVisible={toolbarPresence.mounted}
@@ -792,7 +798,7 @@ export function CanvasNodeCard({ data, selected, dragging = false }: NodeProps<C
           onToggle={() => context.toggleResultStack?.(node.id)}
         />
       )}
-      {stackCoverId && node.type === 'image' && content?.kind === 'image' && !context.multiSelectionActive && (
+      {stackCoverId && node.type === 'image' && content?.kind === 'image' && !context.multiSelectionActive && !data.lock?.badge && (
         <Hint label="设为封面"><Button variant="ghost" size="icon"
           type="button"
           aria-label={`将 ${node.title} 设为封面`}
