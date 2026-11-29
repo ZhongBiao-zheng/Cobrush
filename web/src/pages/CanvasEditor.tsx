@@ -144,7 +144,8 @@ import {
   canvasSnapshotFileName, canvasSnapshotLayout, canvasSnapshotNodes, downloadCanvasBlob,
   renderCanvasSnapshot, type CanvasSnapshotTheme,
 } from './canvas/canvasSnapshot';
-import { imageUrlAsPng, writeImageToClipboard } from '@/lib/clipboardImage';
+import { canWriteImageToClipboard, imageUrlAsPng, writeImageToClipboard } from '@/lib/clipboardImage';
+import { composeAnnotatedImage } from '@/components/canvas/annotation/composeAnnotatedImage';
 import { useCopyImageFeedback } from '@/lib/useCopyFeedback';
 import { canvasShownEndpoint, useCanvasLinkNavigation } from './canvas/useCanvasLinkNavigation';
 import { ChevronLeftIcon, ChevronRightIcon } from '@/components/ui/icons';
@@ -5045,32 +5046,52 @@ function CanvasEditorInner({
     const current = latestDocument.current;
     const ids = latestSelectedNodeIds.current;
     if (!current || !ids.size) return;
+    const verb = intent === 'copy' ? '复制' : '导出';
+    if (intent === 'copy' && !canWriteImageToClipboard()) {
+      notify.error('复制失败：当前浏览器不支持复制图片，可改用「导出为图片」');
+      return;
+    }
+    const shownMembers = shownStackMembersByCover(current.nodes);
     const single = viewableSelection();
+    let missing = 0;
     let png: Promise<Blob>;
     let name: string;
-    if (single?.node.type === 'image' && !single.node.hidden) {
-      png = imageUrlAsPng(canvasMediaUrlAtWidth(projectId, single.versionId, null));
+    if (single?.node.type === 'image' && !single.node.hidden && !shownMembers.get(single.node.id)?.length) {
+      // 单张图片：原图（带着画布上显示的标注）。
+      const src = canvasMediaUrlAtWidth(projectId, single.versionId, null);
+      const version = current.content_versions[single.versionId];
+      const annotation = single.node.data.annotation;
+      png = annotation?.visible && annotation.version_id === single.versionId && annotation.elements.length
+        && version?.kind === 'image' && version.width && version.height
+        ? composeAnnotatedImage(src, annotation.elements, version.width, version.height)
+        : imageUrlAsPng(src);
       name = single.node.title;
     } else {
-      const nodes = canvasSnapshotNodes(current.nodes, ids, shownStackMembersByCover(current.nodes), collapsedStackMemberIds);
+      const nodes = canvasSnapshotNodes(current.nodes, ids, shownMembers, collapsedStackMemberIds);
       const pieces = nodes.map(node => ({ node, box: arrangeBox(node) }));
       const layout = canvasSnapshotLayout(pieces, current.content_versions);
       if (!layout) return;
       png = renderCanvasSnapshot({
         pieces, layout, versions: current.content_versions, theme: canvasSnapshotTheme(),
         mediaUrl: (versionId, width) => canvasMediaUrlAtWidth(projectId, versionId, width),
+      }).then(result => {
+        missing = result.missing;
+        return result.blob;
       });
       name = nodes.length === 1 ? nodes[0].title : projectName;
     }
-    // 快的时候不闪提示；超过一小会儿才说正在生成。
+    // 快的时候不闪提示；超过一小会儿才说在生成。
     let toastId: string | number | null = null;
-    const slow = window.setTimeout(() => { toastId = notify.info('正在生成图片'); }, CANVAS_SNAPSHOT_SLOW_MS);
+    const slow = window.setTimeout(() => { toastId = notify.info('图片生成中…'); }, CANVAS_SNAPSHOT_SLOW_MS);
     const done = intent === 'copy'
       ? writeImageToClipboard(png)
       : png.then(blob => downloadCanvasBlob(blob, canvasSnapshotFileName(name)));
     void done
-      .then(() => announceToolNotice(intent === 'copy' ? '已复制为图片' : '已导出图片'))
-      .catch(snapshotError => notify.error(`${intent === 'copy' ? '复制' : '导出'}失败：${errorText(snapshotError)}`))
+      .then(() => {
+        if (missing) notify.info(`已${verb}，其中 ${missing} 个节点没加载出来，用占位代替`);
+        else announceToolNotice(intent === 'copy' ? '已复制为图片' : '已导出图片');
+      })
+      .catch(snapshotError => notify.error(`${verb}失败：${errorText(snapshotError)}`))
       .finally(() => {
         window.clearTimeout(slow);
         if (toastId !== null) notify.dismiss(toastId);

@@ -2,14 +2,18 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AnnotationLayer } from './AnnotationLayer';
 import type { AnnotationElement } from './annotationModel';
-async function drawAnnotationOverlay(context: CanvasRenderingContext2D, elements: AnnotationElement[], width: number, height: number) {
+/** 标注层画成与原图同尺寸的透明图（解码完成后可直接 drawImage）。 */
+export async function annotationOverlayImage(elements: AnnotationElement[], width: number, height: number): Promise<HTMLImageElement> {
   await document.fonts?.ready;
   const svg = renderToStaticMarkup(createElement(AnnotationLayer, { elements, imageWidth: width, imageHeight: height }));
   const overlayUrl = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
   try {
     const overlay = new Image(); overlay.src = overlayUrl; await overlay.decode();
-    context.drawImage(overlay, 0, 0, width, height);
+    return overlay;
   } finally { URL.revokeObjectURL(overlayUrl); }
+}
+async function drawAnnotationOverlay(context: CanvasRenderingContext2D, elements: AnnotationElement[], width: number, height: number) {
+  context.drawImage(await annotationOverlayImage(elements, width, height), 0, 0, width, height);
 }
 function toPngFile(canvas: HTMLCanvasElement, name: string) {
   return new Promise<File>((resolve, reject) => canvas.toBlob(value => value

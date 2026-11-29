@@ -1,3 +1,4 @@
+import { annotationOverlayImage } from '@/components/canvas/annotation/composeAnnotatedImage';
 import { canvasPngBlob } from '@/lib/clipboardImage';
 import type { CanvasContentVersion, CanvasNode } from '@/schema/canvas';
 
@@ -123,27 +124,69 @@ export interface CanvasSnapshotRenderInput {
   mediaUrl: (versionId: string, bitmapWidth: number | null) => string;
 }
 
-export async function renderCanvasSnapshot(input: CanvasSnapshotRenderInput): Promise<Blob> {
+export interface CanvasSnapshotResult {
+  blob: Blob;
+  /** 没加载出来、画成了占位卡片的媒体节点数。 */
+  missing: number;
+}
+
+/** 按层序逐个加载、画完即释放：同一时间只解码一张，选中再多高分辨率图也不会一起占内存。
+ *  单张失败画成占位卡片并计数，不让整张图失败。 */
+export async function renderCanvasSnapshot(input: CanvasSnapshotRenderInput): Promise<CanvasSnapshotResult> {
   const { pieces, layout, versions, theme, mediaUrl } = input;
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(layout.width * layout.scale));
   canvas.height = Math.max(1, Math.round(layout.height * layout.scale));
   const context = canvas.getContext('2d');
   if (!context) throw new Error('浏览器无法创建图片');
-  // 媒体并行加载，按层序画；单张失败画成占位卡片，不让整张图失败。
-  const sources = await Promise.all(pieces.map(({ node, box }) => {
-    const version = mediaVersion(node, versions);
-    if (!version || node.hidden) return Promise.resolve(null);
-    const bitmapWidth = node.type === 'image' ? canvasSnapshotBitmapWidth(box.width * layout.scale) : null;
-    const url = mediaUrl(version.version_id, bitmapWidth);
-    return (node.type === 'image' ? loadImage(url) : loadVideoFrame(url)).catch(() => null);
-  }));
   context.fillStyle = theme.background;
   context.fillRect(0, 0, canvas.width, canvas.height);
   context.scale(layout.scale, layout.scale);
   context.translate(-layout.x, -layout.y);
-  pieces.forEach((piece, index) => drawPiece(context, piece, sources[index], versions, theme));
-  return canvasPngBlob(canvas);
+  let missing = 0;
+  for (const piece of pieces) {
+    const media = await loadPieceMedia(piece, layout.scale, versions, mediaUrl);
+    if (media === 'failed') missing += 1;
+    drawPiece(context, piece, media === 'failed' ? null : media, versions, theme);
+    if (media && media !== 'failed') releaseMedia(media);
+  }
+  return { blob: await canvasPngBlob(canvas), missing };
+}
+
+interface PieceMedia {
+  source: HTMLImageElement | HTMLVideoElement;
+  overlay: HTMLImageElement | null;
+}
+
+async function loadPieceMedia(
+  { node, box }: CanvasSnapshotPiece,
+  scale: number,
+  versions: Readonly<Record<string, CanvasContentVersion>>,
+  mediaUrl: CanvasSnapshotRenderInput['mediaUrl'],
+): Promise<PieceMedia | 'failed' | null> {
+  const version = mediaVersion(node, versions);
+  if (!version || node.hidden) return null;
+  try {
+    if (node.type === 'video') return { source: await loadVideoFrame(mediaUrl(version.version_id, null)), overlay: null };
+    const source = await loadImage(mediaUrl(version.version_id, canvasSnapshotBitmapWidth(box.width * scale)));
+    const annotation = node.type === 'image' ? node.data.annotation : null;
+    const overlay = annotation?.visible && annotation.version_id === version.version_id && annotation.elements.length
+      && version.width && version.height
+      ? await annotationOverlayImage(annotation.elements, version.width, version.height)
+      : null;
+    return { source, overlay };
+  } catch {
+    return 'failed';
+  }
+}
+
+function releaseMedia({ source }: PieceMedia) {
+  if (source instanceof HTMLVideoElement) {
+    source.removeAttribute('src');
+    source.load();
+  } else {
+    source.removeAttribute('src');
+  }
 }
 
 export function downloadCanvasBlob(blob: Blob, fileName: string) {
@@ -161,12 +204,10 @@ export function canvasSnapshotFileName(title: string) {
   return `${safe || '画布'}.png`;
 }
 
-type SnapshotSource = HTMLImageElement | HTMLVideoElement | null;
-
 function drawPiece(
   context: CanvasRenderingContext2D,
   { node, box }: CanvasSnapshotPiece,
-  source: SnapshotSource,
+  media: PieceMedia | null,
   versions: Readonly<Record<string, CanvasContentVersion>>,
   theme: CanvasSnapshotTheme,
 ) {
@@ -182,11 +223,14 @@ function drawPiece(
     return;
   }
   if (title) drawTitle(context, title, box, TITLE_SIZE, theme);
-  if (source && (node.type === 'image' || node.type === 'video')) {
+  if (media && (node.type === 'image' || node.type === 'video')) {
+    // 与节点显示一致：自由缩放的拉伸铺满，否则按 contain / cover。
+    const fit = node.data.display.free_resize ? 'fill' : node.data.display.fit;
     context.save();
     roundedRect(context, box, NODE_RADIUS);
     context.clip();
-    drawFitted(context, source, box, node.data.display.fit);
+    drawFitted(context, media.source, box, fit);
+    if (media.overlay) drawFitted(context, media.overlay, box, fit);
     context.restore();
     return;
   }
@@ -233,8 +277,8 @@ function drawWrappedText(
   size: number,
   theme: CanvasSnapshotTheme,
 ) {
-  const padX = 8;
-  const padY = 4;
+  const padX = 12;
+  const padY = 12;
   const lineHeight = size * TEXT_LINE_HEIGHT;
   const maxWidth = box.width - padX * 2;
   const maxLines = Math.max(0, Math.floor((box.height - padY * 2) / lineHeight));
@@ -275,11 +319,15 @@ function drawFitted(
   context: CanvasRenderingContext2D,
   source: HTMLImageElement | HTMLVideoElement,
   box: CanvasArrangeBox,
-  fit: 'contain' | 'cover',
+  fit: 'contain' | 'cover' | 'fill',
 ) {
   const sourceWidth = source instanceof HTMLVideoElement ? source.videoWidth : source.naturalWidth;
   const sourceHeight = source instanceof HTMLVideoElement ? source.videoHeight : source.naturalHeight;
   if (!sourceWidth || !sourceHeight) return;
+  if (fit === 'fill') {
+    context.drawImage(source, box.x, box.y, box.width, box.height);
+    return;
+  }
   const ratio = fit === 'cover'
     ? Math.max(box.width / sourceWidth, box.height / sourceHeight)
     : Math.min(box.width / sourceWidth, box.height / sourceHeight);
@@ -293,10 +341,14 @@ function roundedRect(context: CanvasRenderingContext2D, box: CanvasArrangeBox, r
   context.roundRect(box.x, box.y, box.width, box.height, Math.min(radius, box.width / 2, box.height / 2));
 }
 
-function withTimeout<T>(promise: Promise<T>): Promise<T> {
+/** 超时后放弃并停掉底层加载（清掉 src），不让卡住的请求一直占着。 */
+function withTimeout<T>(promise: Promise<T>, abort: () => void): Promise<T> {
   let timer = 0;
   const timeout = new Promise<never>((_, reject) => {
-    timer = window.setTimeout(() => reject(new Error('timeout')), MEDIA_TIMEOUT_MS);
+    timer = window.setTimeout(() => {
+      abort();
+      reject(new Error('timeout'));
+    }, MEDIA_TIMEOUT_MS);
   });
   return Promise.race([promise, timeout]).finally(() => window.clearTimeout(timer));
 }
@@ -305,10 +357,10 @@ function loadImage(url: string): Promise<HTMLImageElement> {
   const image = new Image();
   image.decoding = 'async';
   image.src = url;
-  return withTimeout(image.decode().then(() => image));
+  return withTimeout(image.decode().then(() => image), () => image.removeAttribute('src'));
 }
 
-/** 视频取首帧：静音加载、跳到开头一帧后画。 */
+/** 视频取首帧：静音加载到第一帧可画为止。 */
 function loadVideoFrame(url: string): Promise<HTMLVideoElement> {
   const video = document.createElement('video');
   video.muted = true;
@@ -316,11 +368,12 @@ function loadVideoFrame(url: string): Promise<HTMLVideoElement> {
   video.playsInline = true;
   const ready = new Promise<HTMLVideoElement>((resolve, reject) => {
     video.addEventListener('error', () => reject(new Error('video')), { once: true });
-    video.addEventListener('loadeddata', () => {
-      video.addEventListener('seeked', () => resolve(video), { once: true });
-      video.currentTime = Math.min(0.05, (video.duration || 1) / 2);
-    }, { once: true });
+    // loadeddata 时当前位置（开头）这一帧已经可画：就是首帧。
+    video.addEventListener('loadeddata', () => resolve(video), { once: true });
   });
   video.src = url;
-  return withTimeout(ready);
+  return withTimeout(ready, () => {
+    video.removeAttribute('src');
+    video.load();
+  });
 }
