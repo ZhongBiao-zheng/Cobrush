@@ -266,7 +266,8 @@ export function normalizeCanvasGroups(
     memberIds.set(group.id, kept);
   }
   return { ...document, nodes: document.nodes.map(node => {
-    if (node.type !== 'group') return node;
+    // 锁定分组的成员表连顺序一起原样保留（服务端守卫逐项比对）。
+    if (node.type !== 'group' || locked?.has(node.id)) return node;
     const ordered = canvasReadingOrder(
       (memberIds.get(node.id) ?? []).flatMap(id => {
         const member = byId.get(id);
@@ -681,6 +682,7 @@ export function mergeRemoteCanvasDocument(
   local: CanvasDocument,
   remote: CanvasDocument,
   pinnedNodeIds: ReadonlySet<string>,
+  locked?: ReadonlySet<string>,
 ): { document: CanvasDocument; keptLocal: boolean } {
   let keptLocal = false;
   const mergeById = <T extends { id: string }>(
@@ -755,7 +757,7 @@ export function mergeRemoteCanvasDocument(
       connections,
       viewport: local.viewport,
       content_versions: acceptServerContentVersions(local.content_versions, remote.content_versions),
-    }),
+    }, null, locked),
     keptLocal,
   };
 }

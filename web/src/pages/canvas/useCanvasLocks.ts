@@ -8,7 +8,7 @@ import { canEditCanvasDocument } from './useCanvasArrangeShortcuts';
 
 const NO_LOCKS: ReadonlySet<string> = new Set();
 
-/** 本机画布的直接锁定（locks.json）：打开画布时与文档并行读取，SSE 通知或重连后重读。
+/** 本机画布的直接锁定（locks.json）：打开画布时与文档并行读取（由调用方发起），SSE 通知或重连后重读。
  *  锁定 / 解锁直接写服务端，不进文档撤销栈。 */
 export function useCanvasLocks(projectId: string, persist: () => Promise<boolean>) {
   const [directIds, setDirectIds] = useState<ReadonlySet<string>>(NO_LOCKS);
@@ -26,18 +26,22 @@ export function useCanvasLocks(projectId: string, persist: () => Promise<boolean
     setDirectIds(next);
   }, []);
 
-  const refresh = useCallback((): Promise<void> => {
+  /** 重读锁定；读到了（或已被更新的一次写入取代）返回 true，读取失败返回 false，调用方据此决定能否继续。 */
+  const refresh = useCallback((): Promise<boolean> => {
     const requested = ++epoch.current;
     return Promise.resolve()
       .then(() => getCanvasLocks(projectId))
-      .then(state => { if (epoch.current === requested) accept(state); }, () => undefined);
+      .then(state => {
+        if (epoch.current === requested) accept(state);
+        return true;
+      }, () => false);
   }, [accept, projectId]);
 
+  // 换画布先清空；首读由打开画布的加载流程发起（与文档并行），好让首载归一化按锁来。
   useEffect(() => {
     directRef.current = NO_LOCKS;
     setDirectIds(NO_LOCKS);
-    void refresh();
-  }, [refresh]);
+  }, [projectId]);
 
   /** 写入锁定；锁定前先把本页没落盘的编辑存掉（服务端按已保存的位置锁）。 */
   const write = useCallback(async function writeLocks(

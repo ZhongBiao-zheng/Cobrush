@@ -135,7 +135,7 @@ import {
 import { canEditCanvasDocument, canvasEditingLost, useCanvasArrangeShortcuts } from './canvas/useCanvasArrangeShortcuts';
 import {
   CANVAS_LOCKED_NOTICE, canvasImmovableIds, canvasKeptLockedNotice, canvasLockedDeletionSuffix, canvasLockOrigins,
-  canvasInheritedLock, canvasLockedLayerViews, canvasLockToggle, canvasNodeLockView, keepCanvasLockedNodes, partitionCanvasLockedDeletion,
+  canvasInheritedLock, canvasLockedLayerViews, canvasLockedResultStackRun, canvasLockToggle, canvasNodeLockView, keepCanvasLockedNodes, partitionCanvasLockedDeletion,
 } from './canvas/canvasLock';
 import { useCanvasLocks } from './canvas/useCanvasLocks';
 import { canvasViewableVersionId, isCanvasViewKey, useCanvasViewShortcut } from './canvas/useCanvasViewShortcut';
@@ -801,6 +801,8 @@ function CanvasEditorInner({
   // Agent 经 MCP 改画布后的重载入口（#92）。用 ref 是因为保存失败分支（flushSave）声明在它之前，
   // 又不能把它塞进 flushSave 的依赖里让保存闭包每次重建。
   const reloadDocumentRef = useRef<() => Promise<void>>(async () => undefined);
+  /** 保存被锁守卫拒绝后、读到最新锁并重载之前：暂停自动保存，不重提被拒的快照。 */
+  const lockRecoveryPending = useRef(false);
   const {cards:sharedCards, refresh:refreshShares} = useSharedCanvases();
   const ownShares = sharedCards.filter(card=>card.is_self);
   const sharedOwner = ownShares.some(card=>card.project_id === projectId);
@@ -884,6 +886,11 @@ function CanvasEditorInner({
     history.current.future = history.current.future.map(snapshot => retainNewImageEditResults(snapshot, current, insertedIds));
   }, []);
 
+  // 锁定状态只来自 locks.json：与文档并行读取，SSE canvas-locks-changed 或重连后重读。
+  const persistNowRef = useRef<() => Promise<boolean>>(async () => false);
+  const {
+    directIds: directLockedIds, refresh: refreshLocks, write: writeLocks, effectiveIn: lockedIn,
+  } = useCanvasLocks(projectId, () => persistNowRef.current());
   const mergeRunDocument = useCallback((
     remote: CanvasDocument,
     runIds: ReadonlySet<string>,
@@ -960,7 +967,7 @@ function CanvasEditorInner({
           current.content_versions,
           remote.content_versions,
         ),
-      });
+      }, null, lockedIn(current.nodes));
       preserveImageEditResultHistory(merged, serverAddedNodeIds);
       // 三方合并的基准跟着收下这批 run 涉及的节点：否则它们一直被当成「本页改过」，
       // Agent 之后再改同一个节点时，本地旧值会盖掉 Agent 的改动。
@@ -990,7 +997,7 @@ function CanvasEditorInner({
       if (saveQueued.current) saveQueued.current = merged;
       return merged;
     });
-  }, [preserveImageEditResultHistory]);
+  }, [lockedIn, preserveImageEditResultHistory]);
 
   // 出图记录的同步整体在 useCanvasJobSync 里：epoch 记账、兜底轮询、SSE 订阅都归它，
   // 这里只把「结果并回文档」这一半交出去。必须声明在下面那个切项目的 effect 之前——
@@ -1003,11 +1010,6 @@ function CanvasEditorInner({
   }, [agentIndicator]);
   const { latest: groupRuns, steps: groupSteps, refresh: refreshGroupRuns } = useCanvasGroupRuns(
     projectId, !!document?.nodes.some(node => node.type === 'group'));
-  // 锁定状态只来自 locks.json：与文档并行读取，SSE canvas-locks-changed 或重连后重读。
-  const persistNowRef = useRef<() => Promise<boolean>>(async () => false);
-  const {
-    directIds: directLockedIds, refresh: refreshLocks, write: writeLocks, effectiveIn: lockedIn,
-  } = useCanvasLocks(projectId, () => persistNowRef.current());
   const { jobs, acceptJobs, applyLocalJob, reset: resetJobSync } = useCanvasJobSync({
     projectId,
     mergeRunDocument,
@@ -1098,6 +1100,7 @@ function CanvasEditorInner({
     serverRevision.current = 0;
     runSubmissionInFlight.current = false;
     documentCommandInFlight.current = false;
+    lockRecoveryPending.current = false;
     uploadQueue.current = null;
     canvasUiPreferencesSaveInFlight.current = false;
     projectRenameInFlight.current = false;
@@ -1115,15 +1118,19 @@ function CanvasEditorInner({
       localCanvasTransport.read(projectId),
       listKeys(),
       listCanvasJobs(projectId),
+      refreshLocks(),
     ])
-      .then(([projectRows, canvasDocument, keyRows, canvasJobs]) => {
+      .then(([projectRows, canvasDocument, keyRows, canvasJobs, locksRead]) => {
         if (cancelled) return;
         const hydrated = materializeEmptyTextContent(canvasDocument);
         for (const [nodeId, versionId] of hydrated.versionIds) {
           pendingTextVersions.current.set(nodeId, versionId);
         }
         setProjects(projectRows);
-        const loaded = normalizeCanvasGroups(hydrated.document);
+        // 有效锁按服务端原文算；锁没读到时一个分组都不改写（宁可不整理，也不改到锁定分组）。
+        const loaded = normalizeCanvasGroups(hydrated.document, null, locksRead
+          ? lockedIn(hydrated.document.nodes)
+          : new Set(hydrated.document.nodes.flatMap(node => node.type === 'group' ? [node.id] : [])));
         setDocument(loaded);
         serverBaseDocument.current = loaded;
         serverRevision.current = canvasDocument.revision;
@@ -1147,7 +1154,7 @@ function CanvasEditorInner({
       if (toolNoticeTimer.current !== null) window.clearTimeout(toolNoticeTimer.current);
       if (resizePreviewFrame.current !== null) window.cancelAnimationFrame(resizePreviewFrame.current);
     };
-  }, [acceptJobs, projectId, resetJobSync]);
+  }, [acceptJobs, lockedIn, projectId, refreshLocks, resetJobSync]);
 
   const mergeSubmittedRunDocument = useCallback((
     remote: CanvasDocument,
@@ -1343,6 +1350,7 @@ function CanvasEditorInner({
   }
 
   const flushSave = useCallback(function drainSaveQueue(force = false): Promise<void> {
+    if (lockRecoveryPending.current) return Promise.reject(new Error('正在同步锁定，稍后再保存'));
     if (runSubmissionInFlight.current || libraryInsertInFlight.current || documentCommandInFlight.current) return Promise.resolve();
     if (saveInFlight.current) {
       return saveInFlight.current.then(() => (
@@ -1429,11 +1437,24 @@ function CanvasEditorInner({
         if (saveError instanceof ApiError && saveError.code === 'canvas_node_locked') {
           // 改到了锁定节点（锁在别处刚加上）：重试只会一直被拒。停掉退避，按服务端的锁与文档重载，
           // 锁定节点回到服务端的样子，其余本地改动合并后再存。
+          // 锁没读到之前不再提交（被拒的快照留在队列里），读到后再重载合并。
           clearSaveRetry();
           notify.error(saveError.reason ?? errorText(saveError));
-          void refreshLocks()
-            .then(() => reloadDocumentRef.current())
-            .catch(reloadError => setError(errorText(reloadError)));
+          lockRecoveryPending.current = true;
+          const recover = () => {
+            void refreshLocks().then(read => {
+              if (!editorMounted.current || projectIdRef.current !== projectId) return;
+              if (!read) {
+                setSaveErrorDetail('读取锁定失败，稍后重试');
+                window.setTimeout(recover, SAVE_RETRY_PROBE_MS);
+                return;
+              }
+              return reloadDocumentRef.current()
+                .catch(reloadError => setError(errorText(reloadError)))
+                .finally(() => { lockRecoveryPending.current = false; });
+            });
+          };
+          recover();
           throw saveError;
         }
         // 不再弹报错条：按退避自动重试，状态只在顶栏胶囊里（规格 2.4）。原因放在胶囊的 Hint 里。
@@ -1512,17 +1533,19 @@ function CanvasEditorInner({
     if (!editorMounted.current || projectIdRef.current !== projectId || remote.revision < serverRevision.current
       || (fromNotification && base?.revision === remote.revision)) return;
     const hydrated = materializeEmptyTextContent(remote);
-    const remoteDocument = normalizeCanvasGroups(hydrated.document);
+    // 有效锁按服务端原文算，锁定分组的成员表与顺序原样收下。
+    const remoteLocked = lockedIn(hydrated.document.nodes);
+    const remoteDocument = normalizeCanvasGroups(hydrated.document, null, remoteLocked);
     serverBaseDocument.current = remoteDocument;
     // 本页还有没落盘的编辑（正在编辑的文本、排队的保存）时按三方合并收下服务端文档：
     // 本页改过的节点保留本地值，其余用服务端的；合并结果再存一次。
     const sameProject = before?.project_id === remoteDocument.project_id;
     const pinned = new Set([...activeTextEditingNodeIds.current, ...pendingTextVersions.current.keys()]);
     const merge = sameProject && before && base
-      ? mergeRemoteCanvasDocument(base, before, remoteDocument, pinned)
+      ? mergeRemoteCanvasDocument(base, before, remoteDocument, pinned, remoteLocked)
       : { document: remoteDocument, keptLocal: false };
     // 合并会留下本页对锁定节点的改动；锁以服务端为准，锁定节点一律取服务端的样子。
-    const reloaded = keepCanvasLockedNodes(merge.document, remoteDocument, lockedIn(remoteDocument.nodes)).document;
+    const reloaded = keepCanvasLockedNodes(merge.document, remoteDocument, remoteLocked).document;
     const keptPending = new Map([...pendingTextVersions.current].filter(([nodeId, versionId]) => (
       reloaded.nodes.some(node => node.id === nodeId && isContentNode(node) && node.data.current_version_id === versionId)
     )));
@@ -1735,7 +1758,7 @@ function CanvasEditorInner({
     const pinned = new Set([...activeTextEditingNodeIds.current, ...pendingTextVersions.current.keys()]);
     let reverted = current;
     for (const step of [...round.steps].reverse()) {
-      reverted = mergeRemoteCanvasDocument(step.after, reverted, step.before, pinned).document;
+      reverted = mergeRemoteCanvasDocument(step.after, reverted, step.before, pinned, lockedIn(current.nodes)).document;
     }
     const conflicts = canvasRoundUndoConflicts(round.steps, reverted);
     const kept = keepCanvasLockedNodes(reverted, current, lockedIn(current.nodes));
@@ -3923,6 +3946,11 @@ function CanvasEditorInner({
       setError('另一项生成正在提交，请稍后再试。');
       return { status: 'not_sent' };
     }
+    const nodesNow = latestDocument.current?.nodes ?? [];
+    if (canvasLockedResultStackRun(nodesNow, nodeId, lockedIn(nodesNow))) {
+      notify.info(CANVAS_LOCKED_NOTICE);
+      return { status: 'not_sent' };
+    }
     setSubmittingNodeIds(current => new Set(current).add(nodeId));
     setError(null);
     try {
@@ -3968,6 +3996,7 @@ function CanvasEditorInner({
   }, [annotationBridge, 
     applyLocalJob,
     flushSave,
+    lockedIn,
     mergeSubmittedRunDocument,
     persistNow,
     projectId,

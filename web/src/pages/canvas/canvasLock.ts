@@ -103,33 +103,58 @@ function sameIds(left: readonly string[], right: readonly string[]) {
 }
 
 /** 恢复快照（撤销 / 重做 / 撤销本轮 / 被锁守卫拒绝后重载）时，当前有效锁定的节点保留当前的
- *  存在、位置与尺寸；锁定分组还保留成员表。被重新放回的节点连同它在 current 里的连线一起回来。 */
+ *  存在、位置与尺寸；锁定分组还保留成员表。被重新放回的节点连同它在 current 里的连线一起回来。
+ *  含锁定成员的结果组封面（服务端要求它不动）在 target 里仍存在时也保留当前几何；它不存在时不放回，
+ *  未锁封面可以单独删除。锁定分组的成员不能同时登记在别的分组里：从未锁分组摘掉冲突成员，
+ *  被摘空的未锁分组整个丢弃。kept 只数锁定节点。 */
 export function keepCanvasLockedNodes(
   target: CanvasDocument,
   current: CanvasDocument,
   locked: ReadonlySet<string>,
 ): { document: CanvasDocument; kept: number } {
   if (!locked.size) return { document: target, kept: 0 };
+  const frozenCovers = canvasImmovableIds(current.nodes, locked);
   const targetById = new Map(target.nodes.map(node => [node.id, node]));
   const replaced = new Map<string, CanvasNode>();
   const inserted: CanvasNode[] = [];
+  let kept = 0;
   for (const node of current.nodes) {
-    if (!locked.has(node.id)) continue;
+    if (!frozenCovers.has(node.id)) continue;
+    const isLocked = locked.has(node.id);
     const before = targetById.get(node.id);
     if (!before) {
+      if (!isLocked) continue;
       inserted.push(node);
+      kept += 1;
       continue;
     }
-    const members = node.type === 'group' && before.type === 'group'
+    const members = isLocked && node.type === 'group' && before.type === 'group'
       && !sameIds(node.data.member_node_ids, before.data.member_node_ids) ? node.data.member_node_ids : null;
     const moved = before.position.x !== node.position.x || before.position.y !== node.position.y;
     if (!moved && sameSize(before.size, node.size) && !members) continue;
-    const kept = { ...before, position: node.position, size: node.size } as CanvasNode;
-    replaced.set(node.id, members && kept.type === 'group'
-      ? { ...kept, data: { ...kept.data, member_node_ids: [...members] } } : kept);
+    const restored = { ...before, position: node.position, size: node.size } as CanvasNode;
+    replaced.set(node.id, members && restored.type === 'group'
+      ? { ...restored, data: { ...restored.data, member_node_ids: [...members] } } : restored);
+    if (isLocked) kept += 1;
   }
-  if (!replaced.size && !inserted.length) return { document: target, kept: 0 };
-  const nodes = [...target.nodes.map(node => replaced.get(node.id) ?? node), ...inserted];
+  let nodes = replaced.size || inserted.length
+    ? [...target.nodes.map(node => replaced.get(node.id) ?? node), ...inserted]
+    : target.nodes;
+  // 锁定分组对成员的归属优先：别的未锁分组里的同一成员摘掉。
+  const claimed = new Set(nodes.flatMap(node => node.type === 'group' && locked.has(node.id) ? node.data.member_node_ids : []));
+  const dropped = new Set<string>();
+  if (nodes.some(node => node.type === 'group' && !locked.has(node.id) && node.data.member_node_ids.some(id => claimed.has(id)))) {
+    nodes = nodes.flatMap<CanvasNode>(node => {
+      if (node.type !== 'group' || locked.has(node.id) || !node.data.member_node_ids.some(id => claimed.has(id))) return [node];
+      const members = node.data.member_node_ids.filter(id => !claimed.has(id));
+      if (!members.length) {
+        dropped.add(node.id);
+        return [];
+      }
+      return [{ ...node, data: { ...node.data, member_node_ids: members } }];
+    });
+  }
+  if (nodes === target.nodes) return { document: target, kept: 0 };
   const nodeIds = new Set(nodes.map(node => node.id));
   const insertedIds = new Set(inserted.map(node => node.id));
   const connectionIds = new Set(target.connections.map(edge => edge.id));
@@ -138,13 +163,15 @@ export function keepCanvasLockedNodes(
     && (insertedIds.has(edge.source_node_id) || insertedIds.has(edge.target_node_id))
     && nodeIds.has(edge.source_node_id) && nodeIds.has(edge.target_node_id)
   ));
+  const connections = [...target.connections, ...restoredConnections]
+    .filter(edge => !dropped.has(edge.source_node_id) && !dropped.has(edge.target_node_id));
   return {
     document: {
       ...target,
       nodes,
-      connections: restoredConnections.length ? [...target.connections, ...restoredConnections] : target.connections,
+      connections: restoredConnections.length || dropped.size ? connections : target.connections,
     },
-    kept: replaced.size + inserted.length,
+    kept,
   };
 }
 
@@ -184,4 +211,18 @@ export function canvasLockedLayerViews(
   const views = document.nodes.filter(node => materialIds.has(node.id)
     || (node.type === 'group' && node.data.member_node_ids.some(id => materialIds.has(id))));
   return views.some(node => locked.has(node.id)) ? views : [];
+}
+
+/** 对有效锁定的结果组封面 / 成员发起生成会换批（替换结果组内容）：前端先拦下。普通锁定节点的重新生成照常。 */
+export function canvasLockedResultStackRun(
+  nodes: readonly CanvasNode[],
+  nodeId: string,
+  locked: ReadonlySet<string>,
+): boolean {
+  if (!locked.has(nodeId)) return false;
+  const node = nodes.find(candidate => candidate.id === nodeId);
+  if (node?.type !== 'image') return false;
+  if (node.data.result_stack) return true;
+  return nodes.some(cover => cover.type === 'image' && cover.id !== nodeId
+    && Boolean(cover.data.result_stack?.member_node_ids.includes(nodeId)));
 }
