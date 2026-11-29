@@ -1,13 +1,14 @@
-import type { DragEvent } from 'react';
+import type { DragEvent, PointerEvent } from 'react';
 
 /** 下载按钮按住拖到其他应用（访达、飞书、Photoshop…）就是放下这个文件；点一下照常下载。
- *  桌面外壳里交给外壳拖真实文件（所有应用都认）；浏览器里用 Chrome 的 DownloadURL（拖到访达 / 桌面存成文件）。 */
+ *  桌面外壳里：页面自己取文件（本机服务只认同源页面的请求），把内容交给外壳写成临时文件再拖真实文件；
+ *  浏览器里用 Chrome 的 DownloadURL（拖到访达 / 桌面存成文件）。 */
 
 /** 可拖出的下载按钮的提示：点一下下载，按住可以拖进其他应用。 */
 export const FILE_DRAG_HINT = '下载，或拖到其他应用';
 
 interface ShellFileDrag {
-  startDrag?: (url: string, name: string) => void;
+  startDrag?: (file: { name: string; type: string; data: ArrayBuffer }) => void;
 }
 
 function shellDrag(): ShellFileDrag | undefined {
@@ -27,17 +28,68 @@ export function dragFileName(title: string, mimeType: string) {
   return extension && !base.toLowerCase().endsWith(`.${extension}`) ? `${base}.${extension}` : base;
 }
 
+/** 太大的文件不经页面转交（内容要整块复制给外壳）。 */
+const MAX_DRAG_BYTES = 512 * 1024 * 1024;
+const MEDIA_TYPE = /^(image|video|audio)\//;
+
+/** 按下时就开始取，拖动开始时多半已经取好；没拖（松手是点击下载）就取消。 */
+let prefetch: { url: string; blob: Promise<Blob>; abort: AbortController } | null = null;
+/** 拖出进行中（外壳拖动期间网页收不到 dragend）：此时松手不取消预取。 */
+let draggingOut = false;
+
+function startPrefetch(url: string) {
+  prefetch?.abort.abort();
+  const abort = new AbortController();
+  const blob = fetch(url, { signal: abort.signal }).then(async response => {
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const result = await response.blob();
+    if (!MEDIA_TYPE.test(result.type) || result.size > MAX_DRAG_BYTES) throw new Error('不能拖出这个文件');
+    return result;
+  });
+  blob.catch(() => undefined);
+  prefetch = { url, blob, abort };
+  return prefetch;
+}
+
+/** 刚拖出去的文件：从下载按钮拖回本页画布时，上传要认出来并跳过（外壳拖的是真实文件，页面看到的是普通外部文件）。 */
+let lastDraggedOut: { size: number; type: string; at: number } | null = null;
+const DRAGGED_OUT_MEMORY_MS = 2 * 60_000;
+
+export function isFileJustDraggedOut(file: File) {
+  return Boolean(lastDraggedOut && Date.now() - lastDraggedOut.at < DRAGGED_OUT_MEMORY_MS
+    && file.size === lastDraggedOut.size && file.type === lastDraggedOut.type);
+}
+
 /** 给下载链接加上「拖出文件」：url 是站内地址，name 带扩展名。 */
 export function fileDragProps(url: string, name: string, mimeType: string) {
   return {
     draggable: true,
+    onPointerDown: (event: PointerEvent<HTMLElement>) => {
+      if (event.button !== 0 || typeof shellDrag()?.startDrag !== 'function') return;
+      const started = startPrefetch(url);
+      // 松手没拖：是一次点击下载，取消预取。
+      window.addEventListener('pointerup', () => {
+        window.setTimeout(() => { if (prefetch === started && !draggingOut) started.abort.abort(); }, 0);
+      }, { once: true, capture: true });
+    },
     onDragStart: (event: DragEvent<HTMLElement>) => {
       event.stopPropagation();
       const absolute = new URL(url, window.location.href).href;
       const shell = shellDrag();
       if (typeof shell?.startDrag === 'function') {
         event.preventDefault();
-        shell.startDrag(absolute, name);
+        draggingOut = true;
+        const current = prefetch?.url === url && !prefetch.abort.signal.aborted ? prefetch : startPrefetch(url);
+        void current.blob
+          .then(async blob => {
+            lastDraggedOut = { size: blob.size, type: blob.type, at: Date.now() };
+            shell.startDrag!({ name, type: blob.type, data: await blob.arrayBuffer() });
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            draggingOut = false;
+            if (prefetch === current) prefetch = null;
+          });
         return;
       }
       event.dataTransfer.effectAllowed = 'copy';
@@ -46,3 +98,4 @@ export function fileDragProps(url: string, name: string, mimeType: string) {
     },
   };
 }
+

@@ -1,85 +1,63 @@
-// 下载按钮拖到其他应用（docs/contracts/desktop-shell.md「窗口与页面」）：页面只给站内地址和建议文件名，
-// 外壳用本窗口的会话（带本机会话 cookie）把文件取到临时目录，再交给系统拖动真实文件。
+// 下载按钮拖到其他应用（docs/contracts/desktop-shell.md「窗口与页面」）：页面自己取回文件内容
+// （本机服务只认同源页面的请求，外壳主进程的请求会被拒），交给外壳写进系统临时目录，再拖真实文件。
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
 
-/** 只拖媒体：类型不对的响应（错误页、JSON）不落盘。 */
-const MEDIA_TYPE = /^(image|video|audio)\//;
-/** 最近取过的文件留着，同一张图再拖不重新取；更早的连目录一起删。 */
+/** 只收媒体；扩展名由外壳按类型定，不用页面给的。 */
+const EXTENSIONS = {
+  'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
+  'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm',
+  'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a',
+};
+const MAX_BYTES = 512 * 1024 * 1024;
+/** 最近拖出的文件留着（接收方可能放下后才去读）；更早的整个目录删掉。 */
 const KEPT = 30;
 
-/** 本机服务同源、`/api/` 下的地址才接；其他一律不做事。 */
-export function dragTarget(url, serverOrigin) {
-  if (typeof url !== 'string' || !serverOrigin) return null;
-  try {
-    const parsed = new URL(url);
-    return parsed.origin === serverOrigin && parsed.pathname.startsWith('/api/') ? parsed.href : null;
-  } catch {
-    return null;
-  }
+export function dragExtension(type) {
+  return typeof type === 'string' ? EXTENSIONS[type.toLowerCase()] ?? null : null;
 }
 
-/** Content-Disposition 里的文件名：优先 RFC 5987 的 filename*，其次 filename。 */
-export function headerFileName(disposition) {
-  if (!disposition) return '';
-  const extended = /filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)/.exec(disposition);
-  if (extended) {
-    try { return decodeURIComponent(extended[1].trim()); } catch { /* fall through */ }
-  }
-  const plain = /filename\s*=\s*"([^"]*)"|filename\s*=\s*([^;]+)/.exec(disposition);
-  return (plain?.[1] ?? plain?.[2] ?? '').trim();
-}
-
-/** 只留文件名本身：去掉路径与系统不允许的字符，空了用 fallback。 */
-export function safeFileName(name, fallback = 'file') {
+/** 文件名：只留文件名本身，去掉系统不允许的字符与原扩展名，换成类型对应的扩展名。 */
+export function dragFileName(name, extension) {
   const base = path.basename(String(name ?? '').replace(/\\/g, '/'))
+    .replace(/\.[a-z0-9]{1,5}$/i, '')
     .replace(/[<>:"/\\|?*\u0000-\u001f]+/g, ' ').replace(/^[.\s]+|[.\s]+$/g, '').slice(0, 120);
-  return base || fallback;
+  return `${base || 'file'}.${extension}`;
 }
 
-export function createFileDrag({ root, fetch, log }) {
-  const files = new Map();
+export function createFileDrag({ root, log }) {
+  const dirs = [];
 
-  async function fetchFile(url, suggested) {
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const type = (response.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-    if (!MEDIA_TYPE.test(type)) throw new Error(`not media: ${type || 'unknown'}`);
-    const name = safeFileName(headerFileName(response.headers.get('content-disposition')) || suggested);
-    const dir = path.join(root, crypto.createHash('sha1').update(url).digest('hex').slice(0, 16));
+  /** 写成临时文件：每次拖动一个独立目录，不与正在被读的旧文件同名。 */
+  async function write(request) {
+    const extension = dragExtension(request?.type);
+    const data = request?.data;
+    // IPC 送来的可能是 ArrayBuffer，也可能是 Uint8Array 这类视图。
+    const bytes = data instanceof ArrayBuffer ? Buffer.from(data)
+      : ArrayBuffer.isView(data) ? Buffer.from(data.buffer, data.byteOffset, data.byteLength) : null;
+    if (!extension) throw new Error(`not media: ${request?.type}`);
+    if (!bytes || bytes.length === 0 || bytes.length > MAX_BYTES) throw new Error('bad drag data');
+    const dir = path.join(root, crypto.randomUUID());
     await fs.promises.mkdir(dir, { recursive: true });
-    const file = path.join(dir, name);
-    await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(file));
+    const file = path.join(dir, dragFileName(request.name, extension));
+    await fs.promises.writeFile(file, bytes);
+    dirs.push(dir);
+    while (dirs.length > KEPT) {
+      fs.promises.rm(dirs.shift(), { recursive: true, force: true })
+        .catch((error) => log(`drag cache cleanup: ${error.message}`));
+    }
     return file;
   }
 
-  function forget(url) {
-    const pending = files.get(url);
-    files.delete(url);
-    pending?.then((file) => fs.promises.rm(path.dirname(file), { recursive: true, force: true }), () => undefined)
-      .catch((error) => log(`drag cache cleanup: ${error.message}`));
-  }
-
-  /** 同一地址只取一次；失败的不留在缓存里，下次重取。 */
-  function file(url, suggested) {
-    let pending = files.get(url);
-    if (!pending) {
-      pending = fetchFile(url, suggested);
-      files.set(url, pending);
-      pending.catch(() => { if (files.get(url) === pending) files.delete(url); });
-      while (files.size > KEPT) forget(files.keys().next().value);
-    }
-    return pending;
-  }
-
-  /** 上次运行留下的临时文件：启动时清掉。 */
+  /** 上次运行留下的临时文件：启动时、接收拖动之前同步清掉。 */
   function clear() {
-    fs.promises.rm(root, { recursive: true, force: true })
-      .catch((error) => log(`drag cache clear: ${error.message}`));
+    try {
+      fs.rmSync(root, { recursive: true, force: true });
+    } catch (error) {
+      log(`drag cache clear: ${error.message}`);
+    }
   }
 
-  return { file, clear };
+  return { write, clear };
 }

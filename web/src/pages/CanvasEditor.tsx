@@ -149,7 +149,7 @@ import { replaceCanvasPrompts } from './canvas/canvasPromptReplace';
 import { CanvasPromptReplaceDialog } from '@/components/canvas/CanvasPromptReplaceDialog';
 import { composeAnnotatedImage } from '@/components/canvas/annotation/composeAnnotatedImage';
 import { useCopyImageFeedback } from '@/lib/useCopyFeedback';
-import { dragFileName, FILE_DRAG_HINT, fileDragProps } from '@/lib/fileDrag';
+import { dragFileName, FILE_DRAG_HINT, fileDragProps, isFileJustDraggedOut } from '@/lib/fileDrag';
 import { canvasShownEndpoint, useCanvasLinkNavigation } from './canvas/useCanvasLinkNavigation';
 import { ChevronLeftIcon, ChevronRightIcon } from '@/components/ui/icons';
 import { CANVAS_ARRANGE_ACTIONS, CanvasArrangeMenu } from '@/components/canvas/CanvasArrangeMenu';
@@ -3264,7 +3264,13 @@ function CanvasEditorInner({
       });
       return;
     }
-    const files = Array.from(event.dataTransfer.files ?? []);
+    // 从本页下载按钮拖出去又在画布上松手：那是刚拖出的同一个文件，不当成外部文件再上传一份。
+    const files = Array.from(event.dataTransfer.files ?? []).filter(file => !isFileJustDraggedOut(file));
+    if (event.dataTransfer.files?.length && !files.length) {
+      event.preventDefault();
+      announceToolNotice('已在画布上，没有重复添加');
+      return;
+    }
     if (files.length) {
       // 不 preventDefault 的话浏览器按默认行为打开这个文件，整个应用被顶掉，
       // 未保存的画布内容一起丢。快捷键面板本来就承诺「拖入图片 / 视频 / 音频 → 上传到画布」。
@@ -7955,11 +7961,12 @@ function CanvasPreview({
           </Button>
         )}
         {version.kind !== 'text' && (
-          <Button asChild>
-            <a href={canvasDownloadUrl(projectId, version.version_id)}>
+          <Hint label={FILE_DRAG_HINT}><Button asChild>
+            <a href={canvasDownloadUrl(projectId, version.version_id)}
+              {...fileDragProps(canvasDownloadUrl(projectId, version.version_id), dragFileName(preview.title, version.mime_type), version.mime_type)}>
               <DownloadIcon aria-hidden="true" />下载原文件
             </a>
-          </Button>
+          </Button></Hint>
         )}
       </DialogFooter>
     </DialogContent>

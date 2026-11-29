@@ -10,7 +10,7 @@ import {
   checkImported, downloadRuntime, plannedSources, readRelease,
 } from './download.mjs';
 import { bundlesToNotice, markNoticed } from './earlier-app.mjs';
-import { createFileDrag, dragTarget } from './file-drag.mjs';
+import { createFileDrag } from './file-drag.mjs';
 import { buildMenu } from './menu.mjs';
 import { securityProbe } from './probe.mjs';
 import * as rt from './runtime.mjs';
@@ -578,7 +578,7 @@ function showDownload(id) {
   else shell.openPath(path.dirname(file)).then((error) => { if (error) log(`open folder failed: ${error}`); });
 }
 
-/** 下载按钮拖到其他应用：文件取到临时目录（src/file-drag.mjs）后交给系统拖动，图标用缩略图。 */
+/** 下载按钮拖到其他应用：页面交来的内容写成临时文件（src/file-drag.mjs）后交给系统拖动，图标用缩略图。 */
 let fileDrag = null;
 
 async function dragIcon(file) {
@@ -587,12 +587,11 @@ async function dragIcon(file) {
   return app.getFileIcon(file, { size: 'normal' });
 }
 
-async function startFileDrag(url, name) {
+async function startFileDrag(request) {
   const win = state.win;
-  const target = dragTarget(url, state.shown ? `http://127.0.0.1:${state.shown.port}` : null);
-  if (!win || !target || !fileDrag) return;
+  if (!win || !fileDrag) return;
   try {
-    const file = await fileDrag.file(target, typeof name === 'string' ? name : '');
+    const file = await fileDrag.write(request);
     win.webContents.startDrag({ file, icon: await dragIcon(file) });
   } catch (error) {
     log(`drag failed: ${error.message}`);
@@ -823,11 +822,7 @@ function start() {
   const appId = MAC ? null : appUserModelId();
   if (appId) app.setAppUserModelId(appId);
   setupSession();
-  fileDrag = createFileDrag({
-    root: path.join(app.getPath('temp'), 'Cobrush-drag'),
-    fetch: (url) => session.defaultSession.fetch(url),
-    log,
-  });
+  fileDrag = createFileDrag({ root: path.join(app.getPath('temp'), 'Cobrush-drag'), log });
   fileDrag.clear();
   setupMenu();
   listen('atelier:set-theme', 'page', setTheme);
@@ -835,7 +830,7 @@ function start() {
   listen('atelier:open-log', 'local', openLog);
   listen('atelier:page-open-log', 'page', openLog);
   listen('atelier:show-download', 'page', showDownload);
-  listen('atelier:start-drag', 'page', (url, name) => { startFileDrag(url, name); });
+  listen('atelier:start-drag', 'page', (request) => { startFileDrag(request); });
   listen('atelier:cancel', 'local', cancelDownload);
   listen('atelier:resume', 'local', () => { boot(); });
   listen('atelier:import', 'local', () => { importRuntime(); });
