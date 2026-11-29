@@ -566,6 +566,7 @@ GENERATIONS_NOTE = ("部分成功不回滚：已提交的项照常运行并计�
 
 # 本轮的停止标记，随工具调用的上下文进线程（asyncio.to_thread 复制 contextvars）。
 TURN_STOP: ContextVar[threading.Event | None] = ContextVar("agent_turn_stop", default=None)
+STOPPED_SUBMISSION = "用户停止了这一轮，没有提交"
 STOPPED_ITEM = "用户停止了这一轮，这一项没有提交"
 
 

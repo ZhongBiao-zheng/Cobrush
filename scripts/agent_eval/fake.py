@@ -56,6 +56,9 @@ def reply(messages, tools):
         "params": {"ratio": "16:9"},
     }
     if prompt.strip() == "帮我做个图":
+        if any(t.get("function", {}).get("name") == "ask_user_choice" for t in tools):
+            return "ask_user_choice", {"question": "想画什么？", "options": [
+                {"label": "角色立绘"}, {"label": "场景概念图"}, {"label": "活动海报"}]}
         return None, "你想要角色立绘、场景概念图，还是活动海报？"
     skill = (
         "usecase-turnaround"

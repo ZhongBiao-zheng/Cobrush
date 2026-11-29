@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 
-from character_workflow.lib.agent_context import RECENT_USER_TURNS, MAX_OUTPUT_CHARS, MEDIA_SCHEME, user_turn_starts
+from character_workflow.lib.agent_context import RECENT_USER_TURNS, MAX_OUTPUT_CHARS, MEDIA_SCHEME, is_user_turn, user_turn_starts
 from character_workflow.lib.atomic_io import read_text_with_retry
 
 TOO_LONG = "对话太长，开一个新对话继续"
@@ -281,7 +281,7 @@ def compact_prefix(items, compacted, summarized, turn_attachments=()):
         kind = item.get("type")
         cid = item.get("call_id")
         name, args = calls.get(cid, ("", {}))
-        if item.get("role") == "user":
+        if is_user_turn(item):
             turn += 1
             parts = []
             refs = list(turn_attachments[turn]) if turn < len(turn_attachments) else []

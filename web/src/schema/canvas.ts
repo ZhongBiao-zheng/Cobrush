@@ -491,6 +491,23 @@ export interface CanvasAgentMessageCreate {
   references?: CanvasAgentReference[];
 }
 
+/** 一轮结束时程序按执行记录核对的生成事实（服务端 agent_output），附在最后一条 assistant 上。 */
+export interface CanvasAgentTurnResult {
+  submitted: number;
+  succeeded: number;
+  failed: number;
+  running: number;
+  cost_cny: number | null;
+  status: 'verified' | 'error' | 'incomplete' | 'no_generation';
+}
+
+/** ask_user_choice：主体判断不了时给用户的 2–4 个选项；recommended 为下标。 */
+export interface CanvasAgentChoices {
+  question: string;
+  options: { label: string; detail?: string }[];
+  recommended?: number;
+}
+
 export interface CanvasAgentMessage {
   role: 'user' | 'assistant' | 'system' | 'tool' | 'error';
   title: string | null;
@@ -501,6 +518,8 @@ export interface CanvasAgentMessage {
   message_id: string;
   sequence: number;
   created_at: string;
+  turn_result?: CanvasAgentTurnResult | null;
+  choices?: CanvasAgentChoices | null;
 }
 
 export type CanvasAgentStatus = 'idle' | 'running' | 'awaiting_approval' | 'interrupted' | 'failed';

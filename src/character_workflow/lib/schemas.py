@@ -2035,7 +2035,27 @@ class CanvasAgentReference(BaseModel):
         return self
 
 
-class CanvasAgentMessageCreate(BaseModel):
+class AgentChoiceOption(BaseModel):
+    label: str
+    detail: str | None = Field(default=None, exclude_if=lambda v: v is None)
+
+
+class AgentChoices(BaseModel):
+    question: str
+    options: list[AgentChoiceOption]
+    recommended: int | None = Field(default=None, exclude_if=lambda v: v is None)
+
+
+class AgentTurnResult(BaseModel):
+    submitted: int = 0
+    succeeded: int = 0
+    failed: int = 0
+    running: int = 0
+    cost_cny: float | None = 0
+    status: Literal["verified", "error", "incomplete", "no_generation"] = "no_generation"
+
+
+class AgentMessageFields(BaseModel):
     model_config = ConfigDict(extra="forbid")
     role: Literal["user", "assistant", "system", "tool", "error"]
     title: str | None = Field(default=None, min_length=1, max_length=160)
@@ -2045,7 +2065,7 @@ class CanvasAgentMessageCreate(BaseModel):
     references: list[CanvasAgentReference] = Field(default_factory=list, max_length=32)
 
     @model_validator(mode="after")
-    def reject_private_payloads(self) -> "CanvasAgentMessageCreate":
+    def reject_private_payloads(self) -> "AgentMessageFields":
         _reject_canvas_agent_private_text(
             self.title,
             self.text,
@@ -2055,10 +2075,19 @@ class CanvasAgentMessageCreate(BaseModel):
         return self
 
 
-class CanvasAgentMessage(CanvasAgentMessageCreate):
+class StoredAgentMessage(AgentMessageFields):
     message_id: CanvasAgentMessageId
     sequence: int = Field(ge=1)
     created_at: str
+
+
+class CanvasAgentMessageCreate(AgentMessageFields):
+    choices: AgentChoices | None = Field(default=None, exclude_if=lambda v: v is None)
+    turn_result: AgentTurnResult | None = Field(default=None, exclude_if=lambda v: v is None)
+
+
+class CanvasAgentMessage(StoredAgentMessage, CanvasAgentMessageCreate):
+    pass
 
 
 CanvasAgentStatus = Literal["idle", "running", "awaiting_approval", "interrupted", "failed"]

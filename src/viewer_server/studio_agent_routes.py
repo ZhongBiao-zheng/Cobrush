@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from character_workflow.lib.agent_context import MEDIA_SCHEME
 from character_workflow.lib import (
+    agent_output,
     agent_usage,
     canvas_agent_cost as cost,
     canvas_agent_runtime as runtime,
@@ -273,8 +274,11 @@ def batch(session_id: CanvasAgentSessionId, call_id: str):
     )
     if not item:
         raise HTTPException(404, detail="没有这个待确认操作")
+    args = runtime._arguments(item.arguments)
+    repair = agent_output.RepairReceipts(runtime._current_turn_items(session.history))
+    rows = estimate_rows(items_for(item.tool, args), session_id)
     return {
-        "items": estimate_rows(items_for(item.tool, runtime._arguments(item.arguments)), session_id),
+        "items": repair.quote_rows(item.tool, args, rows),
         **({"turn_estimate_cny": cost.TurnSpend(session.history).submitted}
            if session.permission_mode == "auto" else {}),
         "confirm_above_cny": cost.confirm_above_cny(),

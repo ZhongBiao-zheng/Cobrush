@@ -3,6 +3,7 @@ import { RevealImage } from '@/components/ui/reveal-image';
 import { AgentProcessToggle } from '@/components/agent/AgentProcessToggle';
 import { AgentMarkdown, AgentStreamingMarkdown, agentToolStatusLabel, useAgentToolLabels } from '@/components/agent/AgentMarkdown';
 import { AgentSuggestions, parseAgentReply } from '@/components/agent/AgentSuggestions';
+import { AgentChoices, AgentTurnResult } from '@/components/agent/AgentTurnOutcome';
 import { ArrowUpIcon, AttachIcon, CheckIcon, ChevronDownIcon, CloseIcon, ErrorIcon, ImageFileIcon, LoadingIcon, NewChatIcon, SkillIcon, StopIcon, TextFileIcon, ThinkingIcon, ToolIcon, VideoFileIcon } from '@/components/ui/icons';
 import { canvasMediaUrl, getCanvasAgentBatchItems } from '@/api/canvas';
 import { restoreTrash } from '@/api/trash';
@@ -208,6 +209,7 @@ const Message = memo(function Message({ projectId, message, arriving, onLocateNo
     <div ref={ref} className="flex flex-col gap-1">
       {message.reasoning_summary && <Reasoning text={message.reasoning_summary} />}
       {message.text && <AgentMarkdown text={parseAgentReply(message.text).body} />}
+      <AgentTurnResult result={message.turn_result} />
     </div>
   );
 });
@@ -315,6 +317,7 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
   // 只有会话正常停下、最后一条是 Agent 回复时，才显示它末尾的推荐追问。
   const lastMessage = status === 'idle' ? messages.at(-1) : undefined;
   const suggestions = lastMessage?.role === 'assistant' ? parseAgentReply(lastMessage.text).suggestions : [];
+  const choices = lastMessage?.role === 'assistant' ? lastMessage.choices ?? null : null;
   const usageLabel = session ? agentUsageLabel(agent.usage) : null;
   // 确认卡收回期间（已不在等确认）仍显示最后一批，收完才卸载。
   const lastApprovals = useRef<{ key: string; sessionId: string; approvals: CanvasAgentApproval[] } | null>(null);
@@ -441,6 +444,15 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
     setDismissed(sentDismissed);
   }
 
+  /** 主体选项：直接作为下一条消息发出，不动输入框里正在写的草稿。 */
+  async function pickChoice(label: string): Promise<boolean> {
+    if (running || awaiting || pending || waitingForSession || !modelReady) return false;
+    stickToBottom.current = true;
+    const sent = await agent.send(label, [], null);
+    if (!sent) shakeOnError(sendRef.current);
+    return Boolean(sent);
+  }
+
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
@@ -553,6 +565,7 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
             turn_id: null, message_id: outgoing.id, sequence: 0, created_at: '',
           }} />
         )}
+        {choices && <AgentChoices key={lastMessage?.message_id} choices={choices} onPick={pickChoice} />}
         <AgentSuggestions suggestions={suggestions} onPick={value => { setText(value); textareaRef.current?.focus(); }} />
         {running && streaming && <AgentStreamingMarkdown text={parseAgentReply(streaming).body || streaming} />}
         {/* 工具状态单独一行贴在底部：文字到达时原位换成完成态，不被清空。 */}

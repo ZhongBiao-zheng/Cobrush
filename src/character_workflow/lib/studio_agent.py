@@ -15,6 +15,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from character_workflow.lib import agent_context, agent_output
 from character_workflow.lib import canvas_agent_cost as cost
 from character_workflow.lib import canvas_agent_library as library
 from character_workflow.lib import canvas_agent_runtime as runtime
@@ -22,7 +23,7 @@ from character_workflow.lib.agent_skill_catalog import SKILL_TOOLS, SkillCatalog
 from character_workflow.lib import canvas_agent_vision as vision
 from character_workflow.lib import studio_agent_sessions as sessions
 from character_workflow.lib.canvas_agent_schema import MAX_BATCH_GENERATIONS
-from character_workflow.lib.canvas_agent_tools import STOPPED_ITEM, TURN_STOP, _size_checks, _transparency, turn_stopped
+from character_workflow.lib.canvas_agent_tools import STOPPED_ITEM, STOPPED_SUBMISSION, TURN_STOP, _size_checks, _transparency, turn_stopped
 from character_workflow.lib.canvas_tool_common import CanvasToolError
 from character_workflow.lib.project_reference_assets import (
     asset_media_content,
@@ -271,11 +272,7 @@ def result_view(sid, job_id, check=False):
     }
 
 
-def submit(workspace, item, params, call_id, index):
-    from viewer_server.routes import _StudioJobCreate, _create_user_job, _store_runtime_upload
-
-    if not call_id:
-        raise ValueError("生成调用缺少唯一标识")
+def submission_job_id(workspace, call_id, index, item, params):
     # 使用已校验的参数与引用路径，复制参考素材前取键，避免临时 UUID 破坏重入去重。
     identity = json.dumps(
         [
@@ -292,7 +289,15 @@ def submit(workspace, item, params, call_id, index):
         sort_keys=True,
         separators=(",", ":"),
     )
-    jid = "studio-" + hashlib.sha256(identity.encode()).hexdigest()[:32]
+    return "studio-" + hashlib.sha256(identity.encode()).hexdigest()[:32]
+
+
+def submit(workspace, item, params, call_id, index):
+    from viewer_server.routes import _StudioJobCreate, _create_user_job, _store_runtime_upload
+
+    if not call_id:
+        raise ValueError("生成调用缺少唯一标识")
+    jid = submission_job_id(workspace, call_id, index, item, params)
     # 与删除/停止共用外部会话锁：已取消的后台工作不能在会话清理后再创建 Job。
     with sessions.locked_session(workspace.session_id) as session:
         if session.status != "running" or session.turns[-1].turn_id != workspace.active_turn:
@@ -303,6 +308,8 @@ def submit(workspace, item, params, call_id, index):
             existing = None
         if existing:
             return jid
+        if turn_stopped():
+            raise ValueError(STOPPED_SUBMISSION)
         for field in REFERENCE_FIELDS.values():
             if paths := params.get(field):
                 params[field] = [
@@ -312,6 +319,8 @@ def submit(workspace, item, params, call_id, index):
         body = _StudioJobCreate(
             prompt=item.prompt, alias=item.alias, model=item.model, kind=item.kind, params=params
         )
+        if turn_stopped():
+            raise ValueError(STOPPED_SUBMISSION)
         job = _create_user_job(
             body,
             namespace="studio",
@@ -362,6 +371,7 @@ class StudioWorkspace:
         self.used_call_ids: set[str] = set()
         self.generation_calls: dict[tuple[str, str], tuple[str, str]] = {}
         self.generation_outputs: dict[str, str] = {}
+        self.repair = agent_output.RepairReceipts()
 
     def model_class(self, base):
         # SDK 在执行工具和询问授权之前校验调用 ID。只为 Studio 生成的冲突分配本地 ID。
@@ -430,9 +440,10 @@ class StudioWorkspace:
         self.used_call_ids.clear()
         self.generation_calls.clear()
         self.generation_outputs.clear()
+        self.repair = agent_output.RepairReceipts(runtime._current_turn_items(session.history))
         current_turn = True
         for item in reversed(session.history):
-            if item.get("role") == "user":
+            if agent_context.is_user_turn(item):
                 current_turn = False
             if current_turn and item.get("type") == "function_call_output":
                 self.generation_outputs.setdefault(item["call_id"], item["output"])
@@ -607,7 +618,7 @@ class StudioWorkspace:
     def summary(self, tool, args, changes):
         if tool in {"run_generation", "run_generations"}:
             try:
-                rows = estimate_rows(items_for(tool, args), self.session_id)
+                rows = self.repair.quote_rows(tool, args, estimate_rows(items_for(tool, args), self.session_id))
             except (OSError, ValueError, TypeError, LookupError):
                 return "生成参数或参考素材无效，无法估价"
             amount = sum(row["estimate_cny"] or 0 for row in rows)
@@ -638,12 +649,16 @@ class StudioWorkspace:
         )
 
     def invoke_sync(self, name, args, scope, call_id, rejected=frozenset()):
-        try:
-            return json.dumps(
-                self.execute(name, args, scope, call_id, rejected), ensure_ascii=False
-            )
-        except Exception as error:
-            return tool_error(error)
+        def invoke(excluded):
+            try:
+                result = self.execute(name, args, scope, call_id, excluded)
+                return json.dumps(result, ensure_ascii=False), []
+            except Exception as error:
+                return tool_error(error), []
+
+        if name in cost.GENERATION_TOOLS:
+            return self.repair.submit(name, args, rejected, invoke)[0]
+        return invoke(rejected)[0]
 
     def execute(self, name, args, scope, call_id, rejected):
         sid = self.session_id
@@ -662,7 +677,7 @@ class StudioWorkspace:
                     try:
                         prices[index] = item_estimate(item, prepared[index])
                         jid = submit(self, item, prepared[index], call_id, index)
-                        row.update(status="submitted", job_id=jid)
+                        row.update(status="submitted", job_id=jid, submitted_estimate_cny=prices[index])
                     except Exception as error:
                         if name == "run_generation":
                             raise
@@ -788,6 +803,7 @@ class StudioWorkspace:
         from agents import FunctionTool
 
         names = (
+            "ask_user_choice",
             "list_models",
             "search_library",
             "list_skills",
@@ -826,14 +842,18 @@ class StudioWorkspace:
             async def invoke(ctx, raw):
                 call_id = ctx.tool_call_id
                 ctx.context.started_calls.add(call_id)
-                if name.startswith("run_generation") and call_id in self.generation_outputs:
+                if name in cost.GENERATION_TOOLS and not ctx.context.choices and call_id in self.generation_outputs:
                     return self.generation_outputs[call_id]
                 try:
                     args = json.loads(raw or "{}")
                     await asyncio.to_thread(
                         self.record_step, call_id, name, "running", self.describe_tool(name, args)
                     )
-                    if call_id in invalid_calls:
+                    if name == "ask_user_choice":
+                        output = agent_output.ask_choice(ctx.context, args)
+                    elif name in cost.GENERATION_TOOLS and ctx.context.choices:
+                        output = agent_output.CHOICE_BLOCK
+                    elif call_id in invalid_calls:
                         output = invalid_calls.pop(call_id)
                     elif name == "read_media" and str(args.get("media_ref", "")).startswith(vision.PREVIEW_PREFIX):
                         output = await runtime.read_session_preview(
@@ -863,7 +883,10 @@ class StudioWorkspace:
 
             async def approval(ctx, args, call_id):
                 # 用户裁决后从已存历史开启新 SDK run；同一调用重放原结果，含拒绝与部分成功。
-                if call_id in self.generation_outputs:
+                if ctx.context.choices or call_id in self.generation_outputs:
+                    return False
+                duplicates = await asyncio.to_thread(self.repair.duplicates, name, args) if self.repair.active else {}
+                if duplicates and len(duplicates) == len(args.get("items", [args])):
                     return False
                 try:
                     rows = await asyncio.to_thread(
@@ -873,7 +896,7 @@ class StudioWorkspace:
                     invalid_calls[call_id] = tool_error(error)
                     return False
                 return ctx.context.permission_mode != "auto" or ctx.context.spend.requires_approval(
-                    call_id, [row["estimate_cny"] for row in rows]
+                    call_id, [row["estimate_cny"] for i, row in enumerate(rows) if i not in duplicates]
                 )
 
             return FunctionTool(

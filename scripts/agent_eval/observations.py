@@ -41,7 +41,8 @@ def steps_from(session):
         pending = {}
         turn = 0
         for item in session["history"]:
-            if item.get("role") == "user":
+            content = item.get("content")
+            if item.get("role") == "user" and not (isinstance(content, str) and content.startswith("[执行核对]\n")):
                 turn += 1
             if item.get("type") == "function_call":
                 step = {
@@ -129,6 +130,8 @@ def per_turn_observation(session, steps, attachments, turn_index):
     return {
         "turn_index": turn_index,
         "final_reply": answer,
+        "choices": next((m["choices"] for m in reversed(messages)
+                         if m.get("role") == "assistant" and m.get("choices")), None),
         "attachments": attachments,
         "loaded_skills": skills_from(scoped_steps) if messages else None,
     }

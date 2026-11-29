@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from character_workflow.lib import data_root
+from character_workflow.lib.agent_context import is_user_turn
 from character_workflow.lib.atomic_io import atomic_write_text
 
 DEFAULT_CONFIRM_ABOVE_CNY = 10.0
@@ -150,7 +151,7 @@ class TurnSpend:
         generation_ids = set()
         self.counted = set()
         for item in history:
-            if item.get("role") == "user":
+            if is_user_turn(item):
                 self.submitted = 0.0
                 generation_ids.clear()
                 self.counted.clear()
@@ -191,21 +192,27 @@ def submitted_estimate(output):
         result = json.loads(output)
     except (TypeError, ValueError):
         return 0.0
-    return result.get("submitted_estimate_cny", 0.0) if isinstance(result, dict) else 0.0
+    if not isinstance(result, dict) or result.get("reused"):
+        return 0.0
+    return result.get("submitted_estimate_cny") or 0.0
 
 
 def with_submitted_estimate(output, prices):
-    """Only include accepted items. Errors and entirely unpriced calls retain their output."""
+    """Keep each accepted price, including an explicit zero, and sum known prices for the budget."""
     try:
         result = json.loads(output)
     except ValueError:
         return output
-    if "items" in result:
-        indexes = [row["index"] for row in result["items"] if row.get("status") == "submitted"]
-    else:
-        indexes = [0] if result.get("run_id") or result.get("job_id") else []
-    amount = sum(prices[i] or 0 for i in indexes if i < len(prices))
-    if amount:
-        result["submitted_estimate_cny"] = round(amount, 6)
-        return json.dumps(result, ensure_ascii=False)
-    return output
+    rows = result.get("items")
+    if rows is None:
+        rows = [result] if result.get("run_id") or result.get("job_id") else []
+    priced = []
+    for row in rows:
+        index = row.get("index", 0)
+        if (row is result or row.get("status") == "submitted") and index < len(prices):
+            row["submitted_estimate_cny"] = prices[index]
+            if prices[index] is not None:
+                priced.append(prices[index])
+    if priced:
+        result["submitted_estimate_cny"] = round(sum(priced), 6)
+    return json.dumps(result, ensure_ascii=False) if rows else output

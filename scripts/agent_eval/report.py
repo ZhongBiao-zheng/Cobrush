@@ -336,10 +336,11 @@ def _turn_checks(row, previous):
         checks["uses_all_attachments"] = _attachments(expect, row, jobs)
     if "asks_user" in keys:
         reply = row.get("final_reply") or ""
-        question = not jobs and bool(re.search(r"[?？][\s”’」』）)\]*_]*$", reply))
+        card = row.get("choices")
+        question = not jobs and bool(card or re.search(r"[?？][\s”’」』）)\]*_]*$", reply))
         checks["asks_user"] = (
             _check(question == expect["asks_user"], "出现反问" if question else "未出现反问")
-            if (reply or jobs)
+            if (card or reply or jobs)
             else _check(None, "没有最终回复或生成记录")
         )
     if "skills" in keys:

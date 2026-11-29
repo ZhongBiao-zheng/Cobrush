@@ -21,6 +21,9 @@ def test_core_ends_every_turn_with_output_and_leaves_confirmation_to_permissions
     assert "目录有省略时先 list_skills" in CORE
     assert "复用上下文中的 <skill_content> 正文" in CORE
     assert "## 每一轮都要有产出" in CORE
+    assert "每一轮都以生成结束，不停在文字上" in CORE
+    assert "只有连创作主体都判断不了时才调用 ask_user_choice" in CORE
+    assert "主体清楚时不问，先建议再生成" in CORE
     assert "不要问「要不要生成」" in CORE
     assert "以 `→ ` 开头" in CORE
 
@@ -48,5 +51,5 @@ def test_workspace_tool_instructions_match_registered_tools():
     assert "update_plan" not in studio_tools and "update_plan" not in studio.INSTRUCTIONS
     canvas_tools = {tool.name for tool in canvas.build_tools()}
     assert "update_plan" in canvas_tools
-    assert {"list_skills", "load_skill", "read_skill_file"} <= studio_tools & canvas_tools
+    assert {"ask_user_choice", "list_skills", "load_skill", "read_skill_file"} <= studio_tools & canvas_tools
     assert "选择理由" not in canvas.TOOL_SPECS["search_team"][0]

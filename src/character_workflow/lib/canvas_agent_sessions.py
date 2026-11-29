@@ -17,7 +17,7 @@ from pydantic import ValidationError
 
 from character_workflow.lib import data_root
 from character_workflow.lib.agent_skill_catalog import SkillCatalog
-from character_workflow.lib.atomic_io import atomic_write_json
+from character_workflow.lib.atomic_io import atomic_write_json, read_text_with_retry
 from character_workflow.lib.canvas_projects import (
     canvas_project_dir,
 )
@@ -28,6 +28,7 @@ from character_workflow.lib.schemas import (
     CanvasAgentSession,
     CanvasAgentSessionList,
     CanvasAgentSessionSummary,
+    StoredAgentMessage,
 )
 
 
@@ -102,12 +103,48 @@ def canvas_agent_sessions_lock_path(project_id: str) -> Path:
     return data_root.runtime_dir() / "locks" / f"canvas-agent-{project_id}.lock"
 
 
+# Older releases strictly validate session messages. Keep optional output fields beside
+# the session. Publish metadata first: a failed session write leaves only unreachable IDs.
+def output_path(session_path):
+    return session_path.parent.parent / "turn-outcomes" / session_path.name
+
+
+def save_session_output(path, session, previous_sequence):
+    data = session.model_dump(mode="json")
+    stored_fields = StoredAgentMessage.model_fields
+    metadata = {}
+    new_results = False
+    for message in data["messages"]:
+        fields = {k: message.pop(k) for k in message.keys() - stored_fields.keys()}
+        if fields:
+            metadata[message["message_id"]] = fields
+            new_results |= message["sequence"] > previous_sequence
+    if new_results:
+        sidecar = output_path(path)
+        sidecar.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(sidecar, metadata)
+    atomic_write_json(path, data)
+
+
+def read_session_output(path, model):
+    data = json.loads(read_text_with_retry(path))
+    try:
+        metadata = json.loads(read_text_with_retry(output_path(path)))
+    except FileNotFoundError:
+        metadata = {}
+    if metadata and isinstance(data, dict):
+        for message in data.get("messages") or []:
+            if isinstance(message, dict):
+                message.update(metadata.get(message.get("message_id"), {}))
+    return model.model_validate(data)
+
+
 def _read_session_unlocked(project_id: str, session_id: str) -> CanvasAgentSession:
     path = _session_path(project_id, session_id)
     if not path.is_file():
         raise KeyError(session_id)
     try:
-        session = CanvasAgentSession.model_validate_json(path.read_text(encoding="utf-8"))
+        session = read_session_output(path, CanvasAgentSession)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValidationError) as error:
         raise CanvasAgentSessionStateError(session_id) from error
     if session.session_id != session_id or session.project_id != project_id:
@@ -219,10 +256,7 @@ def append_canvas_agent_message(
             })
             # model_copy does not revalidate nested invariants; validate before writing.
             updated = CanvasAgentSession.model_validate(updated.model_dump(mode="python"))
-            atomic_write_json(
-                _session_path(project_id, session_id),
-                updated.model_dump(mode="json"),
-            )
+            save_session_output(_session_path(project_id, session_id), updated, current.sequence)
         return updated
 
 
@@ -269,10 +303,7 @@ def mutate_canvas_agent_session(
                 "revision": current.revision + 1,
                 "updated_at": timestamp,
             })
-            atomic_write_json(
-                _session_path(project_id, session_id),
-                updated.model_dump(mode="json"),
-            )
+            save_session_output(_session_path(project_id, session_id), updated, current.sequence)
         return updated
 
 
@@ -291,7 +322,8 @@ def delete_canvas_agent_session(
             current = _read_session_unlocked(project_id, session_id)
             if current.revision != expected_revision:
                 raise RuntimeError(f"revision_conflict:{current.revision}")
-            sidecars = [path for path in (canvas_agent_plan_path(project_id, session_id),
+            sidecars = [path for path in (output_path(_session_path(project_id, session_id)),
+                                          canvas_agent_plan_path(project_id, session_id),
                                           _catalog_path(project_id, session_id),
                                           context_budget_path(project_id, session_id),
                                           canvas_agent_submissions_dir(project_id, session_id))

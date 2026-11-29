@@ -5,6 +5,7 @@ import { getCanvasAgentBatchItems, agentSessionPath } from '@/api/canvas';
 import { creationAssetMediaUrl } from '@/api/creationAssets';
 import { AgentMarkdown, AgentStreamingMarkdown, TOOL_LABELS, agentToolStatusLabel, useAgentToolLabels } from '@/components/agent/AgentMarkdown';
 import { AgentSuggestions, parseAgentReply } from '@/components/agent/AgentSuggestions';
+import { AgentChoices, AgentTurnResult } from '@/components/agent/AgentTurnOutcome';
 import { CanvasAgentApprovalCard } from '@/components/agent/CanvasAgentApprovalCard';
 import { Lightbox } from '@/components/Lightbox';
 import { Button } from '@/components/ui/button';
@@ -207,7 +208,7 @@ function compareTime(a: string, b: string) {
   return fraction(a).localeCompare(fraction(b));
 }
 
-export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, renderJobs, last, onRetry, onPickSuggestion }: {
+export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, renderJobs, last, onRetry, onPickSuggestion, onPickChoice }: {
   turn: StudioAgentTurn;
   session: StudioAgentSession;
   agent: Controller;
@@ -218,6 +219,8 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
   /** 最后一轮出错或被停止时显示「重试」：同一条消息和附件重发。 */
   onRetry?: () => void;
   onPickSuggestion?: (text: string) => void;
+  /** 主体选项：直接作为下一条消息发出。 */
+  onPickChoice?: (text: string) => Promise<boolean>;
 }) {
   const running = turn.status === 'running';
   const awaiting = turn.status === 'awaiting_approval';
@@ -259,6 +262,9 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
     ? [...parsedReplies].reverse().find(item => item.suggestions.length > 0)?.suggestions ?? []
     : [];
   const errors = messages.filter(m => m.role === 'error');
+  // 程序核对的生成事实与主体选项都附在本轮最后一条 assistant 上。
+  const lastAssistant = [...messages].reverse().find(m => m.role === 'assistant');
+  const choices = last && turn.status === 'idle' ? lastAssistant?.choices ?? null : null;
   // 一轮结束：流式尾帧与最终回复同位交叉淡化（见 SettlingReply）。尾帧按本轮与最终回复的 message_id 暂存：
   // 只有流式期间还不存在、结束时新出现的那条助手回复才接这一帧。
   const lastReplyId = visibleReplies.at(-1)?.message.message_id;
@@ -342,6 +348,8 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
       </p>
     )}
     {hasJobs && <div data-testid="agent-multi-job-batch" className="pt-1">{renderJobs(sortedJobs)}</div>}
+    <AgentTurnResult result={lastAssistant?.turn_result} />
+    {onPickChoice && choices && <AgentChoices key={lastAssistant?.message_id} choices={choices} onPick={onPickChoice} />}
     {onRetry && last && (turn.status === 'failed' || turn.status === 'interrupted') && (
       <Button variant="secondary" size="sm" className="h-8 text-xs" disabled={agent.pending} onClick={onRetry}>重试</Button>
     )}

@@ -74,6 +74,7 @@ export GAME_ATELIER_DATA_ROOT=/tmp/test-data-root
 | `.runtime/agent-skill-usage.json`（+ `.lock`） | 两端 Agent 成功加载或用户点选 Skill 后更新最近使用顺序 | 新会话 Skill 目录排序（最近用过优先） |
 | `canvases/<project_id>/agent/skill-catalogs/<session_id>.json`、`studio-agent/skill-catalogs/<session_id>.json` | 会话创建时写入有序 Skill 目录快照（含每个包的内容摘要） | 该会话系统提示与 load_skill 枚举（会话内字节稳定）；随会话删除与还原，不进导出包 |
 | `agent-skills/<name>/.cobrush-import.json` | 每次导入 Skill 时写入（导入时间、跳过的文件与原因） | 列表与导入结果的 `diagnostics`；旧会话补目录快照时判断导入先后；不作为资源给模型 |
+| `canvases/<project_id>/agent/turn-outcomes/<session_id>.json`、`studio-agent/turn-outcomes/<session_id>.json` | 两端 Agent 一轮收尾时按 message_id 写对账结果 `turn_result` 与主体选项 `choices` | 读会话接口合进消息返回（持久化的消息模型不带这两个字段，旧版回退可读）；随会话进回收站，不进导出包 |
 | `.runtime/agent-images/` | 画布 Agent（插件工具返回的预览图，服务端生成文件名；24 小时 / 200 张 / 64 MiB 清理） | 画布 Agent vision（调模型前附图） |
 | `.runtime/ps-bridge/execute-log.jsonl`（+ `.1.jsonl`） | PS 联动插件（Agent 执行脚本，1 MiB 轮转留一份） | 设置 → 插件 → PS 联动（最近 20 条）；只在本机，网关、用量统计、项目包都不读 |
 | `.config/ps-bridge.json` | 设置 → 插件 → PS 联动（「允许 Agent 执行脚本」，默认关） | PS 联动插件（关着时藏起 execute） |

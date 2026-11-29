@@ -1360,6 +1360,15 @@ function StudioFull() {
             renderJobs={jobs => renderRounds(studioJobsToRounds(jobs, keys, 'asc'), true)}
             last={!pending && !hasHistoryFilters(historyFilters) && timeline.at(-1) === entry}
             onRetry={() => void retryAgentTurn(entry.turn, entry.messages)}
+            onPickChoice={async text => {
+              try {
+                await composer.agent.sendStudio(text, [], [], null, crypto.randomUUID());
+                return true;
+              } catch (error) {
+                notify.error(errorText(error));
+                return false;
+              }
+            }}
             onPickSuggestion={text => {
               composer.switchMode('agent');
               composer.setText(text);

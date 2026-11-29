@@ -9,8 +9,20 @@ FOLD_BATCH = 4
 MAX_OUTPUT_CHARS = 800
 
 
+REPAIR_PREFIX = "[执行核对]\n"
+
+
+def is_repair(item):
+    content = item.get("content")
+    return item.get("role") == "user" and isinstance(content, str) and content.startswith(REPAIR_PREFIX)
+
+
+def is_user_turn(item):
+    return isinstance(item, dict) and item.get("role") == "user" and not is_repair(item)
+
+
 def user_turn_starts(items: list) -> list[int]:
-    return [i for i, item in enumerate(items) if isinstance(item, dict) and item.get("role") == "user"]
+    return [i for i, item in enumerate(items) if is_user_turn(item)]
 
 
 def fold_boundary(user_turns: int) -> int:

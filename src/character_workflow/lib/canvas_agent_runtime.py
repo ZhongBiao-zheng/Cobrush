@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import logging
 import re
@@ -24,6 +23,7 @@ from typing import Any, Awaitable, Callable
 
 from character_workflow.lib.agent_instructions import CORE
 from character_workflow.lib.agent_skill_catalog import SKILL_TOOLS, SkillCatalog
+from character_workflow.lib import agent_output
 from character_workflow.lib import agent_context, agent_context_budget as budget, agent_usage, canvas_templates
 from character_workflow.lib.atomic_io import atomic_write_json, read_text_with_retry
 from character_workflow.lib.file_lock import file_lock
@@ -49,7 +49,7 @@ from character_workflow.lib.canvas_agent_sessions import (
 )
 from character_workflow.lib.canvas_projects import read_canvas_document
 from character_workflow.lib.schemas import (
-    CanvasAgentApproval, CanvasAgentMessageCreate, CanvasAgentReference, CanvasAgentSession, CanvasPoint,
+    AgentChoices, CanvasAgentApproval, CanvasAgentMessageCreate, CanvasAgentReference, CanvasAgentSession, CanvasPoint,
     canvas_allowed_draft_params, redact_canvas_agent_private_text as redact,
 )
 from character_workflow.lib.canvas_tool_common import CanvasToolError
@@ -68,7 +68,7 @@ READ_TOOLS = frozenset({"get_canvas", "list_templates", "list_models", "get_run"
                         "list_skills", "load_skill",
                         "read_skill_file", "wait_for_run", "wait_for_runs", "read_spec",
                         "search_library", "update_plan",
-                        "search_team"})
+                        "search_team", "ask_user_choice"})
 
 INSTRUCTIONS = CORE + """
 
@@ -136,6 +136,9 @@ class TurnContext:
     turn: int = 0
     # 用户停止后置位：批量生成每项提交前检查，已在提交中的项照常完成并留回执。
     stop: threading.Event = field(default_factory=threading.Event)
+
+    choices: AgentChoices | None = None
+    submissions: agent_output.NodeSubmissions = field(default_factory=agent_output.NodeSubmissions)
 
     # An SDK cancellation cannot cancel a filesystem transaction already running in a thread.
     writes: dict[str, asyncio.Task] = field(default_factory=dict)
@@ -366,7 +369,8 @@ def _with_draft_aliases(changes: list, scope: ModelScope) -> list:
 def execute_tool(project_id: str, tool: str, arguments: dict, scope: ModelScope = ALL_MODELS,
                  created_ids: frozenset[str] = frozenset(),
                  rejected: frozenset[int] = frozenset(), submission_key: str = "",
-                 expected_drafts=None, check_price=None, skill_catalog=None) -> tuple[dict, list[str]]:
+                 expected_drafts=None, check_price=None, skill_catalog=None,
+                 blocked_nodes=frozenset()) -> tuple[dict, list[str]]:
     """Run one tool call; returns (result, node ids it created). Raises CanvasToolError.
 
     created_ids: 本会话已建的节点，新节点排位时用来找「上一次出图」。
@@ -465,8 +469,12 @@ def execute_tool(project_id: str, tool: str, arguments: dict, scope: ModelScope 
             return {"quote_id": quote, **plan}, []
         if arguments["quote_id"] != quote:
             raise CanvasToolError("REVISION_CONFLICT", STALE_AGENT_DRAFT, 409)
+        if blocked_nodes.intersection(plan["order"]):
+            raise CanvasToolError("RETRY_LIMIT", agent_output.RETRY_LIMIT, 422)
         for node_id in plan["order"]:
             _check_generation_allowed(project_id, node_id, scope)
+        if tools.turn_stopped():
+            raise CanvasToolError("TURN_STOPPED", tools.STOPPED_SUBMISSION, 409)
         try:
             run = group_runs.start(project_id, group_id, plan["order"], plan["total_cny"],
                                    confirmed_quote=quote, run_id=run_id, agent_quote=True)
@@ -487,10 +495,14 @@ def execute_tool(project_id: str, tool: str, arguments: dict, scope: ModelScope 
             else:
                 view = tools._job_view(job, agent=False)
                 return {"revision": _current_revision(project_id), **view}, [view["result_node_id"]]
+        if arguments["surface_node_id"] in blocked_nodes:
+            raise CanvasToolError("RETRY_LIMIT", agent_output.RETRY_LIMIT, 422)
         expected = expected_drafts.get(arguments["surface_node_id"], "") if expected_drafts is not None else None
         _check_generation_allowed(project_id, arguments["surface_node_id"], scope,
                                   expected_draft=expected, count=_count(arguments))
 
+        if tools.turn_stopped():
+            raise CanvasToolError("TURN_STOPPED", tools.STOPPED_SUBMISSION, 409)
         result, job = tools.run(LOCAL, CurrentRevisionRunInput(
             project_id=project_id, surface_node_id=arguments["surface_node_id"],
             requested_count=arguments.get("count", 1)), **({"job_id": job_id} if job_id else {}),
@@ -505,7 +517,7 @@ def execute_tool(project_id: str, tool: str, arguments: dict, scope: ModelScope 
         def submit(item):
             key = f"{submission_key}-{indexes[item['surface_node_id']]}" if submission_key else ""
             return execute_tool(project_id, "run_generation", item, scope, submission_key=key,
-                                expected_drafts=expected_drafts, check_price=check_price)
+                                expected_drafts=expected_drafts, check_price=check_price, blocked_nodes=blocked_nodes)
 
         return tools.submit_batch(items, submit,
                                   wait_tool="wait_for_runs", document_tool="get_canvas", rejected=rejected)
@@ -583,17 +595,16 @@ def canvas_view(project_id: str, node_ids: list[str] | None, include_versions: b
 
 def _group_receipt(run):
     return {"group_run_id": run["run_id"], "order": run["order"], "status": "running",
-            "submitted_estimate_cny": run["estimate_cny"]}
+            "submitted_estimate_cny": run["estimate_cny"], **({"unpriced": run["unpriced"]} if run.get("unpriced") else {})}
 
 
 def _turn_index(history) -> int:
-    return sum(1 for item in history if isinstance(item, dict) and item.get("role") == "user")
+    return sum(1 for item in history if agent_context.is_user_turn(item))
 
 
 def _receipt_path(project_id, session_id, call_id, turn=0):
     """生成类调用的回执：按会话放在项目目录里，删会话一起进回收站，不进项目导出包。"""
-    identity = json.dumps([project_id, session_id, turn, call_id], separators=(",", ":"))
-    digest = hashlib.sha256(identity.encode()).hexdigest()
+    digest = agent_output.canvas_submission_key(project_id, session_id, turn, call_id)
     return canvas_agent_submissions_dir(project_id, session_id) / f"{digest}.json"
 
 
@@ -625,17 +636,20 @@ def _submitted_by_key(project_id, digest):
 
 
 def run_canvas_call(project_id, session_id, call_id, name, args, scope, created, rejected, prices,
-                    turn=0, expected_drafts=None, spend=None, skill_catalog=None):
+                    turn=0, expected_drafts=None, spend=None, skill_catalog=None, submissions=None):
     if name in SKILL_TOOLS:
         if skill_catalog is None and session_id:
             skill_catalog = session_skill_catalog(project_id, session_id)
         return run_tool_safely(project_id, name, args, skill_catalog=skill_catalog)
 
-    def execute(key="", saved=None, persist=None):
+    def execute(rejected, key="", saved=None, persist=None, blocked=frozenset()):
+        if paid and tools.turn_stopped() and not saved and not key:
+            return tools.STOPPED_SUBMISSION, []
         check_price = None
         if spend is not None and prices and name in cost.GENERATION_TOOLS:
             items = _generation_items(args) if name == "run_generations" else [args]
-            selected = {item["surface_node_id"]: i for i, item in enumerate(items) if i not in rejected}
+            selected = {item["surface_node_id"]: i for i, item in enumerate(items)
+                        if i not in rejected and item["surface_node_id"] not in blocked}
             card = sum(prices[i] or 0 for i in selected.values())
             if len(selected) > 1:
                 document = read_canvas_document(project_id)
@@ -662,18 +676,49 @@ def run_canvas_call(project_id, session_id, call_id, name, args, scope, created,
                     persist(nid, prices[selected[nid]])
 
         text, nodes = run_tool_safely(project_id, name, args, scope, created, rejected, key, expected_drafts,
-                                      check_price)
+                                      check_price, None, blocked)
         return cost.with_submitted_estimate(text, prices) if prices else text, nodes
 
     paid = name in cost.GENERATION_TOOLS or (name == "run_group" and args.get("quote_id"))
+
+    def limited_execute(*receipt_args, recovering=False):
+        if not paid or submissions is None:
+            return execute(rejected, *receipt_args)
+        with submissions.lock:
+            if tools.turn_stopped() and not recovering:
+                return tools.STOPPED_SUBMISSION, []
+            blocked = submissions.blocked()
+            if name == "run_group" and submissions.repair.active and not submissions.repair.duplicates(name, args):
+                protected = submissions.repair.protected_nodes()
+                if protected:
+                    blocked.update(protected)
+                    try:
+                        plan, _, _ = agent_group_quote(project_id, args["group_id"])
+                    except (KeyError, ValueError, OSError):
+                        pass  # Normal execution supplies the tool's validation error.
+                    else:
+                        overlap = {node: protected[node] for node in plan["order"] if node in protected}
+                        if overlap:
+                            return json.dumps({"reused": True, "note": agent_output.REUSED,
+                                               "receipts": overlap, "group_started": False,
+                                               "remaining": [n for n in plan["order"] if n not in overlap]},
+                                              ensure_ascii=False), []
+            text, nodes = submissions.repair.submit(
+                name, args, rejected, lambda excluded: execute(excluded, *receipt_args, blocked=blocked))
+            submissions.record(call_id, name, args, text)
+            return text, nodes
+
     if not paid or not session_id or not call_id:
-        return execute()
+        return limited_execute()
     path = _receipt_path(project_id, session_id, call_id, turn)
     with file_lock(path.with_suffix(".lock")):
         receipt = _read_receipt(path)
         if receipt is not None and "output" in receipt:
             if receipt.get("prices"):
                 prices[:] = receipt["prices"]
+            if submissions is not None:
+                with submissions.lock:
+                    submissions.record(call_id, name, args, receipt["output"])
             return receipt["output"], receipt["created"]
         # 先登记「已开始」（连同用户在确认卡上拒绝的项）：执行到一半进程退出，恢复时按摘要找回
         # 已建的任务；再执行一次时任务 ID 不变，已建的直接复用，拒绝过的项仍不提交。
@@ -688,7 +733,7 @@ def run_canvas_call(project_id, session_id, call_id, name, args, scope, created,
         def persist(nid, price):
             saved[nid] = price
             atomic_write_json(path, started)
-        text, nodes = execute(path.stem, saved, persist)
+        text, nodes = limited_execute(path.stem, saved, persist, recovering=receipt is not None)
         atomic_write_json(path, {**started, "output": text, "created": nodes, "prices": prices})
         return text, nodes
 
@@ -696,11 +741,12 @@ def run_canvas_call(project_id, session_id, call_id, name, args, scope, created,
 def run_tool_safely(project_id: str, tool: str, arguments: dict, scope: ModelScope = ALL_MODELS,
                     created_ids: frozenset[str] = frozenset(),
                     rejected: frozenset[int] = frozenset(), submission_key: str = "",
-                    expected_drafts=None, check_price=None, skill_catalog=None) -> tuple[str, list[str]]:
+                    expected_drafts=None, check_price=None, skill_catalog=None,
+                    blocked_nodes=frozenset()) -> tuple[str, list[str]]:
     """Tool output text for the model; errors become text the model can react to."""
     try:
         result, created = execute_tool(project_id, tool, arguments, scope, created_ids, rejected, submission_key,
-                                      expected_drafts, check_price, skill_catalog)
+                                      expected_drafts, check_price, skill_catalog, blocked_nodes)
     except CanvasToolError as error:
         return f"错误（{error.code}）：{error.message}", []
     except (KeyError, TypeError, ValueError) as error:
@@ -725,7 +771,7 @@ INTERRUPTED_OUTPUT = ("服务中断，这个操作已中断、结果未知，可
 
 
 def is_tool_error(text: str) -> bool:
-    return text.startswith(("错误", "参数错误"))
+    return text == tools.STOPPED_SUBMISSION or text.startswith(("错误", "参数错误"))
 
 
 def tool_error_label(text: str) -> str:
@@ -742,6 +788,7 @@ def tool_error_label(text: str) -> str:
 # ── 工具定义（给模型看的 schema）─────────────────────────────────────────────────
 
 TOOL_SPECS: dict[str, tuple[str, dict]] = {
+    "ask_user_choice": ("发出主体选项并结束本轮。recommended 从 0 起。", agent_output.CHOICE_SCHEMA),
     "search_library": ("搜索本项目已定稿参考图，返回资产 ID、标题、类别和尺寸，并附编号联系表，用 read_media 细看单张。",
                        {"type": "object", "properties": {
                            "category": {"type": "string"},
@@ -777,18 +824,15 @@ TOOL_SPECS: dict[str, tuple[str, dict]] = {
                      {"type": "object", "required": ["template_id"], "properties": {
                          "template_id": {"type": "string", "pattern": canvas_templates.TEMPLATE_ID},
                          "center": CanvasPoint.model_json_schema()}}),
-    "run_group": ("整体执行画布分组。第一次只传 group_id，返回执行顺序、分项估价和 quote_id。"
-                  "可以执行时，再传同一 group_id 和返回的 quote_id，按当前模式和确认金额执行。",
+    "run_group": ("整体执行分组：先传 group_id 取顺序、估价、quote_id。"
+                  "执行时传回两个 ID，遵循权限与金额确认。",
                   {"type": "object", "required": ["group_id"], "properties": {
                       "group_id": {"type": "string"}, "quote_id": {"type": "string"}}}),
     "run_generation": ("在已写好生成配置的图片 / 视频节点上发起生成（付费）。",
                        {"type": "object", "required": ["surface_node_id"], "properties": {
                            "surface_node_id": {"type": "string"},
                            "count": {"type": "integer", "minimum": 1, "maximum": 4}}}),
-    "run_generations": ("一次在多个已写好生成配置的图片 / 视频节点上发起生成（付费）：1–20 项，每项 1–4 张，"
-                        "同一节点只能出现一次（要多张用 count）。"
-                        "逐项提交，结果逐项返回：submitted / rejected（用户拒绝）/ failed（提交出错）。"
-                        "部分成功不回滚，已提交的项照常运行并计费。不要自动重试失败的生成。",
+    "run_generations": ("逐节点付费生成。同节点多张用 count。各项独立返回 submitted / rejected / failed；部分成功保留，不自动重试。",
                         {"type": "object", "required": ["items"], "properties": {
                             "items": {"type": "array", "minItems": 1, "maxItems": 20, "items": {
                                 "type": "object", "required": ["surface_node_id"], "properties": {
@@ -1008,6 +1052,10 @@ def build_tools(skill_catalog=None) -> list:
             if call_id:
                 turn.started_calls.add(call_id)
             arguments = json.loads(raw or "{}")
+            if name == "ask_user_choice":
+                return agent_output.ask_choice(turn, arguments)
+            if turn.choices and (name in cost.GENERATION_TOOLS or name == "run_group"):
+                return agent_output.CHOICE_BLOCK
             if name == "wait_for_run":
                 return await _wait_for_run(turn.project_id, str(arguments.get("run_id", "")))
             if name == "read_media" and str(arguments.get("version_id", "")).startswith(vision.PREVIEW_PREFIX):
@@ -1025,7 +1073,7 @@ def build_tools(skill_catalog=None) -> list:
                 run_canvas_call, turn.project_id, turn.session_id, call_id, name, arguments,
                 turn.scope, frozenset(turn.created_node_ids), frozenset(), prices,
                 turn.turn, quote.get("digests", {}) if name in cost.GENERATION_TOOLS else None,
-                turn.spend, skill_catalog)
+                turn.spend, skill_catalog, turn.submissions)
             if name in cost.GENERATION_TOOLS:
                 turn.spend.finish(call_id, text)
             elif name == "run_group" and arguments.get("quote_id"):
@@ -1044,6 +1092,8 @@ def build_tools(skill_catalog=None) -> list:
 
         async def approval(ctx, arguments: dict, call_id: str) -> bool:
             turn: TurnContext = ctx.context
+            if turn.choices and (name in cost.GENERATION_TOOLS or name == "run_group"):
+                return False  # A valid choice closes this response before another approval.
             if (turn.session_id and (name in cost.GENERATION_TOOLS or name == "run_group")
                     and _receipt_path(turn.project_id, turn.session_id, call_id, turn.turn).is_file()):
                 return False
@@ -1051,6 +1101,27 @@ def build_tools(skill_catalog=None) -> list:
                 return False  # 执行时会因校验失败直接返回错误，没有任何副作用
             if name == "run_group" and not arguments.get("quote_id"):
                 return False  # 首次只取报价
+            duplicates = {}
+            if turn.submissions.repair.active and (name in cost.GENERATION_TOOLS or name == "run_group"):
+                duplicates = await asyncio.to_thread(turn.submissions.repair.duplicates, name, arguments)
+            if duplicates and len(duplicates) == len(arguments.get("items", [arguments])):
+                return False
+            if name in cost.GENERATION_TOOLS or name == "run_group":
+                blocked = await asyncio.to_thread(turn.submissions.blocked_before_approval)
+                if name == "run_group" and turn.submissions.repair.active:
+                    blocked.update(await asyncio.to_thread(turn.submissions.repair.protected_nodes))
+                if blocked and name == "run_group":
+                    try:
+                        plan, _, _ = await asyncio.to_thread(agent_group_quote, turn.project_id, arguments["group_id"])
+                    except (KeyError, FileNotFoundError):
+                        pass
+                    else:
+                        if blocked.intersection(plan["order"]):
+                            return False
+                elif blocked:
+                    items = _generation_items(arguments) if name == "run_generations" else [arguments]
+                    if items and all(item.get("surface_node_id") in blocked for item in items):
+                        return False
             if await asyncio.to_thread(needs_confirmation, name, turn.permission_mode):
                 return True
 
@@ -1066,7 +1137,7 @@ def build_tools(skill_catalog=None) -> list:
             elif name in cost.GENERATION_TOOLS:
                 quote = await asyncio.to_thread(generation_quote, turn.project_id, arguments)
                 quotes[call_id] = quote
-                prices = [row["estimate_cny"] for row in quote["rows"]]
+                prices = [row["estimate_cny"] for i, row in enumerate(quote["rows"]) if i not in duplicates]
             else:
                 return False
             return turn.spend.requires_approval(call_id, prices)
@@ -1148,7 +1219,7 @@ def _arguments(raw: str | None) -> dict:
     return value if isinstance(value, dict) else {}
 
 
-READ_LABELS = {"list_skills": "查看技能目录", "list_templates": "查看模板", "get_canvas": "读取画布", "list_models": "查看可用模型", "get_run": "查询生成进度",
+READ_LABELS = {"ask_user_choice": "询问创作主体", "list_skills": "查看技能目录", "list_templates": "查看模板", "get_canvas": "读取画布", "list_models": "查看可用模型", "get_run": "查询生成进度",
                "read_video_frames": "查看视频画面", "check_run": "核对生成结果",
                "read_media": "读取媒体信息", "wait_for_run": "等待生成结果",
                "wait_for_runs": "等待多个生成结果", "update_plan": "更新待办",
@@ -1541,9 +1612,17 @@ def build_agent(session: CanvasAgentSession, on_gateway_wait: Callable[[], None]
         name=workspace.event,
         instructions=workspace.instructions(session),
         tools=workspace.tools(),
+        tool_use_behavior=_choice_ends_turn,
         model=model_class(model=session.model, openai_client=client),
         model_settings=settings,
     )
+
+
+def _choice_ends_turn(context, _results):
+    from agents.agent import ToolsToFinalOutputResult
+    choices = context.context.choices
+    return ToolsToFinalOutputResult(is_final_output=choices is not None,
+                                    final_output=choices.question if choices else None)
 
 
 # 上游明确说模型不支持工具调用的句式（样例与来源见 tests/test_canvas_agent_errors.py）。
@@ -1675,11 +1754,15 @@ class CanvasWorkspace:
 
     def save_approval_quote(self, session, call_id, arguments, changes):
         quote = generation_quote(self.project_id, arguments, changes, ModelScope.of(session))
+        repair = agent_output.RepairReceipts(_current_turn_items(session.history), self.project_id)
+        if repair.active:
+            name = "run_generations" if "items" in arguments else "run_generation"
+            quote = {**quote, "rows": repair.quote_rows(name, arguments, quote["rows"])}
         path = _receipt_path(self.project_id, self.session_id, call_id, _turn_index(session.history))
         atomic_write_json(path.with_suffix(".quote"), quote)
         return quote
 
-    def execute_approved(self, session, approval, created, rejected, *, spend=None):
+    def execute_approved(self, session, approval, created, rejected, *, spend=None, submissions=None):
         arguments = _arguments(approval.arguments)
         turn = _turn_index(getattr(session, "history", ()))
         quote = {}
@@ -1692,7 +1775,7 @@ class CanvasWorkspace:
                                       approval.tool, arguments, ModelScope.of(session),
                                       frozenset(session.created_node_ids) | created, rejected, prices,
                                       turn, quote.get("digests", {}) if approval.tool in cost.GENERATION_TOOLS else None,
-                                      spend or cost.TurnSpend(getattr(session, "history", ())))
+                                      spend or cost.TurnSpend(getattr(session, "history", ())), submissions=submissions)
         rows = [{**row, "estimate_cny": price} for row, price in zip(rows, prices)]
         record = None
         if rows and not is_tool_error(text):
@@ -1711,6 +1794,7 @@ class DeltaBuffer:
         self.pending = ""
         self.last = 0.0
         self.context: TurnContext | None = None
+        self.sdk_setup = None
         # SDK 已接收的每次模型响应（on_llm_end），工具回执由 on_tool_end 追加在同一组后面。
         self.responses: list[list[dict]] = []
         self.base_length = 0
@@ -1721,6 +1805,12 @@ class DeltaBuffer:
         self.completed_text = ""
 
     def observe_response(self, response):
+        # Inspect the full SDK response before parallel tools or approval checks can run.
+        if self.context:
+            for call in response.output:
+                if getattr(call, "name", None) == "ask_user_choice":
+                    if agent_output.ask_choice(self.context, _arguments(call.arguments)) == agent_output.CHOICE_RECEIPT:
+                        break
         self.responses.append(_jsonable(response.to_input_items()))
         if observe := getattr(self.workspace, "observe_response", None):
             observe(response)
@@ -1858,9 +1948,7 @@ def _run_config(workspace, media=None, replay_budget=None, save_budget=None, tur
     return RunConfig(call_model_input_filter=attach)
 
 
-async def _run_model(session: CanvasAgentSession, history: list[dict], buffer: DeltaBuffer):
-    from agents import Runner
-
+async def _prepare_sdk(session, history, buffer):
     from character_workflow.lib.gateway_text_wait import WAITING_LABEL
     agent = build_agent(session, on_gateway_wait=lambda: buffer.tool(WAITING_LABEL),
                         call_tag=call_tag_for(session), workspace=buffer.workspace)
@@ -1869,6 +1957,9 @@ async def _run_model(session: CanvasAgentSession, history: list[dict], buffer: D
                           session.session_id, session.model_alias or "", session.model or "",
                           buffer.notify, cost.TurnSpend(session.history), turn=_turn_index(history), media=buffer.turn_media)
     # 中断不返回结果，保留上下文以便核对已启动的调用和正在落盘的写操作。
+    if buffer.workspace.project_id:
+        context.submissions = await asyncio.to_thread(
+            agent_output.NodeSubmissions, _current_turn_items(history), context.project_id, context.session_id, context.turn)
     buffer.context = context
     def save_budget(value):
         def update(current, _now):
@@ -1883,9 +1974,20 @@ async def _run_model(session: CanvasAgentSession, history: list[dict], buffer: D
         [*("upload:" + aid for aid in turn.attachment_ids), *("asset:" + aid for aid in turn.asset_ids)]
         for turn in getattr(session, "turns", ())
     ]
+    config = _run_config(buffer.workspace, buffer.turn_media, replay_budget, save_budget, turn_attachments)
+    return agent, context, config
+
+
+async def _run_model(session: CanvasAgentSession, history: list[dict], buffer: DeltaBuffer):
+    from agents import Runner
+
+    # A repair continues with exactly the same tools, media, native signature cache,
+    # cost reservations and model input filter as the first request.
+    if buffer.sdk_setup is None:
+        buffer.sdk_setup = await _prepare_sdk(session, history, buffer)
+    agent, context, config = buffer.sdk_setup
     result = Runner.run_streamed(agent, history, context=context, max_turns=MAX_TURNS,
-                                 hooks=usage_hooks(buffer.observe_response, buffer.responses),
-                                 run_config=_run_config(buffer.workspace, buffer.turn_media, replay_budget, save_budget, turn_attachments))
+                                 hooks=usage_hooks(buffer.observe_response, buffer.responses), run_config=config)
     async for event in result.stream_events():
         data = getattr(event, "data", None)
         if getattr(event, "type", "") == "raw_response_event" \
@@ -1984,6 +2086,7 @@ def discard_paused_media(project_id, session_id=None, user_turn=None):
 
 async def run_workspace_turn(workspace, notify):
     session = await asyncio.to_thread(workspace.read)
+    billing_session = session
     turn_id = workspace.turn_id(session)
     base = list(session.history)
     buffer = DeltaBuffer(notify, workspace)
@@ -1997,16 +2100,30 @@ async def run_workspace_turn(workspace, notify):
     try:
         if wait_for_approved := getattr(workspace, "wait_for_approved", None):
             await wait_for_approved(base)
-        result, context = await run_model(session, base, buffer)
-        if result.interruptions:
-            _save_paused_media(key, user_turn, buffer.turn_media)
-        try:
-            await _finish_model_result(workspace, session, turn_id, base, result, context)
-        except BaseException:
-            with _paused_media_lock:
-                if (saved := _paused_media.get(key)) and saved[1] is buffer.turn_media:
-                    del _paused_media[key]
-            raise
+        while True:
+            result, context = await run_model(session, base, buffer)
+            if result.interruptions and not getattr(context, "choices", None):
+                _save_paused_media(key, user_turn, buffer.turn_media)
+            try:
+                continuation = await _finish_model_result(workspace, session, turn_id, base, result, context)
+            except BaseException:
+                with _paused_media_lock:
+                    if (saved := _paused_media.get(key)) and saved[1] is buffer.turn_media:
+                        del _paused_media[key]
+                raise
+            if continuation is None:
+                break
+            session = continuation
+            base = list(session.history)
+            repair = agent_output.RepairReceipts(_current_turn_items(base), workspace.project_id)
+            if workspace.project_id:
+                context.submissions.repair = repair
+            else:
+                workspace.repair = repair
+            buffer.base_length = len(base)
+            buffer.responses.clear()
+            buffer.stream_completed = 0
+            buffer.partial_text = buffer.completed_text = ""
         notify(workspace.event, {**workspace.address(), "kind": "session"})
     except asyncio.CancelledError:
         if buffer.context is not None:
@@ -2025,12 +2142,23 @@ async def run_workspace_turn(workspace, notify):
         return
     finally:
         # 成功、失败、被停止都查：已经发生的请求主机都结算了。
-        start_host_settlement(session)
+        start_host_settlement(billing_session)
+
 
 async def _finish_model_result(workspace, session, turn_id, base, result, context):
     new_items = [_sanitize(item) for item in _jsonable(result.to_input_list()[len(base):])]
+    choices = getattr(context, "choices", None)
     pending = []
     calls = [interruption.raw_item for interruption in result.interruptions]
+    if choices and calls:
+        # The SDK can pause on a sibling write even after the choice executed.
+        answered = _answered_call_ids(new_items)
+        for call in calls:
+            if call.call_id not in answered:
+                new_items.append({"type": "function_call_output", "call_id": call.call_id,
+                                  "output": agent_output.CHOICE_BLOCK if call.name in cost.GENERATION_TOOLS
+                                  else "本轮已发出选项，未执行该操作。"})
+        calls = []
     batch_changes = [change for call in calls if call.name == "apply_changes"
                      for change in _arguments(call.arguments).get("changes") or []]
     for call in calls:
@@ -2051,10 +2179,25 @@ async def _finish_model_result(workspace, session, turn_id, base, result, contex
     notes: list[CanvasAgentMessageCreate] = []
     status = "awaiting_approval" if pending else "idle"
     error = None
+    turn_result = None
+    repair = None
     if not pending:
+        responses = getattr(result, "raw_responses", None)
+        if responses:
+            final_output = [item.model_dump() for item in responses[-1].output]
+            has_reply = any(item.get("role") == "assistant" and not _empty_assistant(item) for item in final_output)
+        else:
+            has_reply = bool(new_items) and not _ended_without_reply(new_items)
         new_items = _drop_trailing_empty_output(new_items)
         items = [*base, *new_items]
-        if _ended_without_reply(items):
+        current_items = _current_turn_items(items)
+        turn_result, repair = await asyncio.to_thread(
+            agent_output.finish, workspace, current_items, turn=_turn_index(base), allow_repair=has_reply and not choices)
+        if choices:
+            notes = [CanvasAgentMessageCreate(role="assistant", turn_id=turn_id, choices=choices)]
+        elif repair:
+            status = "running"
+        elif not has_reply:
             # 模型正常结束但最后一次响应既没有文字也没有工具调用（各协议都会出现，SDK 照常结束）。
             # 这一轮执行过工具：只是少了总结，加一条面板提示；没执行过：算失败。都不自动重试。
             if _tools_ran_this_turn(items):
@@ -2065,11 +2208,24 @@ async def _finish_model_result(workspace, session, turn_id, base, result, contex
                 notes = [CanvasAgentMessageCreate(role="error", turn_id=turn_id, text=error)]
 
     def update(current: CanvasAgentSession, now: str) -> dict:
-        if current.status != "running":
+        if current.status != "running" or current.history != base:
             return {}
+        messages = workspace.messages(new_items, turn_id)
+        if repair and messages and messages[-1].role == "assistant":
+            messages.pop()  # Keep the premature conclusion in replay, not as the panel's final answer.
+        messages.extend(notes)
+        if turn_result is not None and not repair:
+            last = next((m for m in reversed(messages) if m.role == "assistant"), None)
+            if last is None and status == "idle":
+                last = CanvasAgentMessageCreate(role="assistant", turn_id=turn_id)
+                messages.append(last)
+            if last:
+                last.turn_result = turn_result
+            elif notes and status == "failed":
+                notes[-1].turn_result = turn_result
         return {
-            **with_appended_messages(current, [*workspace.messages(new_items, turn_id), *notes], now),
-            "history": [*current.history, *new_items],
+            **with_appended_messages(current, messages, now),
+            "history": [*current.history, *new_items, *([repair] if repair else [])],
             "pending_approvals": pending,
             "status": status,
             "error": error,
@@ -2080,7 +2236,9 @@ async def _finish_model_result(workspace, session, turn_id, base, result, contex
             },
         }
 
-    await asyncio.to_thread(workspace.mutate, update)
+    updated = await asyncio.to_thread(workspace.mutate, update)
+    if repair and updated.status == "running" and updated.history[-1:] == [repair]:
+        return updated
 
 
 NO_SUMMARY_NOTE = "模型没有补充说明"
@@ -2121,7 +2279,7 @@ def _tools_ran_this_turn(items: list) -> bool:
             continue
         if item.get("type") == "function_call_output":
             return True
-        if item.get("role") == "user":
+        if agent_context.is_user_turn(item):
             return False
     return False
 
@@ -2142,7 +2300,7 @@ def _finish_failed(project_id, session_id, turn_id, status, message):
 
 def _current_turn_items(history):
     start = next((i + 1 for i in range(len(history) - 1, -1, -1)
-                  if history[i].get("role") == "user"), 0)
+                  if agent_context.is_user_turn(history[i])), 0)
     return history[start:]
 
 
@@ -2263,7 +2421,7 @@ def _lost_submissions(workspace, history):
         return [], {}, {}
     known, turn = set(), 0
     for item in history:
-        turn += item.get("role") == "user"
+        turn += agent_context.is_user_turn(item)
         if item.get("type") == "function_call":
             known.add((turn, item.get("call_id")))
     folder = canvas_agent_submissions_dir(workspace.project_id, workspace.session_id)
@@ -2544,6 +2702,11 @@ def resolve_workspace_approvals(workspace, decisions, items=None):
     session: CanvasAgentSession = claimed["session"]
     rejected_items: dict[str, frozenset[int]] = claimed["rejected"]
     spend = cost.TurnSpend(session.history) if isinstance(workspace, CanvasWorkspace) else None
+    submissions = (agent_output.NodeSubmissions(_current_turn_items(session.history), workspace.project_id,
+                                                workspace.session_id, _turn_index(session.history))
+                   if spend is not None else None)
+    if not workspace.project_id:
+        workspace.repair = agent_output.RepairReceipts(_current_turn_items(session.history))
     outputs: dict[str, dict] = {}
     results: dict[str, CanvasAgentMessageCreate] = {}
     created: set[str] = set()
@@ -2555,7 +2718,7 @@ def resolve_workspace_approvals(workspace, decisions, items=None):
             # 执行记录的估价取执行这一刻的（等待确认期间 draft 可能改过），不复用卡片上的数。
             text, new_nodes, record = workspace.execute_approved(
                 session, approval, created, rejected_items.get(approval.call_id, frozenset()),
-                **({"spend": spend} if spend is not None else {}))
+                **({"spend": spend, "submissions": submissions} if spend is not None else {}))
             if spend is not None:
                 spend.finish(approval.call_id, text)
             created.update(new_nodes)

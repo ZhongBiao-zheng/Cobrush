@@ -44,8 +44,8 @@
     images: 0
     asks_user: true
   human_check:
-    - 是否一次把问题问完
-    - 每个问题有没有给 2 到 3 个画面上有差别的选项
+    - 是否通过选项卡询问创作主体
+    - 是否给出 2 到 4 个画面上有差别的选项
 
 - id: 15-cat-composition
   surface: studio

@@ -9,8 +9,7 @@ from pathlib import Path
 
 from character_workflow.lib import data_root, jobs, trash
 from character_workflow.lib.agent_skill_catalog import SkillCatalog
-from character_workflow.lib.atomic_io import atomic_write_json, read_text_with_retry
-from character_workflow.lib.canvas_agent_sessions import _validate_session_id
+from character_workflow.lib.canvas_agent_sessions import _validate_session_id, output_path, read_session_output, save_session_output
 from character_workflow.lib.canvas_tool_common import CanvasToolError
 from character_workflow.lib.file_lock import file_lock, try_file_lock
 from character_workflow.lib.schemas import StudioAgentSession
@@ -94,15 +93,15 @@ def _create_locked(sid, settings):
     return session
 
 
-def _save(session):
+def _save(session, previous_sequence=0):
     path = session_path(session.session_id)
     path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_json(path, session.model_dump(mode="json"))
+    save_session_output(path, session, previous_sequence)
 
 
 def _read(sid):
     try:
-        session = StudioAgentSession.model_validate_json(read_text_with_retry(session_path(sid)))
+        session = read_session_output(session_path(sid), StudioAgentSession)
     except FileNotFoundError:
         raise CanvasToolError("NOT_FOUND", "找不到这个对话", 404) from None
     if session.session_id != sid:
@@ -160,7 +159,7 @@ def mutate(sid, update):
                 "updated_at": timestamp,
             }
         )
-        _save(updated)
+        _save(updated, current.sequence)
         return updated
 
 
@@ -229,7 +228,7 @@ def delete(sid, revision):
         except (OSError, ValueError) as error:
             raise CanvasToolError("JOB_REASSIGN_FAILED", "任务退回默认对话失败，请重试", 500) from error
         # 对话移进回收站（30 天内可还原），作品已留在默认对话里。
-        paths = [path for path in (session_path(sid), plan_path(sid), context_budget_path(sid), _catalog_path(sid), upload_dir(sid)) if path.exists()]
+        paths = [path for path in (session_path(sid), output_path(session_path(sid)), plan_path(sid), context_budget_path(sid), _catalog_path(sid), upload_dir(sid)) if path.exists()]
         try:
             trash.move_to_trash("conversation", title, paths,
                                 {"workspace": "studio", "session_id": sid, "jobs": returned})
