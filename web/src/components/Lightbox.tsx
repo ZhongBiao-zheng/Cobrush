@@ -2,7 +2,7 @@ import { FrozenGenerationDetails } from '@/components/canvas/FrozenGenerationDet
 import type { CanvasFrozenGeneration } from '@/schema/canvas';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { AddIcon, AddImageIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, CollapseIcon, CopyIcon, DeleteIcon, DownloadIcon, ExpandIcon, MinusIcon } from '@/components/ui/icons';
+import { AddIcon, AddImageIcon, CheckIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, CollapseIcon, CopyIcon, DeleteIcon, DownloadIcon, ExpandIcon, ImageIcon, MinusIcon } from '@/components/ui/icons';
 import { Button } from '@/components/ui/button';
 import { RevealImage } from '@/components/ui/reveal-image';
 import { SwapIcon } from '@/components/ui/swap-icon';
@@ -11,7 +11,7 @@ import { Hint } from '@/components/ui/tooltip';
 import { ModelBrandIcon } from '@/components/ModelBrandIcon';
 import { MetaTag } from '@/components/MetaTag';
 import { modelBrand } from '@/lib/modelCatalog';
-import { useCopyFeedback } from '@/lib/useCopyFeedback';
+import { useCopyFeedback, useCopyImageFeedback } from '@/lib/useCopyFeedback';
 import { MOTION_DURATION, motionAvailable } from '@/lib/motion';
 import { LIGHTBOX_ZOOM_STEP, useLightboxZoom } from './useLightboxZoom';
 import { ZOOM_DOCK_BUTTON_CLASS, ZOOM_DOCK_PERCENT_CLASS } from './zoomDock';
@@ -65,6 +65,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
  *
  * 可选动作（规格 2.5，不传就不显示，图标按钮 + Hint）：onDownload（优先于 downloadName 的直链下载）、
  * onUseAsReference「设为参考」、onCopyPrompt（返回要复制的提示词，按钮原位换勾）、onDelete。
+ * 能下载（onDownload / downloadName）时同时有「复制图片」。
  * onDelete 由「删除」按钮或 ⌫ / Delete 键触发，随后翻到下一张（没有下一张翻上一张，都没有就关闭）——
  * 调用方须按身份（id / src）记当前项、不按下标，删掉的那张从列表里消失后才不会错位；撤销 toast 由调用方发（notify.undo）。
  * onDelete 返回 Promise<boolean> 时等服务端受理（true）才翻页；deleting 为真时删除按钮与快捷键都不响应，
@@ -137,6 +138,7 @@ export function Lightbox({
   const srcRef = useRef(src);
   srcRef.current = src;
   const [copyState, copy] = useCopyFeedback();
+  const [imageCopyState, copyImage] = useCopyImageFeedback();
 
   const requestClose = useCallback(() => {
     if (closingRef.current) return;
@@ -296,6 +298,8 @@ export function Lightbox({
   const promptCopyText = onCopyPrompt ?? (meta?.prompt ? () => meta.prompt! : undefined);
   const showFooterCopy = Boolean(promptCopyText && !meta?.prompt);
   const hasFooterActions = Boolean(onUseAsReference || onDownload || downloadName || showFooterCopy || onDelete);
+  // 能下载的图就能复制：贴进聊天比先下载再拖省一步。
+  const canCopyImage = Boolean(onDownload || downloadName);
 
   const mediaStage = <>
     {/* 与画布右下角缩放栏同一形态：− 百分比 +，再加一颗「适配 / 实际大小」切换。图片原尺寸就放得下时两者同画面，切换禁用。 */}
@@ -460,6 +464,14 @@ export function Lightbox({
                     <SwapLabel active={copyState === 'copied'} on="已复制" off="复制提示词" />
                   </Button>
                 )}
+                {canCopyImage && (
+                  <Button variant="secondary" size="sm" type="button" aria-label="复制图片" onClick={() => copyImage(src)} className="gap-1.5">
+                    <SwapIcon swapKey={imageCopyState === 'copied'} variant="pop">
+                      {imageCopyState === 'copied' ? <CheckIcon size="sm" aria-hidden /> : <ImageIcon size="sm" aria-hidden />}
+                    </SwapIcon>
+                    <SwapLabel active={imageCopyState !== 'idle'} on={imageCopyState === 'failed' ? '复制失败' : '已复制'} off="复制图片" />
+                  </Button>
+                )}
                 {onDownload ? (
                   <Button variant="secondary" size="sm" type="button" aria-label="下载图片" onClick={onDownload} className="gap-1.5">
                     <DownloadIcon size="sm" aria-hidden />下载
@@ -516,6 +528,13 @@ export function Lightbox({
         {onUseAsReference && <Hint label="设为参考">
           <Button variant="ghost" size="icon" type="button" aria-label="设为参考" onClick={onUseAsReference} className={ACTION_CLASS}>
             <AddImageIcon size="lg" aria-hidden />
+          </Button>
+        </Hint>}
+        {canCopyImage && <Hint label={imageCopyState === 'failed' ? '复制失败' : '复制图片'}>
+          <Button variant="ghost" size="icon" type="button" aria-label="复制图片" onClick={() => copyImage(src)} className={ACTION_CLASS}>
+            <SwapIcon swapKey={imageCopyState === 'copied'} variant="pop">
+              {imageCopyState === 'copied' ? <CheckIcon size="lg" aria-hidden /> : <ImageIcon size="lg" aria-hidden />}
+            </SwapIcon>
           </Button>
         </Hint>}
         {onDownload ? <Hint label="下载">

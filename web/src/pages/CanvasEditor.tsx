@@ -37,7 +37,7 @@ import {
   useStore,
   useStoreApi,
 } from '@xyflow/react';
-import { BrushIcon, AddImageIcon, AddIcon, AiIcon, AudioFileIcon, MusicFileIcon, BackIcon, BlankIcon, ChevronDownIcon, CloseIcon, CompareIcon, CopyIcon, DeleteIcon, DotGridIcon, DownloadIcon, EditIcon, ExpandIcon, ExportFileIcon, FitScreenIcon, GridIcon, HelpIcon, HideIcon, ImageFileIcon, ImageIcon, InfoIcon, LayersIcon, LibraryIcon, LoadingIcon, LockIcon, MinimapIcon, MinusIcon, MoreIcon, ParamsIcon, RedoIcon, SearchIcon, SelectIcon, SettingsIcon, ShowIcon, TextFileIcon, TextIcon, TidyGridIcon, UndoIcon, UnlockIcon, UploadIcon, VideoFileIcon } from '@/components/ui/icons';
+import { BrushIcon, AddImageIcon, AddIcon, AiIcon, AudioFileIcon, MusicFileIcon, BackIcon, BlankIcon, CheckIcon, ChevronDownIcon, CloseIcon, CompareIcon, CopyIcon, DeleteIcon, DotGridIcon, DownloadIcon, EditIcon, ExpandIcon, ExportFileIcon, FitScreenIcon, GridIcon, HelpIcon, HideIcon, ImageFileIcon, ImageIcon, InfoIcon, LayersIcon, LibraryIcon, LoadingIcon, LockIcon, MinimapIcon, MinusIcon, MoreIcon, ParamsIcon, RedoIcon, SearchIcon, SelectIcon, SettingsIcon, ShowIcon, TextFileIcon, TextIcon, TidyGridIcon, UndoIcon, UnlockIcon, UploadIcon, VideoFileIcon } from '@/components/ui/icons';
 import { currentHostNodeType, isHostPluginId, loadHostPlugin, useHostPlugins, type HostPluginApi } from '@/plugin-host/hostPlugins';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
@@ -141,9 +141,11 @@ import {
 import { useCanvasLocks } from './canvas/useCanvasLocks';
 import { canvasViewableVersionId, isCanvasViewKey, useCanvasViewShortcut } from './canvas/useCanvasViewShortcut';
 import {
-  canvasImageAsPng, canvasSnapshotFileName, canvasSnapshotLayout, canvasSnapshotNodes, downloadCanvasBlob,
-  renderCanvasSnapshot, writeCanvasImageToClipboard, type CanvasSnapshotTheme,
+  canvasSnapshotFileName, canvasSnapshotLayout, canvasSnapshotNodes, downloadCanvasBlob,
+  renderCanvasSnapshot, type CanvasSnapshotTheme,
 } from './canvas/canvasSnapshot';
+import { imageUrlAsPng, writeImageToClipboard } from '@/lib/clipboardImage';
+import { useCopyImageFeedback } from '@/lib/useCopyFeedback';
 import { canvasShownEndpoint, useCanvasLinkNavigation } from './canvas/useCanvasLinkNavigation';
 import { ChevronLeftIcon, ChevronRightIcon } from '@/components/ui/icons';
 import { CANVAS_ARRANGE_ACTIONS, CanvasArrangeMenu } from '@/components/canvas/CanvasArrangeMenu';
@@ -5047,7 +5049,7 @@ function CanvasEditorInner({
     let png: Promise<Blob>;
     let name: string;
     if (single?.node.type === 'image' && !single.node.hidden) {
-      png = canvasImageAsPng(canvasMediaUrlAtWidth(projectId, single.versionId, null));
+      png = imageUrlAsPng(canvasMediaUrlAtWidth(projectId, single.versionId, null));
       name = single.node.title;
     } else {
       const nodes = canvasSnapshotNodes(current.nodes, ids, shownStackMembersByCover(current.nodes), collapsedStackMemberIds);
@@ -5064,7 +5066,7 @@ function CanvasEditorInner({
     let toastId: string | number | null = null;
     const slow = window.setTimeout(() => { toastId = notify.info('正在生成图片'); }, CANVAS_SNAPSHOT_SLOW_MS);
     const done = intent === 'copy'
-      ? writeCanvasImageToClipboard(png)
+      ? writeImageToClipboard(png)
       : png.then(blob => downloadCanvasBlob(blob, canvasSnapshotFileName(name)));
     void done
       .then(() => announceToolNotice(intent === 'copy' ? '已复制为图片' : '已导出图片'))
@@ -7798,6 +7800,7 @@ function CanvasPreview({
   const [showSource, setShowSource] = useState(false);
   const [showMask, setShowMask] = useState(false);
   useEffect(() => { setShowMask(false); setShowSource(false); }, [version.version_id]);
+  const [imageCopyState, copyImage] = useCopyImageFeedback();
   const maskId = job?.canvas_run?.snapshot.mask_version_id;
   const edit = job?.canvas_run?.snapshot.normalized_params.image_edit as {
     source_version_id?: string; mode?: string; width?: number; height?: number; x?: number; y?: number;
@@ -7847,6 +7850,13 @@ function CanvasPreview({
         {actions.map(({ label, Icon, run }) => run && <Hint key={label} label={label}>
           <Button size="icon" variant="ghost" aria-label={label} className="size-8 rounded-full" onClick={run}><Icon size="sm" /></Button>
         </Hint>)}
+        <Hint label={imageCopyState === 'failed' ? '复制失败' : '复制图片'}>
+          <Button size="icon" variant="ghost" aria-label="复制图片" className="size-8 rounded-full" onClick={() => copyImage(src)}>
+            <SwapIcon swapKey={imageCopyState === 'copied'} variant="pop">
+              {imageCopyState === 'copied' ? <CheckIcon size="sm" /> : <ImageIcon size="sm" />}
+            </SwapIcon>
+          </Button>
+        </Hint>
         <Hint label="下载"><Button size="icon" variant="ghost" asChild className="size-8 rounded-full">
           <a href={canvasDownloadUrl(projectId, version.version_id)} aria-label="下载原文件"><DownloadIcon size="sm" /></a>
         </Button></Hint>

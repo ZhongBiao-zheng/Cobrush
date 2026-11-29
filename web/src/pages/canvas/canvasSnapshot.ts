@@ -1,3 +1,4 @@
+import { canvasPngBlob } from '@/lib/clipboardImage';
 import type { CanvasContentVersion, CanvasNode } from '@/schema/canvas';
 
 import type { CanvasArrangeBox } from './canvasArrange';
@@ -142,37 +143,7 @@ export async function renderCanvasSnapshot(input: CanvasSnapshotRenderInput): Pr
   context.scale(layout.scale, layout.scale);
   context.translate(-layout.x, -layout.y);
   pieces.forEach((piece, index) => drawPiece(context, piece, sources[index], versions, theme));
-  return canvasBlob(canvas);
-}
-
-/** 单张图片原样复制：剪贴板只收 PNG，非 PNG 在页面里转一次。 */
-export async function canvasImageAsPng(url: string): Promise<Blob> {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error('读取图片失败');
-  const blob = await response.blob();
-  if (blob.type === 'image/png') return blob;
-  const bitmap = await createImageBitmap(blob);
-  const canvas = document.createElement('canvas');
-  canvas.width = bitmap.width;
-  canvas.height = bitmap.height;
-  canvas.getContext('2d')?.drawImage(bitmap, 0, 0);
-  bitmap.close();
-  return canvasBlob(canvas);
-}
-
-/** 写剪贴板要在用户手势里同步发起：先把 Promise 交给 ClipboardItem，再等它生成。 */
-export async function writeCanvasImageToClipboard(png: Promise<Blob>): Promise<void> {
-  if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) {
-    throw new Error('当前浏览器不支持复制图片');
-  }
-  try {
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
-  } catch (error) {
-    // 图片本身没生成出来时报那个原因；图片没问题才是剪贴板权限。
-    await png;
-    if (error instanceof DOMException && error.name === 'NotAllowedError') throw new Error('没有写入剪贴板的权限，可改用「导出为图片」');
-    throw error;
-  }
+  return canvasPngBlob(canvas);
 }
 
 export function downloadCanvasBlob(blob: Blob, fileName: string) {
@@ -352,10 +323,4 @@ function loadVideoFrame(url: string): Promise<HTMLVideoElement> {
   });
   video.src = url;
   return withTimeout(ready);
-}
-
-function canvasBlob(canvas: HTMLCanvasElement): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error('生成图片失败'))), 'image/png');
-  });
 }
