@@ -1,4 +1,4 @@
-import type { CanvasConnection, CanvasDocument, CanvasNode } from '@/schema/canvas';
+import type { CanvasDocument, CanvasNode } from '@/schema/canvas';
 
 /** 节点为什么被锁：自己直接锁定，或继承自所在的锁定分组 / 锁定结果组封面。 */
 export type CanvasLockOrigin =
@@ -98,28 +98,25 @@ function sameSize(left: CanvasNode['size'], right: CanvasNode['size']) {
   return left.width === right.width && left.height === right.height;
 }
 
-function sameIds(left: readonly string[], right: readonly string[]) {
-  return left.length === right.length && left.every((id, index) => right[index] === id);
-}
-
-/** 恢复快照（撤销 / 重做 / 撤销本轮 / 被锁守卫拒绝后重载）时，当前有效锁定的节点保留当前的
- *  存在、位置与尺寸；锁定分组还保留成员表。被重新放回的节点连同它在 current 里的连线一起回来。
- *  含锁定成员的结果组封面（服务端要求它不动）在 target 里仍存在时也保留当前几何；它不存在时不放回，
- *  未锁封面可以单独删除。锁定分组的成员不能同时登记在别的分组里：从未锁分组摘掉冲突成员，
- *  被摘空的未锁分组整个丢弃。kept 只数锁定节点。 */
+/** 恢复快照（撤销 / 重做 / 撤销本轮 / 被锁守卫拒绝后重载）时，当前有效锁定的节点保留当前的存在与位置
+ *  （契约 v2.1：锁定 = 存在 + 位置不变）。快照里没有的锁定节点把节点本身放回，不补连线、不改它的成员表；
+ *  快照里有的只改回位置，其余字段（标题、草稿、成员表、尺寸等）用快照的。含锁定成员的结果组封面在快照里
+ *  仍存在时保留当前位置与尺寸（成员位置绑定封面），不存在时不放回——未锁封面可以单独删除。
+ *  唯一例外是分组的单一归属（schema 不变式）：放回的锁定分组的成员若还登记在快照里别的分组上，从那个
+ *  分组摘掉（分组本身、标题与连线都保留，空分组合法）。kept 只数锁定节点。 */
 export function keepCanvasLockedNodes(
   target: CanvasDocument,
   current: CanvasDocument,
   locked: ReadonlySet<string>,
 ): { document: CanvasDocument; kept: number } {
   if (!locked.size) return { document: target, kept: 0 };
-  const frozenCovers = canvasImmovableIds(current.nodes, locked);
+  const protectedIds = canvasImmovableIds(current.nodes, locked);
   const targetById = new Map(target.nodes.map(node => [node.id, node]));
   const replaced = new Map<string, CanvasNode>();
   const inserted: CanvasNode[] = [];
   let kept = 0;
   for (const node of current.nodes) {
-    if (!frozenCovers.has(node.id)) continue;
+    if (!protectedIds.has(node.id)) continue;
     const isLocked = locked.has(node.id);
     const before = targetById.get(node.id);
     if (!before) {
@@ -128,51 +125,20 @@ export function keepCanvasLockedNodes(
       kept += 1;
       continue;
     }
-    const members = isLocked && node.type === 'group' && before.type === 'group'
-      && !sameIds(node.data.member_node_ids, before.data.member_node_ids) ? node.data.member_node_ids : null;
     const moved = before.position.x !== node.position.x || before.position.y !== node.position.y;
-    if (!moved && sameSize(before.size, node.size) && !members) continue;
-    const restored = { ...before, position: node.position, size: node.size } as CanvasNode;
-    replaced.set(node.id, members && restored.type === 'group'
-      ? { ...restored, data: { ...restored.data, member_node_ids: [...members] } } : restored);
+    const resized = !isLocked && !sameSize(before.size, node.size);
+    if (!moved && !resized) continue;
+    replaced.set(node.id, { ...before, position: node.position, ...(resized ? { size: node.size } : {}) } as CanvasNode);
     if (isLocked) kept += 1;
   }
-  let nodes = replaced.size || inserted.length
-    ? [...target.nodes.map(node => replaced.get(node.id) ?? node), ...inserted]
-    : target.nodes;
-  // 锁定分组对成员的归属优先：别的未锁分组里的同一成员摘掉。
-  const claimed = new Set(nodes.flatMap(node => node.type === 'group' && locked.has(node.id) ? node.data.member_node_ids : []));
-  const dropped = new Set<string>();
-  if (nodes.some(node => node.type === 'group' && !locked.has(node.id) && node.data.member_node_ids.some(id => claimed.has(id)))) {
-    nodes = nodes.flatMap<CanvasNode>(node => {
-      if (node.type !== 'group' || locked.has(node.id) || !node.data.member_node_ids.some(id => claimed.has(id))) return [node];
-      const members = node.data.member_node_ids.filter(id => !claimed.has(id));
-      if (!members.length) {
-        dropped.add(node.id);
-        return [];
-      }
-      return [{ ...node, data: { ...node.data, member_node_ids: members } }];
-    });
-  }
-  if (nodes === target.nodes) return { document: target, kept: 0 };
-  const nodeIds = new Set(nodes.map(node => node.id));
-  const insertedIds = new Set(inserted.map(node => node.id));
-  const connectionIds = new Set(target.connections.map(edge => edge.id));
-  const restoredConnections: CanvasConnection[] = current.connections.filter(edge => (
-    !connectionIds.has(edge.id)
-    && (insertedIds.has(edge.source_node_id) || insertedIds.has(edge.target_node_id))
-    && nodeIds.has(edge.source_node_id) && nodeIds.has(edge.target_node_id)
-  ));
-  const connections = [...target.connections, ...restoredConnections]
-    .filter(edge => !dropped.has(edge.source_node_id) && !dropped.has(edge.target_node_id));
-  return {
-    document: {
-      ...target,
-      nodes,
-      connections: restoredConnections.length || dropped.size ? connections : target.connections,
-    },
-    kept,
-  };
+  if (!replaced.size && !inserted.length) return { document: target, kept: 0 };
+  const claimed = new Set(inserted.flatMap(node => node.type === 'group' ? node.data.member_node_ids : []));
+  const nodes = [...target.nodes.map(node => {
+    const next = replaced.get(node.id) ?? node;
+    if (next.type !== 'group' || !next.data.member_node_ids.some(id => claimed.has(id))) return next;
+    return { ...next, data: { ...next.data, member_node_ids: next.data.member_node_ids.filter(id => !claimed.has(id)) } };
+  }), ...inserted];
+  return { document: { ...target, nodes }, kept };
 }
 
 export function canvasKeptLockedNotice(kept: number): string {
@@ -213,16 +179,21 @@ export function canvasLockedLayerViews(
   return views.some(node => locked.has(node.id)) ? views : [];
 }
 
-/** 对有效锁定的结果组封面 / 成员发起生成会换批（替换结果组内容）：前端先拦下。普通锁定节点的重新生成照常。 */
+/** 原位换批：图片生成的结果写回这个节点本身（它是图层素材，或还没有内容），而它是有效锁定的结果组封面 / 成员。
+ *  与服务端 canvas_runs 的写回目标判断一致；会另建结果节点的生成放行。 */
 export function canvasLockedResultStackRun(
-  nodes: readonly CanvasNode[],
+  document: CanvasDocument,
   nodeId: string,
+  mode: string,
   locked: ReadonlySet<string>,
 ): boolean {
-  if (!locked.has(nodeId)) return false;
-  const node = nodes.find(candidate => candidate.id === nodeId);
+  if (mode !== 'image' || !locked.has(nodeId)) return false;
+  const node = document.nodes.find(candidate => candidate.id === nodeId);
   if (node?.type !== 'image') return false;
+  const layerMaterial = document.nodes.some(stack => stack.type === 'layer_stack'
+    && (stack.data.base_material_node_id === nodeId || stack.data.layers.some(layer => layer.material_node_id === nodeId)));
+  if (!layerMaterial && node.data.current_version_id) return false;
   if (node.data.result_stack) return true;
-  return nodes.some(cover => cover.type === 'image' && cover.id !== nodeId
+  return document.nodes.some(cover => cover.type === 'image' && cover.id !== nodeId
     && Boolean(cover.data.result_stack?.member_node_ids.includes(nodeId)));
 }

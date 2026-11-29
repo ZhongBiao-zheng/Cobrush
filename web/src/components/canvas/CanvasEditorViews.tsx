@@ -4490,6 +4490,8 @@ export const canvasNodeTypes = {
     previous.selected === next.selected
     && previous.dragging === next.dragging
     && previous.data.domain === next.data.domain
+    // 锁不在节点对象里（locks.json 旁车）：锁变了节点对象不变，必须单独比，否则锁图标、缩放柄不跟着更新。
+    && previous.data.lock === next.data.lock
   )),
   canvasPlaceholder: CanvasPlaceholderCard,
 };
