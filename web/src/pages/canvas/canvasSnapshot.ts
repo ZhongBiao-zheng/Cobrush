@@ -122,13 +122,15 @@ export interface CanvasSnapshotRenderInput {
   theme: CanvasSnapshotTheme;
   /** 版本 id + 位图宽度（null＝原图）→ 媒体地址。 */
   mediaUrl: (versionId: string, bitmapWidth: number | null) => string;
-  /** 对比节点两侧此刻接入的图（版本 id）。 */
-  compareSides: (nodeId: string) => { before: string | null; after: string | null };
 }
+
+/** 画不出原样的节点（图层栈、局部修改 / 扩图、对比、插件）只画名称卡片，并计入占位数：
+ *  半像的预览会把隐藏图层或错位的对比带出去，不如明确告诉用户这几个是占位。 */
+const CANVAS_SNAPSHOT_NAME_ONLY = new Set<CanvasNode['type']>(['layer_stack', 'image_edit', 'compare', 'plugin']);
 
 export interface CanvasSnapshotResult {
   blob: Blob;
-  /** 没加载出来、画成了占位卡片的媒体节点数。 */
+  /** 画成了占位卡片的节点数：媒体没加载出来，或节点只能画名称。 */
   missing: number;
 }
 
@@ -148,7 +150,7 @@ export async function renderCanvasSnapshot(input: CanvasSnapshotRenderInput): Pr
   let missing = 0;
   for (const piece of pieces) {
     const media = await loadPieceMedia(piece, layout.scale, input);
-    if (media === 'failed') missing += 1;
+    if (media === 'failed' || (!piece.node.hidden && CANVAS_SNAPSHOT_NAME_ONLY.has(piece.node.type))) missing += 1;
     drawPiece(context, piece, media === 'failed' ? null : media, versions, theme);
     if (media && media !== 'failed') releaseMedia(media);
   }
@@ -158,53 +160,30 @@ export async function renderCanvasSnapshot(input: CanvasSnapshotRenderInput): Pr
 interface PieceMedia {
   source: HTMLImageElement | HTMLVideoElement;
   overlay: HTMLImageElement | null;
-  /** 对比节点左半边的 Before。 */
-  before: HTMLImageElement | null;
-}
-
-/** 节点上显示的那张图：图片 / 视频是当前版本；图层栈显示底图（没有底图用原图），
- *  局部修改与扩图显示原图，对比节点显示 After（Before 另取）。 */
-function displayedImageVersion(
-  node: CanvasNode,
-  versions: Readonly<Record<string, CanvasContentVersion>>,
-  compareSides: CanvasSnapshotRenderInput['compareSides'],
-): string | null {
-  if (node.type === 'layer_stack') return (node.data.base_visible && node.data.base_version_id) || node.data.source_version_id;
-  if (node.type === 'image_edit') return node.data.source_version_id;
-  if (node.type === 'compare') return compareSides(node.id).after;
-  return mediaVersion(node, versions)?.version_id ?? null;
 }
 
 async function loadPieceMedia(
   { node, box }: CanvasSnapshotPiece,
   scale: number,
-  { versions, mediaUrl, compareSides }: CanvasSnapshotRenderInput,
+  { versions, mediaUrl }: CanvasSnapshotRenderInput,
 ): Promise<PieceMedia | 'failed' | null> {
-  const versionId = node.hidden ? null : displayedImageVersion(node, versions, compareSides);
-  const before = node.type === 'compare' && !node.hidden ? compareSides(node.id).before : null;
-  if (!versionId && !before) return null;
-  const bitmapWidth = canvasSnapshotBitmapWidth(box.width * scale);
+  const version = mediaVersion(node, versions);
+  if (!version || node.hidden) return null;
   try {
-    if (node.type === 'video') {
-      return { source: await loadVideoFrame(mediaUrl(versionId!, null)), overlay: null, before: null };
-    }
-    const beforeImage = before ? await loadImage(mediaUrl(before, bitmapWidth)) : null;
-    const source = versionId ? await loadImage(mediaUrl(versionId, bitmapWidth)) : beforeImage!;
+    if (node.type === 'video') return { source: await loadVideoFrame(mediaUrl(version.version_id, null)), overlay: null };
+    const source = await loadImage(mediaUrl(version.version_id, canvasSnapshotBitmapWidth(box.width * scale)));
     const annotation = node.type === 'image' ? node.data.annotation : null;
-    const content = versionId ? versions[versionId] : undefined;
-    const version = content?.kind === 'image' ? content : null;
     // 与画布一致：版本缺宽高时标注按 1024 计。
-    const overlay = annotation?.visible && annotation.version_id === versionId && annotation.elements.length
-      ? await annotationOverlayImage(annotation.elements, version?.width ?? 1024, version?.height ?? 1024)
+    const overlay = annotation?.visible && annotation.version_id === version.version_id && annotation.elements.length
+      ? await annotationOverlayImage(annotation.elements, version.width ?? 1024, version.height ?? 1024)
       : null;
-    return { source, overlay, before: versionId ? beforeImage : null };
+    return { source, overlay };
   } catch {
     return 'failed';
   }
 }
 
-function releaseMedia({ source, before }: PieceMedia) {
-  before?.removeAttribute('src');
+function releaseMedia({ source }: PieceMedia) {
   source.removeAttribute('src');
   if (source instanceof HTMLVideoElement) source.load();
 }
@@ -243,21 +222,14 @@ function drawPiece(
     return;
   }
   if (title) drawTitle(context, title, box, TITLE_SIZE, theme);
-  if (media) {
-    // 与节点显示一致：自由缩放的拉伸铺满，否则按 contain / cover；图层栈、编辑、对比节点按 contain。
-    const fit = node.type === 'image' || node.type === 'video'
-      ? (node.data.display.free_resize ? 'fill' : node.data.display.fit)
-      : 'contain';
+  if (media && (node.type === 'image' || node.type === 'video')) {
+    // 与节点显示一致：自由缩放的拉伸铺满，否则按 contain / cover。
+    const fit = node.data.display.free_resize ? 'fill' : node.data.display.fit;
     context.save();
     roundedRect(context, box, NODE_RADIUS);
-    if (node.type !== 'image' && node.type !== 'video') {
-      context.fillStyle = theme.card;
-      context.fill();
-    }
     context.clip();
     drawFitted(context, media.source, box, fit);
     if (media.overlay) drawFitted(context, media.overlay, box, fit);
-    if (media.before) drawCompareBefore(context, media.before, box, theme);
     context.restore();
     return;
   }
@@ -271,21 +243,6 @@ function drawPiece(
     return;
   }
   drawCentered(context, canvasSearchKindLabel(node.type), box, theme);
-}
-
-/** 对比节点按默认分割线（正中）画：左半边 Before，右半边是已经画好的 After。 */
-function drawCompareBefore(context: CanvasRenderingContext2D, before: HTMLImageElement, box: CanvasArrangeBox, theme: CanvasSnapshotTheme) {
-  const half = { ...box, width: box.width / 2 };
-  context.save();
-  context.beginPath();
-  context.rect(half.x, half.y, half.width, half.height);
-  context.clip();
-  context.fillStyle = theme.card;
-  context.fillRect(half.x, half.y, half.width, half.height);
-  drawFitted(context, before, box, 'contain');
-  context.restore();
-  context.fillStyle = theme.foreground;
-  context.fillRect(box.x + box.width / 2 - 1, box.y, 2, box.height);
 }
 
 function drawTitle(context: CanvasRenderingContext2D, title: string, box: CanvasArrangeBox, size: number, theme: CanvasSnapshotTheme) {

@@ -27,14 +27,14 @@ export function canvasPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
 export async function writeImageToClipboard(png: Promise<Blob>): Promise<void> {
   if (!canWriteImageToClipboard()) {
     png.catch(() => undefined);
-    throw new Error('当前浏览器不支持复制图片');
+    throw new Error('浏览器不支持复制图片');
   }
   try {
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
   } catch (error) {
     // 图片本身没生成出来时报那个原因；图片没问题才是剪贴板权限。
     await png;
-    if (error instanceof DOMException && error.name === 'NotAllowedError') throw new Error('没有写入剪贴板的权限');
+    if (error instanceof DOMException && error.name === 'NotAllowedError') throw new Error('没有剪贴板权限');
     throw error;
   }
 }

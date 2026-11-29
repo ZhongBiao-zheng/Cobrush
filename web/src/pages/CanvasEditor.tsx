@@ -5051,7 +5051,7 @@ function CanvasEditorInner({
     if (!current || !ids.size) return;
     const verb = intent === 'copy' ? '复制' : '导出';
     if (intent === 'copy' && !canWriteImageToClipboard()) {
-      notify.error('复制失败：当前浏览器不支持复制图片，可改用「导出为图片」');
+      notify.error('浏览器不支持复制图片', { action: { label: '导出图片', onClick: () => snapshotSelection('download') } });
       return;
     }
     const shownMembers = shownStackMembersByCover(current.nodes);
@@ -5059,15 +5059,16 @@ function CanvasEditorInner({
     let missing = 0;
     let png: Promise<Blob>;
     let name: string;
-    if (single?.node.type === 'image' && !single.node.hidden && !shownMembers.get(single.node.id)?.length) {
-      // 单张图片：原图（带着画布上显示的标注）。
+    const content = single ? current.content_versions[single.versionId] : undefined;
+    const version = content?.kind === 'image' ? content : null;
+    const annotation = single?.node.type === 'image' ? single.node.data.annotation : null;
+    const annotated = Boolean(annotation?.visible && annotation.version_id === single?.versionId && annotation.elements.length);
+    // 单张图片：原图；带标注时合成到原图尺寸（缺宽高时交给下面的合成，不按默认尺寸拉伸原图）。
+    if (single?.node.type === 'image' && !single.node.hidden && !shownMembers.get(single.node.id)?.length
+      && (!annotated || (version?.width && version.height))) {
       const src = canvasMediaUrlAtWidth(projectId, single.versionId, null);
-      const content = current.content_versions[single.versionId];
-      const version = content?.kind === 'image' ? content : null;
-      const annotation = single.node.data.annotation;
-      // 与画布一致：版本缺宽高时标注按 1024 计。
-      png = annotation?.visible && annotation.version_id === single.versionId && annotation.elements.length
-        ? composeAnnotatedImage(src, annotation.elements, version?.width ?? 1024, version?.height ?? 1024)
+      png = annotated && annotation && version?.width && version.height
+        ? composeAnnotatedImage(src, annotation.elements, version.width, version.height)
         : imageUrlAsPng(src);
       name = single.node.title;
     } else {
@@ -5078,26 +5079,22 @@ function CanvasEditorInner({
       png = renderCanvasSnapshot({
         pieces, layout, versions: current.content_versions, theme: canvasSnapshotTheme(),
         mediaUrl: (versionId, width) => canvasMediaUrlAtWidth(projectId, versionId, width),
-        compareSides: nodeId => {
-          const sides = compareInputsByNodeId.get(nodeId);
-          return { before: sides?.before?.versionId ?? null, after: sides?.after?.versionId ?? null };
-        },
       }).then(result => {
         missing = result.missing;
         return result.blob;
       });
       name = nodes.length === 1 ? nodes[0].title : projectName;
     }
-    // 快的时候不闪提示；超过一小会儿才说在生成。
+    // 快的时候不闪提示；超过一小会儿才说在复制 / 导出。
     let toastId: string | number | null = null;
-    const slow = window.setTimeout(() => { toastId = notify.info('图片生成中…'); }, CANVAS_SNAPSHOT_SLOW_MS);
+    const slow = window.setTimeout(() => { toastId = notify.info(`${verb}中…`); }, CANVAS_SNAPSHOT_SLOW_MS);
     const done = intent === 'copy'
       ? writeImageToClipboard(png)
       : png.then(blob => downloadCanvasBlob(blob, canvasSnapshotFileName(name)));
     void done
       .then(() => {
-        if (missing) notify.info(`已${verb}，其中 ${missing} 个节点没加载出来，用占位代替`);
-        else announceToolNotice(intent === 'copy' ? '已复制为图片' : '已导出图片');
+        if (missing) notify.info(`已${verb}图片，含 ${missing} 个占位`);
+        else announceToolNotice(`已${verb}图片`);
       })
       .catch(snapshotError => notify.error(`${verb}失败：${errorText(snapshotError)}`))
       .finally(() => {
@@ -6790,10 +6787,10 @@ function CanvasEditorInner({
       available: () => latestSelectedNodeIds.current.size > 0, run: () => { fitSelectedNodes(); } },
     { id: 'view', label: '查看大图', icon: ShowIcon, aliases: ['view', 'preview', 'fullscreen'], shortcut: 'F',
       available: () => viewableSelection() !== null, run: () => { viewSelectedNode(); } },
-    { id: 'copy-image', label: selectedNodeIds.size ? '复制为图片' : '整张画布复制为图片', icon: ImageIcon,
+    { id: 'copy-image', label: selectedNodeIds.size ? '复制为图片' : '复制画布为图片', icon: ImageIcon,
       aliases: ['copy as png', 'copy image', 'screenshot'], shortcut: CANVAS_COPY_IMAGE_KEYS,
       available: () => Boolean(latestDocument.current?.nodes.length), run: () => snapshotSelection('copy') },
-    { id: 'export-image', label: selectedNodeIds.size ? '导出为图片' : '整张画布导出为图片', icon: ExportFileIcon,
+    { id: 'export-image', label: selectedNodeIds.size ? '导出为图片' : '导出画布为图片', icon: ExportFileIcon,
       aliases: ['export', 'png', 'save image'],
       available: () => Boolean(latestDocument.current?.nodes.length), run: () => snapshotSelection('download') },
     { id: 'jump-downstream', label: '跳到下游节点', icon: ChevronRightIcon, aliases: ['next', 'downstream'], shortcut: ']',

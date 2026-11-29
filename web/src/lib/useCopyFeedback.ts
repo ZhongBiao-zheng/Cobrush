@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { canWriteImageToClipboard, imageUrlAsPng, writeImageToClipboard } from './clipboardImage';
 import { errorText } from './errorText';
@@ -23,17 +23,22 @@ export function useCopyFeedback(): [CopyState, (text: string) => void] {
 export function useCopyImageFeedback(currentSrc: string): [CopyState, (src: string) => void] {
   const [state, setState] = useFeedbackState();
   const [copiedSrc, setCopiedSrc] = useState<string | null>(null);
+  // 只有最后一次复制的结果能改反馈：先点 A 再点 B，A 迟到的结果不会让 B 显示「已复制」。
+  const latestRequest = useRef(0);
   const copy = useCallback((src: string) => {
+    const request = ++latestRequest.current;
     setCopiedSrc(src);
-    const fail = (error: unknown) => {
-      setState('failed');
-      notify.error(`复制失败：${errorText(error)}`);
+    setState('idle');
+    const settle = (next: CopyState, error?: unknown) => {
+      if (request !== latestRequest.current) return;
+      setState(next);
+      if (next === 'failed') notify.error(`复制失败：${errorText(error)}`);
     };
     if (!canWriteImageToClipboard()) {
-      fail(new Error('当前浏览器不支持复制图片'));
+      settle('failed', new Error('浏览器不支持复制图片'));
       return;
     }
-    writeImageToClipboard(imageUrlAsPng(src)).then(() => setState('copied'), fail);
+    writeImageToClipboard(imageUrlAsPng(src)).then(() => settle('copied'), error => settle('failed', error));
   }, [setState]);
   return [copiedSrc === currentSrc ? state : 'idle', copy];
 }
