@@ -130,13 +130,39 @@ export function keepCanvasLockedNodes(
     replaced.set(node.id, { ...before, position: node.position, ...(resized ? { size: node.size } : {}) } as CanvasNode);
     if (isLocked) kept += 1;
   }
-  if (!replaced.size && !inserted.length) return { document: target, kept: 0 };
-  // 补回的锁定分组只认领快照里没被别的分组占用的成员（分组单一归属）；其余分组的成员表一律不动。
-  const occupied = new Set(target.nodes.flatMap(node => node.type === 'group' ? node.data.member_node_ids : []));
-  const restored = inserted.map(node => node.type === 'group' && node.data.member_node_ids.some(id => occupied.has(id))
-    ? { ...node, data: { ...node.data, member_node_ids: node.data.member_node_ids.filter(id => !occupied.has(id)) } }
-    : node);
-  return { document: { ...target, nodes: [...target.nodes.map(node => replaced.get(node.id) ?? node), ...restored] }, kept };
+  const nodes = replaced.size || inserted.length
+    ? [...target.nodes.map(node => replaced.get(node.id) ?? node), ...inserted]
+    : target.nodes;
+  const deduped = withSingleGroupMembership(nodes, locked);
+  if (deduped === target.nodes) return { document: target, kept: 0 };
+  return { document: { ...target, nodes: deduped }, kept };
+}
+
+/** 分组单一归属（服务端 schema 的硬约束）：恢复后同一成员出现在多个分组里时，从锁定分组里摘掉，
+ *  留在未锁的分组（即快照原本的归属）；全是锁定分组时留在第一个。三方合并（撤销本轮）可能先把锁定分组补回，
+ *  所以这一步放在所有补回之后统一做。没有重复时原样返回同一数组。 */
+function withSingleGroupMembership(nodes: CanvasNode[], locked: ReadonlySet<string>): CanvasNode[] {
+  const holders = new Map<string, string[]>();
+  for (const node of nodes) {
+    if (node.type !== 'group') continue;
+    for (const id of node.data.member_node_ids) holders.set(id, [...(holders.get(id) ?? []), node.id]);
+  }
+  const drop = new Map<string, Set<string>>();
+  for (const [memberId, groupIds] of holders) {
+    if (groupIds.length < 2) continue;
+    const keep = groupIds.find(id => !locked.has(id)) ?? groupIds[0];
+    for (const groupId of groupIds) {
+      if (groupId === keep) continue;
+      drop.set(groupId, (drop.get(groupId) ?? new Set()).add(memberId));
+    }
+  }
+  if (!drop.size) return nodes;
+  return nodes.map(node => {
+    const removed = drop.get(node.id);
+    return node.type === 'group' && removed
+      ? { ...node, data: { ...node.data, member_node_ids: node.data.member_node_ids.filter(id => !removed.has(id)) } }
+      : node;
+  });
 }
 
 export function canvasKeptLockedNotice(kept: number): string {
