@@ -145,6 +145,8 @@ import {
   renderCanvasSnapshot, type CanvasSnapshotTheme,
 } from './canvas/canvasSnapshot';
 import { canWriteImageToClipboard, imageUrlAsPng, writeImageToClipboard } from '@/lib/clipboardImage';
+import { canvasPromptMatches, replaceCanvasPrompts } from './canvas/canvasPromptReplace';
+import { CanvasPromptReplaceDialog } from '@/components/canvas/CanvasPromptReplaceDialog';
 import { composeAnnotatedImage } from '@/components/canvas/annotation/composeAnnotatedImage';
 import { useCopyImageFeedback } from '@/lib/useCopyFeedback';
 import { canvasShownEndpoint, useCanvasLinkNavigation } from './canvas/useCanvasLinkNavigation';
@@ -662,6 +664,9 @@ function CanvasEditorInner({
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; flow: XYPosition; nodeId: string | null } | null>(null);
   const closeContextMenu = useCallback(() => setContextMenu(null), []);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  // 查找替换提示词：打开时记下作用范围（选中的节点，或 null＝整张画布）；关闭后保留最后一次范围给退场动画。
+  const [promptReplaceOpen, setPromptReplaceOpen] = useState(false);
+  const [promptReplaceScope, setPromptReplaceScope] = useState<ReadonlySet<string> | null>(null);
   const [generationPreferencesOpen, setGenerationPreferencesOpen] = useState(false);
   const [generationPreferencesTab, setGenerationPreferencesTab] = useState<CanvasGenerationPreferencesTab>('image');
   const [generationPreferencesSaving, setGenerationPreferencesSaving] = useState(false);
@@ -6822,6 +6827,13 @@ function CanvasEditorInner({
     }),
     { id: 'undo', label: '撤销', icon: UndoIcon, aliases: ['undo'], shortcut: CANVAS_UNDO_KEYS, available: () => canWriteCanvas() && canUndo, run: undo },
     { id: 'redo', label: '重做', icon: RedoIcon, aliases: ['redo'], shortcut: CANVAS_REDO_KEYS, available: () => canWriteCanvas() && canRedo, run: redo },
+    { id: 'replace-prompts', label: '查找替换提示词', icon: SearchIcon, aliases: ['find', 'replace', 'find and replace'],
+      available: canWriteCanvas,
+      run: () => {
+        const selected = latestSelectedNodeIds.current;
+        setPromptReplaceScope(selected.size ? new Set(selected) : null);
+        setPromptReplaceOpen(true);
+      } },
     { id: 'shortcuts', label: '快捷键', icon: HelpIcon, aliases: ['shortcuts', 'keys', 'help'], run: () => setShortcutsOpen(true) },
   ];
 
@@ -6839,7 +6851,7 @@ function CanvasEditorInner({
         }
       }} />;
   const canvasFeedbackVisible = !activePreview && !layerPreviewNode && !mediaOperation && !maskEdit && !angleState
-    && !shortcutsOpen && !generationPreferencesOpen;
+    && !shortcutsOpen && !generationPreferencesOpen && !promptReplaceOpen;
 
   return (
     <CanvasNodeContext.Provider value={contextValue}>
@@ -7586,6 +7598,15 @@ function CanvasEditorInner({
           commands={paletteCommands}
           onJumpToNode={jumpToNode}
         />
+
+        <CanvasPromptReplaceDialog open={promptReplaceOpen} nodes={document.nodes} scope={promptReplaceScope}
+          onClose={() => setPromptReplaceOpen(false)}
+          onReplace={(find, replacement) => {
+            const { matches } = canvasPromptMatches(latestDocument.current?.nodes ?? [], promptReplaceScope, find);
+            commit(current => replaceCanvasPrompts(current, promptReplaceScope, find, replacement, new Date().toISOString()), true);
+            setPromptReplaceOpen(false);
+            announceToolNotice(`已替换 ${matches} 处`);
+          }} />
 
         <Dialog open={shortcutsOpen} onOpenChange={open => {
           setShortcutsOpen(open);
