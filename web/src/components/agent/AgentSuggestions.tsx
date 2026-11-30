@@ -61,10 +61,11 @@ export function AgentSuggestions({ suggestions, onPick }: { suggestions: string[
         {suggestions.map((text, idx) => (
           <li key={idx}>
             <Button
-              variant="bare"
+              variant="ghost"
+              size="sm"
               type="button"
               onClick={() => onPick(text)}
-              className="group flex w-full items-center gap-2 py-2 text-left text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              className="group h-auto w-full justify-start gap-2 rounded-md px-0 py-2 text-left text-sm font-normal text-muted-foreground hover:border-transparent hover:bg-transparent hover:text-foreground"
             >
               <ArrowToolIcon size="sm" className="shrink-0 text-subtle-foreground transition-colors group-hover:text-primary" />
               <span className="min-w-0 flex-1">{text}</span>

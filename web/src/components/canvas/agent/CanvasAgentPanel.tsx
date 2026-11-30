@@ -290,6 +290,8 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
   const [decision, setDecision] = useState<{ sessionId: string; after: string | null; text: string } | null>(null);
   const status = session?.status ?? 'idle';
   const running = status === 'running';
+  // 这一轮只在等出图：可以接着发下一条，上一轮转后台；没输入时按钮仍是停止。
+  const detachable = running && session?.detachable === true;
   const awaiting = status === 'awaiting_approval';
   const attached = selectedNodes.filter(node => !dismissed.has(node.id));
   const messages = session?.messages ?? [];
@@ -422,7 +424,9 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
 
   // 列表读到之后，只有列表里的模型能发（Key 里停用的文本模型不再可用）。
   const modelReady = !agent.models || Boolean(selectedModel);
-  const canSend = text.trim().length > 0 && !running && !awaiting && !pending && !waitingForSession && modelReady;
+  const canSend = text.trim().length > 0 && (!running || detachable) && !awaiting && !pending && !waitingForSession && modelReady;
+  // 发送与停止共用一颗按钮：等出图时有输入就是发送。
+  const stopMode = running && !(detachable && text.trim().length > 0);
 
   /** 发出去立刻清空输入、回到底部，消息先以「发送中」出现；失败时把文字、技能、带入的节点填回去
    *  （期间又打了字就不覆盖）。 */
@@ -695,18 +699,18 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
           />
           <span className="min-w-1 flex-1" />
           {/* 发送与停止是同一个按钮壳，图标与底色换态，不整颗换掉。 */}
-          <Hint label={running ? '停止' : awaiting ? AWAITING_HINT : '发送'}><Button variant="bare"
+          <Hint label={stopMode ? '停止' : awaiting ? AWAITING_HINT : '发送'}><Button variant="bare"
             ref={sendRef}
             type="button"
-            aria-label={running ? '停止' : '发送'}
-            disabled={!running && !canSend}
-            onClick={() => void (running ? agent.stop() : submit())}
+            aria-label={stopMode ? '停止' : '发送'}
+            disabled={!stopMode && !canSend}
+            onClick={() => void (stopMode ? agent.stop() : submit())}
             className={cn(
               'grid size-8 shrink-0 place-items-center rounded-full transition-[background-color,color,opacity] disabled:opacity-40',
-              running ? 'bg-secondary text-foreground hover:bg-secondary/80' : 'bg-primary text-primary-foreground',
+              stopMode ? 'bg-secondary text-foreground hover:bg-secondary/80' : 'bg-primary text-primary-foreground',
             )}
           >
-            <SwapIcon swapKey={running}>{running ? <StopIcon size="sm" className="fill-current" /> : <ArrowUpIcon />}</SwapIcon>
+            <SwapIcon swapKey={stopMode}>{stopMode ? <StopIcon size="sm" className="fill-current" /> : <ArrowUpIcon />}</SwapIcon>
           </Button></Hint>
         </div>
       </div>

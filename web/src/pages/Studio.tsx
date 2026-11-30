@@ -1462,7 +1462,7 @@ function StudioFull() {
       <div ref={dockRef} className="pointer-events-none absolute inset-x-0 bottom-4 px-3 sm:px-6">
         <div className="relative mx-auto flex max-w-[844px] items-end gap-3 lg:max-w-[780px]">
           <div
-            className={`relative min-w-0 flex-1 rounded-[28px] outline-2 outline-offset-4 transition-[outline-color] duration-150 ${outputDragOver ? 'outline outline-primary' : 'outline-transparent'}`}
+            className={`relative min-w-0 flex-1 rounded-xl outline-2 outline-offset-4 transition-[outline-color] duration-150 ${outputDragOver ? 'outline outline-primary' : 'outline-transparent'}`}
             onDragOver={event => {
               if (!event.dataTransfer.types.includes(STUDIO_OUTPUT_DRAG_TYPE)) return;
               event.preventDefault();

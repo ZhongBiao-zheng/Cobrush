@@ -83,7 +83,7 @@ export function StudioComposer({ state, onOpenProviders, ...props }: {
   const running = agent.session?.status === 'running';
   const busy = agent.pending || running || agent.session?.status === 'awaiting_approval';
   // 这一轮只在等出图：输入框照常可用，发新消息即开下一批；没输入时按钮仍是停止。
-  const detachable = running && (agent.session as { detachable?: boolean } | null)?.detachable === true;
+  const detachable = running && agent.session?.detachable === true;
   const creation = settings.creation_mode ?? 'all';
   const ready = agent.models?.models.some(item => item.model === settings.model && item.alias === settings.model_alias);
   const agentMode = state.mode === 'agent';
