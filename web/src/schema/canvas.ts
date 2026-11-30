@@ -787,4 +787,6 @@ export interface StudioAgentTurn {
 
 export interface StudioAgentSession extends Omit<CanvasAgentSession, 'project_id' | 'history' | 'created_node_ids'> {
   turns: StudioAgentTurn[];
+  /** 运行中的一轮只在等生成结果：这时可以发新消息，上一轮转后台、图照常出完（不持久化，只在接口返回里）。 */
+  detachable?: boolean;
 }

@@ -82,6 +82,8 @@ export function StudioComposer({ state, onOpenProviders, ...props }: {
   const settings = agent.session ?? agent.draft;
   const running = agent.session?.status === 'running';
   const busy = agent.pending || running || agent.session?.status === 'awaiting_approval';
+  // 这一轮只在等出图：输入框照常可用，发新消息即开下一批；没输入时按钮仍是停止。
+  const detachable = running && (agent.session as { detachable?: boolean } | null)?.detachable === true;
   const creation = settings.creation_mode ?? 'all';
   const ready = agent.models?.models.some(item => item.model === settings.model && item.alias === settings.model_alias);
   const agentMode = state.mode === 'agent';
@@ -132,8 +134,8 @@ export function StudioComposer({ state, onOpenProviders, ...props }: {
     value: state.text, onValueChange: state.setText,
     referenceImages: state.files, onReferenceImagesChange: state.setFiles,
     onSubmit: state.send, onSavePromptAsset: undefined, estimateLabel: null,
-    disabled: props.disabled || !ready || busy || agent.waitingForSession,
-    onStop: running ? agent.stop : undefined, agentControls: controls,
+    disabled: props.disabled || !ready || (busy && !detachable) || agent.waitingForSession,
+    onStop: running && !(detachable && state.text.trim()) ? agent.stop : undefined, agentControls: controls,
     // 设置写入失败抖的是设置控件，不抖发送按钮。
     submitErrorKey: agent.error !== agent.settingsError ? agent.error : null,
   } : {};

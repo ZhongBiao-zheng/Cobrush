@@ -52,25 +52,26 @@ export function AgentSuggestions({ suggestions, onPick }: { suggestions: string[
   }, { keepWhenReduced: true });
   if (suggestions.length === 0) return null;
   return (
-    <div ref={ref} aria-label="推荐追问" className="flex flex-col items-start gap-2 pt-2">
-      <span className="flex items-center gap-1.5 text-xs text-subtle-foreground">
+    <div ref={ref} aria-label="推荐追问" className="flex max-w-[640px] flex-col items-stretch pt-2">
+      <span className="flex items-center gap-1.5 pb-1 text-xs text-subtle-foreground">
         <AiIcon size="sm" />继续探索
       </span>
-      <div className="flex flex-wrap items-center gap-2">
+      {/* 竖排轻量文字行（参考 Grok / Searchable 的 follow-ups）：整行可点，悬停只提亮文字。 */}
+      <ul className="divide-y divide-border/60">
         {suggestions.map((text, idx) => (
-          <Button
-            key={idx}
-            variant="outline"
-            size="sm"
-            type="button"
-            onClick={() => onPick(text)}
-            className="group h-auto rounded-full border-border bg-card/70 px-3.5 py-1.5 text-left text-xs font-normal text-muted-foreground transition-colors hover:border-primary/50 hover:bg-secondary/70 hover:text-foreground"
-          >
-            <span>{text}</span>
-            <ArrowToolIcon size="sm" className="ml-1 shrink-0 text-subtle-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
-          </Button>
+          <li key={idx}>
+            <Button
+              variant="bare"
+              type="button"
+              onClick={() => onPick(text)}
+              className="group flex w-full items-center gap-2 py-2 text-left text-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              <ArrowToolIcon size="sm" className="shrink-0 text-subtle-foreground transition-colors group-hover:text-primary" />
+              <span className="min-w-0 flex-1">{text}</span>
+            </Button>
+          </li>
         ))}
-      </div>
+      </ul>
     </div>
   );
 }

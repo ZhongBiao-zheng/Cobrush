@@ -249,8 +249,6 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
   };
   const showApproval = awaiting && batchKey !== executingKey;
   const open = awaiting || executing || (override?.status === turn.status ? override.open : false);
-  const title = running || awaiting ? '处理中…' : turn.status === 'idle' ? '已完成'
-    : turn.status === 'interrupted' ? '已停止' : '出错了';
   const user = messages.find(m => m.role === 'user');
   const sortedJobs = [...jobs].sort((a, b) => compareTime(a.submitted_at, b.submitted_at) || a.job_id.localeCompare(b.job_id));
   const hasJobs = sortedJobs.length > 0;
@@ -264,6 +262,12 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
   const errors = messages.filter(m => m.role === 'error');
   // 程序核对的生成事实与主体选项都附在本轮最后一条 assistant 上。
   const lastAssistant = [...messages].reverse().find(m => m.role === 'assistant');
+  // 正常结束但程序核对到生成失败：标题照实写，不说「已完成」。
+  const result = lastAssistant?.turn_result;
+  const generationFailed = turn.status === 'idle' && !!result && result.failed > 0;
+  const title = running || awaiting ? '处理中…'
+    : generationFailed ? (result.succeeded > 0 ? '部分失败' : '生成失败')
+    : turn.status === 'idle' ? '已完成' : turn.status === 'interrupted' ? '已停止' : '出错了';
   const choices = last && turn.status === 'idle' ? lastAssistant?.choices ?? null : null;
   // 一轮结束：流式尾帧与最终回复同位交叉淡化（见 SettlingReply）。尾帧按本轮与最终回复的 message_id 暂存：
   // 只有流式期间还不存在、结束时新出现的那条助手回复才接这一帧。
@@ -301,7 +305,7 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
       {user?.text && <p className="whitespace-pre-wrap break-words rounded-2xl bg-secondary px-4 py-3 text-sm text-foreground">{user.text}</p>}
     </div>
     <div className="space-y-2">
-      <Button variant="ghost" size="sm" className="-ml-2 h-7 text-xs text-muted-foreground" aria-expanded={open}
+      <Button variant="ghost" size="sm" className={`-ml-2 h-7 text-xs ${generationFailed ? 'text-destructive' : 'text-muted-foreground'}`} aria-expanded={open}
         aria-disabled={awaiting} onClick={() => { if (!awaiting) setOverride({ status: turn.status, open: !open }); }}>
         {(running || awaiting) && <LoadingIcon size="sm" className="animate-spin" />}{title}
         <ChevronRightIcon size="sm" className={`transition-transform ${open ? 'rotate-90' : ''}`} />

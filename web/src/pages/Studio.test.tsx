@@ -2139,23 +2139,11 @@ describe('Studio 图卡编辑导入参考图', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
 
-  it('操作行「用作参考」：多张结果先选第几张，再把那张导进输入框', async () => {
-    const inner = mockCompletedBatchAndKeys();
-    const fetchMock = vi.fn(((url: RequestInfo | URL, init?: RequestInit) => {
-      if (String(url).startsWith('/api/gallery/image')) {
-        return Promise.resolve({ ok: true, blob: async () => new Blob(['fake-png'], { type: 'image/png' }) } as any);
-      }
-      return (inner as any)(url, init);
-    }) as any);
-    globalThis.fetch = fetchMock as any;
-
+  it('操作行不再有「用作参考」：每张图左下角已有同一动作（飙哥 11-30 定）', async () => {
+    mockCompletedBatchAndKeys();
     renderStudio();
-    const button = await screen.findByRole('button', { name: '用作参考' });
-    expect(button.previousElementSibling?.textContent).toBe('再次生成');
-    fireEvent.keyDown(button, { key: 'Enter' });
-    fireEvent.click(await screen.findByRole('menuitem', { name: '第 2 张' }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/api\/gallery\/image\?path=.*v2\.png/)));
-    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringMatching(/\/api\/gallery\/image\?path=.*v1\.png/));
+    expect(await screen.findAllByRole('button', { name: /^生成结果 \d+ 用作参考$/ })).not.toHaveLength(0);
+    expect(screen.queryByRole('button', { name: '用作参考' })).toBeNull();
   });
 
   it('取图失败（源文件不在）：不弹提示、也不留半张参考图（飙哥指定：这条链路全程静默）', async () => {

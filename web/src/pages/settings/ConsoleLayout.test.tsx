@@ -85,13 +85,13 @@ it('本机网关响应事件刷新且旧慢响应不能覆盖更新状态', asyn
   render(<Router hook={hook}><ConsoleLayout /></Router>);
   vi.mocked(fetchGateway).mockResolvedValue(gateway);
   act(() => publishGatewayConnected());
-  expect(await screen.findByRole('link', { name: '团队网关 · 运行中' })).toHaveAttribute('href', '/settings/gateway');
+  expect(await screen.findByRole('link', { name: '网关 · 运行中' })).toHaveAttribute('href', '/settings/gateway');
   await act(async () => resolveOld({ ...gateway, enabled: false }));
-  expect(screen.getByText('团队网关 · 运行中')).toBeInTheDocument();
+  expect(screen.getByText('网关 · 运行中')).toBeInTheDocument();
   vi.mocked(fetchGateway).mockResolvedValue({ ...gateway, status: { ...gateway.status, running: false, error: '端口占用' } });
   act(() => publishGatewayConnected());
-  expect(await hoverHint(await screen.findByRole('link', { name: '团队网关 · 启动失败' }))).toHaveTextContent('端口占用');
-  expect(screen.queryByText('团队网关 · 运行中')).not.toBeInTheDocument();
+  expect(await hoverHint(await screen.findByRole('link', { name: '网关 · 启动失败' }))).toHaveTextContent('端口占用');
+  expect(screen.queryByText('网关 · 运行中')).not.toBeInTheDocument();
   vi.mocked(fetchGateway).mockRejectedValue(new Error('offline'));
   act(() => publishGatewayConnected());
   await waitFor(() => expect(screen.queryByText(/局域网共享 ·/)).not.toBeInTheDocument());
@@ -111,4 +111,13 @@ it('仅管理员连接显示团队网关管理，降级后隐藏', async () => {
   vi.mocked(fetchGatewayProviderMe).mockResolvedValue({ role: 'member', limits: [] } as never);
   act(() => publishGatewayConnected());
   await waitFor(() => expect(screen.queryByRole('link', { name: '团队网关管理' })).not.toBeInTheDocument());
+});
+
+it('网关运行时左下角直接写局域网地址，排在「通用」下面', async () => {
+  vi.mocked(fetchGateway).mockResolvedValue({ ...gateway, status: { ...gateway.status, addresses: ['192.168.1.8'] } });
+  const { hook } = memoryLocation({ path: '/settings/providers' });
+  render(<Router hook={hook}><ConsoleLayout /></Router>);
+  const status = await screen.findByRole('link', { name: '网关 192.168.1.8:5180' });
+  const general = screen.getByRole('link', { name: '通用' });
+  expect(general.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });

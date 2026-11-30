@@ -31,6 +31,8 @@ export interface LightboxMediaMeta {
   cost?: string;
   createdAt?: string;
   tags?: readonly string[];
+  /** 生成时用的参考图：放在提示词之前，打开详情就能看到用了哪些图。 */
+  references?: readonly { src: string; alt: string }[];
   extra?: ReactNode;
 }
 
@@ -396,6 +398,17 @@ export function Lightbox({
 
             <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
               {meta?.frozenGeneration && <FrozenGenerationDetails {...meta.frozenGeneration} />}
+              {meta?.references && meta.references.length > 0 && (
+                <section className="space-y-2" aria-label="参考图">
+                  <span className="block text-xs text-muted-foreground">参考图</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {meta.references.map(ref => (
+                      <img key={ref.src} src={ref.src} alt={ref.alt} loading="lazy"
+                        className="size-16 rounded-md border border-border bg-popover object-cover" />
+                    ))}
+                  </div>
+                </section>
+              )}
               {meta?.prompt && (
                 <section className="space-y-2">
                   <div className="flex items-center justify-between gap-2">

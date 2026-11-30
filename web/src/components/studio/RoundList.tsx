@@ -174,15 +174,19 @@ const ROUND_HEADER_CLASS = 'flex flex-col gap-3 text-sm';
 const ROUND_PROMPT_ROW_CLASS = 'flex items-start gap-4';
 const ROUND_MEDIA_CLASS = 'flex flex-wrap gap-1';
 const EMBEDDED_GRID_CLASS = 'grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4';
-type EmbeddedMediaLayout = 'single' | 'row' | 'grid';
+type EmbeddedMediaLayout = 'row' | 'grid';
+/** 结果图拖到输入框当参考图：拖拽数据里放结果的服务器路径，落点按「用作参考」同一逻辑导入。 */
+export const STUDIO_OUTPUT_DRAG_TYPE = 'application/x-cobrush-studio-output';
 
 function buildLightboxMeta(item: {
   config: RoundConfig;
+  jobId: string;
   submittedAt: string;
   completedAt?: string | null;
   generationCost?: number;
 }): LightboxMediaMeta {
-  const { config, submittedAt, completedAt, generationCost } = item;
+  const { config, jobId, submittedAt, completedAt, generationCost } = item;
+  const refs = allRefs(config).filter(isImagePath);
   const elapsedSec = submittedAt && completedAt
     ? Math.max(0, Math.round((Date.parse(completedAt) - Date.parse(submittedAt)) / 1000))
     : null;
@@ -208,6 +212,7 @@ function buildLightboxMeta(item: {
     cost: generationCost != null ? formatGenerationCost(generationCost) : undefined,
     createdAt: submittedAt ? formatBeijingTime(submittedAt) : undefined,
     tags: tags.length > 0 ? tags : undefined,
+    references: refs.length > 0 ? refs.map(path => ({ src: refImageSrc(path, jobId), alt: '参考图' })) : undefined,
     extra: mjFlags ? (
       <p className="break-words rounded-md bg-popover px-2.5 py-1.5 font-mono text-xs text-muted-foreground">{mjFlags}</p>
     ) : undefined,
@@ -514,7 +519,7 @@ export function RoundList({
     return { starts, planned, completed, includesVideo };
   }, [embedded, rounds]);
   const embeddedLayout: EmbeddedMediaLayout | undefined = embedded
-    ? (batch.planned >= 5 ? 'grid' : batch.planned === 1 ? 'single' : 'row')
+    ? (batch.planned >= 5 ? 'grid' : 'row')
     : undefined;
 
   const renderMedia = (r: RoundState, mediaActive: boolean) => {
@@ -579,6 +584,7 @@ export function RoundList({
         firstNumber={firstNumber}
         round={r}
         embedded={embedded}
+        embeddedLayout={embeddedLayout}
         showActions={!embedded || rounds.length === 1}
         onDeleteFailed={fadeThen(onDeleteFailed)}
         onDismissLocal={fadeThen(onDismissLocal)}
@@ -749,9 +755,7 @@ function PendingBatch({
               style={embeddedLayout === 'grid' ? undefined : aspectStyle(round.config)}
               className={embeddedLayout === 'grid'
                 ? 'relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-lg bg-card/40'
-                : embeddedLayout === 'single'
-                  ? 'relative flex w-96 max-w-full items-center justify-center overflow-hidden rounded-lg bg-card/40'
-                  : 'relative flex w-[251.5px] items-center justify-center overflow-hidden rounded-lg bg-card/40'}
+                : 'relative flex w-[251.5px] items-center justify-center overflow-hidden rounded-md bg-card/40'}
             >
               {i === 0 && !showActions && cancel && <div className="absolute bottom-2 right-2">{cancel}</div>}
               <span
@@ -1144,28 +1148,6 @@ function UsePromptButton({ onClick }: { onClick: () => void }) {
   );
 }
 
-/** 「用作参考」：把结果导进输入框当参考图。一张直接导；多张先选是第几张。 */
-function UseAsReferenceButton({ paths, onPick }: { paths: string[]; onPick: (path: string) => void }) {
-  if (paths.length === 0) return null;
-  if (paths.length === 1) return <ActionButton onClick={() => onPick(paths[0])}>用作参考</ActionButton>;
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <ActionButton>用作参考</ActionButton>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent side="bottom" align="start" className="rounded-xl">
-        {/* 带缩略图：多张结果按图认比按序号认快（Krea / Higgsfield 同类菜单的做法）。 */}
-        {paths.map((path, index) => (
-          <DropdownMenuItem key={path} onSelect={() => onPick(path)}>
-            <img src={imageSrc(path)} alt="" draggable={false} className="pointer-events-none size-8 shrink-0 select-none rounded-sm object-cover" />
-            第 {index + 1} 张
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
 /** 「再次生成」按旧配置直接提交，不改输入壳；提示里写清用的是哪个模型、大概多少钱。 */
 function RegenerateButton({ config, hint, onClick }: {
   config: RoundConfig; hint?: (config: RoundConfig) => string; onClick: () => void;
@@ -1497,9 +1479,7 @@ function DoneBatch({
               const isGrid = embeddedLayout === 'grid';
               const tileClass = isGrid
                 ? 'media-edge group relative aspect-square w-full overflow-hidden rounded-lg bg-card cursor-pointer'
-                : embeddedLayout === 'single'
-                  ? 'media-edge group w-96 max-w-full overflow-hidden rounded-lg bg-card cursor-pointer'
-                  : 'media-edge group w-[251.5px] overflow-hidden rounded-md bg-card cursor-pointer';
+                : 'media-edge group w-[251.5px] overflow-hidden rounded-md bg-card cursor-pointer';
               return (
                 <ResultFrame
                   key={path}
@@ -1517,6 +1497,11 @@ function DoneBatch({
                     <RevealImage
                       src={imageSrc(path)}
                       alt={`生成结果 ${index + 1}`}
+                      draggable={Boolean(onEditAsReference)}
+                      onDragStart={event => {
+                        event.dataTransfer.setData(STUDIO_OUTPUT_DRAG_TYPE, path);
+                        event.dataTransfer.effectAllowed = 'copy';
+                      }}
                       loading="lazy"
                       decoding="async"
                       onLoad={event => onSize(event.currentTarget.naturalWidth, event.currentTarget.naturalHeight)}
@@ -1579,9 +1564,6 @@ function DoneBatch({
       {showActions && <div className={ROUND_ACTIONS_CLASS + (embedded ? " basis-full" : "")}>
         <ActionButton onClick={() => { void onReEdit?.(round.config, round.jobId); }}>重新编辑</ActionButton>
         <RegenerateButton config={round.config} hint={regenerateHint} onClick={() => { void onRegenerate?.(round.config); }} />
-        {onEditAsReference && round.config.kind !== 'video' && (
-          <UseAsReferenceButton paths={round.imagePaths} onPick={path => { void onEditAsReference(path); }} />
-        )}
         {/* skill 出图（角色立绘/KV/三视图）在出图页只作溯源展示——删除会从磁盘抹掉角色资产，
             该操作只留在工坊页。这里仅对 studio 自家出图开放「删除这一轮」（进回收站，可撤销）。 */}
         {(onSavePromptAsset || deletable) && (
@@ -1686,7 +1668,7 @@ const ActionButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButt
 );
 
 function FailedCard({
-  round, embedded, firstNumber, showActions,
+  round, embedded, embeddedLayout, firstNumber, showActions,
   onDeleteFailed,
   onDismissLocal,
   onReEdit,
@@ -1699,6 +1681,7 @@ function FailedCard({
   mediaActive,
 }: {
   embedded: boolean;
+  embeddedLayout?: EmbeddedMediaLayout;
   showActions: boolean;
   round: Extract<RoundState, { kind: 'failed' }>;
   firstNumber?: number;
@@ -1736,9 +1719,62 @@ function FailedCard({
     `原文：${round.reason}`,
   ].filter(Boolean).join('\n');
 
+  // 嵌在 Agent 回合里：失败占一格，和出图同尺寸，原因与修复动作都在格子里；操作行另起一行。
+  if (embedded) {
+    const number = firstNumber !== undefined
+      ? `#${firstNumber}${planned > 1 ? `–#${firstNumber + planned - 1}` : ''}` : '';
+    return (
+      <>
+        <div
+          data-round-job={round.jobId}
+          data-testid={round.canceled ? 'studio-canceled-note' : 'studio-failed-tile'}
+          style={embeddedLayout === 'grid' || !config ? undefined : aspectStyle(config)}
+          className={`relative flex flex-col items-center justify-center gap-2.5 overflow-hidden rounded-md border p-4 text-center ${
+            embeddedLayout === 'grid' || !config ? 'aspect-square' : ''} ${embeddedLayout === 'grid' ? 'w-full' : 'w-[251.5px]'} ${
+            round.canceled ? 'border-border bg-card/40' : 'border-destructive/25 bg-destructive/5'}`}
+        >
+          {round.canceled
+            ? <StopIcon size="sm" className="fill-current text-muted-foreground" aria-hidden />
+            : <WarningIcon className="text-destructive/70" aria-hidden />}
+          <p className="line-clamp-4 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+            {number && <span className="mr-1 tabular-nums">{number}</span>}{summary}
+          </p>
+          <div className="flex items-center gap-1">
+            {showAction && (
+              <Button variant="secondary" size="sm" type="button" onClick={() => onFailureAction?.(action, round)}
+                className="h-7 px-2.5 text-xs">
+                {action.label}
+              </Button>
+            )}
+            {!round.canceled && (
+              <Hint label={copyState === 'copied' ? '已复制' : '复制详情'}><Button variant="ghost" size="icon" type="button"
+                aria-label="复制详情" onClick={() => copy(detail)} className="size-7 text-muted-foreground hover:text-foreground">
+                <SwapIcon swapKey={copyState === 'copied'} variant="pop">{copyState === 'copied' ? <CheckIcon size="sm" aria-hidden /> : <CopyIcon size="sm" aria-hidden />}</SwapIcon>
+              </Button></Hint>
+            )}
+            {canDelete && (
+              <Hint label={round.canceled ? '删除已停止记录' : '删除失败记录'}><Button variant="ghost" size="icon" type="button"
+                aria-label={round.canceled ? '删除已停止记录' : '删除失败记录'} onClick={remove}
+                className="size-7 text-muted-foreground hover:text-destructive">
+                <DeleteIcon size="sm" aria-hidden />
+              </Button></Hint>
+            )}
+          </div>
+        </div>
+        {config && showActions && (
+          <div className={ROUND_ACTIONS_CLASS + ' basis-full'}>
+            <ActionButton onClick={() => { void onReEdit?.(config, round.jobId); }}>重新编辑</ActionButton>
+            {!requeryFirst && <RegenerateButton config={config} hint={regenerateHint}
+              onClick={() => { void onRegenerate?.(config, round.jobId, round.jobId ? undefined : round.clientKey); }} />}
+          </div>
+        )}
+      </>
+    );
+  }
+
   return (
-    <section className={embedded ? "contents" : ROUND_SECTION_CLASS}>
-      {config && !embedded && (
+    <section className={ROUND_SECTION_CLASS}>
+      {config && (
         <div className={ROUND_HEADER_CLASS}>
           <div className={ROUND_PROMPT_ROW_CLASS}>
             <ReferenceStack
@@ -1761,7 +1797,6 @@ function FailedCard({
         </div>
       )}
       <div
-        data-round-job={embedded ? round.jobId : undefined}
         data-testid={round.canceled ? 'studio-canceled-note' : undefined}
         className={`flex items-start gap-2 rounded-lg border px-4 py-3 text-sm ${round.canceled ? 'border-border bg-card/40' : 'border-destructive/30 bg-destructive/5'}`}
       >

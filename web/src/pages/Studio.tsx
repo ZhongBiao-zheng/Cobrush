@@ -38,7 +38,7 @@ import {
 } from '@/components/assets/creationAssetPanelModel';
 import { MAX_REF_IMAGES, type FrameSlots } from '@/components/studio/VideoReferenceAssets';
 import { EMPTY_MJ_REFS, routeReusedImageFiles, type MjRefSlots } from '@/components/studio/MjReferenceSlots';
-import { RoundList, type CanvasTarget, type RoundConfig, type RoundFailure, type RoundState, type SaveResultAssetRequest } from '@/components/studio/RoundList';
+import { RoundList, STUDIO_OUTPUT_DRAG_TYPE, type CanvasTarget, type RoundConfig, type RoundFailure, type RoundState, type SaveResultAssetRequest } from '@/components/studio/RoundList';
 import type { StudioAgentSession, StudioAgentTurn } from '@/schema/canvas';
 import { StudioQueryBar } from '@/components/studio/StudioQueryBar';
 import { TeamShareDialog, type TeamShareDialogRequest } from '@/components/studio/TeamShareDialog';
@@ -257,6 +257,8 @@ function StudioFull() {
   const [scrolledUp, setScrolledUp] = useState(false);
   const [shellFocused, setShellFocused] = useState(false);
   const [clickPinned, setClickPinned] = useState(false);
+  // 结果图拖到输入框上方时高亮落点。
+  const [outputDragOver, setOutputDragOver] = useState(false);
   const [reuseLimitNotice, setReuseLimitNotice] = useState(false);
   const [assetNotice, setAssetNotice] = useState<string | null>(null);
   const [location, setLocation] = useLocation();
@@ -1459,7 +1461,25 @@ function StudioFull() {
           pointer-events-auto。 */}
       <div ref={dockRef} className="pointer-events-none absolute inset-x-0 bottom-4 px-3 sm:px-6">
         <div className="relative mx-auto flex max-w-[844px] items-end gap-3 lg:max-w-[780px]">
-          <div className="relative min-w-0 flex-1">
+          <div
+            className={`relative min-w-0 flex-1 rounded-[28px] outline-2 outline-offset-4 transition-[outline-color] duration-150 ${outputDragOver ? 'outline outline-primary' : 'outline-transparent'}`}
+            onDragOver={event => {
+              if (!event.dataTransfer.types.includes(STUDIO_OUTPUT_DRAG_TYPE)) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = 'copy';
+              setOutputDragOver(true);
+            }}
+            onDragLeave={event => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOutputDragOver(false);
+            }}
+            onDrop={event => {
+              const path = event.dataTransfer.getData(STUDIO_OUTPUT_DRAG_TYPE);
+              setOutputDragOver(false);
+              if (!path) return;
+              event.preventDefault();
+              void handleEditAsReference(path);
+            }}
+          >
           {/* 回到底部：常驻挂载才有进出动画。锚定 bottom-full 让它跟着壳顶升降——
               壳展开时被顶着上移、同时向右上平移渐隐；收起时反向浮现。 */}
           <Button variant="bare"

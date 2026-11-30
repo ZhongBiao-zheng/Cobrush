@@ -164,3 +164,14 @@ it('已有作品且看图后静默结束时，回复区保留建议与追问', (
   expect(screen.getByRole('button', { name: '再试背影' })).toBeVisible();
   expect(screen.queryByText('模型没有补充说明')).toBeNull();
 });
+
+it('正常结束但程序核对到生成失败：标题写「生成失败」，有成功的写「部分失败」', () => {
+  const agent = makeAgent('idle');
+  const fact = { submitted: 1, succeeded: 0, failed: 1, running: 0, cost_cny: 0, status: 'error' as const };
+  agent.session!.messages[2] = { ...agent.session!.messages[2], turn_result: fact };
+  const view = render(<TurnCards agent={agent} jobs={[]} renderJobs={() => null} />);
+  expect(screen.getByRole('button', { name: '生成失败' })).toBeInTheDocument();
+  agent.session!.messages[2] = { ...agent.session!.messages[2], turn_result: { ...fact, submitted: 2, succeeded: 1 } };
+  view.rerender(<TurnCards agent={{ ...agent }} jobs={[]} renderJobs={() => null} />);
+  expect(screen.getByRole('button', { name: '部分失败' })).toBeInTheDocument();
+});

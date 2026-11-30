@@ -64,10 +64,13 @@ function LocalGatewayStatus() {
   }, []);
   if (!state?.enabled && !state?.config_error) return null;
   return <Hint label={state.config_error ?? state.status.error}><Link href="/settings/gateway"
-    className="content-swap-in mb-1 flex shrink-0 items-center gap-2 whitespace-nowrap px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground">
+    className="content-swap-in mt-2 flex min-w-0 shrink-0 items-center gap-2 whitespace-nowrap px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground">
     <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${state.status.running
       ? 'bg-status-done' : state.status.error ? 'bg-destructive' : 'bg-status-pending'}`} />
-    <span>团队网关 · {state.config_error ? '配置损坏' : state.status.running ? '运行中' : state.status.error ? '启动失败' : '未运行'}</span>
+    {/* 运行时直接写局域网地址：同事配网关就抄这一串。 */}
+    <span className="truncate">{state.config_error ? '网关 · 配置损坏'
+      : state.status.running && state.status.addresses[0] ? <>网关 <span className="font-mono">{state.status.addresses[0]}:{state.status.port}</span></>
+      : state.status.running ? '网关 · 运行中' : state.status.error ? '网关 · 启动失败' : '网关 · 未运行'}</span>
   </Link></Hint>;
 }
 
@@ -138,7 +141,6 @@ export function ConsoleLayout() {
       <nav aria-label="控制台" className="relative isolate flex gap-2 overflow-x-auto md:flex-1 md:flex-col md:gap-4.5">
         <SelectionHighlight className="bg-popover ring-0" />
         {CONSOLE_NAV.map(group => <div key={group.group} className={group.group ? 'shrink-0' : 'flex shrink-0 gap-1 md:mt-auto md:block'}>
-          {!group.group && <><GatewayConnection /><LocalGatewayStatus /></>}
           {group.group && <p className="mb-2 hidden px-3 text-xs text-subtle-foreground md:block">{group.group}</p>}
           <div className="flex gap-1 md:flex-col">
             {group.items.map(item => {
@@ -158,6 +160,8 @@ export function ConsoleLayout() {
             })}
             {!group.group && current.path === '/settings/preferences' && <PreferenceLinks />}
           </div>
+          {/* 通用在上，网关状态压在左下角。 */}
+          {!group.group && <><GatewayConnection /><LocalGatewayStatus /></>}
         </div>)}
       </nav>
     </aside>
