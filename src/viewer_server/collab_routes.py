@@ -100,6 +100,7 @@ def stop_all():
 def peers(request: Request):
     # A manual address and a UDP interface can point at the same room. Prefer the
     # endpoint this browser authenticated, then its saved manual address.
+    discovery.request_sweep()
     manual = set(config.read_config().manual_peers)
     rooms = {}
     for peer in discovery.online():

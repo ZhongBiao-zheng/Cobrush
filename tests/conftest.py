@@ -16,6 +16,8 @@ def isolated_data_root(tmp_path, monkeypatch):
     monkeypatch.setenv("GAME_ATELIER_DATA_ROOT", str(root))
     # 更新检查关网禁写：子进程跑 bootstrap --check 时既不联 GitHub 也不写真实用户 config 目录
     monkeypatch.setenv("GAME_ATELIER_NO_UPDATE_CHECK", "1")
+    # 共享画布的网段查找会连本网段所有主机：测试里关掉。
+    monkeypatch.setenv("GAME_ATELIER_COLLAB_SWEEP", "0")
     monkeypatch.delenv("GAME_ATELIER_DEV_ORIGIN", raising=False)
     # 打开 Agent 开关会写 Codex 配置：指到不存在的目录，测试绝不碰真实的 ~/.codex/config.toml。
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home-absent"))

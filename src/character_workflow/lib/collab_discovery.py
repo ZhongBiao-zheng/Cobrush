@@ -9,6 +9,7 @@ import queue
 import socket
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
@@ -21,6 +22,11 @@ from character_workflow.lib import collab_config as config
 log = logging.getLogger(__name__)
 _NETWORKS = [ipaddress.IPv4Network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8")]
 TTL = 12
+# UDP 广播要对方放行入站 UDP（Windows 防火墙在「公用」网络常拦）。收不到广播时，在有人打开共享列表时
+# 扫本机所在 /24 的默认共享端口：只需出站 TCP，和手动输入地址同一条路。
+SWEEP_INTERVAL = 60
+SWEEP_TIMEOUT = .3
+SWEEP_WORKERS = 64
 
 
 def is_lan_ip(host: str) -> bool:
@@ -43,6 +49,32 @@ def lan_endpoint(value: str) -> str:
     except ValueError as error:
         raise ValueError("请输入局域网 IPv4 地址及端口") from error
     return f"{ip}:{number}"
+
+
+def sweep_targets(addresses) -> list[str]:
+    """本机各局域网地址所在 /24 的其他主机。"""
+    own = set(addresses)
+    targets: dict[str, None] = {}
+    for host in addresses:
+        if not is_lan_ip(host) or host.startswith("127."):
+            continue
+        for ip in ipaddress.IPv4Network(f"{host}/24", strict=False).hosts():
+            if str(ip) not in own:
+                targets[str(ip)] = None
+    return list(targets)
+
+
+def sweep_hosts(hosts, port: int = config.DEFAULT_PORT, timeout: float = SWEEP_TIMEOUT) -> list[str]:
+    """返回能连上 port 的地址（host:port）。"""
+    def reachable(ip: str) -> str | None:
+        try:
+            with socket.create_connection((ip, port), timeout=timeout):
+                return f"{ip}:{port}"
+        except OSError:
+            return None
+
+    with ThreadPoolExecutor(max_workers=SWEEP_WORKERS) as pool:
+        return [address for address in pool.map(reachable, hosts) if address]
 
 
 class Card(BaseModel):
@@ -121,6 +153,9 @@ class Discovery:
         self._threads: list[threading.Thread] = []
         self._socket: socket.socket | None = None
         self._port = 5182
+        self._swept: frozenset[str] = frozenset()
+        self._sweep_wanted = threading.Event()
+        self._last_sweep = float("-inf")
 
     def probe(self, address: str, *, beacon: Beacon | None = None) -> Peer:
         address = lan_endpoint(address)
@@ -208,6 +243,8 @@ class Discovery:
         host_id = config.read_config().host_id
         self._threads = [threading.Thread(target=self._maintain, daemon=True, name="collab-discovery"),
                          threading.Thread(target=self._worker, daemon=True, name="collab-manifests")]
+        if os.environ.get("GAME_ATELIER_COLLAB_SWEEP", "1") != "0":
+            self._threads.append(threading.Thread(target=self._sweep, daemon=True, name="collab-sweep"))
         if self._socket:
             self._threads.append(threading.Thread(target=self._receive, args=(sock, host_id),
                                                   daemon=True, name="collab-beacons"))
@@ -248,12 +285,33 @@ class Discovery:
                 if self._on_tick:
                     self._on_tick()
                 if time.monotonic() >= next_poll:
-                    for address in config.read_config().manual_peers:
+                    for address in [*config.read_config().manual_peers, *self._swept]:
                         self._enqueue(address, None)
                     next_poll = time.monotonic() + 10
             except (ValueError, OSError):
                 log.warning("共享画布发现暂时不可用")
             self._stop.wait(3)
+
+    def request_sweep(self) -> None:
+        """共享列表在看时调用；收到过广播就不扫，两次扫描至少隔 SWEEP_INTERVAL 秒。"""
+        if any(peer.revision >= 0 for peer in self.online()):
+            return
+        if time.monotonic() - self._last_sweep >= SWEEP_INTERVAL:
+            self._sweep_wanted.set()
+
+    def _sweep(self):
+        while not self._stop.is_set():
+            if not self._sweep_wanted.wait(.25):
+                continue
+            self._sweep_wanted.clear()
+            self._last_sweep = time.monotonic()
+            try:
+                self._swept = frozenset(sweep_hosts(sweep_targets(self._addresses())))
+            except (ValueError, OSError):
+                log.warning("共享画布网段查找暂时不可用")
+                continue
+            for address in self._swept:
+                self._enqueue(address, None)
 
     def _worker(self):
         while not self._stop.is_set():
@@ -278,6 +336,9 @@ class Discovery:
             thread.join()
         self._socket = None
         self._threads.clear()
+        self._swept = frozenset()
+        self._sweep_wanted.clear()
+        self._last_sweep = float("-inf")
         with self.lock:
             self.peers.clear()
             self._pending.clear()
