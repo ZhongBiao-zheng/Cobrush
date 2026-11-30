@@ -780,7 +780,7 @@ export function GalleryViewer({ items, index, onIndexChange, onClose, sourceImag
         </div>
       </div>
       <div ref={bottomBarRef} style={hidden} className="relative z-10 flex flex-col items-center gap-2.5 px-4 pb-4 pt-3">
-        <p key={item.key} className="content-swap-in h-4 max-w-2xl truncate text-xs leading-4 text-muted-foreground">{item.caption}</p>
+        <p key={item.key} className="content-swap-in h-4 w-full max-w-2xl truncate text-center text-xs leading-4 text-muted-foreground">{item.caption}</p>
         <div ref={stripRef} className="no-scrollbar flex max-w-full gap-2 overflow-x-auto px-1 py-1">
           {items.map((entry, i) => (
             <Button
