@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef } from 'react';
+import { Children, Fragment, memo, useMemo, useRef, type ReactNode } from 'react';
 import { usePlugins } from '@/plugin-host/registry';
 import type { PluginEntry } from '@/schema/plugins';
 import ReactMarkdown, { type Components } from 'react-markdown';
@@ -77,8 +77,36 @@ const MARKDOWN_COMPONENTS: Components = {
   a: ({ node: _node, ...props }) => <a className="text-primary underline underline-offset-2" target="_blank" rel="noreferrer" {...props} />,
 };
 
-/** 流式输出的末尾光标：静态，不闪不动，只标出「还在写」。 */
-const STREAM_CURSOR = '▍';
+/** 流式输出的末尾标记：渲染成一个静态小圆点（.agent-stream-dot），只标出「还在写」。用私用区字符，正文里不会出现。 */
+const STREAM_CURSOR = '\uE000';
+/** 切词：光标单独一段；中日韩逐字；其余按空白分词；空白原样保留。 */
+const STREAM_TOKENS = /\uE000|[\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]|[^\s\u3000-\u9fff\uf900-\ufaff\uff00-\uffef\uE000]+|\s+/g;
+
+/** 正在写的尾段：每个词包一层 span，key 是它在这段文字里的序号——已经出现的词重渲染时保持同一个元素，
+ *  只有新到的词挂载时播一次入场（模糊、透明到清晰），不会整行反复重播。 */
+function streamWords(children: ReactNode): ReactNode {
+  return Children.map(children, child => {
+    if (typeof child !== 'string') return child;
+    const tokens = child.match(STREAM_TOKENS) ?? [];
+    return <Fragment>{tokens.map((token, index) => token === STREAM_CURSOR
+      ? <span key={index} aria-hidden="true" className="agent-stream-dot" />
+      : /^\s+$/.test(token) ? token : <span key={index} className="agent-word-in">{token}</span>)}</Fragment>;
+  });
+}
+
+const STREAMING_COMPONENTS: Components = {
+  ...MARKDOWN_COMPONENTS,
+  h1: ({ node: _node, children, ...props }) => <p className="my-2 font-medium first:mt-0" {...props}>{streamWords(children)}</p>,
+  h2: ({ node: _node, children, ...props }) => <p className="my-2 font-medium first:mt-0" {...props}>{streamWords(children)}</p>,
+  h3: ({ node: _node, children, ...props }) => <p className="my-2 font-medium first:mt-0" {...props}>{streamWords(children)}</p>,
+  p: ({ node: _node, children, ...props }) => <p className="my-2 first:mt-0 last:mb-0" {...props}>{streamWords(children)}</p>,
+  li: ({ node: _node, children, ...props }) => <li {...props}>{streamWords(children)}</li>,
+  strong: ({ node: _node, children, ...props }) => <strong {...props}>{streamWords(children)}</strong>,
+  em: ({ node: _node, children, ...props }) => <em {...props}>{streamWords(children)}</em>,
+  code: ({ node: _node, children, ...props }) => <code className="rounded bg-secondary px-1 text-xs" {...props}>
+    {Children.map(children, child => typeof child === 'string' ? child.replaceAll(STREAM_CURSOR, '') : child)}
+  </code>,
+};
 
 /** 流式分段的扫描进度：只向前推进，每次只看新到的完整行。 */
 export interface StreamingMarkdownScan {
@@ -138,7 +166,7 @@ export function splitStreamingMarkdown(text: string, scan = scanStreamingMarkdow
 }
 
 /** 流式回复：写完的段落与正在写的尾段分开渲染。服务端按块推送，每次只有尾段重新解析；
- *  不做逐字入场动画（会让末行高频闪烁），末尾一个静态光标。 */
+ *  尾段逐词入场（2026-11-30 对标参考改；词按序号保持同一元素，旧词不重播，见 streamWords），末尾一个静态小圆点。 */
 export function AgentStreamingMarkdown({ text }: { text: string }) {
   const scanRef = useRef<StreamingMarkdownScan | undefined>(undefined);
   const scan = scanStreamingMarkdown(text, scanRef.current);
@@ -147,7 +175,9 @@ export function AgentStreamingMarkdown({ text }: { text: string }) {
   return (
     <div className="space-y-2">
       {stable && <AgentMarkdown text={stable} />}
-      <AgentMarkdown text={tail + STREAM_CURSOR} />
+      <div className="break-words text-sm">
+        <ReactMarkdown components={STREAMING_COMPONENTS}>{tail + STREAM_CURSOR}</ReactMarkdown>
+      </div>
     </div>
   );
 }

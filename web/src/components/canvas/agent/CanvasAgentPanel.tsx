@@ -1,10 +1,11 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { RevealImage } from '@/components/ui/reveal-image';
 import { AgentProcessToggle } from '@/components/agent/AgentProcessToggle';
+import { AgentReplyActions, AgentWorkingLabel, elapsedBetween } from '@/components/agent/AgentTurnStatus';
 import { AgentMarkdown, AgentStreamingMarkdown, agentToolStatusLabel, useAgentToolLabels } from '@/components/agent/AgentMarkdown';
 import { AgentSuggestions, parseAgentReply } from '@/components/agent/AgentSuggestions';
 import { AgentChoices } from '@/components/agent/AgentTurnOutcome';
-import { ArrowUpIcon, AttachIcon, CheckIcon, ChevronDownIcon, CloseIcon, ErrorIcon, ImageFileIcon, LoadingIcon, NewChatIcon, SkillIcon, StopIcon, TextFileIcon, ThinkingIcon, ToolIcon, VideoFileIcon } from '@/components/ui/icons';
+import { ArrowUpIcon, AttachIcon, CheckIcon, ChevronDownIcon, CloseIcon, ErrorIcon, ImageFileIcon, NewChatIcon, SkillIcon, StopIcon, TextFileIcon, ThinkingIcon, ToolIcon, VideoFileIcon } from '@/components/ui/icons';
 import { canvasMediaUrl, getCanvasAgentBatchItems } from '@/api/canvas';
 import { restoreTrash } from '@/api/trash';
 import { Button } from '@/components/ui/button';
@@ -245,6 +246,26 @@ function BottomNotice({ show, children }: { show: boolean; children: ReactNode }
   return <Collapse open={show}><div className="px-3 pb-2">{show ? children : last.current}</div></Collapse>;
 }
 
+/** 每一轮最后一条回复的 message_id → 本轮回复全文与用时。inProgress 时最后一轮还没结束，不算。 */
+function buildTurnFooters(messages: CanvasAgentMessage[], inProgress: boolean) {
+  const footers = new Map<string, { text: string; elapsed: number | null }>();
+  const turns: CanvasAgentMessage[][] = [];
+  for (const message of messages) {
+    if (message.role === 'user' || turns.length === 0) turns.push([]);
+    turns[turns.length - 1].push(message);
+  }
+  (inProgress ? turns.slice(0, -1) : turns).forEach(turn => {
+    const replies = turn.filter(message => message.role === 'assistant' && message.text)
+      .map(message => ({ id: message.message_id, body: parseAgentReply(message.text).body }))
+      .filter(reply => reply.body);
+    const last = replies.at(-1);
+    if (!last) return;
+    const start = turn[0].role === 'user' ? turn[0].created_at : undefined;
+    footers.set(last.id, { text: replies.map(reply => reply.body).join('\n\n'), elapsed: elapsedBetween(start, turn.at(-1)?.created_at) });
+  });
+  return footers;
+}
+
 /** 一轮刚结束：最后一段流式文字盖在最终回复上同位淡出，最终回复淡入（底边对齐——流式文字的末段就是最终回复）。 */
 function SettlingReply({ streamed, children }: { streamed: string; children: ReactNode }) {
   const replyRef = useRef<HTMLDivElement>(null);
@@ -404,6 +425,9 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
     seen.current = { sessionKey, ids };
   });
 
+  // 已结束的每一轮（一条用户消息到下一条之前）：最后一条回复下面挂复制与用时。进行中的那一轮不挂。
+  const turnFooters = buildTurnFooters(messages, running || awaiting || sending);
+
   // 一轮结束：流式文字与最终回复同位交叉淡化（见 SettlingReply）。
   const lastStreamed = useRef('');
   useEffect(() => { if (running && streaming) lastStreamed.current = streaming; }, [running, streaming]);
@@ -560,7 +584,12 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
               ? <SettlingReply key={block.message.message_id} streamed={settling.text}>{item}</SettlingReply>
               : item;
           }
-          return holdsDecision ? [node, decisionLine] : [node];
+          const footerId = block.kind === 'message' ? block.message.message_id : null;
+          const footer = footerId ? turnFooters.get(footerId) : undefined;
+          const withFooter = footer
+            ? [node, <AgentReplyActions key={`${footerId}:actions`} text={footer.text} elapsed={footer.elapsed} className="-mt-1.5" />]
+            : [node];
+          return holdsDecision ? [...withFooter, decisionLine] : withFooter;
         })}
         {outgoing && (
           <Message projectId={projectId} arriving message={{
@@ -574,7 +603,7 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
         {/* 工具状态单独一行贴在底部：文字到达时原位换成完成态，不被清空。 */}
         {(running || sending) && (
           <p className="flex items-center gap-2 text-xs text-muted-foreground">
-            <LoadingIcon size="sm" aria-label="Agent 处理中" className="animate-spin" />
+            <AgentWorkingLabel since={sending ? undefined : [...messages].reverse().find(message => message.role === 'user')?.created_at} />
             {tool && <SwapLabel active={tool.running}
               on={agentToolStatusLabel(tool.name, labels, true)}
               off={agentToolStatusLabel(tool.name, labels, false)} />}

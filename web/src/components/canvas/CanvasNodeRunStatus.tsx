@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 
 import { Button } from '@/components/ui/button';
+import { DotFlow } from '@/components/ui/dot-flow';
 import { LoadingIcon } from '@/components/ui/icons';
 import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, motionAvailable, useAnimateOnChange } from '@/lib/motion';
 
@@ -201,16 +202,19 @@ export function CanvasNodeRunOverlay({
             'nodrag nowheel pointer-events-none absolute z-20 flex min-w-0 overflow-hidden text-xs backdrop-blur-glass',
             shown.compact
               ? 'bottom-2 left-2 max-w-[calc(100%-1rem)] items-center gap-1.5 rounded-md border bg-card/95 px-2 py-1.5'
-              : 'inset-0 flex-col items-center justify-center gap-3 rounded-lg bg-card/95 px-5 text-center',
+              : shown.state.status === 'loading'
+                ? 'inset-0 items-end justify-start rounded-lg bg-card/95 p-2'
+                : 'inset-0 flex-col items-center justify-center gap-3 rounded-lg bg-card/95 px-5 text-center',
             shown.state.status === 'loading'
               ? 'border-[color:var(--status-running)]/30 text-[color:var(--status-running)]'
               : 'border-[color:var(--status-failed)]/30 text-[color:var(--status-failed)]',
           )}
         >
-          {shown.state.status === 'loading' && (
+          {shown.state.status === 'loading' && !shown.compact && <DotFlow />}
+          {shown.state.status === 'loading' && shown.compact && (
             <span
               data-canvas-generation-indicator="true"
-              className={cn('canvas-generation-indicator shrink-0', shown.compact ? 'size-5' : 'size-12')}
+              className="canvas-generation-indicator size-5 shrink-0"
               aria-hidden="true"
             >
               <LoadingIcon size="lg" />
@@ -219,7 +223,11 @@ export function CanvasNodeRunOverlay({
           <Hint label={shown.state.detail || shown.state.label}><span
             className={cn(
               'min-w-0 max-w-full',
-              shown.compact ? 'truncate' : 'line-clamp-3 break-words leading-relaxed',
+              shown.compact
+                ? 'truncate'
+                : shown.state.status === 'loading'
+                  ? 'relative truncate rounded-full bg-card/90 px-2.5 py-1'
+                  : 'line-clamp-3 break-words leading-relaxed',
             )}
           >
             {shown.state.detail || shown.state.label}

@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, useAnimateOnChange } from '@/lib/motion';
 import { getCanvasAgentBatchItems, agentSessionPath } from '@/api/canvas';
 import { creationAssetMediaUrl } from '@/api/creationAssets';
+import { AgentReplyActions, AgentWorkingLabel, elapsedBetween, formatAgentElapsed } from '@/components/agent/AgentTurnStatus';
 import { AgentMarkdown, AgentStreamingMarkdown, TOOL_LABELS, agentToolStatusLabel, useAgentToolLabels } from '@/components/agent/AgentMarkdown';
 import { AgentSuggestions, parseAgentReply } from '@/components/agent/AgentSuggestions';
 import { AgentChoices } from '@/components/agent/AgentTurnOutcome';
@@ -11,7 +12,7 @@ import { Lightbox } from '@/components/Lightbox';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
 import { SwapLabel } from '@/components/ui/swap-label';
-import { ChevronRightIcon, ImageIcon, LoadingIcon, SkillIcon, ToolIcon } from '@/components/ui/icons';
+import { CheckIcon, ChevronRightIcon, ImageIcon, LoadingIcon, SkillIcon, ToolIcon } from '@/components/ui/icons';
 import type { StudioAgentSession, StudioAgentStep, StudioAgentTurn } from '@/schema/canvas';
 import type { Job } from '@/schema/jobs';
 import type { StudioComposerState } from './StudioComposer';
@@ -262,9 +263,13 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
   // 正常结束但程序核对到生成失败：标题照实写，不说「已完成」。
   const result = lastAssistant?.turn_result;
   const generationFailed = turn.status === 'idle' && !!result && result.failed > 0;
-  const title = running || awaiting ? '处理中…'
+  const title = awaiting ? '等待确认'
     : generationFailed ? (result.succeeded > 0 ? '部分失败' : '生成失败')
     : turn.status === 'idle' ? '已完成' : turn.status === 'interrupted' ? '已停止' : '出错了';
+  // 用时：用户消息发出到本轮最后一条消息；进行中的由 AgentWorkingLabel 每秒走字。
+  const startedAt = user?.created_at;
+  const elapsed = running || awaiting ? null : elapsedBetween(startedAt, messages.at(-1)?.created_at);
+  const replyText = visibleReplies.map(item => item.body).join('\n\n');
   const choices = last && turn.status === 'idle' ? lastAssistant?.choices ?? null : null;
   // 一轮结束：流式尾帧与最终回复同位交叉淡化（见 SettlingReply）。尾帧按本轮与最终回复的 message_id 暂存：
   // 只有流式期间还不存在、结束时新出现的那条助手回复才接这一帧。
@@ -304,7 +309,11 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
     <div className="space-y-2">
       <Button variant="ghost" size="sm" className={`-ml-2 h-7 text-xs ${generationFailed ? 'text-destructive' : 'text-muted-foreground'}`} aria-expanded={open}
         aria-disabled={awaiting} onClick={() => { if (!awaiting) setOverride({ status: turn.status, open: !open }); }}>
-        {(running || awaiting) && <LoadingIcon size="sm" className="animate-spin" />}{title}
+        {running ? <AgentWorkingLabel since={startedAt} /> : <>
+          {turn.status === 'idle' && !generationFailed && <CheckIcon size="sm" />}
+          {title}
+          {elapsed !== null && <span className="tabular-nums opacity-70">· {formatAgentElapsed(elapsed)}</span>}
+        </>}
         <ChevronRightIcon size="sm" className={`transition-transform ${open ? 'rotate-90' : ''}`} />
       </Button>
       {/* 过程区展开收起走高度动画：确认卡裁决、一轮结束时收起，不整块消失。 */}
@@ -335,6 +344,7 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
           : <div key={item.message.message_id}><AgentMarkdown text={item.body} /></div>)}
       </div>
     )}
+    {!running && !awaiting && replyText && <AgentReplyActions text={replyText} />}
     {running && agent.streaming && (
       <div className="text-muted-foreground">
         <AgentStreamingMarkdown text={parseAgentReply(agent.streaming).body || agent.streaming} />

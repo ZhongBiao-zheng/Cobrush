@@ -31,6 +31,7 @@
 | 浮层 | `Popover` | 控件 chip 的下拉面板用 `studio/ToolbarPopover`（基于 Popover，锚点移动时逐帧跟随） |
 | 通知提示 | `notify`（`lib/notify.ts`） | 全站只有 AppShell 挂的一个 `Toaster`（右上角顶栏下方）；页面只调 `notify.error / undo / info`，不直接调 `toast`。异常转文案用 `errorText(e)`（`lib/errorText.ts`），失败任务用 `presentJobError`（`lib/errorPresentation.ts`） |
 | 看大图 | `Lightbox` | 可选动作 `onDownload` / `onUseAsReference` / `onCopyPrompt` / `onDelete`（⌫），不传不显示 |
+| 首页作品墙看大图 | `GalleryViewer`（`components/GalleryViewer.tsx`） | 缩略图原位放大进场、左右邻图露边的横向翻页 + 底部胶片条，关闭时缩回墙上原位；`sourceRect(key)` 给墙上位置 |
 | 菜单 | `DropdownMenu` | |
 | 标签 | `Badge` / `MetaTag` | 参数标签用 `MetaTag` |
 | 展开收起 | `Collapse` | 高度 0↔auto，收起播完再卸载，中途反向从当前高度接上；`appear` 挂载即展开（新到的报错条）；`keepMounted` 收起后留在 DOM 里 |
@@ -40,6 +41,8 @@
 | 图标换态 | `SwapIcon` | `swapKey` 变化时新图标淡入放大；`variant="pop"` 只给喜欢、复制成功等正向确认 |
 | 按钮文案换态 | `SwapLabel` | 两段文案叠格占宽，切换时按钮不跳 |
 | 图片出现 | `RevealImage` | 解码完成再淡入，已缓存的不播；`onReady` 供父级交叉淡化后卸掉旧层 |
+| 生成中占位 | `DotFlow` | 铺满 `relative` 父元素的流动波点（主题四色），不表达进度；所有实例共用 30fps 循环，视口外不画，减弱动态效果时静止 |
+| 竖排工具栏的悬停 | `RailHover` | 放进 `relative isolate` 的工具栏，按钮带 `data-rail-label`（可选 `data-rail-shortcut`）且不挂 `Hint`：悬停底色跟指针滑动，右侧提示窗随之平移、名字竖排滚动 |
 
 缺组件时先在 `components/ui/` 补齐再用，不在页面里写原生控件。
 

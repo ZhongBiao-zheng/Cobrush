@@ -43,6 +43,7 @@ import {
 } from 'react';
 import { Reorder } from 'motion/react';
 import { Collapse } from '@/components/ui/collapse';
+import { DotFlow } from '@/components/ui/dot-flow';
 import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, MOTION_SPRING, MOTION_STAGGER, MOTION_NODE_PANEL_DELAY, motionAvailable, prefersReducedMotion, shakeOnError, stagger, useAnimateOnChange, type AnimationPlaybackControls } from '@/lib/motion';
 import { RevealImage } from '@/components/ui/reveal-image';
 import { createPortal } from 'react-dom';
@@ -399,12 +400,10 @@ export function CanvasPlaceholderCard({ data }: NodeProps<CanvasPlaceholderFlowN
         role="status"
         aria-busy="true"
         aria-label={`图片，${data.label}`}
-        className="relative flex h-full flex-col items-center justify-center gap-3 overflow-hidden rounded-lg border border-border bg-card/95 px-5 text-center text-xs text-[color:var(--status-running)]"
+        className="relative flex h-full items-end justify-start overflow-hidden rounded-lg border border-border bg-card/95 p-2 text-xs text-[color:var(--status-running)]"
       >
-        <span data-canvas-generation-indicator="true" className="canvas-generation-indicator size-12" aria-hidden="true">
-          <LoadingIcon size="lg" />
-        </span>
-        <span>{data.label}</span>
+        <DotFlow />
+        <span className="relative truncate rounded-full bg-card/90 px-2.5 py-1">{data.label}</span>
       </article>}
       <Handle type="target" position={Position.Left} className="canvas-node-handle" isConnectable={false} aria-label="处理中的节点">
         <span className={CANVAS_HANDLE_DOT_CLASS} aria-hidden="true" />
@@ -3675,7 +3674,8 @@ export function ToolButton({ label, active, disabled, onClick, children, buttonR
   controlsId?: string;
   popup?: 'menu' | 'dialog' | false;
 }) {
-  return <Hint label={label}><Button variant="bare" ref={buttonRef} type="button" aria-label={label} aria-pressed={active} aria-expanded={expanded} aria-controls={controlsId} aria-haspopup={controlsId && popup ? popup : undefined} disabled={disabled} onClick={onClick} className={cn('grid size-10 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-30', active && 'bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground')}>{children}</Button></Hint>;
+  // 悬停底色与名字提示由工具栏里的 RailHover 统一画（跟着指针滑动），按钮自己不画、不挂 Hint。
+  return <Button variant="bare" ref={buttonRef} type="button" data-rail-label={label} aria-label={label} aria-pressed={active} aria-expanded={expanded} aria-controls={controlsId} aria-haspopup={controlsId && popup ? popup : undefined} disabled={disabled} onClick={onClick} className={cn('grid size-10 place-items-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-30', active && 'bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground')}>{children}</Button>;
 }
 
 // forwardRef + 透传其余属性：作为 Radix DropdownMenuTrigger 的 asChild 子元素时要接住它注入的

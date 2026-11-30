@@ -44,12 +44,14 @@ it('默认收起工具过程，说明文案在上、产出的作品在回合底�
   const agent = makeAgent('idle');
   agent.session!.messages[2].text = '成片已就绪\n→ 换成侧身眨眼的表情';
   const { container } = render(<TurnCards agent={agent} jobs={jobs} renderJobs={items => items.map(j => j.job_id)} onPickSuggestion={pick} />);
-  expect(screen.getByRole('button', { name: '已完成' })).toHaveAttribute('aria-expanded', 'false');
+  // 标题带本轮用时：用户消息 10:00:01 到最后一条 10:00:04。
+  expect(screen.getByRole('button', { name: '已完成 · 3s' })).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.getByRole('button', { name: '复制回复' })).toBeInTheDocument();
   expect(container.textContent).toMatch(/准备草图.*成片已就绪.*job-0/);
   expect(container.textContent).not.toContain('job-1');
   fireEvent.click(screen.getByRole('button', { name: /换成侧身眨眼的表情/ }));
   expect(pick).toHaveBeenCalledWith('换成侧身眨眼的表情');
-  fireEvent.click(screen.getByRole('button', { name: '已完成' }));
+  fireEvent.click(screen.getByRole('button', { name: '已完成 · 3s' }));
   fireEvent.click(screen.getByRole('button', { name: '查看可用模型' }));
   expect(screen.getByText('列出可用模型')).toBeInTheDocument();
 });
@@ -78,17 +80,18 @@ it('推荐追问只在最后一轮正常结束时出现，没有约定格式就�
 it('运行时默认收起工具步骤，待确认强制展开，停止后能展开查看步骤', () => {
   const view = (status: StudioAgentTurn['status']) => <TurnCards agent={makeAgent(status)} jobs={[]} renderJobs={() => null} />;
   const tree = render(view('running'));
-  const running = screen.getByRole('button', { name: '处理中…' });
+  const running = screen.getByRole('button', { name: /^处理中/ });
+  expect(screen.queryByRole('button', { name: '复制回复' })).toBeNull();
   expect(running).toHaveAttribute('aria-expanded', 'false');
   fireEvent.click(running);
   expect(running).toHaveAttribute('aria-expanded', 'true');
   tree.rerender(view('awaiting_approval'));
-  fireEvent.click(screen.getByRole('button', { name: '处理中…' }));
+  fireEvent.click(screen.getByRole('button', { name: '等待确认' }));
   expect(screen.getByRole('group', { name: '待确认的操作' })).toBeVisible();
   expect(screen.getByRole('button', { name: '生成 · 待确认' })).toBeVisible();
   expect(screen.queryByText('已执行 2 步')).toBeNull();
   tree.rerender(view('interrupted'));
-  fireEvent.click(screen.getByRole('button', { name: '已停止' }));
+  fireEvent.click(screen.getByRole('button', { name: /^已停止/ }));
   fireEvent.click(screen.getByRole('button', { name: '查看可用模型' }));
   expect(screen.getByText('列出可用模型')).toBeInTheDocument();
 });
@@ -170,8 +173,8 @@ it('正常结束但程序核对到生成失败：标题写「生成失败」，�
   const fact = { submitted: 1, succeeded: 0, failed: 1, running: 0, cost_cny: 0, status: 'error' as const };
   agent.session!.messages[2] = { ...agent.session!.messages[2], turn_result: fact };
   const view = render(<TurnCards agent={agent} jobs={[]} renderJobs={() => null} />);
-  expect(screen.getByRole('button', { name: '生成失败' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /^生成失败/ })).toBeInTheDocument();
   agent.session!.messages[2] = { ...agent.session!.messages[2], turn_result: { ...fact, submitted: 2, succeeded: 1 } };
   view.rerender(<TurnCards agent={{ ...agent }} jobs={[]} renderJobs={() => null} />);
-  expect(screen.getByRole('button', { name: '部分失败' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /^部分失败/ })).toBeInTheDocument();
 });

@@ -3,9 +3,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import type { Job } from '@/schema/jobs';
 import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, motionAvailable, prefersReducedMotion, type AnimationPlaybackControls } from '@/lib/motion';
 import { cn } from '@/lib/utils';
+import { DotFlow } from '@/components/ui/dot-flow';
 
-/** 生成中的转圈：占位卡与完成交接层共用，交接时位置、样子都不变。 */
-export const ROUND_SPINNER_CLASS = 'size-6 animate-spin rounded-full border-2 border-primary border-t-transparent';
 
 
 // ---- 渐近进度 ----
@@ -128,7 +127,7 @@ export function stageLabel(phase: Job['progress_phase'] | undefined, isVideo: bo
   return '生成中…';
 }
 
-/** 完成交接层：结果卡在占位的同一个比例框里挂上，先垫着占位的转圈与冲满的细条，
+/** 完成交接层：结果卡在占位的同一个比例框里挂上，先垫着占位的流动波点与冲满的细条，
  *  结果解码后在它上面淡入（200ms），淡入播完再卸掉这一层，全程不露空白。 */
 export function CompletionUnderlay({ revealed, startedAt, expectedMs, progressKey }: {
   revealed: boolean;
@@ -145,7 +144,7 @@ export function CompletionUnderlay({ revealed, startedAt, expectedMs, progressKe
   if (gone) return null;
   return (
     <div aria-hidden data-testid="completion-underlay" className="absolute inset-0 flex items-center justify-center bg-card/40">
-      <div className={ROUND_SPINNER_CLASS} />
+      <DotFlow />
       <ProgressLine startedAt={startedAt} expectedMs={expectedMs} progressKey={progressKey} complete />
     </div>
   );

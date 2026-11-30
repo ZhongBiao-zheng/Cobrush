@@ -1,5 +1,6 @@
 import { copySharedNodes, reproduceFrozen } from '@/api/collabTransfer';
 import { useRetained, useRetainedSession } from '@/components/ui/retained';
+import { RailHover } from '@/components/ui/rail-hover';
 import { ZOOM_DOCK_BUTTON_CLASS, ZOOM_DOCK_PERCENT_CLASS } from '@/components/zoomDock';
 import { Lightbox } from '@/components/Lightbox';
 import { FrozenGenerationDetails } from '@/components/canvas/FrozenGenerationDetails';
@@ -7332,8 +7333,9 @@ function CanvasEditorInner({
         </div>
 
         {!materialPick && (
-          <div className="canvas-mobile-rail absolute left-3 top-1/2 z-20 flex max-h-[calc(100dvh-8rem)] -translate-y-1/2 flex-col items-center gap-1 overflow-y-auto rounded-full border border-border bg-glass p-1.5 backdrop-blur-glass shell-glow md:contents md:max-h-none md:overflow-visible">
-          <div className="canvas-tool-dock contents md:absolute md:z-20 md:flex md:max-h-[calc(100dvh-17rem)] md:flex-col md:items-center md:gap-0 md:overflow-y-auto md:rounded-full md:border md:border-border md:bg-glass md:p-1.5 md:backdrop-blur-glass md:shell-glow">
+          <div className="canvas-mobile-rail absolute left-3 top-1/2 isolate z-20 flex max-h-[calc(100dvh-8rem)] -translate-y-1/2 flex-col items-center gap-1 overflow-y-auto rounded-full border border-border bg-glass p-1.5 backdrop-blur-glass shell-glow md:contents md:max-h-none md:overflow-visible">
+          <div className="canvas-tool-dock contents md:absolute md:isolate md:z-20 md:flex md:max-h-[calc(100dvh-17rem)] md:flex-col md:items-center md:gap-0 md:overflow-y-auto md:rounded-full md:border md:border-border md:bg-glass md:p-1.5 md:backdrop-blur-glass md:shell-glow">
+            <RailHover />
             <span className="xl:hidden">
               <ToolButton buttonRef={addTriggerRef} label={addOpen ? '关闭添加菜单' : '添加节点'} active={addOpen} expanded={addOpen} controlsId="canvas-add-menu" onClick={() => { setCreateMenu(null); setAddOpen(value => !value); }}><SwapIcon swapKey={addOpen}>{addOpen ? <CloseIcon /> : <AddIcon />}</SwapIcon></ToolButton>
             </span>

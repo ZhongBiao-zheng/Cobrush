@@ -36,7 +36,6 @@ import {
   expectedDurationMs,
   ProgressLine,
   ResultVideo,
-  ROUND_SPINNER_CLASS,
   RoundEnter,
   stageLabel,
   useLeavingRounds,
@@ -50,6 +49,7 @@ import { SwapLabel } from '@/components/ui/swap-label';
 import { Hint } from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
 import { Disclosure } from '@/components/ui/disclosure';
+import { DotFlow } from '@/components/ui/dot-flow';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { pathFileName } from '@/lib/pathName';
 
@@ -716,7 +716,7 @@ function PendingBatch({
   );
   const isVideo = round.config.kind === 'video';
   const expectedMs = expectedDurationMs(round.config.kind, round.config.duration);
-  // 等待区只留一套信息：中央转圈 + 底部渐近细条 + 阶段角标；耗时只在操作行显示一处。
+  // 等待区只留一套信息：流动波点 + 底部渐近细条 + 阶段角标；耗时只在操作行显示一处。
   return (
       <section className={embedded ? "contents" : ROUND_SECTION_CLASS}>
         {!embedded && <div className={ROUND_HEADER_CLASS}>
@@ -757,6 +757,7 @@ function PendingBatch({
                 ? 'relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-lg bg-card/40'
                 : 'relative flex w-[251.5px] items-center justify-center overflow-hidden rounded-md bg-card/40'}
             >
+              <DotFlow />
               {i === 0 && !showActions && cancel && <div className="absolute bottom-2 right-2">{cancel}</div>}
               <span
                 data-testid="progress-badge"
@@ -765,7 +766,6 @@ function PendingBatch({
                 {firstNumber !== undefined && `#${firstNumber + i} · `}
                 {round.uploading ? '上传参考中…' : stageLabel(round.progressPhase, isVideo)}
               </span>
-              <div className={ROUND_SPINNER_CLASS} />
               <ProgressLine
                 progressKey={roundKey(round)}
                 startedAt={round.startedAt}

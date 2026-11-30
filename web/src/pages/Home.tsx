@@ -5,7 +5,7 @@ import { RevealImage } from '@/components/ui/reveal-image';
 import { SwapIcon } from '@/components/ui/swap-icon';
 
 import { fetchGalleryRecent, setGalleryHidden, type GalleryItem } from '@/api/gallery';
-import { Lightbox } from '@/components/Lightbox';
+import { GalleryViewer } from '@/components/GalleryViewer';
 import { errorText } from '@/lib/errorText';
 import { notify } from '@/lib/notify';
 import { useGalleryFavorites } from '@/hooks/useGalleryFavorites';
@@ -66,6 +66,7 @@ export function Home() {
   );
   const viewingIndex = viewingPath === null ? -1 : items.findIndex(item => item.path === viewingPath);
   const viewing = viewingIndex >= 0 ? items[viewingIndex] : null;
+  const viewerItems = useMemo(() => items.map(item => ({ key: item.path, src: galleryImageSrc(item), title: item.filename })), [items]);
 
   /** 从首页撤下一张：直接写隐藏清单（画布图也收得进），给撤销 toast，撤销放回原位。 */
   const itemsRef = useRef(items);
@@ -155,23 +156,26 @@ export function Home() {
 
       {/* 点作品先看大图；「打开所在位置」再跳到出图页或画布节点。 */}
       {viewing && (
-        <Lightbox
-          src={galleryImageSrc(viewing)}
-          downloadName={viewing.filename}
-          meta={{ title: viewing.filename }}
-          counter={{ current: viewingIndex + 1, total: items.length }}
+        <GalleryViewer
+          items={viewerItems}
+          index={viewingIndex}
+          onIndexChange={index => setViewingPath(items[index].path)}
           onClose={() => setViewingPath(null)}
-          onPrevious={viewingIndex > 0 ? () => setViewingPath(items[viewingIndex - 1].path) : undefined}
-          onNext={viewingIndex < items.length - 1 ? () => setViewingPath(items[viewingIndex + 1].path) : undefined}
-          preloadSrcs={[items[viewingIndex - 1], items[viewingIndex + 1]].filter(Boolean).map(item => galleryImageSrc(item!))}
-          details={<div className="flex flex-wrap items-center gap-2">
+          sourceRect={galleryCardRect}
+          downloadName={viewing.filename}
+          actions={<>
             <Button asChild size="sm" variant="secondary"><Link href={galleryItemHref(viewing)}>打开所在位置</Link></Button>
             <Button size="sm" variant="secondary" onClick={() => { setViewingPath(null); hideItem(viewing); }}>不在首页展示</Button>
-          </div>}
+          </>}
         />
       )}
     </div>
   );
+}
+
+/** 作品墙上某张图的位置：大图从这里放大、关闭时缩回这里。 */
+function galleryCardRect(path: string): DOMRect | null {
+  return document.querySelector(`[data-gallery-key="${CSS.escape(path)}"] img`)?.getBoundingClientRect() ?? null;
 }
 
 /** 骨架高度：与作品墙同一套轮转分列、同圆角，载入后各列不换位。 */
@@ -191,6 +195,7 @@ const GalleryCard = memo(function GalleryCard({ item, favorited, onToggleFavorit
     // 卡片容器本身非交互：导航链接与喜欢按钮作两个平级交互元素，
     // 不再用 <a> 套 <button>（非法嵌套交互），喜欢点击也无需 stopPropagation 兜底。
     <div
+      data-gallery-key={item.path}
       className={`media-edge group overflow-hidden rounded-xl ${measured ? '' : 'aspect-square bg-card/40'}`}
     >
       {/* Pinterest 式瀑布流：图片直出，只留内侧发丝边，hover 淡入操作按钮；点图先看大图 */}
