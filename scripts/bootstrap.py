@@ -179,6 +179,18 @@ def supervise_service(
             break
 
 
+def _after_cold_update(payload: Path, open_browser: bool, desktop: bool) -> int:
+    """更新事务已经把服务启动好了，只补上正常启动剩下的那一步。"""
+    if desktop:
+        print(effective_data_root(), flush=True)
+    elif open_browser:
+        python = payload / "python" / ("python.exe" if os.name == "nt" else "bin/python3")
+        env = {**os.environ, "PYTHONPATH": str(payload / "app/src"), "PYTHONUTF8": "1"}
+        subprocess.run([str(python), str(payload / "app/src/viewer_server/server.py"),
+                        "open-browser"], env=env)
+    return 0
+
+
 def launch_selected_version(
     *, service: bool = False, to_version: str | None = None,
     update_id: str | None = None, open_browser: bool = True, desktop: bool = False,
@@ -204,6 +216,9 @@ def launch_selected_version(
             if payload is None:
                 raise ValueError("安装包版本目录不完整。")
         else:
+            if (runtime is not None and not service
+                    and bundle_update.apply_downloaded(root, runtime)):
+                return _after_cold_update(select_bundle_version(root), open_browser, desktop)
             payload = select_bundle_version(root)
         active = runtime is not None and bundle_update.update_running(runtime)
         if active and (payload.name != expected or (not service and not update_id)):

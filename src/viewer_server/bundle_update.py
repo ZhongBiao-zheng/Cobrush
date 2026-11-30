@@ -289,6 +289,40 @@ def apply_update(root: Path, runtime: Path, to: str, update_id: str) -> int:
             return 1
 
 
+def apply_downloaded(root: Path, runtime: Path) -> bool:
+    """冷启动时把已下载好的新版切上去：没有在跑的服务，就没有要等的任务和要打断的人。
+
+    走与应用内更新同一个事务（两段报到都通过才确认，否则回到原版本并拉黑该版本）。
+    返回 True 表示事务已经让某个版本的服务跑起来了。
+    """
+    import uuid
+
+    state = read_json(root / "updates/state.json")
+    to, old = state.get("to"), _pointer(root, "last-good")
+    if state.get("status") != "ready" or not isinstance(to, str) or not VERSION.fullmatch(to):
+        return False
+    if not old or version_key(to) <= version_key(old) or pending_update(root):
+        return False
+    try:
+        _payload(root, to)
+    except (OSError, ValueError):
+        return False
+    pid = read_pid(runtime)
+    if (pid is not None and _is_alive(pid)) or update_running(runtime):
+        return False
+    update_id = uuid.uuid4().hex
+    atomic_write_json(root / "updates/pending.json", {
+        "update_id": update_id, "from": old, "to": to, "started_at": time.time(),
+        "from_instance": None, "service_mode": False,
+    }, durable=True)
+    apply_update(root, runtime, to, update_id)
+    if pending_update(root).get("update_id") == update_id:
+        # 没拿到执行锁，什么也没切；撤掉这条事务，交给正常启动。
+        (root / "updates/pending.json").unlink(missing_ok=True)
+        return False
+    return _server_alive(runtime, read_instance(runtime))
+
+
 def recover_pending(root: Path, runtime: Path) -> None:
     """A launcher repairs abandoned transactions before selecting a payload."""
     with try_file_lock(runtime / "update.lock") as acquired:
