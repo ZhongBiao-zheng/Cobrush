@@ -7,7 +7,7 @@ import { animate, MOTION_DURATION, MOTION_EASE, MOTION_SPRING, prefersReducedMot
 /**
  * 竖排工具栏的悬停：一块底色跟着指针在按钮间滑动，右侧提示是一个跟着平移的窗口，
  * 窗口里所有按钮名竖排成一条，换按钮时整条滚到对应那一行，窗宽随名字长短变化。
- * 对标参考逐帧拟合（.scratch/motion-polish/compare-report.md）：95% 约 350ms、无过冲 → MOTION_SPRING.glide。
+ * 滑动用全站统一的 MOTION_SPRING.snappy（高频扫过要快）。
  * 提示窗是深色小窗（随主题的弹层色 + 描边），跟工具栏同一层次，不用全站反相的 Hint 外观。
  *
  * 用法：放进工具栏容器里（容器需 relative isolate），按钮带 data-rail-label（可选 data-rail-shortcut），
@@ -55,7 +55,7 @@ export function RailHover() {
       current = item;
       const box = { x: offset.x, y: offset.y, width: item.offsetWidth, height: item.offsetHeight };
       // 不先 stop：新动画接管同一组值时沿用正在跑的速度，快速扫过时不顿。
-      if (glide) running = animate(highlight, { ...box, opacity: 1 }, MOTION_SPRING.glide);
+      if (glide) running = animate(highlight, { ...box, opacity: 1 }, MOTION_SPRING.snappy);
       else {
         animate(highlight, box, { duration: 0 });
         running = animate(highlight, { opacity: [0, 1] }, { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle });
@@ -145,7 +145,7 @@ function RailTip({ tip, shown }: { tip: Tip; shown: boolean }) {
   // 第一次出现直接停在目标行，之后换按钮才滑；收起后再出现也不从旧位置滑过来。
   const glide = wasShown.current && shown && !prefersReducedMotion();
   useEffect(() => { wasShown.current = shown; }, [shown]);
-  const move = glide ? MOTION_SPRING.glide : { duration: 0 };
+  const move = glide ? MOTION_SPRING.snappy : { duration: 0 };
   const fade = { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle };
 
   return (

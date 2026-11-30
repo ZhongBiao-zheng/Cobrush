@@ -1024,26 +1024,31 @@
     --dot-flow-3: oklch(from var(--brand-3) 0.5 c h);
     --dot-flow-4: oklch(from var(--brand-4) 0.5 c h);
   }
-  /* Agent 回复（按参考逐帧拟合，见 .scratch/motion-polish/compare-report.md）：
-     状态字的扫光亮带窄、扫过约 1.2s 后停 0.3s；流式新词约 0.48s 由透明、模糊显影，模糊比透明度晚退；末尾一个小圆点。 */
+  /* Agent 回复：
+     - 扫光只在「思考中…」（还没有文字时）出现，亮带窄、2s 一轮含停顿；文字开始流出后状态字静止，视线交给正文。
+       浅色主题的亮带是更浅的银灰（不是黑影扫过）。
+     - 流式新词：slow 300ms + subtle，由透明与 2px 模糊到清晰；同批错开由 JS 给 animation-delay（20ms，最多 150ms）。
+     - 末尾一个小圆点。 */
   .agent-shimmer {
-    background: linear-gradient(90deg, var(--muted-foreground) 45%, var(--foreground) 50%, var(--muted-foreground) 55%) 100% 0 / 300% 100%;
+    --shimmer-band: var(--foreground);
+    background: linear-gradient(90deg, var(--muted-foreground) 45%, var(--shimmer-band) 50%, var(--muted-foreground) 55%) 100% 0 / 300% 100%;
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
-    animation: agentShimmer 1.6s linear infinite;
+    animation: agentShimmer 2s linear infinite;
+  }
+  :root.light .agent-shimmer {
+    --shimmer-band: color-mix(in oklch, var(--muted-foreground) 35%, var(--background));
   }
   @keyframes agentShimmer {
     0% { background-position: 100% 0; }
     80%, 100% { background-position: 0 0; }
   }
   .agent-word-in {
-    animation: agentWordIn 480ms cubic-bezier(0.25, 0.1, 0.25, 1) both;
+    animation: agentWordIn var(--motion-slow) var(--ease-atelier-subtle) both;
   }
   @keyframes agentWordIn {
-    0% { opacity: 0; filter: blur(4px); }
-    30% { filter: blur(3.6px); }
-    100% { opacity: 1; filter: blur(0); }
+    from { opacity: 0; filter: blur(2px); }
   }
   .agent-stream-dot {
     display: inline-block;

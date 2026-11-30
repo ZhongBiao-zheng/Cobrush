@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils';
 
 /**
  * 作品墙的大图浏览（对标参考逐帧实测，见 .scratch/motion-polish/compare-report.md）：
- * - 打开：缩略图从墙上的原位放大到中央（MOTION_SPRING.zoom，95% 约 180ms），邻图随即淡入，背景盖住作品墙；
+ * - 打开：缩略图从墙上的原位放大到中央（MOTION_SPRING.snappy），邻图随即淡入，背景盖住作品墙；
  * - 浏览：所有图同高横排、间距固定，左右邻图露出；拖拽横扫、点邻图、胶片条或 ← → 翻页；放大后拖拽是平移；
  * - 关闭：顶栏与胶片条先淡出，当前这张缩回墙上的位置，作品墙随之显出（墙上那张不在视口里就原地淡出）。
  * 打开、关闭的起止都按图片的布局框算（不含它自己的 transform），中途打断也落在正确位置。
@@ -178,7 +178,7 @@ export function GalleryViewer({ items, index, onIndexChange, onClose, sourceRect
       y: [from.top - to.top, 0],
       scaleX: [from.width / to.width, 1],
       scaleY: [from.height / to.height, 1],
-    }, MOTION_SPRING.zoom);
+    }, MOTION_SPRING.snappy);
   }, [animated, item.key, reduced, sourceRect]);
 
   // 当前这张就绪（缓存命中时挂载即就绪）：先记下真实尺寸，等布局按它排好再放大，进场途中不再变形。
@@ -225,7 +225,7 @@ export function GalleryViewer({ items, index, onIndexChange, onClose, sourceRect
       y: to.top - layout.top,
       scaleX: to.width / layout.width,
       scaleY: to.height / layout.height,
-    }, MOTION_SPRING.zoom).then(onClose);
+    }, MOTION_SPRING.snappy).then(onClose);
   }, [animated, item.key, onClose, reduced, sourceRect]);
 
   const go = useCallback((next: number) => {

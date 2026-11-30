@@ -12,16 +12,13 @@ export const MOTION_EASE = {
   inOut: [0.65, 0, 0.35, 1],
 } as const;
 
-/** 弹簧。snappy：选中滑块、布局移动、拖拽让位，无回弹，中途打断时带着当前速度接上；
- *  pop：只给 24px 以内的正向确认图标（勾、心、复制成功）；zoom：缩略图与大图之间的共享元素过渡；
- *  glide：工具栏悬停滑块。 */
+/** 弹簧。snappy：一切空间移动——选中滑块、悬停跟随底色、布局移动、拖拽让位、翻页轨道、缩略图 ↔ 大图的共享元素放大与缩回；
+ *  无回弹，中途打断时带着当前速度接上（2026-11-30 起把当天按参考拟合的 zoom 0.22/0.08、glide 0.38 并回 snappy：
+ *  数值几乎一样，一条弹簧就是一套语言，高频的工具栏悬停也该更快）。
+ *  pop：只给 24px 以内的正向确认图标（勾、心、复制成功）。 */
 export const MOTION_SPRING = {
   snappy: { type: 'spring', visualDuration: 0.25, bounce: 0 },
   pop: { type: 'spring', visualDuration: 0.28, bounce: 0.18 },
-  /** 共享元素放大 / 缩回（作品墙缩略图 ↔ 大图）：按参考逐帧拟合，95% 约 180ms、几乎无过冲。 */
-  zoom: { type: 'spring', visualDuration: 0.22, bounce: 0.08 },
-  /** 竖排工具栏的悬停底色与提示窗：按参考拟合，95% 约 350ms、无过冲，比 snappy 舒缓。 */
-  glide: { type: 'spring', visualDuration: 0.38, bounce: 0 },
 } as const satisfies Record<string, Transition>;
 
 /** 骨架屏延迟出现（毫秒）：本机读取多半在这之前就回来，不闪一下骨架。 */
