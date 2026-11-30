@@ -28,7 +28,7 @@ function TrashRow({ entry, busy, leaving, onRestore, onPurge }: {
   onRestore: () => void;
   onPurge: () => void;
 }) {
-  return <li aria-hidden={leaving || undefined} className={cn('group/row grid transition-[grid-template-rows,opacity] duration-150',
+  return <li aria-hidden={leaving || undefined} className={cn('group/row grid transition-[grid-template-rows,opacity] duration-300 ease-in-out',
     leaving ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr]')}>
     <div className="min-h-0 overflow-hidden">
     <div className="flex items-center gap-4 py-3 group-first/row:pt-0 group-last/row:pb-0">
@@ -76,7 +76,7 @@ export function TrashPage() {
     };
     if (!motionAvailable() || prefersReducedMotion()) { remove(); return; }
     setLeaving(current => new Set([...current, ...ids]));
-    window.setTimeout(remove, MOTION_DURATION.fast * 1000);
+    window.setTimeout(remove, MOTION_DURATION.slow * 1000);
   };
 
   async function restore(entry: TrashEntry) {

@@ -78,9 +78,9 @@ export function StudioQueryBar({
     >
       {/* 搜索区常驻挂载，靠宽度过渡做展开/收起滑动动画（条件渲染会瞬间跳变）。 */}
       <div
-        // 展开 300ms out；收起是退场，150ms subtle（默认曲线）。
+        // 展开 300ms in-out（展开收起）；收起是退场，150ms subtle（默认曲线）。
         className={`flex items-center overflow-hidden transition-[width] ${
-          searchOpen ? 'w-24 md:w-48 lg:w-80 pr-1 duration-300 ease-out' : 'w-8 duration-150'
+          searchOpen ? 'w-24 md:w-48 lg:w-80 pr-1 duration-300 ease-in-out' : 'w-8 duration-150'
         }`}
       >
         <Button variant="bare"

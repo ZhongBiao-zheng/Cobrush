@@ -14,7 +14,7 @@ export function ProfileSection() {
   const [justSaved, setJustSaved] = useState(false);
   useEffect(() => {
     if (!justSaved) return;
-    const timer = window.setTimeout(() => setJustSaved(false), 2000);
+    const timer = window.setTimeout(() => setJustSaved(false), 1500);
     return () => window.clearTimeout(timer);
   }, [justSaved]);
   useEffect(() => {

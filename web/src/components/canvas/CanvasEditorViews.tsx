@@ -44,7 +44,7 @@ import {
 import { Reorder } from 'motion/react';
 import { Collapse } from '@/components/ui/collapse';
 import { DotFlow } from '@/components/ui/dot-flow';
-import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, MOTION_SPRING, MOTION_STAGGER, MOTION_NODE_PANEL_DELAY, motionAvailable, prefersReducedMotion, shakeOnError, stagger, useAnimateOnChange, type AnimationPlaybackControls } from '@/lib/motion';
+import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, MOTION_SPLIT_STAGGER, MOTION_SPRING, MOTION_STAGGER, MOTION_NODE_PANEL_DELAY, motionAvailable, prefersReducedMotion, shakeOnError, stagger, useAnimateOnChange, type AnimationPlaybackControls } from '@/lib/motion';
 import { RevealImage } from '@/components/ui/reveal-image';
 import { createPortal } from 'react-dom';
 import { Link } from 'wouter';
@@ -356,7 +356,7 @@ export interface CanvasNodeContextValue {
 
 export const CanvasNodeContext = createContext<CanvasNodeContextValue | null>(null);
 const EMPTY_CANVAS_NODE_IDS: ReadonlySet<string> = new Set();
-/** 连接点圆点：拖线吸附到有效接口（xyflow 给接口加 connectingto + valid）时放大到 125%，150ms。 */
+/** 连接点圆点：拖线吸附到有效接口（xyflow 给接口加 connectingto + valid）时放大到 110%，150ms。 */
 const CANVAS_HANDLE_DOT_CLASS = 'canvas-node-handle-dot transition-[border-color,scale] duration-150 motion-safe:in-[.connectingto.valid]:scale-110';
 const EMPTY_PLUGIN_INPUTS: readonly PluginNodeInput[] = [];
 const EMPTY_HOST_PLUGINS: ReadonlyMap<string, HostPluginModule> = new Map();
@@ -364,21 +364,29 @@ const EMPTY_VIDEO_FRAME_NODE_IDS: Readonly<Partial<Record<CanvasVideoFrameSlot, 
 const EMPTY_CANVAS_PENDING_INPUTS: readonly CanvasPendingInput[] = [];
 const EMPTY_CANVAS_MENTION_REFERENCES: readonly CanvasMentionReference[] = [];
 
-export function CanvasPlaceholderCard({ data }: NodeProps<CanvasPlaceholderFlowNode>) {
+export function CanvasPlaceholderCard({ id, data }: NodeProps<CanvasPlaceholderFlowNode>) {
   const ref = useRef<HTMLDivElement>(null);
+  const pendingRef = useRef<HTMLElement>(null);
   const preview = data.preview;
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element || !preview || !motionAvailable()) return;
     const reduced = prefersReducedMotion();
-    const controls = clearOnFinish(animate(element, reduced ? { opacity: [0, 1] } : { opacity: [0, 1], scale: [0.94, 1] }, {
+    const controls = clearOnFinish(animate(element, reduced ? { opacity: [0, 1] } : { opacity: [0, 1], scale: [0.96, 1] }, {
       duration: MOTION_DURATION.fast, delay: reduced ? 0 : preview.delay, ease: MOTION_EASE.out,
     }), element);
     return () => controls.stop();
   }, [preview]);
+  // 处理中的占位卡（没有预览图）第一次出现 150ms 淡入，与有预览的那种一样不是硬切出来。
+  useLayoutEffect(() => {
+    const element = pendingRef.current;
+    if (!element || !motionAvailable()) return;
+    const controls = clearOnFinish(animate(element, { opacity: [0, 1] }, { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle }), element, ['opacity']);
+    return () => controls.stop();
+  }, []);
   return (
     <div
-      className={cn('relative h-full transition-opacity duration-200', preview && 'rounded-lg border border-border bg-card', data.leaving && 'pointer-events-none opacity-0')}
+      className={cn('relative h-full transition-opacity duration-150', preview && 'rounded-lg border border-border bg-card', data.leaving && 'pointer-events-none opacity-0')}
       data-canvas-placeholder="true"
     >
       {!preview && <header className="absolute bottom-full left-0 right-0 flex items-center pb-2 text-xs text-muted-foreground">
@@ -397,12 +405,13 @@ export function CanvasPlaceholderCard({ data }: NodeProps<CanvasPlaceholderFlowN
           left: `${-100 * preview.x / preview.width}%`, top: `${-100 * preview.y / preview.height}%`,
         }} />
       </div> : <article
+        ref={pendingRef}
         role="status"
         aria-busy="true"
         aria-label={`图片，${data.label}`}
         className="relative flex h-full items-end justify-start overflow-hidden rounded-lg border border-border bg-card/95 p-2 text-xs text-[color:var(--status-running)]"
       >
-        <DotFlow />
+        <DotFlow seedKey={id} />
         <span className="relative truncate rounded-full bg-card/90 px-2.5 py-1">{data.label}</span>
       </article>}
       <Handle type="target" position={Position.Left} className="canvas-node-handle" isConnectable={false} aria-label="处理中的节点">
@@ -1454,7 +1463,7 @@ export interface CanvasStackMemberMotion {
 }
 
 const STACK_MEMBER_TRAVEL = 48;
-const STACK_MEMBER_STAGGER = 0.02;
+const STACK_MEMBER_STAGGER = MOTION_SPLIT_STAGGER;
 const STACK_MEMBER_STAGGER_CAP = 0.1;
 
 export function canvasStackMemberMotion(cover: CanvasPoint, member: CanvasPoint, index: number): CanvasStackMemberMotion {
@@ -1493,6 +1502,21 @@ export function playStackMemberExit(elements: Element[], motions: CanvasStackMem
       ? animate(element, { opacity: 0 }, timing)
       : animate(element, { x: motion.x, y: motion.y, scale: 0.96, opacity: 0 }, timing);
   });
+}
+
+/** 收回途中又点了展开：从当前位置播回原位（新动画直接接管，带着当前速度），播完摘掉内联样式。 */
+export function playStackMemberReturn(elements: Element[]) {
+  if (!motionAvailable() || elements.length === 0) {
+    clearStackMemberMotion(elements);
+    return;
+  }
+  const fade = { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle };
+  const reduced = prefersReducedMotion();
+  for (const element of elements) {
+    clearOnFinish(reduced
+      ? animate(element, { x: 0, y: 0, scale: 1, opacity: 1 }, { ...fade, x: { duration: 0 }, y: { duration: 0 }, scale: { duration: 0 } })
+      : animate(element, { x: 0, y: 0, scale: 1, opacity: 1 }, { ...MOTION_SPRING.snappy, opacity: fade }), element);
+  }
 }
 
 export function clearStackMemberMotion(elements: Element[]) {
@@ -1683,7 +1707,7 @@ function MediaCandidateCard({
         : (
           <div className="grid size-full min-h-44 place-items-center px-4 text-center text-xs text-muted-foreground">
             {candidate.status === 'pending'
-              ? <LoadingIcon className="animate-spin" aria-label={`候选 ${number} 生成中`} />
+              ? <CandidatePending label={`候选 ${number} 生成中`} seedKey={candidate.candidate_id} />
               : canvasNodeRunDisplayError(
                 candidate.error,
                 candidate.status === 'canceled' ? '已停止' : '结果待同步',
@@ -3622,7 +3646,7 @@ function CandidateGrid({
             key={candidate.candidate_id}
             data-candidate-id={candidate.candidate_id}
             className={cn(
-              'relative min-h-20 overflow-hidden rounded-md border bg-secondary/30',
+              'relative min-h-20 overflow-hidden rounded-md border bg-secondary/30 transition-colors',
               candidate.version_id === primaryVersionId ? 'border-primary' : 'border-border',
             )}
           >
@@ -3633,7 +3657,7 @@ function CandidateGrid({
                 : (
                 <div className="grid min-h-20 place-items-center px-2 text-center text-xs text-muted-foreground">
                   {candidate.status === 'pending'
-                    ? <LoadingIcon className="animate-spin" aria-label="候选生成中" />
+                    ? <CandidatePending label="候选生成中" seedKey={candidate.candidate_id} />
                     : candidate.status === 'canceled'
                       ? canvasNodeRunDisplayError(candidate.error, '已停止')
                       : canvasNodeRunDisplayError(candidate.error, '结果待同步')}
@@ -3657,6 +3681,11 @@ function CandidateGrid({
       })}
     </div>
   );
+}
+
+/** 候选还在出：与节点、占位卡同一种生成中画法（波点铺满候选卡），不另用转圈。 */
+function CandidatePending({ label, seedKey }: { label: string; seedKey: string }) {
+  return <span role="img" aria-label={label} className="absolute inset-0"><DotFlow seedKey={seedKey} /></span>;
 }
 
 export function EditorMessage({ text, icon, action }: { text: string; icon?: React.ReactNode; action?: React.ReactNode }) {

@@ -446,12 +446,12 @@ export function StudioCompact() {
     : kind === 'video'
       ? '描述你想生成的镜头'
       : '描述你想生成的图片';
-  // 切模式换标题：新标题 200ms 淡入，不硬切。
+  // 切模式换标题：文案换态，新标题 150ms 淡入，不硬切（减弱动态效果时同样是这 150ms）。
   const headingRef = useRef<HTMLHeadingElement>(null);
   useAnimateOnChange(heroHeading, () => {
     const element = headingRef.current;
     if (!element) return;
-    clearOnFinish(animate(element, { opacity: [0, 1] }, { duration: MOTION_DURATION.base, ease: MOTION_EASE.subtle }), element, ['opacity']);
+    clearOnFinish(animate(element, { opacity: [0, 1] }, { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle }), element, ['opacity']);
   }, { keepWhenReduced: true });
 
   return (

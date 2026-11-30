@@ -46,7 +46,7 @@ export function CanvasAgentPlanList({ plan, running }: { plan: CanvasAgentPlan |
         <section aria-label="Agent 待办" className="border-b border-border px-3 py-1.5 text-xs">
           <Button variant="ghost" size="sm" type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}
             className="-ml-2 gap-1 px-2 font-normal text-muted-foreground">
-            <ChevronRightIcon size="sm" className={cn('transition-transform duration-200', open && 'rotate-90')} />
+            <ChevronRightIcon size="sm" className={cn('transition-transform', open && 'rotate-90')} />
             <span>待办</span>
             <span className="tabular-nums">{`${done}/${shown.items.length}`}</span>
           </Button>

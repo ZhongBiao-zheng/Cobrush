@@ -17,7 +17,7 @@ export const SelectTrigger = React.forwardRef<
     ref={ref}
     data-size={size}
     className={cn(
-      'flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 whitespace-nowrap rounded-md bg-transparent text-sm text-foreground transition-[color,box-shadow,border-color] disabled:cursor-not-allowed disabled:opacity-50 data-[placeholder]:text-muted-foreground [&>span]:line-clamp-1 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0',
+      'flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 whitespace-nowrap rounded-md bg-transparent text-sm text-foreground transition-[color,box-shadow,border-color,opacity] disabled:cursor-not-allowed disabled:opacity-50 data-[placeholder]:text-muted-foreground [&>span]:line-clamp-1 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0',
       size === 'sm' ? 'h-8 text-xs' : 'h-9',
       variant === 'inline' ? 'w-auto px-0 data-[state=open]:[&>svg]:opacity-100' : 'border border-input px-3',
       FOCUS_RING,

@@ -164,9 +164,12 @@ function AppShellContent() {
   });
 
   const ContentTag = onSettings ? 'div' : 'main';
-  // 进出沉浸式画布时顶栏卸载 / 挂回，内容区上下跳 80px：内容区 150ms 淡入，盖住这一帧的布局变化与视口恢复。
+  // 换顶层分区（主页 / 创作台 / 画布 / 控制台，进出沉浸式画布）：内容区 150ms 只淡入透明度，不位移、不重排，
+  // 盖住这一帧的整页替换（输入壳从首页中央换到底部、顶栏卸载挂回时内容上下跳 80px）。子路由（控制台各页、画布筛选）不算。
+  // 减弱动态效果时同样是这一下淡入。
   const contentRef = useRef<HTMLElement>(null);
-  useAnimateOnChange(immersiveCanvas, () => {
+  const area = immersiveCanvas ? 'immersive' : onSettings ? 'settings' : String(activeIndex);
+  useAnimateOnChange(area, () => {
     const content = contentRef.current;
     if (content) clearOnFinish(animate(content, { opacity: [0, 1] }, { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle }), content, ['opacity']);
   }, { keepWhenReduced: true });
@@ -194,7 +197,7 @@ function AppShellContent() {
               href="/settings/providers"
               aria-label="设置"
               className={[
-                'inline-flex h-10 w-10 items-center justify-center rounded-full bg-glass backdrop-blur-glass transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                'inline-flex h-10 w-10 items-center justify-center rounded-full bg-glass backdrop-blur-glass transition-[color,background-color,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
                 onSettings ? 'text-foreground ring-1 ring-border' : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
               ].join(' ')}
             >

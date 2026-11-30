@@ -41,8 +41,9 @@ import {
   useLeavingRounds,
   useResultAspect,
 } from './RoundMotion';
-import { AnimatePresence, motion } from 'motion/react';
-import { MOTION_DURATION, MOTION_EASE, MOTION_SPRING } from '@/lib/motion';
+import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
+import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, MOTION_SPRING, motionAvailable, prefersReducedMotion, shakeOnError, useAnimateOnChange } from '@/lib/motion';
+import { Collapse } from '@/components/ui/collapse';
 import { RevealImage } from '@/components/ui/reveal-image';
 import { SwapIcon } from '@/components/ui/swap-icon';
 import { SwapLabel } from '@/components/ui/swap-label';
@@ -518,9 +519,18 @@ export function RoundList({
     }
     return { starts, planned, completed, includesVideo };
   }, [embedded, rounds]);
+  // 一旦换成网格就不再退回一排：删到 4 张以下时整组不再重排一次。
+  const [gridLatched, setGridLatched] = useState(false);
+  if (embedded && batch.planned >= 5 && !gridLatched) setGridLatched(true);
   const embeddedLayout: EmbeddedMediaLayout | undefined = embedded
-    ? (batch.planned >= 5 ? 'grid' : 'row')
+    ? (gridLatched || batch.planned >= 5 ? 'grid' : 'row')
     : undefined;
+  // 一排 → 网格是整组重排（尺寸、裁切都变）：容器 150ms 淡入接住，不硬切。
+  const embeddedMediaRef = useRef<HTMLDivElement>(null);
+  useAnimateOnChange(embeddedLayout, () => {
+    const element = embeddedMediaRef.current;
+    if (element) clearOnFinish(animate(element, { opacity: [0, 1] }, { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle }), element, ['opacity']);
+  }, { keepWhenReduced: true });
 
   const renderMedia = (r: RoundState, mediaActive: boolean) => {
     const key = roundKey(r);
@@ -583,6 +593,7 @@ export function RoundList({
       <FailedCard
         firstNumber={firstNumber}
         round={r}
+        justFailed={seenPendingKeys.current.has(key)}
         embedded={embedded}
         embeddedLayout={embeddedLayout}
         showActions={!embedded || rounds.length === 1}
@@ -606,7 +617,7 @@ export function RoundList({
     <>
       <div
         data-testid="studio-round-list"
-        className={embedded ? "w-full space-y-2 text-left" : "mx-auto mt-8 w-full min-w-0 max-w-[1024px] space-y-8 text-left"}
+        className={embedded ? "w-full space-y-2 text-left" : "content-swap-in mx-auto mt-8 w-full min-w-0 max-w-[1024px] space-y-8 text-left"}
       >
         {hasEarlierHistory && (
           <div
@@ -622,9 +633,12 @@ export function RoundList({
             : `已产出 ${batch.completed} / ${batch.planned}`}</p>
         )}
         {embedded ? <MediaActivationBoundary>
-          {active => <div className={embeddedLayout === 'grid' ? EMBEDDED_GRID_CLASS : ROUND_MEDIA_CLASS}>{rounds.map(r => r.kind !== 'agent' && (
-            <Fragment key={roundKey(r)}>{renderMedia(r, active)}</Fragment>
-          ))}</div>}
+          {/* 同一个网格里的占位格、失败格、结果格一套进退场：新格淡入，删掉的格淡出缩小，其余格用弹簧补位。 */}
+          {active => <LayoutGroup><div ref={embeddedMediaRef} className={embeddedLayout === 'grid' ? EMBEDDED_GRID_CLASS : ROUND_MEDIA_CLASS}>
+            <AnimatePresence initial={false}>{rounds.map(r => r.kind !== 'agent' && (
+              <Fragment key={roundKey(r)}>{renderMedia(r, active)}</Fragment>
+            ))}</AnimatePresence>
+          </div></LayoutGroup>}
         </MediaActivationBoundary> : mountedRounds.map((r, index) => {
           const date = roundDate(r);
           const startsDate = index === 0 || roundDate(mountedRounds[index - 1]) !== date;
@@ -746,8 +760,10 @@ function PendingBatch({
         </div>}
         <div className={embedded ? "contents" : ROUND_MEDIA_CLASS}>
           {Array.from({ length: Math.max(1, round.config.n ?? 1) }, (_, i) => (
-            <div
+            <motion.div
               key={i}
+              // 嵌在 Agent 回合里：新占格 4px 淡入（只给新到的格，打开历史不播），删除时与结果格同一套退场与补位。
+              {...(embedded ? EMBEDDED_TILE_MOTION : { initial: false })}
               data-round-job={embedded && i === 0 ? round.jobId : undefined}
               data-testid={i === 0 && round.jobId ? `studio-pending-${round.jobId}` : undefined}
               data-skeleton
@@ -757,15 +773,9 @@ function PendingBatch({
                 ? 'relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-lg bg-card/40'
                 : 'relative flex w-[251.5px] items-center justify-center overflow-hidden rounded-md bg-card/40'}
             >
-              <DotFlow />
+              <DotFlow seedKey={`${roundKey(round)}:${i}`} />
               {i === 0 && !showActions && cancel && <div className="absolute bottom-2 right-2">{cancel}</div>}
-              <span
-                data-testid="progress-badge"
-                className="absolute left-2 top-2 rounded-full bg-scrim px-2.5 py-1 text-xs text-white"
-              >
-                {firstNumber !== undefined && `#${firstNumber + i} · `}
-                {round.uploading ? '上传参考中…' : stageLabel(round.progressPhase, isVideo)}
-              </span>
+              <StageBadge label={`${firstNumber !== undefined ? `#${firstNumber + i} · ` : ''}${round.uploading ? '上传参考中…' : stageLabel(round.progressPhase, isVideo)}`} />
               <ProgressLine
                 progressKey={roundKey(round)}
                 startedAt={round.startedAt}
@@ -773,7 +783,7 @@ function PendingBatch({
                 phase={round.progressPhase}
                 held={isVideo && !round.progressPhase}
               />
-            </div>
+            </motion.div>
           ))}
         </div>
         {showActions && <div className={ROUND_ACTIONS_CLASS + (embedded ? " basis-full" : "")}>
@@ -1420,7 +1430,7 @@ function DoneBatch({
       </div>}
       <div className={embedded ? "contents" : ROUND_MEDIA_CLASS}>
         {/* 删一张：它 150ms 淡出缩小并让出位置，其余结果滑过去补位。 */}
-        <AnimatePresence mode="popLayout" initial={false}>
+        <AnimatePresence mode="popLayout" initial={false} propagate>
         {round.config.kind === 'video'
           ? round.imagePaths.map((path, index) => {
               const favorited = !!favorites && isGalleryFavorited(path, favorites);
@@ -1433,6 +1443,7 @@ function DoneBatch({
                   justCompleted={justCompleted}
                   startedAt={startedAt}
                   progressKey={roundKey(round)}
+                  seedKey={`${roundKey(round)}:${index}`}
                   roundJob={embedded && index === 0 ? round.jobId : undefined}
                   testId={`studio-result-video-${index + 1}`}
                   className={embeddedLayout === 'grid'
@@ -1489,6 +1500,7 @@ function DoneBatch({
                   justCompleted={justCompleted}
                   startedAt={startedAt}
                   progressKey={roundKey(round)}
+                  seedKey={`${roundKey(round)}:${index}`}
                   roundJob={embedded && index === 0 ? round.jobId : undefined}
                   testId={`studio-result-thumb-${index + 1}`}
                   className={tileClass}
@@ -1523,12 +1535,12 @@ function DoneBatch({
                     >
                       <SwapIcon swapKey={favorited} variant="pop"><FavoriteIcon className={favorited ? 'fill-current' : ''} aria-hidden /></SwapIcon>
                     </Button></Hint>
-                    {/* 图标表示要做的动作（与画布一致）：在首页展示中 → 显示「不在首页展示」的动作图标。 */}
+                    {/* 图标表示要做的动作（与画布一致）：在首页展示中 → 显示「从首页隐藏」的动作图标。 */}
                     {onToggleHidden && (
-                      <Hint label={hidden ? '在首页展示' : '不在首页展示'}><Button variant="bare"
+                      <Hint label={hidden ? '在首页展示' : '从首页隐藏'}><Button variant="bare"
                         type="button"
                         onClick={(e) => { e.stopPropagation(); void onToggleHidden(path); }}
-                        aria-label={hidden ? '在首页展示' : '不在首页展示'}
+                        aria-label={hidden ? '在首页展示' : '从首页隐藏'}
                         aria-pressed={hidden}
                         className={resultToggleClass(hidden)}
                       >
@@ -1605,6 +1617,22 @@ function DoneBatch({
 /** 结果卡：与占位卡同一个按目标比例的框（读到真实尺寸后改用真实比例）。
  *  刚生成完的结果先垫着占位交接层，媒体解码后在它上面淡入；历史结果直接在卡片底色上淡入。 */
 const RESULT_EXIT = { opacity: 0, scale: 0.96, transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } };
+/** Agent 回合网格里的占位格：后到的格 4px 淡入（200ms out），删掉时同结果格一样淡出缩小，其余格弹簧补位。 */
+const EMBEDDED_TILE_MOTION = {
+  layout: 'position' as const,
+  initial: { opacity: 0, y: 4 },
+  animate: { opacity: 1, y: 0, transition: { duration: MOTION_DURATION.base, ease: MOTION_EASE.out } },
+  exit: RESULT_EXIT,
+  transition: { layout: MOTION_SPRING.snappy },
+};
+/** 失败格：占位格原位换成失败格，只淡入（150ms），不再位移。 */
+const EMBEDDED_FAILED_TILE_MOTION = {
+  ...EMBEDDED_TILE_MOTION,
+  initial: { opacity: 0 },
+  animate: { opacity: 1, transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } },
+};
+/** 失败卡在占位的原位停留多久再收成提示行（DESIGN「列表里结束的一项」：先原位显示结果约 1 秒）。 */
+const FAILURE_HOLD_MS = 1000;
 
 // forwardRef：AnimatePresence popLayout 要拿到 figure 才能让退场的那张让出位置。
 const ResultFrame = forwardRef<HTMLElement, {
@@ -1615,13 +1643,15 @@ const ResultFrame = forwardRef<HTMLElement, {
   startedAt: number;
   /** 所属轮次的 key：交接层细条从占位细条画到的位置起冲。 */
   progressKey: string;
+  /** 与同位占位格的波点同一个 key：交接层接着流。 */
+  seedKey: string;
   roundJob?: string;
   testId: string;
   className: string;
   onClick?: () => void;
   media: (handlers: { onSize: (width: number, height: number) => void; onReady: () => void }) => ReactNode;
   children: ReactNode;
-}>(function ResultFrame({ config, batchNumber, uniformSquare = false, justCompleted, startedAt, progressKey, roundJob, testId, className, onClick, media, children }, ref) {
+}>(function ResultFrame({ config, batchNumber, uniformSquare = false, justCompleted, startedAt, progressKey, seedKey, roundJob, testId, className, onClick, media, children }, ref) {
   const [style, onSize] = useResultAspect(aspectStyle(config));
   const [revealed, setRevealed] = useState(false);
   return (
@@ -1636,6 +1666,7 @@ const ResultFrame = forwardRef<HTMLElement, {
           revealed={revealed}
           startedAt={startedAt}
           progressKey={progressKey}
+          seedKey={seedKey}
           expectedMs={expectedDurationMs(config.kind, config.duration)}
         />
       )}
@@ -1667,8 +1698,32 @@ const ActionButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButt
   },
 );
 
+/** 失败格的警示图标：刚失败时原位微抖一次（DESIGN「失败反馈」），历史记录不抖。 */
+function FailureWarningIcon({ shake }: { shake: boolean }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const shakeOnMount = useRef(shake);
+  useEffect(() => {
+    if (shakeOnMount.current) shakeOnError(ref.current);
+  }, []);
+  return <span ref={ref} className="inline-flex"><WarningIcon className="text-destructive/70" aria-hidden /></span>;
+}
+
+/** 占位格左上角的阶段角标：排队第 n 位 → 生成中… → 下载中… 换字时 150ms 淡入，不硬切。 */
+function StageBadge({ label }: { label: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useAnimateOnChange(label, () => {
+    const element = ref.current;
+    if (element) clearOnFinish(animate(element, { opacity: [0, 1] }, { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle }), element, ['opacity']);
+  }, { keepWhenReduced: true });
+  return (
+    <span ref={ref} data-testid="progress-badge" className="absolute left-2 top-2 rounded-full bg-scrim px-2.5 py-1 text-xs text-white">
+      {label}
+    </span>
+  );
+}
+
 function FailedCard({
-  round, embedded, embeddedLayout, firstNumber, showActions,
+  round, embedded, embeddedLayout, firstNumber, showActions, justFailed,
   onDeleteFailed,
   onDismissLocal,
   onReEdit,
@@ -1685,6 +1740,8 @@ function FailedCard({
   showActions: boolean;
   round: Extract<RoundState, { kind: 'failed' }>;
   firstNumber?: number;
+  /** 这一轮刚从「生成中」变成失败（或已停止）：失败格原位淡入，警示图标微抖一次。 */
+  justFailed: boolean;
   onDeleteFailed?: (jobId: string) => void | Promise<void>;
   onDismissLocal?: (clientKey: string) => void | Promise<void>;
   onReEdit?: (config: RoundConfig, jobId?: string) => void | Promise<void>;
@@ -1700,6 +1757,13 @@ function FailedCard({
   const planned = config?.n ?? 1;
   const summary = round.canceled ? round.reason : round.failure?.message ?? failureSummary(round.reason);
   const [copyState, copy] = useCopyFeedback();
+  // 失败交接：只给刚失败、能按原比例排出失败格的整轮记录；减弱动态效果时直接是提示行。
+  const [handoff, setHandoff] = useState(() => justFailed && !embedded && Boolean(config) && motionAvailable() && !prefersReducedMotion());
+  useEffect(() => {
+    if (!handoff) return;
+    const timer = setTimeout(() => setHandoff(false), FAILURE_HOLD_MS);
+    return () => clearTimeout(timer);
+  }, [handoff]);
   const actionRowShown = Boolean(config && showActions);
   // 主修复动作至多一个；「重试」与操作行的「再次生成」是同一件事，那时不重复给。
   const action = !round.canceled && onFailureAction ? round.failure?.action : undefined;
@@ -1719,23 +1783,37 @@ function FailedCard({
     `原文：${round.reason}`,
   ].filter(Boolean).join('\n');
 
+  const tileClass = (layout: EmbeddedMediaLayout | undefined) => `relative flex flex-col items-center justify-center gap-2.5 overflow-hidden rounded-md border p-4 text-center ${
+    layout === 'grid' || !config ? 'aspect-square' : ''} ${layout === 'grid' ? 'w-full' : 'w-[251.5px]'} ${
+    round.canceled ? 'border-border bg-card/40' : 'border-destructive/25 bg-destructive/5'}`;
+  const tileStyle = (layout: EmbeddedMediaLayout | undefined) => (layout === 'grid' || !config ? undefined : aspectStyle(config));
+  const statusIcon = round.canceled
+    ? <StopIcon size="sm" className="fill-current text-muted-foreground" aria-hidden />
+    : <FailureWarningIcon shake={justFailed} />;
+  // 计划出 n 张的一轮失败：仍占 n 格（第一格放原因与动作，其余格只放图标），格数不突然变少、后面的格不跳。
+  const restTiles = (layout: EmbeddedMediaLayout | undefined, motionProps?: typeof EMBEDDED_FAILED_TILE_MOTION) =>
+    Array.from({ length: Math.max(0, planned - 1) }, (_, i) => (
+      <motion.div key={`rest-${i}`} {...(motionProps ?? { initial: false })} aria-hidden
+        style={tileStyle(layout)} className={tileClass(layout)}>
+        {statusIcon}
+        {firstNumber !== undefined && <span className="absolute left-2 top-2 text-xs tabular-nums text-muted-foreground">#{firstNumber + i + 1}</span>}
+      </motion.div>
+    ));
+
   // 嵌在 Agent 回合里：失败占一格，和出图同尺寸，原因与修复动作都在格子里；操作行另起一行。
   if (embedded) {
     const number = firstNumber !== undefined
       ? `#${firstNumber}${planned > 1 ? `–#${firstNumber + planned - 1}` : ''}` : '';
     return (
       <>
-        <div
+        <motion.div
+          {...EMBEDDED_FAILED_TILE_MOTION}
           data-round-job={round.jobId}
           data-testid={round.canceled ? 'studio-canceled-note' : 'studio-failed-tile'}
-          style={embeddedLayout === 'grid' || !config ? undefined : aspectStyle(config)}
-          className={`relative flex flex-col items-center justify-center gap-2.5 overflow-hidden rounded-md border p-4 text-center ${
-            embeddedLayout === 'grid' || !config ? 'aspect-square' : ''} ${embeddedLayout === 'grid' ? 'w-full' : 'w-[251.5px]'} ${
-            round.canceled ? 'border-border bg-card/40' : 'border-destructive/25 bg-destructive/5'}`}
+          style={tileStyle(embeddedLayout)}
+          className={tileClass(embeddedLayout)}
         >
-          {round.canceled
-            ? <StopIcon size="sm" className="fill-current text-muted-foreground" aria-hidden />
-            : <WarningIcon className="text-destructive/70" aria-hidden />}
+          {statusIcon}
           <p className="line-clamp-4 text-xs text-muted-foreground [overflow-wrap:anywhere]">
             {number && <span className="mr-1 tabular-nums">{number}</span>}{summary}
           </p>
@@ -1760,7 +1838,8 @@ function FailedCard({
               </Button></Hint>
             )}
           </div>
-        </div>
+        </motion.div>
+        {restTiles(embeddedLayout, EMBEDDED_FAILED_TILE_MOTION)}
         {config && showActions && (
           <div className={ROUND_ACTIONS_CLASS + ' basis-full'}>
             <ActionButton onClick={() => { void onReEdit?.(config, round.jobId); }}>重新编辑</ActionButton>
@@ -1796,6 +1875,19 @@ function FailedCard({
           <SpecChips config={config} reuseParameter={reuseParameter} />
         </div>
       )}
+      {/* 刚从「生成中」失败：先在占位的原位、同尺寸显示失败格约 1 秒，再收成提示行；不一帧矮几百像素。 */}
+      {config && (
+        <Collapse open={handoff}>
+          <div className={`${ROUND_MEDIA_CLASS} content-swap-in`} aria-hidden>
+            <div style={tileStyle('row')} className={tileClass('row')}>
+              {statusIcon}
+              <p className="line-clamp-4 text-xs text-muted-foreground [overflow-wrap:anywhere]">{summary}</p>
+            </div>
+            {restTiles('row')}
+          </div>
+        </Collapse>
+      )}
+      <Collapse open={!handoff}>
       <div
         data-testid={round.canceled ? 'studio-canceled-note' : undefined}
         className={`flex items-start gap-2 rounded-lg border px-4 py-3 text-sm ${round.canceled ? 'border-border bg-card/40' : 'border-destructive/30 bg-destructive/5'}`}
@@ -1852,6 +1944,7 @@ function FailedCard({
           </Button></Hint>
         )}
       </div>
+      </Collapse>
       {config && showActions && (
         <div className={ROUND_ACTIONS_CLASS}>
           <ActionButton onClick={() => { void onReEdit?.(config, round.jobId); }}>重新编辑</ActionButton>

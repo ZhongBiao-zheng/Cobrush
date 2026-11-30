@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 
-import { motionAvailable, prefersReducedMotion } from '@/lib/motion';
+import { motionAvailable } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 
 /**
@@ -8,30 +8,37 @@ import { cn } from '@/lib/utils';
  * 点色取主题四色（--dot-flow-1..4，浅色主题压暗保证对白底的对比）流动混合。只表示「正在生成」，不表达进度。
  *
  * 形态按参考逐帧测量（.scratch/motion-polish/compare-report.md）：团块 σ 约 0.12 卡宽、移动约 0.16 卡宽/s，
- * 团外的点小而淡但看得见。
+ * 团外的点小而淡但看得见；点的不透明度压在成品图之下（多卡并排时不抢已出的图）。
  * 性能（2026-11-30 原型实测，20 张 252×448 卡同屏、DPR 2）：逐点浓度用可分离高斯（每行每列各算一次），
  * 颜色画在十几像素宽的小画布上（实心圆 + 模糊）再放大套进点阵，每帧脚本约 6ms；WebGL 每卡一个上下文，20 张时丢了 4 个，不用。
- * 所有实例共用一个循环：同屏不多于 6 块时 60fps，更多时降到 30fps；不在视口内的不画，页面隐藏时浏览器自动停；
- * 减弱动态效果时只画一帧静止图。
+ * 所有实例共用一个循环：同屏不多于 6 块时 60fps，更多时降到 30fps；不在视口内的不画，一块都看不见时循环停掉，
+ * 页面隐藏时浏览器自动停。点距随面积放大，单块不超过 2500 个点（画布上拉到 1200×1200 的节点也是）。
+ * 主题与主题色切换时（<html> 的 class / style 变化）所有实例立即按新颜色重画。
+ * 减弱动态效果时照样流动，放慢到三分之一、30fps：表示进行中的指示不能停（DESIGN「减弱动态效果」）。
+ * 时间轴是全局的 performance.now()：同一个 seedKey 的两块（占位卡与它的完成交接层）画面连续，不重置。
  */
 
 const STEP_PX = 8;
+const MAX_DOTS = 2500;
 const MIN_RADIUS_RATIO = 0.07;
 const MAX_RADIUS_RATIO = 0.43;
 const MAX_DPR = 2;
 const SMOOTH_FRAME_MS = 1000 / 60;
 const BUSY_FRAME_MS = 1000 / 30;
 const SMOOTH_LIMIT = 6;
-const COLOR_REFRESH_MS = 1000;
+const REDUCED_SPEED = 1 / 3;
 const TINT_BLUR_PX = 3;
 const TINT_WIDTH_PX = 16;
-const FOG_ALPHA = 0.16;
+/** 窄于这个宽度（状态胶囊里的小图标）不画雾：几个像素的雾只会糊成一团。 */
+const FOG_MIN_WIDTH_PX = 48;
+const FOG_ALPHA = 0.1;
 const COLOR_COUNT = 4;
+const SEED_RANGE = 100;
 /** 浓度分档：低于 below 的点用这一档的不透明度。 */
 const TIERS = [
-  { below: 0.2, alpha: 0.38 },
-  { below: 0.5, alpha: 0.7 },
-  { below: Infinity, alpha: 1 },
+  { below: 0.2, alpha: 0.2 },
+  { below: 0.5, alpha: 0.5 },
+  { below: Infinity, alpha: 0.82 },
 ] as const;
 /** 浓度团块：中心沿李萨如曲线游走，坐标与 sigma 以卡宽为单位。 */
 const BLOBS = [
@@ -46,9 +53,12 @@ interface Instance {
   tintCtx: CanvasRenderingContext2D;
   fog: HTMLCanvasElement;
   fogCtx: CanvasRenderingContext2D;
+  fogPixels: ImageData | null;
   width: number;
   height: number;
   dpr: number;
+  /** 调用方给的最小点距；实际点距按面积放大。 */
+  baseStep: number;
   step: number;
   visible: boolean;
   seed: number;
@@ -57,12 +67,15 @@ interface Instance {
 const instances = new Set<Instance>();
 let frame = 0;
 let lastDraw = 0;
-let palette: { at: number; colors: string[] } | null = null;
+let palette: string[] | null = null;
 let probe: HTMLSpanElement | null = null;
+let themeObserver: MutationObserver | null = null;
+let reducedQuery: MediaQueryList | null = null;
 
-/** 主题色：用一个隐藏元素按 CSS 变量解析成具体颜色（浅色主题的压暗也在 CSS 里算好），原样交给画布。 */
-function themeColors(now: number): string[] {
-  if (palette && now - palette.at < COLOR_REFRESH_MS) return palette.colors;
+/** 主题色：用一个隐藏元素按 CSS 变量解析成具体颜色（浅色主题的压暗也在 CSS 里算好），原样交给画布。
+ *  结果缓存到主题变化为止（themeObserver 清掉缓存）。 */
+function themeColors(): string[] {
+  if (palette) return palette;
   if (!probe) {
     probe = document.createElement('span');
     probe.hidden = true;
@@ -75,8 +88,20 @@ function themeColors(now: number): string[] {
     const color = getComputedStyle(probe).color;
     if (color) colors.push(color);
   }
-  palette = { at: now, colors };
+  palette = colors;
   return colors;
+}
+
+const reduced = () => reducedQuery?.matches ?? false;
+/** 全局时间轴（秒）。减弱动态效果时整体放慢。 */
+const clock = (now: number) => (now / 1000) * (reduced() ? REDUCED_SPEED : 1);
+
+/** 同一个 key 得到同一个 seed（FNV-1a）：占位卡与接替它的交接层画同一团波点。 */
+function seedFor(key: string | undefined): number {
+  if (key === undefined) return Math.random() * SEED_RANGE;
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < key.length; i++) hash = Math.imul(hash ^ key.charCodeAt(i), 0x01000193);
+  return ((hash >>> 0) / 0x100000000) * SEED_RANGE;
 }
 
 function axis(count: number, step: number, unit: number, center: number, sigma: number, weight: number) {
@@ -151,54 +176,106 @@ function draw(instance: Instance, seconds: number, colors: string[]) {
   ctx.imageSmoothingEnabled = true;
   ctx.drawImage(tint, 0, 0, instance.canvas.width, instance.canvas.height);
 
-  // 团块下的雾：低分辨率的浓度图当透明度，染上同样的流光，垫在点阵下面。
-  const fw = fog.width;
-  const fh = fog.height;
-  const pixels = fogCtx.createImageData(fw, fh);
-  for (let y = 0; y < fh; y++) {
-    const j = Math.min(rows - 1, Math.floor(((y + 0.5) / fh) * rows));
-    for (let x = 0; x < fw; x++) {
-      const i = Math.min(cols - 1, Math.floor(((x + 0.5) / fw) * cols));
-      const offset = (y * fw + x) * 4;
-      pixels.data[offset] = pixels.data[offset + 1] = pixels.data[offset + 2] = 255;
-      pixels.data[offset + 3] = Math.round(255 * FOG_ALPHA * density(i, j));
+  // 团块下的雾：低分辨率的浓度图当透明度，染上同样的流光，垫在点阵下面。小图标不画。
+  const pixels = instance.fogPixels;
+  if (pixels) {
+    const fw = fog.width;
+    const fh = fog.height;
+    for (let y = 0; y < fh; y++) {
+      const j = Math.min(rows - 1, Math.floor(((y + 0.5) / fh) * rows));
+      for (let x = 0; x < fw; x++) {
+        const i = Math.min(cols - 1, Math.floor(((x + 0.5) / fw) * cols));
+        pixels.data[(y * fw + x) * 4 + 3] = Math.round(255 * FOG_ALPHA * density(i, j));
+      }
     }
+    fogCtx.globalCompositeOperation = 'source-over';
+    fogCtx.putImageData(pixels, 0, 0);
+    fogCtx.globalCompositeOperation = 'source-in';
+    fogCtx.drawImage(tint, 0, 0, fw, fh);
+    ctx.globalCompositeOperation = 'destination-over';
+    ctx.drawImage(fog, 0, 0, instance.canvas.width, instance.canvas.height);
   }
-  fogCtx.globalCompositeOperation = 'source-over';
-  fogCtx.putImageData(pixels, 0, 0);
-  fogCtx.globalCompositeOperation = 'source-in';
-  fogCtx.drawImage(tint, 0, 0, fw, fh);
-  ctx.globalCompositeOperation = 'destination-over';
-  ctx.drawImage(fog, 0, 0, instance.canvas.width, instance.canvas.height);
   ctx.globalCompositeOperation = 'source-over';
+}
+
+function drawNow(instance: Instance) {
+  draw(instance, clock(performance.now()), themeColors());
+}
+
+function visibleCount() {
+  let visible = 0;
+  for (const instance of instances) if (instance.visible) visible++;
+  return visible;
 }
 
 function tick(now: number) {
   frame = 0;
-  if (instances.size === 0) return;
+  const visible = visibleCount();
+  // 一块都看不见（全在视口外、或都卸载了）就停：回到视口时 IntersectionObserver 再起循环。
+  if (visible === 0) return;
   frame = requestAnimationFrame(tick);
-  let visible = 0;
-  for (const instance of instances) if (instance.visible) visible++;
-  if (now - lastDraw < (visible > SMOOTH_LIMIT ? BUSY_FRAME_MS : SMOOTH_FRAME_MS) - 1) return;
+  const interval = visible > SMOOTH_LIMIT || reduced() ? BUSY_FRAME_MS : SMOOTH_FRAME_MS;
+  if (now - lastDraw < interval - 1) return;
   lastDraw = now;
-  const colors = themeColors(now);
-  for (const instance of instances) if (instance.visible) draw(instance, now / 1000, colors);
+  const colors = themeColors();
+  const seconds = clock(now);
+  for (const instance of instances) if (instance.visible) draw(instance, seconds, colors);
 }
 
-function resize(instance: Instance, width: number, height: number) {
+function startLoop() {
+  if (!frame && visibleCount() > 0) frame = requestAnimationFrame(tick);
+}
+
+/** 主题（<html> 的 class）或主题色（<html> 的内联变量）变了：作废缓存，所有看得见的实例当场按新颜色重画。 */
+function watchTheme() {
+  if (themeObserver) return;
+  themeObserver = new MutationObserver(() => {
+    palette = null;
+    for (const instance of instances) if (instance.visible) drawNow(instance);
+  });
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'] });
+  reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+}
+
+function unwatchTheme() {
+  themeObserver?.disconnect();
+  themeObserver = null;
+}
+
+/** 点距：至少 baseStep，面积大时放大到点数不超过 MAX_DOTS。 */
+function stepFor(width: number, height: number, baseStep: number) {
+  let step = Math.max(baseStep, Math.sqrt((width * height) / MAX_DOTS));
+  while (Math.ceil(width / step) * Math.ceil(height / step) > MAX_DOTS) step += 1;
+  return step;
+}
+
+/** 量尺寸；没变就返回 false（改 canvas.width 会清空画面，不必要时不动）。 */
+function resize(instance: Instance, width: number, height: number): boolean {
+  const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
+  if (width === instance.width && height === instance.height && dpr === instance.dpr) return false;
   instance.width = width;
   instance.height = height;
-  instance.dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
-  instance.canvas.width = Math.max(1, Math.round(width * instance.dpr));
-  instance.canvas.height = Math.max(1, Math.round(height * instance.dpr));
+  instance.dpr = dpr;
+  instance.step = stepFor(width, height, instance.baseStep);
+  instance.canvas.width = Math.max(1, Math.round(width * dpr));
+  instance.canvas.height = Math.max(1, Math.round(height * dpr));
   instance.tint.width = TINT_WIDTH_PX;
   instance.tint.height = Math.max(4, Math.min(48, Math.round((TINT_WIDTH_PX * height) / Math.max(1, width))));
+  if (width < FOG_MIN_WIDTH_PX) {
+    instance.fogPixels = null;
+    return true;
+  }
   instance.fog.width = Math.max(2, Math.ceil(width / (instance.step * 2)));
   instance.fog.height = Math.max(2, Math.ceil(height / (instance.step * 2)));
+  // 雾的像素缓冲按尺寸缓存复用：RGB 恒为白，每帧只改透明度。
+  const pixels = instance.fogCtx.createImageData(instance.fog.width, instance.fog.height);
+  pixels.data.fill(255);
+  instance.fogPixels = pixels;
+  return true;
 }
 
 /** 挂上一块波点画布，返回卸载函数。jsdom（无 matchMedia）里什么都不做。 */
-function mountDotFlow(canvas: HTMLCanvasElement, step: number): () => void {
+function mountDotFlow(canvas: HTMLCanvasElement, step: number, seedKey: string | undefined): () => void {
   if (!motionAvailable()) return () => {};
   const ctx = canvas.getContext('2d');
   const tint = document.createElement('canvas');
@@ -206,39 +283,45 @@ function mountDotFlow(canvas: HTMLCanvasElement, step: number): () => void {
   const fog = document.createElement('canvas');
   const fogCtx = fog.getContext('2d');
   if (!ctx || !tintCtx || !fogCtx) return () => {};
+  watchTheme();
   const instance: Instance = {
-    canvas, ctx, tint, tintCtx, fog, fogCtx, width: 0, height: 0, dpr: 1, step, visible: true, seed: Math.random() * 100,
+    canvas, ctx, tint, tintCtx, fog, fogCtx, fogPixels: null,
+    width: 0, height: 0, dpr: 0, baseStep: step, step, visible: true, seed: seedFor(seedKey),
   };
-  const still = prefersReducedMotion();
-  const drawStill = () => draw(instance, 0, themeColors(performance.now()));
+  // 挂上当刻同步量尺寸、按当前时间画第一帧：不留空白帧，第二帧也不从 t=0 跳过去。
+  resize(instance, canvas.clientWidth, canvas.clientHeight);
+  drawNow(instance);
   const sizeObserver = new ResizeObserver(([entry]) => {
-    resize(instance, entry.contentRect.width, entry.contentRect.height);
-    if (still || instance.visible) drawStill();
+    // 尺寸变化会清空画布：按当前时间补画这一帧（不回到 t=0）。
+    if (resize(instance, entry.contentRect.width, entry.contentRect.height) && instance.visible) drawNow(instance);
   });
   sizeObserver.observe(canvas);
   const viewObserver = typeof IntersectionObserver === 'undefined'
     ? null
-    : new IntersectionObserver(([entry]) => { instance.visible = entry.isIntersecting; });
+    : new IntersectionObserver(([entry]) => {
+      instance.visible = entry.isIntersecting;
+      if (instance.visible) startLoop();
+    });
   viewObserver?.observe(canvas);
-  if (!still) {
-    instances.add(instance);
-    if (!frame) frame = requestAnimationFrame(tick);
-  }
+  instances.add(instance);
+  startLoop();
   return () => {
     sizeObserver.disconnect();
     viewObserver?.disconnect();
     instances.delete(instance);
-    if (instances.size === 0 && frame) {
-      cancelAnimationFrame(frame);
-      frame = 0;
-    }
+    if (instances.size > 0) return;
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    unwatchTheme();
   };
 }
 
-/** 铺满父元素（父元素需 relative）。step 是点距（px），小尺寸（状态胶囊里的小图标）用更密的点距。 */
-export function DotFlow({ className, step = STEP_PX }: { className?: string; step?: number }) {
+/** 铺满父元素（父元素需 relative）。step 是最小点距（px），小尺寸（状态胶囊里的小图标）用更密的点距。
+ *  seedKey：同一个 key 画同一团波点，占位交接到结果层时接着流、不重置（创作台传轮次 key，画布传任务或节点 id）。 */
+export function DotFlow({ className, step = STEP_PX, seedKey }: { className?: string; step?: number; seedKey?: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => (ref.current ? mountDotFlow(ref.current, step) : undefined), [step]);
+  // layout effect：首帧在浏览器绘制前画好。
+  useLayoutEffect(() => (ref.current ? mountDotFlow(ref.current, step, seedKey) : undefined), [step, seedKey]);
   return (
     <canvas
       ref={ref}

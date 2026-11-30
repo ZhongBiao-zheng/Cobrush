@@ -427,7 +427,7 @@ describe('RoundList 单图隐藏', () => {
   it('传了 onToggleHidden 时每张图渲染隐藏按钮，点击回传该图 path', () => {
     const onToggleHidden = vi.fn();
     render(<RoundList rounds={[imageDone]} hiddenPaths={[]} onToggleHidden={onToggleHidden} />);
-    const buttons = screen.getAllByLabelText('不在首页展示');
+    const buttons = screen.getAllByLabelText('从首页隐藏');
     expect(buttons).toHaveLength(2);
     fireEvent.click(buttons[1]);
     expect(onToggleHidden).toHaveBeenCalledWith('/data/studio/job-hide-1/v2.png');
@@ -442,12 +442,12 @@ describe('RoundList 单图隐藏', () => {
       />,
     );
     expect(screen.getAllByLabelText('在首页展示')).toHaveLength(1);
-    expect(screen.getAllByLabelText('不在首页展示')).toHaveLength(1);
+    expect(screen.getAllByLabelText('从首页隐藏')).toHaveLength(1);
   });
 
   it('不传 onToggleHidden 时不渲染隐藏按钮（视频卡也没有）', () => {
     render(<RoundList rounds={[imageDone, videoDone]} />);
-    expect(screen.queryByLabelText('不在首页展示')).toBeNull();
+    expect(screen.queryByLabelText('从首页隐藏')).toBeNull();
   });
 });
 

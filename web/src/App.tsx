@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { ApiError } from '@/api/http';
 import { errorText } from '@/lib/errorText';
 import { shellLogOpener } from '@/lib/desktopShell';
+import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, useAnimateOnChange } from '@/lib/motion';
 import { probeUpdateInstance, readPendingUpdate, savePendingUpdate, updateNavigation, updateRecoveryExpired } from '@/api/update';
 
 /** 首屏状态读取失败先静默重试几次（服务刚起、磁盘慢时常见），仍失败才露错误。 */
@@ -79,11 +80,18 @@ function ConnectedApp() {
     return cancelLoad;
   }, [reload, cancelLoad]);
 
+  // 引导（存放位置 / 连接模型）走完进入主界面：内容区 150ms 淡入，不一帧跳变。按视图种类判断，不重挂主界面。
+  const viewRef = useRef<HTMLDivElement>(null);
+  useAnimateOnChange(state ? viewKind(state) : null, (_value, previous) => {
+    const element = viewRef.current;
+    if (element && previous) clearOnFinish(animate(element, { opacity: [0, 1] }, { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle }), element, ['opacity']);
+  }, { keepWhenReduced: true });
+
   if (error) return <StartupError {...error} onRetry={reload} />;
   if (!state) return <StartupScreen label={readPendingUpdate() ? '重启中…' : '启动中…'} />;
 
   // 主内容第一次出现时 200ms 淡入，接住启动页；之后在引导与主界面之间切换不再重播。
-  return <div className="content-reveal">{connectedView(state, reload)}</div>;
+  return <div className="content-reveal"><div ref={viewRef}>{connectedView(state, reload)}</div></div>;
 }
 
 function StartupError({ message, canExport, onRetry }: { message: string; canExport: boolean; onRetry: () => void }) {
@@ -96,6 +104,12 @@ function StartupError({ message, canExport, onRetry }: { message: string; canExp
       <Button onClick={onRetry}>重试</Button>
     </div>
   </StartupScreen>;
+}
+
+function viewKind(state: OnboardingState): 'data-root' | 'guide' | 'shell' {
+  if (state.status === 'needs_data_root') return 'data-root';
+  if (state.status === 'needs_first_key' && (!state.onboarding_skipped || state.keys_recovered)) return 'guide';
+  return 'shell';
 }
 
 function connectedView(state: OnboardingState, reload: () => void) {

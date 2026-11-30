@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Hint } from '@/components/ui/tooltip';
 import { useRetained } from '@/components/ui/retained';
-import { MOTION_DURATION, MOTION_EASE } from '@/lib/motion';
+import { MOTION_DURATION, MOTION_EASE, motionAvailable } from '@/lib/motion';
 
 const reason = (error: unknown) => error instanceof ApiError ? error.reason ?? error.message : error instanceof Error ? error.message : '更新失败，请重试';
 const releaseUrl = (version: string) => `https://github.com/ZhongBiao-zheng/game-atelier/releases/tag/v${encodeURIComponent(version)}`;
@@ -138,26 +138,31 @@ export function UpdateProvider({ children, runtimeMode, latestRelease }: {
         <DialogDescription>更新到 {shown?.to} 中…</DialogDescription>
       </DialogContent>
     </Dialog>
-    {/* 取消或进入重启时直接收起（没有退场动画）：重启弹窗紧接着出现，两者不同时在屏。 */}
-    {pending && !restarting && createPortal(<motion.div data-connection-controls role="status"
+    {/* 等待胶囊与更新提示条共用一个底部堆叠：两者同时出现（例如取消更新失败）时上下排开，不叠在一起。
+        提示条要在连接闸门禁用业务界面时也能关，所以不走 Toaster（它在闸门的 fieldset 里），自己挂到 body 并补进出场。
+        进退场与断线胶囊同一套：150ms 带 4px 淡入，150ms 淡出。 */}
+    {createPortal(<div className="pointer-events-none fixed inset-x-3 bottom-6 z-50 flex flex-col items-center gap-2 [&>*]:pointer-events-auto">
+      <AnimatePresence>
+      {pending && !restarting && <motion.div key="update-waiting" data-connection-controls role="status"
         initial={{ opacity: 0, y: 4 }}
-        animate={{ opacity: 1, y: 0, transition: { duration: MOTION_DURATION.base, ease: MOTION_EASE.out } }}
-        className="fixed inset-x-3 bottom-6 z-50 mx-auto flex min-h-9 w-fit max-w-full flex-wrap items-center gap-2.5 rounded-full border border-border bg-popover py-1 pl-3.5 pr-1 text-sm">
+        animate={{ opacity: 1, y: 0, transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } }}
+        // 进入重启时直接收起：重启弹窗紧接着出现，两者不同时在屏；用户自己取消时淡出。
+        exit={motionAvailable() ? { opacity: 0, transition: { duration: shown?.restartAt ? 0 : MOTION_DURATION.fast, ease: MOTION_EASE.subtle } } : undefined}
+        className="flex min-h-9 w-fit max-w-full flex-wrap items-center gap-2.5 rounded-full border border-border bg-popover py-1 pl-3.5 pr-1 text-sm">
         <span aria-hidden className="size-1.5 rounded-full bg-status-running" />
         <span className="tabular-nums">更新到 {shown?.to} · 等待 {state?.waiting ?? 0} 个任务</span>
-        {Boolean(state?.waiting_counts?.approvals) && <span className="tabular-nums text-muted-foreground">{state?.waiting_counts?.approvals} 个 Agent 操作待确认</span>}
+        {Boolean(state?.waiting_counts?.approvals) && <span className="content-swap-in tabular-nums text-muted-foreground">{state?.waiting_counts?.approvals} 个 Agent 操作待确认</span>}
         <Button variant="ghost" size="sm" type="button" data-connection-dismiss className="h-7 rounded-full" onClick={() => void cancel()}>取消更新</Button>
-      </motion.div>, document.body)}
-    {/* 提示条要在连接闸门禁用业务界面时也能关，所以不走 Toaster（它在闸门的 fieldset 里），自己挂到 body 并补进出场。 */}
-    {createPortal(<AnimatePresence>
+      </motion.div>}
       {message && <motion.div key="update-message" data-connection-controls role="alert"
         initial={{ opacity: 0, y: 4 }}
-        animate={{ opacity: 1, y: 0, transition: { duration: MOTION_DURATION.base, ease: MOTION_EASE.out } }}
-        exit={{ opacity: 0, transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } }}
-        className="fixed inset-x-3 bottom-6 z-50 mx-auto flex w-fit max-w-lg items-center gap-3 rounded-lg border border-border bg-popover px-4 py-3 text-sm">
+        animate={{ opacity: 1, y: 0, transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } }}
+        exit={motionAvailable() ? { opacity: 0, transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } } : undefined}
+        className="flex w-fit max-w-lg items-center gap-3 rounded-lg border border-border bg-popover px-4 py-3 text-sm">
         <span>{shownMessage}</span><Button variant="bare" type="button" data-connection-dismiss aria-label="关闭更新提示" className="rounded-sm p-1 text-muted-foreground hover:text-foreground" onClick={() => setMessage(null)}><CloseIcon aria-hidden /></Button>
       </motion.div>}
-    </AnimatePresence>, document.body)}
+      </AnimatePresence>
+    </div>, document.body)}
   </UpdateContext.Provider>;
 }
 
@@ -166,7 +171,7 @@ export function UpdateButton({ mobile = false }: { mobile?: boolean }) {
   if (!update) return null;
   const { state, mode, latest } = update;
   if (mode === 'bundle') return !mobile && state?.status === 'ready' && state.to ? <Hint label={`更新到 ${state.to}`}><Button variant="bare" type="button" onClick={update.requestApply}
-    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-3 py-2 text-xs text-primary hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><ArrowUpIcon size="sm" aria-hidden />更新</Button></Hint> : null;
+    className="content-swap-in inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-3 py-2 text-xs text-primary hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><ArrowUpIcon size="sm" aria-hidden />更新</Button></Hint> : null;
   if (!latest) return null;
   const wrapper = mobile ? 'flex justify-end px-3 pb-2 sm:hidden' : 'hidden sm:contents';
   // 源码版：链到新版本自己的发布说明（本地更新日志只到当前版本）；更新靠重新运行一键启动器。

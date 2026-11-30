@@ -134,8 +134,8 @@ export function ProviderCatalogSection({ keys, query, onSelect }: ProviderCatalo
                   animate={canAnimate ? { opacity: 1, height: 'auto' } : undefined}
                   exit={canAnimate ? (reduced
                     ? { opacity: 0, transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } }
-                    : { opacity: 0, height: 0, transition: { duration: MOTION_DURATION.base, ease: MOTION_EASE.inOut } }) : undefined}
-                  transition={{ duration: MOTION_DURATION.base, ease: MOTION_EASE.out }}
+                    : { opacity: 0, height: 0, transition: { duration: MOTION_DURATION.slow, ease: MOTION_EASE.inOut } }) : undefined}
+                  transition={{ duration: MOTION_DURATION.slow, ease: MOTION_EASE.inOut }}
                   className="-mx-2.5 overflow-hidden px-2.5"
                 >
                   <div className="space-y-2 py-0.5">

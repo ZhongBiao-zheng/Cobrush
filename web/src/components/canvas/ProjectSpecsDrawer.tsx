@@ -32,7 +32,8 @@ function reachableLibraries(views: TeamLibraryView[]) {
   return views.filter(view => view.reachable && !seen.has(view.library_id) && Boolean(seen.add(view.library_id)));
 }
 
-export function ProjectSpecsDrawer({ projectId, onClose }: { projectId: string; onClose: () => void }) {
+/** 受控 open：父级在关闭后仍挂着本组件，退场（右侧滑出）带着原内容播完；每次打开换 key 重新读取。 */
+export function ProjectSpecsDrawer({ projectId, open, onClose }: { projectId: string; open: boolean; onClose: () => void }) {
   const storageKey = `canvas-spec-drafts:${projectId}`;
   const [texts, setTexts] = useState<Record<string, string>>({});
   const [categories, setCategories] = useState<string[]>([]);
@@ -148,8 +149,9 @@ export function ProjectSpecsDrawer({ projectId, onClose }: { projectId: string; 
     } catch (e) { setError(errorText(e)); }
     finally { setReviewing(false); }
   };
-  return <Dialog open onOpenChange={open => { if (!open) void flush().then(saved => { if (saved) onClose(); }); }}>
-    <DialogContent className="left-auto right-0 top-0 flex h-dvh w-full max-w-xl translate-x-0 translate-y-0 flex-col rounded-r-none" aria-describedby={undefined}>
+  return <Dialog open={open} onOpenChange={next => { if (!next) void flush().then(saved => { if (saved) onClose(); }); }}>
+    {/* 右侧抽屉：进出场用 .library-sheet 的右侧滑入滑出，不用居中弹窗的中心放大。 */}
+    <DialogContent className="library-sheet left-auto right-0 top-0 flex h-dvh w-full max-w-xl translate-x-0 translate-y-0 flex-col rounded-r-none" aria-describedby={undefined}>
       <DialogTitle>规范</DialogTitle>
       {libraries.length > 0 && <div className="flex w-fit max-w-full gap-1 overflow-x-auto rounded-md bg-secondary/50 p-1" role="radiogroup" aria-label="规范来源">
         {[{id: PROJECT, label: '本项目'}, ...libraries.map(library => ({id: library.library_id, label: library.name}))].map(item =>

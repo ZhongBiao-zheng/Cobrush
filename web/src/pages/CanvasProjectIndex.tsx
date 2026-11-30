@@ -196,7 +196,7 @@ export function CanvasProjectIndex({ onOpenProject }: { onOpenProject: (projectI
       const updated = await setCanvasProjectGalleryHidden(project.project_id, nextHidden);
       setHiddenOnHomeIds(new Set(updated));
       if (nextHidden) {
-        notify.undo(`「${clipName(project.name)}」的作品不在首页展示`, () => {
+        notify.undo(`「${clipName(project.name)}」的作品已从首页隐藏`, () => {
           void setCanvasProjectGalleryHidden(project.project_id, false)
             .then(restored => setHiddenOnHomeIds(new Set(restored)))
             .catch(error => notify.error(errorText(error)));
@@ -460,7 +460,7 @@ function CanvasProjectCard({
         <p className="flex items-center gap-1.5 text-xs tabular-nums text-muted-foreground">
           <span>{project.node_count} 个节点 · {project.connection_count} 条连线 · {formatActivity(project.updated_at)}</span>
           {share && <span>共享中 · {share.online_count} 人在线</span>}
-          {hiddenOnHome && <span className="inline-flex items-center gap-1 text-subtle-foreground"><HideIcon size="sm" aria-hidden="true" />不在首页展示</span>}
+          {hiddenOnHome && <span className="inline-flex items-center gap-1 text-subtle-foreground"><HideIcon size="sm" aria-hidden="true" />已从首页隐藏</span>}
         </p>
       </div>
       <DropdownMenu>
@@ -474,7 +474,7 @@ function CanvasProjectCard({
           <DropdownMenuItem onSelect={onShare}><ShareIcon aria-hidden="true" />{share ? '共享设置' : '共享画布…'}</DropdownMenuItem>
           {share && <DropdownMenuItem onSelect={onStop}>停止共享</DropdownMenuItem>}
           <DropdownMenuItem onSelect={onToggleHiddenOnHome}>
-            {hiddenOnHome ? <><ShowIcon aria-hidden="true" />在首页展示作品</> : <><HideIcon aria-hidden="true" />不在首页展示作品</>}
+            {hiddenOnHome ? <><ShowIcon aria-hidden="true" />在首页展示作品</> : <><HideIcon aria-hidden="true" />从首页隐藏作品</>}
           </DropdownMenuItem>
           <DropdownMenuItem onSelect={onExport}><DownloadIcon aria-hidden="true" />导出项目包</DropdownMenuItem>
           <DropdownMenuSeparator />

@@ -23,6 +23,8 @@ import { AssetMasonry } from './AssetMasonry';
 import { HistoryCard, historyActions, historyRatio, type HistoryAction } from './HistoryCard';
 import { readTeamMedia } from './teamAssetUse';
 import { useHistoryPages } from './useHistoryPages';
+import { useDelayedFlag } from '@/pages/settings/usage/useDelayedFlag';
+import { cn } from '@/lib/utils';
 
 const labels = { all: '全部', image: '图片', video: '视频', audio: '音频', text: '文本' };
 type Kind = keyof typeof labels;
@@ -114,12 +116,14 @@ function HistoryList({ position, onReference, onScrollTop, onCanvas }: {
 }
 
 /** 素材库的条目没有「任务出结果」这回事，不提供 refreshHead。 */
-type AssetPages = Omit<ReturnType<typeof useHistoryPages>, 'refreshHead'> & { refreshHead?: () => void };
+type AssetPages = Omit<ReturnType<typeof useHistoryPages>, 'refreshHead' | 'refreshing'> & { refreshHead?: () => void; refreshing?: boolean };
 
 export function AssetItemList({ pages, position, onReference, onScrollTop, onCanvas, library = false }: {
   pages: AssetPages; position: Position; onReference: Reference; onCanvas?: Reference; onScrollTop: (n: number) => void; library?: boolean;
 }) {
   const { items, more, reload, refreshHead, removeOutputs, loading, error, hasMore } = pages;
+  // 换筛选后旧内容先留着，150ms 后才降透明度；新内容到了淡回不透明（DESIGN「慢一步才给的反馈」）。
+  const stale = useDelayedFlag(Boolean(pages.refreshing));
   const [moving, setMoving] = useState<HistoryItem | null>(null);
   const [renaming, setRenaming] = useState<HistoryItem | null>(null);
   const [newTitle, setNewTitle] = useState('');
@@ -349,7 +353,7 @@ export function AssetItemList({ pages, position, onReference, onScrollTop, onCan
           setSelection(new Set(rows.map(historyKey)));
         }).catch(() => {});
       }}>
-      {groups.map(([label, rows]) => <section key={label}>
+      {groups.map(([label, rows]) => <section key={label} className={cn('transition-opacity', stale && 'opacity-60')}>
         {label && <h3 className="sticky top-0 z-10 bg-panel py-2 text-xs font-normal text-muted-foreground">{label}</h3>}
         <AssetMasonry compact items={rows} itemKey={historyKey} ratio={historyRatio}>{row =>
           <HistoryCard showTitle={library} canvasMenu={onCanvas && <DropdownMenuItem onSelect={() => void action('canvas', [row])}><CanvasIcon />添加到画布</DropdownMenuItem>}

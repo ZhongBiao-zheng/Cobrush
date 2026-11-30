@@ -80,13 +80,15 @@ function without<T>(map: ReadonlyMap<string, T>, ids: ReadonlySet<string>) {
  *  节点草稿（提示词、模型、公开参数）是共享的；用谁的供应商生成是每个人自己的选择，存本机。 */
 export function useSharedNodeContext({
   doc, room, peerKey, projectId, owner, editable, mediaUrl, surfaceRef, selectNode, showDetails,
-  resultStackOwnerById, expandedResultStackIds, toggleResultStack, onResize,
+  resultStackOwnerById, expandedResultStackIds, toggleResultStack, consumeResultStackEntrance, onResize,
 }: {
   doc: CanvasDocument | undefined; room: CollabRoom; peerKey: string; projectId: string; owner: string;
   editable: boolean; mediaUrl: (versionId: string, displayWidth?: number) => string;
   surfaceRef: RefObject<HTMLElement | null>; selectNode: (id: string) => void; showDetails: (id: string) => void;
   resultStackOwnerById: ReadonlyMap<string, string>; expandedResultStackIds: ReadonlySet<string>;
   toggleResultStack: (id: string) => void;
+  /** 展开结果组时成员从封面背后抽出（与主画布同一套）：成员卡片挂载时各取一次起点。 */
+  consumeResultStackEntrance?: CanvasNodeContextValue['consumeResultStackEntrance'];
   onResize: (id: string, layout: {position: CanvasNode['position']; size: NonNullable<CanvasNode['size']>} | null) => void;
 }) {
   const {submit, submitAndWait, allowBorrow} = room;
@@ -300,7 +302,7 @@ export function useSharedNodeContext({
     canvasUiPreferences: DEFAULT_CANVAS_UI_PREFERENCES, canvasUiPreferencesError: null,
     showImageInfo: false, libraryBusy: false,
     generationPanel: {dismissedNodeId, narrowViewport: false, dismiss: setDismissedNodeId, surfaceRef},
-    resultStackOwnerById, expandedResultStackIds, toggleResultStack,
+    resultStackOwnerById, expandedResultStackIds, toggleResultStack, consumeResultStackEntrance,
     selectNode, previewContent: (_versionId, _title, nodeId) => showDetails(nodeId),
     submitRun, updateNode, updateText,
     renameNode: (id, title) => updateNode(id, node => ({...node, title})),
@@ -319,8 +321,8 @@ export function useSharedNodeContext({
     openMediaOperation: noop, removeBackground: noop, openMaskEdit: noop, openAngle: noop, upscaleImage: noop,
     editVideo: noop, saveImageToolbarPreferences: asyncNoop, deleteNode: noop,
   }), [projectId, mediaUrl, editable, keys, resolveVersion, submittingNodeIds, dismissedNodeId, surfaceRef,
-    resultStackOwnerById, expandedResultStackIds, toggleResultStack, selectNode, showDetails, submitRun, updateNode,
-    updateText, onResize, submit]);
+    resultStackOwnerById, expandedResultStackIds, toggleResultStack, consumeResultStackEntrance, selectNode, showDetails,
+    submitRun, updateNode, updateText, onResize, submit]);
 
   return {context, viewNode, dismissPanel: setDismissedNodeId};
 }

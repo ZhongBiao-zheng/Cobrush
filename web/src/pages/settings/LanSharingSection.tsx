@@ -62,7 +62,7 @@ export function LanSharingSection({ gatewayAlias }: { gatewayAlias?: string }) {
   const [pendingReset, setPendingReset] = useState<GatewayKey | null>(null);
   const [tokenVersion, setTokenVersion] = useState(0);
   const [createdTokens, setCreatedTokens] = useState<Record<string, string>>({});
-  useEffect(() => { if (!highlight) return; const timer = window.setTimeout(() => setHighlight(null), 2000); return () => window.clearTimeout(timer); }, [highlight]);
+  useEffect(() => { if (!highlight) return; const timer = window.setTimeout(() => setHighlight(null), 1500); return () => window.clearTimeout(timer); }, [highlight]);
   const [pendingRevoke, setPendingRevoke] = useState<GatewayKey | null>(null);
   const reload = useCallback(async () => {
     const [next, choices] = await Promise.all([fetchGateway(gatewayAlias), fetchGatewayOptions(gatewayAlias)]);

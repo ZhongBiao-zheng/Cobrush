@@ -28,7 +28,7 @@ export function useLightboxZoom(src: string) {
   const animating = useRef(false);
   const [preset, setPreset] = useState<null | 1 | 2 | 'custom'>(null);
   const [percent, setPercent] = useState(100);
-  // 整张图在原尺寸下就放得下（fit 封顶为 1）：「适配」与「100%」画面相同。
+  // 整张图在原尺寸下就放得下（fit 封顶为 1）：「适应」与「100%」画面相同。
   const [fitsWhole, setFitsWhole] = useState(false);
   const reported = useRef(100);
 
@@ -86,7 +86,7 @@ export function useLightboxZoom(src: string) {
     paint(size);
   }, [paint]);
 
-  /** 现在能不能拖：过渡途中按画面实际大小判断（缩回适配时终点已不可拖，画面却还比视口大）。 */
+  /** 现在能不能拖：过渡途中按画面实际大小判断（缩回适应时终点已不可拖，画面却还比视口大）。 */
   const canPan = useCallback((element: HTMLElement) => {
     if (element.dataset.pannable === 'true') return true;
     const size = geometry.current;

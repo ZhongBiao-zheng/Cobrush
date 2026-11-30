@@ -1,5 +1,6 @@
-import { Children, Fragment, memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { animate, MOTION_DURATION, MOTION_EASE, motionAvailable, prefersReducedMotion } from '@/lib/motion';
+import { Children, createContext, Fragment, memo, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { animate, MOTION_DURATION, MOTION_EASE, MOTION_SPLIT_STAGGER, motionAvailable, prefersReducedMotion } from '@/lib/motion';
+import { cn } from '@/lib/utils';
 import { usePlugins } from '@/plugin-host/registry';
 import type { PluginEntry } from '@/schema/plugins';
 import ReactMarkdown, { type Components } from 'react-markdown';
@@ -83,8 +84,17 @@ const STREAM_CURSOR = '\uE000';
 /** 切词：光标单独一段；中日韩逐字；其余按空白分词；空白原样保留。 */
 const STREAM_TOKENS = /\uE000|[\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]|[^\s\u3000-\u9fff\uf900-\ufaff\uff00-\uffef\uE000]+|\s+/g;
 
-/** 正在写的尾段：每个词包一层 span，key 是它在这段文字里的序号——已经出现的词重渲染时保持同一个元素，
- *  只有新到的词挂载时播一次入场（模糊、透明到清晰），不会整行反复重播。 */
+/** 一个流式实例自己的节拍：同批新词的错峰排队、末尾圆点上次的位置。每个实例一份，并发或先后的两段回复互不干扰。 */
+interface StreamClock {
+  nextWordSlot: number;
+  lastDot: { parent: Element | null; x: number; y: number } | null;
+}
+
+/** done：这段流已经结束（最终正文接手了这个实例），末尾圆点淡出，不再有新的光标位置。 */
+const StreamContext = createContext<{ clock: StreamClock; done: boolean } | null>(null);
+
+/** 正在写的段落：每个词包一层 span，key 是它在这段文字里的序号——已经出现的词重渲染时保持同一个元素，
+ *  只有新到的词挂载时播一次显影（透明、2px 模糊到清晰），不会整行反复重播。 */
 function streamWords(children: ReactNode): ReactNode {
   return Children.map(children, child => {
     if (typeof child !== 'string') return child;
@@ -95,41 +105,42 @@ function streamWords(children: ReactNode): ReactNode {
   });
 }
 
-/** 同一批到达的词依次错开入场（每词 30ms），积压最多 300ms，大段一次到达也不拖尾。 */
-const WORD_STAGGER_MS = 30;
-const MAX_STAGGER_LAG_MS = 300;
-let nextWordSlot = 0;
+/** 同一批到达的词依次错开显影（每词 20ms），积压最多 150ms：大段一次到达也不拖尾，圆点不会跑在看得见的字前面太远。 */
+const WORD_STAGGER_MS = MOTION_SPLIT_STAGGER * 1000;
+const MAX_STAGGER_LAG_MS = MOTION_DURATION.fast * 1000;
 
 function StreamWord({ children }: { children: ReactNode }) {
+  const stream = useContext(StreamContext);
   // 只在挂载时排一次队：重渲染不改 delay，已显影的词不受影响。
   const [delay] = useState(() => {
+    if (!stream) return 0;
     const now = performance.now();
-    const slot = Math.min(Math.max(now, nextWordSlot + WORD_STAGGER_MS), now + MAX_STAGGER_LAG_MS);
-    nextWordSlot = slot;
+    const slot = Math.min(Math.max(now, stream.clock.nextWordSlot + WORD_STAGGER_MS), now + MAX_STAGGER_LAG_MS);
+    stream.clock.nextWordSlot = slot;
     return Math.round(slot - now);
   });
   return <span className="agent-word-in" style={delay ? { animationDelay: `${delay}ms` } : undefined}>{children}</span>;
 }
 
-/** 末尾圆点：位置变了就从旧位置滑过去（约 150ms），换行、跳到新段落太远时直接到位。 */
+/** 末尾圆点：位置变了就从旧位置滑过去（fast），换行、跳到新段落太远时直接到位；流结束时原地淡出。 */
 const DOT_GLIDE_MAX_PX = 240;
-let lastDot: { parent: Element | null; x: number; y: number } | null = null;
 
 function StreamDot() {
+  const stream = useContext(StreamContext);
   const ref = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const dot = ref.current;
-    if (!dot) return;
+    if (!dot || !stream) return;
     const position = { parent: dot.offsetParent, x: dot.offsetLeft, y: dot.offsetTop };
-    const previous = lastDot;
-    lastDot = position;
+    const previous = stream.clock.lastDot;
+    stream.clock.lastDot = position;
     if (!previous || previous.parent !== position.parent || !motionAvailable() || prefersReducedMotion()) return;
     const dx = previous.x - position.x;
     const dy = previous.y - position.y;
     if ((dx === 0 && dy === 0) || Math.hypot(dx, dy) > DOT_GLIDE_MAX_PX) return;
     animate(dot, { x: [dx, 0], y: [dy, 0] }, { duration: MOTION_DURATION.fast, ease: MOTION_EASE.out });
   });
-  return <span ref={ref} aria-hidden="true" className="agent-stream-dot" />;
+  return <span ref={ref} aria-hidden="true" className={cn('agent-stream-dot transition-opacity', stream?.done && 'opacity-0')} />;
 }
 
 const STREAMING_COMPONENTS: Components = {
@@ -157,12 +168,14 @@ export interface StreamingMarkdownScan {
   pendingBoundary: number | null;
   /** 已确认的切分点：之前的部分不会再变。 */
   boundary: number;
+  /** 依次确认过的全部切分点（最后一个就是 boundary）：流式渲染按它分段。 */
+  boundaries: readonly number[];
 }
 
 const FENCE_PATTERN = /^\s*(`{3,}|~{3,})(.*)$/;
 
 function emptyScan(text: string): StreamingMarkdownScan {
-  return { text, offset: 0, fence: null, pendingBoundary: null, boundary: 0 };
+  return { text, offset: 0, fence: null, pendingBoundary: null, boundary: 0, boundaries: [] };
 }
 
 /** 从上次的进度接着扫：文本只在末尾追加时不回头；不是追加（换了回复）就从头扫。
@@ -180,7 +193,7 @@ export function scanStreamingMarkdown(text: string, previous?: StreamingMarkdown
     } else if (!line.trim()) {
       scan.pendingBoundary = lineEnd + 1;
     } else {
-      if (scan.pendingBoundary !== null && !/^\s/.test(line)) scan.boundary = scan.pendingBoundary;
+      if (scan.pendingBoundary !== null && !/^\s/.test(line)) confirmBoundary(scan, scan.pendingBoundary);
       scan.pendingBoundary = null;
       // 反引号围栏的信息串里不能再有反引号，否则是行内代码。
       if (fence && !(fence[1][0] === '`' && fence[2].includes('`'))) {
@@ -192,10 +205,15 @@ export function scanStreamingMarkdown(text: string, previous?: StreamingMarkdown
   scan.offset = lineStart;
   // 正在写的行：首字一到就知道是不是顶格的新块，不必等整行写完。
   if (!scan.fence && scan.pendingBoundary !== null && lineStart < text.length && !/\s/.test(text[lineStart])) {
-    scan.boundary = scan.pendingBoundary;
+    confirmBoundary(scan, scan.pendingBoundary);
     scan.pendingBoundary = null;
   }
   return scan;
+}
+
+function confirmBoundary(scan: StreamingMarkdownScan, boundary: number) {
+  scan.boundary = boundary;
+  scan.boundaries = [...scan.boundaries, boundary];
 }
 
 /** 切出已经写完的块：确认的切分点之前不会再变；未闭合的围栏整体留在尾段。 */
@@ -203,19 +221,39 @@ export function splitStreamingMarkdown(text: string, scan = scanStreamingMarkdow
   return [text.slice(0, scan.boundary).trimEnd(), text.slice(scan.boundary)];
 }
 
-/** 流式回复：写完的段落与正在写的尾段分开渲染。服务端按块推送，每次只有尾段重新解析；
- *  尾段逐词入场（2026-11-30 对标参考改；词按序号保持同一元素，旧词不重播，见 streamWords），末尾一个会滑动的小圆点。 */
-export function AgentStreamingMarkdown({ text }: { text: string }) {
+/** 光标不能接在围栏行后面：「```」后面跟了字就不再是闭合围栏，整段会被当成没写完的代码。 */
+const FENCE_LAST_LINE = /(?:^|\n)\s*(?:`{3,}|~{3,})[^\n]*$/;
+
+/** 一段 Markdown 块。memo：写完的段落文字不再变，新数据到达时不重新解析。 */
+const StreamSegment = memo(function StreamSegment({ text, cursor }: { text: string; cursor: boolean }) {
+  return (
+    <div className="break-words text-sm">
+      <ReactMarkdown components={STREAMING_COMPONENTS}>{cursor && !FENCE_LAST_LINE.test(text) ? text + STREAM_CURSOR : text}</ReactMarkdown>
+    </div>
+  );
+});
+
+/** 流式回复：按切分点分成一段段 Markdown 块，每段以起点位置为 key。服务端按块推送，每次只有最后一段重新解析。
+ *  - 一段写完（切分点前移）时它保持同一个元素：末尾还在显影的词照常播完，不会一下子变清晰；
+ *    新的一段是新元素，第一批词从头显影，不会落进播完动画的旧 span 里蹦出来。
+ *  - 词按序号保持同一元素，旧词不重播（见 streamWords）；末尾一个会滑动的小圆点。
+ *  - done：一轮结束、最终正文接手同一个实例（见 AgentReplyBody）：相同的部分原样不动，多出来的部分照常显影，圆点淡出。 */
+export function AgentStreamingMarkdown({ text, done = false }: { text: string; done?: boolean }) {
   const scanRef = useRef<StreamingMarkdownScan | undefined>(undefined);
   const scan = scanStreamingMarkdown(text, scanRef.current);
   scanRef.current = scan;
-  const [stable, tail] = splitStreamingMarkdown(text, scan);
+  const [clock] = useState<StreamClock>(() => ({ nextWordSlot: 0, lastDot: null }));
+  const stream = useMemo(() => ({ clock, done }), [clock, done]);
+  const starts = [0, ...scan.boundaries];
+  const segments = starts.map((start, index) => {
+    const last = index === starts.length - 1;
+    return { start, last, text: last ? text.slice(start) : text.slice(start, starts[index + 1]).trimEnd() };
+  }).filter(segment => segment.last || segment.text);
   return (
-    <div className="relative space-y-2">
-      {stable && <AgentMarkdown text={stable} />}
-      <div className="break-words text-sm">
-        <ReactMarkdown components={STREAMING_COMPONENTS}>{tail + STREAM_CURSOR}</ReactMarkdown>
+    <StreamContext.Provider value={stream}>
+      <div className="relative space-y-2">
+        {segments.map(segment => <StreamSegment key={segment.start} text={segment.text} cursor={segment.last} />)}
       </div>
-    </div>
+    </StreamContext.Provider>
   );
 }

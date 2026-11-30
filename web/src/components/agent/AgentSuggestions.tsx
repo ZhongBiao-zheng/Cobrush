@@ -1,7 +1,10 @@
 import { useRef } from 'react';
 import { Button } from '@/components/ui/button';
+import { Collapse } from '@/components/ui/collapse';
+import { useRetained } from '@/components/ui/retained';
 import { AiIcon, ArrowToolIcon } from '@/components/ui/icons';
 import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, useAnimateOnChange } from '@/lib/motion';
+import { cn } from '@/lib/utils';
 
 const SUGGESTION_LINE = /^(?:[-*•]\s*|\d+[.)、]\s*)?(?:→|->|⇒)\s*(.+)$/;
 const MAX_SUGGESTIONS = 3;
@@ -40,37 +43,45 @@ export function parseAgentReply(raw: string): { body: string; suggestions: strin
   return { body, suggestions: suggestions.slice(0, MAX_SUGGESTIONS) };
 }
 
-/** 画布面板与创作台时间线共用的「继续探索」。一轮结束、追问出现（或换了一组）时淡入并上移 4px，
- *  减弱动态效果时只淡入；打开时已有的不播。 */
-export function AgentSuggestions({ suggestions, onPick }: { suggestions: string[]; onPick: (text: string) => void }) {
+/** 画布面板与创作台时间线共用的「继续探索」。一轮结束、追问出现时从 0 高度展开（Collapse，不另叠淡入位移）；
+ *  发出下一条消息、追问清空时收起，收起期间沿用最后一组；打开时已有的直接在位。换了一组时新内容原位淡入（fast）。
+ *  className 加在内容上（默认 pt-2，与上方隔开）。 */
+export function AgentSuggestions({ suggestions, onPick, className }: {
+  suggestions: string[];
+  onPick: (text: string) => void;
+  className?: string;
+}) {
   const ref = useRef<HTMLDivElement>(null);
-  useAnimateOnChange(suggestions.join('\n'), (value, _previous, reduced) => {
+  const shown = useRetained(suggestions.length > 0 ? suggestions : null);
+  useAnimateOnChange(suggestions.join('\n'), (value, previous) => {
     const element = ref.current;
-    if (!value || !element) return;
-    const keyframes = reduced ? { opacity: [0, 1] } : { opacity: [0, 1], y: [4, 0] };
-    clearOnFinish(animate(element, keyframes, { duration: MOTION_DURATION.base, ease: MOTION_EASE.out }), element);
+    if (!value || !previous || !element) return;
+    clearOnFinish(animate(element, { opacity: [0, 1] }, { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle }), element, ['opacity']);
   }, { keepWhenReduced: true });
-  if (suggestions.length === 0) return null;
   return (
-    <div ref={ref} aria-label="推荐追问" className="flex flex-col items-start gap-2 pt-2">
-      <span className="flex items-center gap-1.5 text-xs text-subtle-foreground">
-        <AiIcon size="sm" />继续探索
-      </span>
-      <div className="flex flex-wrap items-center gap-2">
-        {suggestions.map((text, idx) => (
-          <Button
-            key={idx}
-            variant="outline"
-            size="sm"
-            type="button"
-            onClick={() => onPick(text)}
-            className="group h-auto rounded-full border-border bg-card/70 px-3.5 py-1.5 text-left text-xs font-normal text-muted-foreground transition-colors hover:border-primary/50 hover:bg-secondary/70 hover:text-foreground"
-          >
-            <span>{text}</span>
-            <ArrowToolIcon size="sm" className="ml-1 shrink-0 text-subtle-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
-          </Button>
-        ))}
-      </div>
-    </div>
+    <Collapse open={suggestions.length > 0}>
+      {shown && (
+        <div ref={ref} aria-label="推荐追问" className={cn('flex flex-col items-start gap-2 pt-2', className)}>
+          <span className="flex items-center gap-1.5 text-xs text-subtle-foreground">
+            <AiIcon size="sm" />继续探索
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {shown.map((text, idx) => (
+              <Button
+                key={idx}
+                variant="outline"
+                size="sm"
+                type="button"
+                onClick={() => onPick(text)}
+                className="group h-auto rounded-full border-border bg-card/70 px-3.5 py-1.5 text-left text-xs font-normal text-muted-foreground transition-colors hover:border-primary/50 hover:bg-secondary/70 hover:text-foreground"
+              >
+                <span>{text}</span>
+                <ArrowToolIcon size="sm" className="ml-1 shrink-0 text-subtle-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
+    </Collapse>
   );
 }

@@ -677,7 +677,7 @@ describe('参考素材三阶交互（堆叠 → 悬停预览与展开卡 → 顶
     expect(screen.getByTestId('reference-stack-add')).toBe(addNode);
     expect(addNode.style.width).toBe('48px');
     expect(screen.getByTestId('reference-hover-preview')).toBeInTheDocument();
-    expect(screen.getByTestId('reference-hover-preview').style.left).toBe('16px');
+    expect(screen.getByTestId('reference-hover-preview').style.translate).toBe('16px -100%');
     expect(screen.getByTestId('reference-drawer-expand')).toBeInTheDocument();
     expect(screen.getAllByTestId('reference-stack-item')[0].style.transform).toContain('scale(1.02)');
 

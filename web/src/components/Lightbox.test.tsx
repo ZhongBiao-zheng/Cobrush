@@ -73,7 +73,7 @@ it.each([
   expect(Boolean(copy)).toBe(flying);
   if (!reduced) {
     expect(animate.mock.calls[0][1]).toEqual(flying
-      ? { x: [-60, 0], y: [-30, 0], scaleX: [.25, 1], scaleY: [.25, 1], opacity: [1, 1] }
+      ? { x: [-60, 0], y: [-30, 0], scaleX: [.25, 1], scaleY: [.25, 1] }
       : { scale: [.96, 1] });
   }
   fireEvent.click(screen.getByRole('button', { name: '关闭' }));
@@ -123,12 +123,12 @@ it('steps through discrete levels and disables the fit toggle when the image alr
   expect(label).toHaveTextContent('100%');
   expect(screen.getByRole('button', { name: '实际大小' })).toBeDisabled();
   fireEvent.keyDown(window, { key: '1' });
-  expect(screen.getByRole('button', { name: '适配' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '适应' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: '放大' }));
   expect(label).toHaveTextContent('150%');
-  expect(screen.getByRole('button', { name: '适配' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: '适应' })).toBeEnabled();
   fireEvent.wheel(viewport, { deltaY: 100 });
-  fireEvent.click(screen.getByRole('button', { name: '适配' }));
+  fireEvent.click(screen.getByRole('button', { name: '适应' }));
   expect(label).toHaveTextContent('100%');
   expect(screen.getByRole('button', { name: '实际大小' })).toBeDisabled();
 });

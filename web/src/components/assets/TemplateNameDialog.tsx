@@ -4,8 +4,9 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { Input } from '@/components/ui/input';
 import { errorText } from '@/lib/errorText';
 
-export function TemplateNameDialog({ title, initialName, onClose, onSave }: {
-  title: string; initialName: string; onClose: () => void; onSave: (name: string) => Promise<void>;
+/** 受控开合：调用方用 useRetainedSession 保留最后一份，关闭期间带着原内容播完退场，会话号作 key 让下次打开从头来。 */
+export function TemplateNameDialog({ open = true, title, initialName, onClose, onSave }: {
+  open?: boolean; title: string; initialName: string; onClose: () => void; onSave: (name: string) => Promise<void>;
 }) {
   const [name, setName] = useState(initialName);
   const [busy, setBusy] = useState(false);
@@ -16,7 +17,7 @@ export function TemplateNameDialog({ title, initialName, onClose, onSave }: {
     try { await onSave(name.trim()); onClose(); }
     catch (cause) { setError(errorText(cause)); setBusy(false); }
   }
-  return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
+  return <Dialog open={open} onOpenChange={next => { if (!next && !busy) onClose(); }}>
     <DialogContent className="max-w-sm" aria-describedby={undefined} dirty={name !== initialName}>
       <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
       <form autoComplete="off" className="grid gap-4" onSubmit={event => { event.preventDefault(); void submit(); }}>

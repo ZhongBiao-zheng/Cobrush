@@ -1,4 +1,6 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react';
+import { motion } from 'motion/react';
+import { MOTION_SPRING } from '@/lib/motion';
 
 export interface MediaSize { width: number; height: number; duration?: number }
 
@@ -22,25 +24,44 @@ export function masonryColumns<T>(items: T[], ratio: (item: T) => number, placed
   return columns;
 }
 
-/** 已摆好的卡片留在原列：尺寸后到、往后追加、删掉其中几项都不换列，只有列表本身变了（筛选、插到前面）才整体重排。
- *  跨列移动在 React 里必然重挂，所以重排只发生在内容本来就整体换掉的时候。 */
+/** 已摆好的卡片留在原列：尺寸后到、往后追加、插到前面（新结果）、中间插回（撤销删除）、删掉其中几项都不换列；
+ *  只有列表本身换了（筛选：同时有增有删，或已有项换了顺序）才整体重排。跨列移动在 React 里必然重挂，所以只在内容整体换掉时重排。
+ *  新出现的项按两列当前总高度放进较短的一列。 */
 function useStableColumns<T>(items: T[], itemKey: (item: T) => string, ratio: (item: T) => number): [T[], T[]] {
   const placement = useRef<{ keys: string[]; columns: Map<string, Column> }>({ keys: [], columns: new Map() });
   const keys = items.map(itemKey);
   const previous = placement.current;
-  const appended = previous.keys.length <= keys.length && previous.keys.every((key, index) => keys[index] === key);
-  // 删除：剩下的项保持原顺序，就沿用它们的列位，被删卡片下面的卡片不在两列之间跳。
-  let cursor = 0;
-  const removedOnly = !appended && keys.length < previous.keys.length
-    && keys.every(key => { while (cursor < previous.keys.length && previous.keys[cursor] !== key) cursor++; return cursor++ < previous.keys.length; });
-  const kept = appended || removedOnly ? previous.columns : new Map<string, Column>();
-  const columns = masonryColumns(items, ratio, item => kept.get(itemKey(item)));
+  const present = new Set(keys);
+  const survivors = previous.keys.filter(key => present.has(key));
+  const kept = keys.filter(key => previous.columns.has(key));
+  const sameOrder = kept.length === survivors.length && kept.every((key, index) => survivors[index] === key);
+  const removedOnly = sameOrder && kept.length === keys.length;
+  const addedOnly = sameOrder && survivors.length === previous.keys.length;
+  const columnsOf = new Map<string, Column>();
+  if (removedOnly || addedOnly) {
+    const heights = [0, 0];
+    const height = (item: T) => { const value = ratio(item); return value > 0 && Number.isFinite(value) ? 1 / value : 1; };
+    items.forEach((item, index) => {
+      const column = previous.columns.get(keys[index]);
+      if (column !== undefined) { columnsOf.set(keys[index], column); heights[column] += height(item); }
+    });
+    items.forEach((item, index) => {
+      if (columnsOf.has(keys[index])) return;
+      const column: Column = heights[0] <= heights[1] ? 0 : 1;
+      columnsOf.set(keys[index], column);
+      heights[column] += height(item);
+    });
+  }
+  const columns = masonryColumns(items, ratio, item => columnsOf.get(itemKey(item)));
   // 同样的输入算出同样的结果，渲染期写入可重入（StrictMode 双渲染不会摆出两种布局）。
   const next = new Map<string, Column>();
   columns.forEach((column, index) => column.forEach(item => next.set(itemKey(item), index as Column)));
   placement.current = { keys, columns: next };
   return columns;
 }
+
+/** 新卡片插到列顶时，被顶下去的卡片在列内平移（snappy），不瞬移。 */
+const CARD_SHIFT = { layout: MOTION_SPRING.snappy };
 
 export function AssetMasonry<T>({ items, itemKey, ratio, children, compact = false }: {
   compact?: boolean;
@@ -52,10 +73,10 @@ export function AssetMasonry<T>({ items, itemKey, ratio, children, compact = fal
   const [left, right] = useStableColumns(items, itemKey, ratio);
   return <div className={compact ? 'grid grid-cols-2 items-start gap-1' : 'grid grid-cols-2 items-start gap-2'}>
     <div className={compact ? 'min-w-0 space-y-1' : 'min-w-0 space-y-2'}>
-      {left.map(item => <div key={itemKey(item)}>{children(item)}</div>)}
+      {left.map(item => <motion.div key={itemKey(item)} layout="position" transition={CARD_SHIFT}>{children(item)}</motion.div>)}
     </div>
     <div className={compact ? 'min-w-0 space-y-1' : 'min-w-0 space-y-2'}>
-      {right.map(item => <div key={itemKey(item)}>{children(item)}</div>)}
+      {right.map(item => <motion.div key={itemKey(item)} layout="position" transition={CARD_SHIFT}>{children(item)}</motion.div>)}
     </div>
   </div>;
 }

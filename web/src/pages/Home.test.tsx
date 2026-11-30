@@ -157,11 +157,11 @@ describe('Home', () => {
     await waitFor(() => {
       expect(container.querySelector('img')).toBeInTheDocument();
     });
-    // 点作品先开大图，「打开所在位置」才跳转。
+    // 点作品先开大图，「在创作台打开」才跳转。
     fireEvent.click(screen.getByRole('button', { name: '查看大图 kv.png' }));
-    expect((await screen.findByRole('link', { name: '打开所在位置' })).getAttribute('href')).toBe('/studio?job=job-promo-1');
+    expect((await screen.findByRole('link', { name: '在创作台打开' })).getAttribute('href')).toBe('/studio?job=job-promo-1');
     fireEvent.click(screen.getByRole('button', { name: '下一张' }));
-    await waitFor(() => expect(screen.getByRole('link', { name: '打开所在位置' }).getAttribute('href')).toBe('/studio?job=job-portrait-2'));
+    await waitFor(() => expect(screen.getByRole('link', { name: '在创作台打开' }).getAttribute('href')).toBe('/studio?job=job-portrait-2'));
   });
 
   it('links studio-sourced gallery items to the studio page', async () => {
@@ -194,7 +194,7 @@ describe('Home', () => {
       expect(container.querySelector('img')).toBeInTheDocument();
     });
     fireEvent.click(screen.getByRole('button', { name: '查看大图 v1.png' }));
-    const link = await screen.findByRole('link', { name: '打开所在位置' });
+    const link = await screen.findByRole('link', { name: '在创作台打开' });
     expect(link.getAttribute('href')).toBe('/studio?job=job-x');
   });
 

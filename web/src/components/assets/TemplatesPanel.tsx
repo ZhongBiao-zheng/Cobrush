@@ -10,6 +10,7 @@ import { MOTION_DURATION, MOTION_EASE, motionAvailable, prefersReducedMotion } f
 import { notify } from '@/lib/notify';
 import { loadUiPrefs, saveUiPref } from '@/lib/uiPrefs';
 import { TemplateNameDialog } from './TemplateNameDialog';
+import { useRetainedSession } from '@/components/ui/retained';
 
 const reveal = 'opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100 [@media(hover:none)]:opacity-100';
 const scrollKey = 'asset-templates-scroll';
@@ -21,6 +22,7 @@ export function TemplatesPanel({ refreshKey, onAdd }: { refreshKey?: number; onA
   const [busy, setBusy] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [editing, setEditing] = useState<CanvasTemplate | null>(null);
+  const shownEditing = useRetainedSession(editing);
   const list = useRef<HTMLDivElement>(null);
   const scrollTop = useRef<number | null>(null);
   const restoreTop = useRef<number | null>(null);
@@ -97,8 +99,9 @@ export function TemplatesPanel({ refreshKey, onAdd }: { refreshKey?: number; onA
       <p className="py-3 text-center text-xs text-muted-foreground">还没有模板</p>
     </motion.section>
     </LayoutGroup>
-    {editing && <TemplateNameDialog title="重命名" initialName={editing.name} onClose={() => setEditing(null)}
-      onSave={async name => { await renameTemplate(editing.id, name); setReload(value => value + 1); }} />}
+    {shownEditing && <TemplateNameDialog key={shownEditing.session} open={Boolean(editing)} title="重命名" initialName={shownEditing.value.name}
+      onClose={() => setEditing(null)}
+      onSave={async name => { await renameTemplate(shownEditing.value.id, name); setReload(value => value + 1); }} />}
   </div>;
 }
 

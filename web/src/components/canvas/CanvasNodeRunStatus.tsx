@@ -3,7 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 
 import { Button } from '@/components/ui/button';
 import { DotFlow } from '@/components/ui/dot-flow';
-import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, motionAvailable, useAnimateOnChange } from '@/lib/motion';
+import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, motionAvailable, shakeOnError, useAnimateOnChange } from '@/lib/motion';
 
 import { presentJobError, type JobErrorAction } from '@/lib/errorPresentation';
 import { cn } from '@/lib/utils';
@@ -158,7 +158,8 @@ export function CanvasNodeRunLiveRegion({ state }: { state: CanvasNodeRunState }
 }
 
 /** 生成中 / 失败的遮罩。holdUntilReady：结果已经回来、新图还在解码——遮罩按最后一次生成中的样子
- *  继续盖着，新图盖上来以后再淡出（150ms）；整张卡片式的遮罩等新图淡入播完再撤，中途不露出画布。 */
+ *  继续盖着，新图盖上来以后再淡出（150ms）；整张卡片式的遮罩等新图淡入播完再撤，中途不露出画布。
+ *  生成中 → 失败：两层按状态换 key 交叉淡化（150ms），失败说明挂上后原地微抖一次。 */
 export function CanvasNodeRunOverlay({
   state,
   hasContent,
@@ -182,23 +183,35 @@ export function CanvasNodeRunOverlay({
     if (state.status === 'loading') lastLoading.current = { state, compact: hasContent };
     else if (!holdUntilReady) lastLoading.current = null;
   });
+  const labelRef = useRef<HTMLSpanElement>(null);
+  // 只抖「刚刚」失败的那一下：打开画布时已经失败的节点不抖。减弱动态效果时 shakeOnError 自己不抖。
+  useAnimateOnChange(shown?.state.status ?? null, (status, previous) => {
+    if (status === 'error' && previous === 'loading') shakeOnError(labelRef.current);
+  });
+  const phase = shown?.state.status === 'error' ? 'error' : 'loading';
   return (
-    <AnimatePresence>
+    // custom：交给正在退场的那层——换成失败层时生成中层立即淡出；结果回来（整层撤掉）时才等新图淡入。
+    <AnimatePresence custom={shown ? phase : 'done'}>
       {shown && (
         <motion.div
-          key="run-overlay"
+          key={`run-overlay-${phase}`}
+          custom={shown ? phase : 'done'}
+          variants={{
+            exit: (next: string) => ({
+              opacity: 0,
+              transition: {
+                duration: MOTION_DURATION.fast,
+                ease: MOTION_EASE.subtle,
+                delay: next === 'done' && !shown.compact ? MOTION_DURATION.base : 0,
+              },
+            }),
+          }}
           initial={entered.current && motionAvailable() ? { opacity: 0 } : false}
           animate={{ opacity: 1, transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } }}
-          exit={motionAvailable() ? {
-            opacity: 0,
-            transition: {
-              duration: MOTION_DURATION.fast,
-              ease: MOTION_EASE.subtle,
-              delay: shown.compact ? 0 : MOTION_DURATION.base,
-            },
-          } : undefined}
+          exit={motionAvailable() ? 'exit' : undefined}
           className={cn(
-            'nodrag nowheel pointer-events-none absolute z-20 flex min-w-0 overflow-hidden text-xs backdrop-blur-glass',
+            // 画布视口里的浮层不用背景模糊（tokens.css 在视口内也会抹掉），靠 bg-card/95 平底。
+            'nodrag nowheel pointer-events-none absolute z-20 flex min-w-0 overflow-hidden text-xs',
             shown.compact
               ? 'bottom-2 left-2 max-w-[calc(100%-1rem)] items-center gap-1.5 rounded-md border bg-card/95 px-2 py-1.5'
               : shown.state.status === 'loading'
@@ -209,13 +222,14 @@ export function CanvasNodeRunOverlay({
               : 'border-[color:var(--status-failed)]/30 text-[color:var(--status-failed)]',
           )}
         >
-          {shown.state.status === 'loading' && !shown.compact && <DotFlow />}
+          {shown.state.status === 'loading' && !shown.compact && <DotFlow seedKey={shown.state.job?.job_id} />}
           {shown.state.status === 'loading' && shown.compact && (
             <span data-canvas-generation-indicator="true" className="relative size-5 shrink-0 overflow-hidden rounded-full" aria-hidden="true">
-              <DotFlow step={4} />
+              <DotFlow step={4} seedKey={shown.state.job?.job_id} />
             </span>
           )}
           <Hint label={shown.state.detail || shown.state.label}><span
+            ref={labelRef}
             className={cn(
               'min-w-0 max-w-full',
               shown.compact

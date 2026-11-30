@@ -129,11 +129,13 @@ export function stageLabel(phase: Job['progress_phase'] | undefined, isVideo: bo
 
 /** 完成交接层：结果卡在占位的同一个比例框里挂上，先垫着占位的流动波点与冲满的细条，
  *  结果解码后在它上面淡入（200ms），淡入播完再卸掉这一层，全程不露空白。 */
-export function CompletionUnderlay({ revealed, startedAt, expectedMs, progressKey }: {
+export function CompletionUnderlay({ revealed, startedAt, expectedMs, progressKey, seedKey }: {
   revealed: boolean;
   startedAt: number;
   expectedMs: number;
   progressKey?: string;
+  /** 与占位格的 DotFlow 同一个 key：交接时波点接着流，不跳到别的位置。 */
+  seedKey?: string;
 }) {
   const [gone, setGone] = useState(false);
   useEffect(() => {
@@ -144,7 +146,7 @@ export function CompletionUnderlay({ revealed, startedAt, expectedMs, progressKe
   if (gone) return null;
   return (
     <div aria-hidden data-testid="completion-underlay" className="absolute inset-0 flex items-center justify-center bg-card/40">
-      <DotFlow />
+      <DotFlow seedKey={seedKey} />
       <ProgressLine startedAt={startedAt} expectedMs={expectedMs} progressKey={progressKey} complete />
     </div>
   );
@@ -196,7 +198,8 @@ export function ResultVideo({ src, onSize, onReady }: {
   );
 }
 
-/** 一轮记录的外层：新到达的那一轮入场（透明度 + 8px 上移，200ms out），删除时先淡出（150ms subtle）再移除。
+/** 一轮记录的外层：新到达的那一轮入场（透明度 + 8px 上移，200ms out）；删除时按「列表里结束的一项」
+ *  grid-rows 1fr→0fr 收起并淡出（slow + in-out），收完再移除，上方记录跟着平滑落下，不留透明空位再塌。
  *  enter 只在挂载时读一次；往上加载的历史与首屏都传 false，不动。 */
 export function RoundEnter({ enter, leaving, children }: { enter: boolean; leaving: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -211,18 +214,21 @@ export function RoundEnter({ enter, leaving, children }: { enter: boolean; leavi
     return () => controls.stop();
   }, []);
   return (
-    <div ref={ref} className={leaving ? 'opacity-0 transition-opacity duration-150' : undefined}>
-      {children}
+    <div ref={ref} className={cn(
+      'grid transition-[grid-template-rows,opacity] duration-300 ease-in-out motion-reduce:transition-opacity motion-reduce:duration-150',
+      leaving ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr]',
+    )}>
+      <div className={leaving ? 'min-h-0 min-w-0 overflow-hidden' : 'min-w-0'}>{children}</div>
     </div>
   );
 }
 
-/** 删除前先让整轮淡出：等淡出播完再真正删，删除失败时恢复。 */
+/** 删除前先让整轮收起：等收起播完再真正删，删除失败时恢复。 */
 export function useLeavingRounds() {
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(() => new Set());
   const removeAfterFade = async (key: string, remove: () => void | Promise<void>) => {
     setLeaving(current => new Set(current).add(key));
-    if (motionAvailable()) await new Promise(resolve => setTimeout(resolve, MOTION_DURATION.fast * 1000));
+    if (motionAvailable()) await new Promise(resolve => setTimeout(resolve, MOTION_DURATION.slow * 1000));
     try {
       await remove();
     } finally {

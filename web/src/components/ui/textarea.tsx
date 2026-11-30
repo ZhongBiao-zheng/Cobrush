@@ -4,7 +4,7 @@ import { FOCUS_RING, INVALID_RING } from './focus';
 import { NO_AUTOFILL } from './input';
 
 const textareaClass = cn(
-  'flex field-sizing-content min-h-16 w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm transition-[color,box-shadow,border-color] placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50',
+  'flex field-sizing-content min-h-16 w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm transition-[color,box-shadow,border-color,opacity] placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50',
   FOCUS_RING,
   INVALID_RING,
 );

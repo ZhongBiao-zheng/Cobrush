@@ -95,5 +95,7 @@ export function useHistoryPages(kind: HistoryKind | 'all', query: string) {
     page.rows = page.rows.filter(item => !ids.has(historyKey(item)));
     setItems(page.rows);
   }
-  return { items, more, reload, refreshHead, removeOutputs, loading, error, hasMore: state.current.cursor != null };
+  // 换了筛选或整表重载、第一页还没回来：列表里还是旧内容。
+  const refreshing = loading && state.current.cursor === undefined && items.length > 0;
+  return { items, more, reload, refreshHead, removeOutputs, loading, refreshing, error, hasMore: state.current.cursor != null };
 }

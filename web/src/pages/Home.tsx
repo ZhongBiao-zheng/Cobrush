@@ -1,11 +1,12 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'wouter';
-import { FavoriteIcon, HideIcon } from '@/components/ui/icons';
+import { AiIcon, CanvasIcon, FavoriteIcon, HideIcon } from '@/components/ui/icons';
+import { Collapse } from '@/components/ui/collapse';
 import { RevealImage } from '@/components/ui/reveal-image';
 import { SwapIcon } from '@/components/ui/swap-icon';
 
 import { fetchGalleryRecent, setGalleryHidden, type GalleryItem } from '@/api/gallery';
-import { GalleryViewer } from '@/components/GalleryViewer';
+import { GalleryViewer, type GalleryViewerAction } from '@/components/GalleryViewer';
+import { displaySubjectPrompt } from '@/components/assets/SubjectMentions';
 import { errorText } from '@/lib/errorText';
 import { notify } from '@/lib/notify';
 import { useGalleryFavorites } from '@/hooks/useGalleryFavorites';
@@ -13,7 +14,7 @@ import { HomeDottedBackground } from '@/components/HomeDottedBackground';
 import { Studio } from './Studio';
 import { Hint } from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
-import { SKELETON_DELAY_MS } from '@/lib/motion';
+import { MOTION_DURATION, SKELETON_DELAY_MS } from '@/lib/motion';
 
 type State =
   | { kind: 'loading' }
@@ -64,21 +65,50 @@ export function Home() {
     () => Array.from({ length: colCount }, (_, ci) => items.filter(item => (columnOf.get(item.path) ?? 0) === ci)),
     [items, columnOf, colCount],
   );
-  const viewingIndex = viewingPath === null ? -1 : items.findIndex(item => item.path === viewingPath);
-  const viewing = viewingIndex >= 0 ? items[viewingIndex] : null;
-  const viewerItems = useMemo(() => items.map(item => ({ key: item.path, src: galleryImageSrc(item), caption: item.prompt?.trim() || item.filename })), [items]);
+  // 撤下的卡片先在墙上收起，收完才从列表删掉；大图里立刻不再算它。
+  const leavingRef = useRef<ReadonlySet<string>>(new Set());
+  const [leaving, setLeaving] = useState<ReadonlySet<string>>(leavingRef.current);
+  const markLeaving = useCallback((path: string, on: boolean) => {
+    const next = new Set(leavingRef.current);
+    if (on) next.add(path); else next.delete(path);
+    leavingRef.current = next;
+    setLeaving(next);
+  }, []);
+  // 撤销放回的卡片从 0 高度长出来；首屏载入的不播。
+  const [returning, setReturning] = useState<ReadonlySet<string>>(() => new Set());
+  // appear 只在挂载那一刻读：放回的卡片挂上以后就清掉，之后换列重挂不再重播。
+  useEffect(() => { if (returning.size) setReturning(new Set()); }, [returning]);
+  // 量过比例的卡片：跨断点换列重挂时直接按比例排，不先闪回方形占位。
+  const measuredRef = useRef(new Set<string>());
+  const markMeasured = useCallback((path: string) => { measuredRef.current.add(path); }, []);
+  const viewerSource = useMemo(() => items.filter(item => !leaving.has(item.path)), [items, leaving]);
+  const viewingIndex = viewingPath === null ? -1 : viewerSource.findIndex(item => item.path === viewingPath);
+  const viewing = viewingIndex >= 0 ? viewerSource[viewingIndex] : null;
+  const viewerItems = useMemo(() => viewerSource.map(item => ({
+    key: item.path, src: galleryImageSrc(item), caption: displaySubjectPrompt(item.prompt?.trim() ?? ''),
+  })), [viewerSource]);
 
   /** 从首页撤下一张：直接写隐藏清单（画布图也收得进），给撤销 toast，撤销放回原位。 */
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const hideItem = useCallback((item: GalleryItem) => {
     const index = itemsRef.current.findIndex(row => row.path === item.path);
-    if (index < 0) return;
-    const putBack = () => setState(latest => latest.kind !== 'success' || latest.items.some(row => row.path === item.path)
-      ? latest
-      : { kind: 'success', items: [...latest.items.slice(0, index), item, ...latest.items.slice(index)] });
-    setState(current => current.kind === 'success'
-      ? { kind: 'success', items: current.items.filter(row => row.path !== item.path) } : current);
+    if (index < 0 || leavingRef.current.has(item.path)) return;
+    const putBack = () => {
+      // 还在收起：原地展开回来。已经删掉：插回原位，从 0 高度长出来。
+      if (leavingRef.current.has(item.path)) { markLeaving(item.path, false); return; }
+      setReturning(current => new Set(current).add(item.path));
+      setState(latest => latest.kind !== 'success' || latest.items.some(row => row.path === item.path)
+        ? latest
+        : { kind: 'success', items: [...latest.items.slice(0, index), item, ...latest.items.slice(index)] });
+    };
+    markLeaving(item.path, true);
+    window.setTimeout(() => {
+      if (!leavingRef.current.has(item.path)) return;
+      markLeaving(item.path, false);
+      setState(current => current.kind === 'success'
+        ? { kind: 'success', items: current.items.filter(row => row.path !== item.path) } : current);
+    }, MOTION_DURATION.slow * 1000);
     setGalleryHidden(item.path, true).then(() => {
       notify.undo('已从首页隐藏', () => {
         setGalleryHidden(item.path, false).then(putBack)
@@ -88,7 +118,14 @@ export function Home() {
       notify.error(errorText(caught, '隐藏失败'));
       putBack();
     });
-  }, []);
+  }, [markLeaving]);
+
+  const viewerActions: GalleryViewerAction[] = viewing ? [
+    viewing.source === 'canvas'
+      ? { key: 'open', label: '在画布打开', icon: <CanvasIcon aria-hidden />, href: galleryItemHref(viewing) }
+      : { key: 'open', label: '在创作台打开', icon: <AiIcon aria-hidden />, href: galleryItemHref(viewing) },
+    { key: 'hide', label: '从首页隐藏', icon: <HideIcon aria-hidden />, removesCurrent: true, onSelect: () => hideItem(viewing) },
+  ] : [];
 
   return (
     <div className="relative isolate px-8 pb-12" aria-label="作品集首页">
@@ -120,7 +157,7 @@ export function Home() {
 
       {/* Error 状态 */}
       {state.kind === 'error' && (
-        <div className="flex flex-col items-center gap-3 py-12 text-sm text-muted-foreground">
+        <div className="content-swap-in flex flex-col items-center gap-3 py-12 text-sm text-muted-foreground">
           <p>暂时拿不到作品</p>
           <Button variant="outline" size="sm" onClick={() => { setState({ kind: 'loading' }); setAttempt(value => value + 1); }}>重试</Button>
         </div>
@@ -128,7 +165,7 @@ export function Home() {
 
       {/* 空状态 */}
       {state.kind === 'success' && state.items.length === 0 && (
-        <div className="text-center py-12">
+        <div className="content-swap-in text-center py-12">
           <p className="text-sm text-muted-foreground">还没有作品</p>
         </div>
       )}
@@ -136,46 +173,49 @@ export function Home() {
       {/* 瀑布流作品展示：round-robin 分列保证「行优先」阅读序——首横排从左到右就是排名前列
        *（CSS columns 是列优先，会把高分作品竖着塞进左栏；故改 JS 轮转分列 + flex 竖向堆叠）。 */}
       {state.kind === 'success' && state.items.length > 0 && (
-        <div className="flex items-start gap-6">
+        // 卡片间距放在 Collapse 里面（pb-6），收起时连间距一起收，删掉那一帧不再跳 24px。
+        <div className="content-swap-in -mb-6 flex items-start gap-6">
           {columns.map((col, ci) => (
-            <div key={ci} className="flex min-w-0 flex-1 flex-col gap-6">
+            <div key={ci} className="flex min-w-0 flex-1 flex-col">
               {col.map((item) => (
-                <GalleryCard
-                  key={item.path}
-                  item={item}
-                  favorited={isFavorited(item.path)}
-                  onToggleFavorite={toggleFavorite}
-                  onOpen={setViewingPath}
-                  onHide={hideItem}
-                />
+                <Collapse key={item.path} open={!leaving.has(item.path)} appear={returning.has(item.path)}>
+                  <div className="pb-6">
+                    <GalleryCard
+                      item={item}
+                      favorited={isFavorited(item.path)}
+                      measured={measuredRef.current.has(item.path)}
+                      onMeasured={markMeasured}
+                      onToggleFavorite={toggleFavorite}
+                      onOpen={setViewingPath}
+                      onHide={hideItem}
+                    />
+                  </div>
+                </Collapse>
               ))}
             </div>
           ))}
         </div>
       )}
 
-      {/* 点作品先看大图；「打开所在位置」再跳到出图页或画布节点。 */}
+      {/* 点作品先看大图；「在画布打开 / 在创作台打开」再跳到画布节点或出图页。 */}
       {viewing && (
         <GalleryViewer
           items={viewerItems}
           index={viewingIndex}
-          onIndexChange={index => setViewingPath(items[index].path)}
+          onIndexChange={index => setViewingPath(viewerSource[index].path)}
           onClose={() => setViewingPath(null)}
-          sourceRect={galleryCardRect}
+          sourceImage={galleryCardImage}
           downloadName={viewing.filename}
-          actions={<>
-            <Button asChild size="sm" variant="secondary"><Link href={galleryItemHref(viewing)}>打开所在位置</Link></Button>
-            <Button size="sm" variant="secondary" onClick={() => { setViewingPath(null); hideItem(viewing); }}>不在首页展示</Button>
-          </>}
+          actions={viewerActions}
         />
       )}
     </div>
   );
 }
 
-/** 作品墙上某张图的位置：大图从这里放大、关闭时缩回这里。 */
-function galleryCardRect(path: string): DOMRect | null {
-  return document.querySelector(`[data-gallery-key="${CSS.escape(path)}"] img`)?.getBoundingClientRect() ?? null;
+/** 作品墙上某张图的 <img>：大图从它的位置放大、关闭时缩回去，并借它已载入的原始尺寸排版。 */
+function galleryCardImage(path: string): HTMLImageElement | null {
+  return document.querySelector<HTMLImageElement>(`[data-gallery-key="${CSS.escape(path)}"] img`);
 }
 
 /** 骨架高度：与作品墙同一套轮转分列、同圆角，载入后各列不换位。 */
@@ -183,14 +223,18 @@ const SKELETON_HEIGHTS = Array.from({ length: 6 }, (_, i) => 200 + (i % 3) * 80)
 
 /** 作品卡。必须是模块顶层组件：在 Home 里用 useCallback 造组件，喜欢一变组件身份就变，整面墙卸载重挂。
  *  接口还不给宽高：载入前先按方形占位，拿到原图尺寸后换成真实比例，图片解码完再淡入。 */
-const GalleryCard = memo(function GalleryCard({ item, favorited, onToggleFavorite, onOpen, onHide }: {
+const GalleryCard = memo(function GalleryCard({ item, favorited, measured: alreadyMeasured, onMeasured, onToggleFavorite, onOpen, onHide }: {
   item: GalleryItem;
   favorited: boolean;
+  /** 之前量过（换列重挂）：直接按真实比例排。 */
+  measured: boolean;
+  onMeasured: (path: string) => void;
   onToggleFavorite: (path: string) => void;
   onOpen: (path: string) => void;
   onHide: (item: GalleryItem) => void;
 }) {
-  const [measured, setMeasured] = useState(false);
+  const [measured, setMeasured] = useState(alreadyMeasured);
+  const markMeasured = () => { setMeasured(true); onMeasured(item.path); };
   return (
     // 卡片容器本身非交互：导航链接与喜欢按钮作两个平级交互元素，
     // 不再用 <a> 套 <button>（非法嵌套交互），喜欢点击也无需 stopPropagation 兜底。
@@ -204,22 +248,22 @@ const GalleryCard = memo(function GalleryCard({ item, favorited, onToggleFavorit
         type="button"
         onClick={() => onOpen(item.path)}
         aria-label={galleryItemAriaLabel(item)}
-        className="block h-auto w-full cursor-zoom-in rounded-none border-0 p-0 hover:border-transparent hover:bg-transparent"
+        className="block h-auto w-full cursor-zoom-in rounded-none border-0 p-0 duration-150 hover:border-transparent hover:bg-transparent motion-safe:group-hover:scale-[1.02]"
       >
         <RevealImage
           src={galleryImageSrc(item)}
           alt=""
           className="media-checker w-full block"
           loading="lazy"
-          onLoad={() => setMeasured(true)}
-          onError={() => setMeasured(true)}
+          onLoad={markMeasured}
+          onError={markMeasured}
         />
       </Button>
 
-      <Hint label="不在首页展示"><Button variant="ghost" size="icon"
+      <Hint label="从首页隐藏"><Button variant="ghost" size="icon"
         type="button"
         onClick={() => onHide(item)}
-        aria-label="不在首页展示"
+        aria-label="从首页隐藏"
         className="absolute right-3 top-3 z-10 size-9 rounded-full border-0 bg-card text-foreground opacity-0 transition-opacity duration-150 hover:border-transparent hover:bg-secondary group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100"
       ><HideIcon aria-hidden /></Button></Hint>
 

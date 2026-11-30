@@ -33,6 +33,8 @@ import { StudioAgentTurnCard } from '@/components/studio/StudioAgentTimeline';
 import { StudioComposer, useStudioComposer } from '@/components/studio/StudioComposer';
 import type { InputFlashRequest } from '@/components/studio/PromptInput';
 import { AssetPanel } from '@/components/assets/AssetPanel';
+import { SidePanelMotion } from '@/components/ui/side-panel-motion';
+import { useDelayedFlag } from '@/pages/settings/usage/useDelayedFlag';
 import {
   type CreationAssetSaveRequest,
 } from '@/components/assets/creationAssetPanelModel';
@@ -257,8 +259,23 @@ function StudioFull() {
   const [scrolledUp, setScrolledUp] = useState(false);
   const [shellFocused, setShellFocused] = useState(false);
   const [clickPinned, setClickPinned] = useState(false);
-  // 结果图拖到输入框上方时高亮落点。
+  // 结果图拖到输入框上方时高亮落点；开始拖结果图时输入壳先给一圈虚线，告诉人能放在哪。
   const [outputDragOver, setOutputDragOver] = useState(false);
+  const [outputDragging, setOutputDragging] = useState(false);
+  useEffect(() => {
+    const start = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes(STUDIO_OUTPUT_DRAG_TYPE)) setOutputDragging(true);
+    };
+    const end = () => { setOutputDragging(false); setOutputDragOver(false); };
+    document.addEventListener('dragstart', start);
+    document.addEventListener('dragend', end);
+    document.addEventListener('drop', end);
+    return () => {
+      document.removeEventListener('dragstart', start);
+      document.removeEventListener('dragend', end);
+      document.removeEventListener('drop', end);
+    };
+  }, []);
   const [reuseLimitNotice, setReuseLimitNotice] = useState(false);
   const [assetNotice, setAssetNotice] = useState<string | null>(null);
   const [location, setLocation] = useLocation();
@@ -267,7 +284,8 @@ function StudioFull() {
   const [replacedInput, setReplacedInput] = useState<{ id: number; snapshot: EditorSnapshot } | null>(null);
   const [replacedPaused, setReplacedPaused] = useState(false);
   const [recipeNotice, setRecipeNotice] = useState<RecipeNotice | null>(null);
-  const dockCollapsed = scrolledUp && !shellFocused && !clickPinned;
+  // 拖着结果图停在收起的输入壳上：先展开，松手前就看得到落点；拖走了照旧收回。
+  const dockCollapsed = scrolledUp && !shellFocused && !clickPinned && !outputDragOver;
 
   // 不走 rAF 节流：后台标签页 rAF 会挂起导致联动滞后；setState 同值自动 bail-out，开销可忽略。
   const handleHistoryScroll = () => {
@@ -297,6 +315,7 @@ function StudioFull() {
   const timeline = useMemo(() => mixedTimeline(rounds, session, scopedJobs,
     { jobsLoaded: !!session && agentJobsLoadedFor === session.session_id }),
   [rounds, session, scopedJobs, agentJobsLoadedFor]);
+  const switchingSession = useDelayedFlag(composer.agent.loading && timeline.length > 0);
   const visibleRounds = useMemo(() => filterRounds(timeline, historyFilters, favorites, hiddenPaths),
     [timeline, historyFilters, favorites, hiddenPaths]);
   const usage = session && agentUsageLabel(composer.agent.usage);
@@ -1452,7 +1471,8 @@ function StudioFull() {
         onScroll={handleHistoryScroll}
         data-studio-history-scroll
         data-testid="studio-history-scroll"
-        className="scroll-fade-t flex h-full flex-col-reverse overflow-y-auto [scrollbar-gutter:stable_both-edges] pt-20 pb-64"
+        // 切对话读取中：旧对话留着，150ms 后才降透明度；新对话的列表挂上时淡入（RoundList 按会话换 key）。
+        className={`scroll-fade-t flex h-full flex-col-reverse overflow-y-auto [scrollbar-gutter:stable_both-edges] pt-20 pb-64 transition-opacity ${switchingSession ? 'opacity-60' : ''}`}
       >
         {usage && visibleRounds.length > 0 && <div className="mx-auto w-full max-w-[1024px] pt-4">
           <Hint label={usage.detail}><span className="text-xs text-muted-foreground">{usage.text}</span></Hint>
@@ -1467,7 +1487,8 @@ function StudioFull() {
       <div ref={dockRef} className="pointer-events-none absolute inset-x-0 bottom-4 px-3 sm:px-6">
         <div className="relative mx-auto flex max-w-[844px] items-end gap-3 lg:max-w-[780px]">
           <div
-            className={`relative min-w-0 flex-1 rounded-xl outline-2 outline-offset-4 transition-[outline-color] duration-150 ${outputDragOver ? 'outline outline-primary' : 'outline-transparent'}`}
+            className={`relative min-w-0 flex-1 rounded-xl outline-2 outline-offset-4 transition-[outline-color] duration-150 ${
+              outputDragOver ? 'outline-solid outline-primary' : outputDragging ? 'outline-dashed outline-primary/40' : 'outline-transparent'}`}
             onDragOver={event => {
               if (!event.dataTransfer.types.includes(STUDIO_OUTPUT_DRAG_TYPE)) return;
               event.preventDefault();
@@ -1519,6 +1540,16 @@ function StudioFull() {
               <Button variant="link" size="sm" type="button" onClick={undoReplace}
                 className="h-auto p-0 text-xs text-primary">撤销</Button>
             </motion.div>
+          )}
+          {outputDragOver && (
+            <motion.span
+              key="drop-hint"
+              {...NOTICE_MOTION}
+              role="status"
+              className="rounded-md border border-primary/40 bg-card px-2 py-1 text-xs text-foreground"
+            >
+              松手用作参考
+            </motion.span>
           )}
           {overLimit && (
             <motion.span
@@ -1644,7 +1675,10 @@ function StudioFull() {
           </div>
         </div>
       </div>
+      {/* 与画布右侧面板同一套进退场：从右滑入淡入，关闭淡出，不一帧出现或消失。 */}
+      <AnimatePresence>
       {assetPanelOpen && (
+        <SidePanelMotion key="assets">
         <AssetPanel
           key={assetPanelMount}
           openLibrary={openLibrary}
@@ -1691,7 +1725,9 @@ function StudioFull() {
             if (added < items.length) setAssetNotice(`只加入了 ${added} ${items.every(item => item.kind === 'image') ? '张' : '项'}`);
           }}
         />
+        </SidePanelMotion>
       )}
+      </AnimatePresence>
       <TeamShareDialog
         request={shareRequest}
         onClose={() => setShareRequest(null)}

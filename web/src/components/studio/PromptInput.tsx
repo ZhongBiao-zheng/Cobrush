@@ -1008,9 +1008,10 @@ export function PromptInput({
       {hoveredRefItem && !collapsed && (
         <div
           data-testid="reference-hover-preview"
-          className="shell-glow pointer-events-none absolute -top-3 z-50 w-[168px] -translate-y-full overflow-hidden rounded-xl transition-[left] duration-200 ease-out"
+          // 出现时 150ms 淡入；换悬停项时只用 translate 滑到新位置，与卡片同一条 300ms in-out，不动 left。
+          className="content-swap-in shell-glow pointer-events-none absolute -top-3 left-0 z-50 w-[168px] overflow-hidden rounded-xl transition-[translate] duration-300 ease-in-out"
           style={{
-            left: `${16 + (refDrawerOpen ? hoveredSlot * (REF_W + 8) : hoveredSlot * REF_STEP)}px`,
+            translate: `${16 + (refDrawerOpen ? hoveredSlot * (REF_W + 8) : hoveredSlot * REF_STEP)}px -100%`,
           }}
         >
           {hoveredRefItem.kind === 'video' && hoveredRefUrl ? (
@@ -1169,8 +1170,9 @@ export function PromptInput({
             ) : (
               <>
                 {/* 三阶交互第 1/2 阶：默认堆叠；悬停时右侧层级始终高于左侧、只压一个角，hover 微上抬微放大，+ 圆钮动态形变为右侧「+ 参考内容」卡片 */}
+                {/* 这一层只管悬停范围（宽度直接换，不做过渡）；各卡、× 与「+」都只用 transform 移位，不动 left / top。 */}
                 <div
-                  className="absolute inset-y-0 left-0 overflow-visible transition-[width] duration-300 ease-in-out"
+                  className="absolute inset-y-0 left-0 overflow-visible"
                   style={{
                     width: refExpanded
                       ? `${(displayRefs.length > 1 ? 2 : 1) * REF_STEP + REF_W + 14}px`
@@ -1196,13 +1198,12 @@ export function PromptInput({
                         data-testid={leaving ? undefined : 'reference-stack-item'}
                         data-over-limit={overLimitImage(item) || undefined}
                         aria-hidden={leaving || undefined}
-                        className={`absolute top-1/2 left-0 transition-[left,transform,opacity] duration-300 ease-in-out ${overLimitImage(item) ? 'opacity-40' : ''}`}
+                        className={`absolute top-1/2 left-0 transition-[transform,opacity] duration-300 ease-in-out ${overLimitImage(item) ? 'opacity-40' : ''}`}
                         style={{
                           width: REF_W,
                           height: REF_H,
                           zIndex,
-                          left: refExpanded ? `${slot * REF_STEP}px` : '0px',
-                          transform: `translateY(calc(-50% + ${hovered ? REF_HOVER_LIFT : 0}px)) rotate(${angle}deg) scale(${hovered ? REF_HOVER_SCALE : 1})`,
+                          transform: `translateX(${refExpanded ? slot * REF_STEP : 0}px) translateY(calc(-50% + ${hovered ? REF_HOVER_LIFT : 0}px)) rotate(${angle}deg) scale(${hovered ? REF_HOVER_SCALE : 1})`,
                         }}
                         onMouseEnter={leaving ? undefined : () => { if (!collapsed) { setRefExpanded(true); setRefHovered(i); } }}
                         onMouseLeave={leaving ? undefined : () => setRefHovered(null)}
@@ -1239,20 +1240,25 @@ export function PromptInput({
                     );
                   })}
                   {refHovered !== null && stackItems[refHovered] && (
-                    <Button
-                      variant="bare"
-                      type="button"
-                      aria-label={`移除参考素材 ${refHovered + 1}`}
-                      onMouseEnter={() => { if (!collapsed) { setRefExpanded(true); setRefHovered(refHovered); } }}
-                      onClick={(e) => { e.stopPropagation(); removeRef(stackItems[refHovered].file); }}
-                      className="absolute z-50 flex h-[18px] w-[18px] items-center justify-center rounded-full border border-border bg-scrim text-foreground/80 transition-[left,background-color,color,scale] duration-200 before:absolute before:-inset-[5px] hover:bg-destructive hover:text-foreground"
+                    // × 跟着卡片走：同一条 300ms in-out、同样只动 transform，展开时不比卡片先到。
+                    <div
+                      className="absolute left-0 z-50 transition-transform duration-300 ease-in-out"
                       style={{
-                        left: `${(refExpanded ? hoveredSlot * REF_STEP : 0) + REF_W - 11}px`,
                         top: `calc(50% - ${REF_H / 2 + 11}px)`,
+                        transform: `translateX(${(refExpanded ? hoveredSlot * REF_STEP : 0) + REF_W - 11}px)`,
                       }}
                     >
-                      <CloseIcon size="sm" />
-                    </Button>
+                      <Button
+                        variant="bare"
+                        type="button"
+                        aria-label={`移除参考素材 ${refHovered + 1}`}
+                        onMouseEnter={() => { if (!collapsed) { setRefExpanded(true); setRefHovered(refHovered); } }}
+                        onClick={(e) => { e.stopPropagation(); removeRef(stackItems[refHovered].file); }}
+                        className="relative flex h-[18px] w-[18px] items-center justify-center rounded-full border border-border bg-scrim text-foreground/80 transition-[background-color,color,scale] before:absolute before:-inset-[5px] hover:bg-destructive hover:text-foreground"
+                      >
+                        <CloseIcon size="sm" />
+                      </Button>
+                    </div>
                   )}
                   {refExpanded && displayRefs.length > 2 && (
                     <div
@@ -1291,15 +1297,16 @@ export function PromptInput({
                       data-testid="reference-stack-add"
                       htmlFor={refInputId}
                       onMouseEnter={() => { if (!collapsed) setRefExpanded(true); }}
-                      className="absolute flex cursor-pointer flex-col items-center justify-center overflow-hidden border border-border bg-secondary text-muted-foreground transition-[left,top,width,height,border-radius,transform,background-color,color] duration-300 ease-in-out hover:border-input hover:bg-card hover:text-foreground"
+                      // 位置只走 transform；圆钮 ↔ 卡片的形变仍要动这一个绝对定位小元素的宽高（自身盒子，不牵动别处排版）。
+                      className="absolute left-0 top-1/2 flex cursor-pointer flex-col items-center justify-center overflow-hidden border border-border bg-secondary text-muted-foreground transition-[width,height,border-radius,transform,background-color,color] duration-300 ease-in-out hover:border-input hover:bg-card hover:text-foreground"
                       style={{
                         width: refExpanded ? REF_W : 26,
                         height: refExpanded ? REF_H : 26,
-                        left: refExpanded ? `${(displayRefs.length > 1 ? 2 : 1) * REF_STEP}px` : `${REF_W - 14}px`,
-                        top: refExpanded ? '50%' : `calc(50% + ${REF_H / 2 - 8}px)`,
                         borderRadius: refExpanded ? '8px' : '9999px',
                         zIndex: 30,
-                        transform: refExpanded ? 'translateY(-50%) rotate(-5deg)' : 'translateY(-50%) rotate(0deg)',
+                        transform: refExpanded
+                          ? `translate(${(displayRefs.length > 1 ? 2 : 1) * REF_STEP}px, 0px) translateY(-50%) rotate(-5deg)`
+                          : `translate(${REF_W - 14}px, ${REF_H / 2 - 8}px) translateY(-50%) rotate(0deg)`,
                       }}
                     >
                       <AddIcon size={refExpanded ? 'md' : 'sm'} className="shrink-0" />
@@ -1780,12 +1787,13 @@ export function PromptInput({
             <ChevronRightIcon size="lg" aria-hidden />
           </Button>
         </div>
+        {/* 估价与「ComfyUI 未启动」「需先放首帧」等提示互相替换时 150ms 淡入，不硬切。 */}
         {/* pr-12 给提交按钮让位：按钮已改为绝对定位锚在壳右下角（见 shell 末尾），不再占这一行的 flex 位 */}
         <div className="flex items-center gap-3 shrink-0 pr-12">
           {estimateLabel && !workflowReferenceProblem && !lastFrameOnlyBlocked && !comfyStopped && (
-            <span data-testid="studio-estimate" className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">{estimateLabel}</span>
+            <span data-testid="studio-estimate" className="content-swap-in whitespace-nowrap text-xs tabular-nums text-muted-foreground">{estimateLabel}</span>
           )}
-          {workflowReferenceProblem && <span role="status" className="text-xs text-muted-foreground">{workflowReferenceProblem}</span>}
+          {workflowReferenceProblem && <span role="status" className="content-swap-in text-xs text-muted-foreground">{workflowReferenceProblem}</span>}
           {!workflowReferenceProblem && !lastFrameOnlyBlocked && comfyStopped && (
             <Hint label="点击重新检查连接">
               <Button
@@ -1794,7 +1802,7 @@ export function PromptInput({
                 type="button"
                 data-testid="comfy-stopped-hint"
                 onClick={recheckComfy}
-                className="h-auto gap-1.5 px-1.5 py-0.5 font-normal text-[color:var(--status-failed)] hover:text-[color:var(--status-failed)]"
+                className="content-swap-in h-auto gap-1.5 px-1.5 py-0.5 font-normal text-[color:var(--status-failed)] hover:text-[color:var(--status-failed)]"
               >
                 <span aria-hidden className="size-1.5 rounded-full bg-current" />
                 ComfyUI 未启动
@@ -1804,7 +1812,7 @@ export function PromptInput({
           {lastFrameOnlyBlocked && (
             <span
               data-testid="frame-block-hint"
-              className="inline-flex items-center gap-1 text-xs text-destructive"
+              className="content-swap-in inline-flex items-center gap-1 text-xs text-destructive"
             >
               <VideoIcon size="sm" aria-hidden />
               需先放首帧

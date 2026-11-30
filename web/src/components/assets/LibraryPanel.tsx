@@ -10,7 +10,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { AddIcon, BackIcon, FavoriteIcon, FolderIcon, MoreIcon, TextFileIcon, AudioFileIcon, VideoFileIcon } from '@/components/ui/icons';
 import { FileInput } from '@/components/ui/file-input';
 import { Input } from '@/components/ui/input';
-import { useRetainedSession } from '@/components/ui/retained';
+import { useRetained, useRetainedSession } from '@/components/ui/retained';
 import { errorText } from '@/lib/errorText';
 import { MOTION_DURATION, MOTION_EASE, prefersReducedMotion } from '@/lib/motion';
 import { notify } from '@/lib/notify';
@@ -35,6 +35,8 @@ export function LibraryPanel({ target, onTarget, onReference, onCanvas, onSubjec
   const [editor, setEditor] = useState<{ subject?: LibrarySubject } | null>(null);
   const retained = useRetainedSession(editor);
   const [form, setForm] = useState<{ id?: string; parent?: string } | null>(null);
+  // 关闭期间沿用最后一份：退场时标题不从「重命名」跳成「新建文件夹」。
+  const shownForm = useRetained(form);
   const [name, setName] = useState('');
   const [move, setMove] = useState<LibraryFolder | null>(null);
   const [source, setSource] = useState<'history' | 'canvas' | null>(null);
@@ -132,7 +134,7 @@ export function LibraryPanel({ target, onTarget, onReference, onCanvas, onSubjec
         </div>}
       </motion.div>
     </AnimatePresence>
-    <Dialog open={!!form} onOpenChange={v => { if (!v) setForm(null); }}><DialogContent><DialogTitle>{form?.id ? '重命名' : '新建文件夹'}</DialogTitle>
+    <Dialog open={!!form} onOpenChange={v => { if (!v) setForm(null); }}><DialogContent><DialogTitle>{shownForm?.id ? '重命名' : '新建文件夹'}</DialogTitle>
       <form autoComplete="off" className="grid gap-4" onSubmit={e => { e.preventDefault(); void perform(createFolder); }}><Input autoFocus aria-label="文件夹名称" value={name} maxLength={160} onChange={e => setName(e.target.value)} />
         <Button disabled={!name.trim()}>保存</Button></form></DialogContent></Dialog>
     <FolderPicker open={!!move} root onClose={() => setMove(null)} allowed={f => !f.parent_id && f.id !== move?.id && !folders.some(c => c.parent_id === move?.id)}

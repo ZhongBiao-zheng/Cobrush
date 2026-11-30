@@ -1,53 +1,118 @@
 import { useCallback, useEffect, useRef, type RefObject } from 'react';
-import { animate, clearOnFinish, motionAvailable, MOTION_DURATION, MOTION_EASE, prefersReducedMotion } from '@/lib/motion';
+import {
+  animate, motionAvailable, MOTION_DURATION, MOTION_EASE, MOTION_SPRING, prefersReducedMotion,
+  type AnimationPlaybackControls,
+} from '@/lib/motion';
 
-function visible(rect?: DOMRect | null) {
-  return rect && rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0 &&
-    rect.left < window.innerWidth && rect.top < window.innerHeight;
+/** 缩略图的位置：传函数时在开合那一刻现取（缩略图在大图开着时可能移了位）。 */
+export type LightboxSourceRect = DOMRect | null | undefined | (() => DOMRect | null | undefined);
+
+function visible(rect?: DOMRect | null): rect is DOMRect {
+  return Boolean(rect && rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0 &&
+    rect.left < window.innerWidth && rect.top < window.innerHeight);
 }
 
-/** The flying copy can cross the edge of the clipped zoom viewport. */
-export function useLightboxTransition(image: RefObject<HTMLImageElement>, viewport: RefObject<HTMLDivElement>, sourceRect: DOMRect | null | undefined, src: string) {
+type Running = {
+  element: HTMLElement;
+  /** 飞行副本的布局框（大图那一端）；原地缩放时为空。 */
+  box: DOMRect | null;
+  closing: boolean;
+  animation: AnimationPlaybackControls;
+  /** 这一段（含掉头后的关闭）播完或被取消时兑现：被打断的动画 motion 不兑现 finished，等它会卡住关闭。 */
+  done: Promise<void>;
+  resolve: () => void;
+  cleanup: () => void;
+};
+
+/** 缩略图 ↔ 大图的共享元素过渡：一份图片副本挂在 body 上飞（能越过缩放视口的裁切），与首页大图同一条 snappy 弹簧。
+ *  打开中途关闭时同一份副本直接掉头，带着速度飞回；关闭飞回落地，不在半空淡出。
+ *  缩略图不在视口里、或大图放大后被视口裁切，就原地缩放（随遮罩淡出）。返回的 Promise 在这一段播完或被取消时兑现。 */
+export function useLightboxTransition(image: RefObject<HTMLImageElement>, viewport: RefObject<HTMLDivElement>, sourceRect: LightboxSourceRect, src: string) {
   const source = useRef(sourceRect);
   source.current = sourceRect;
-  const active = useRef<{ element: HTMLElement; cancel: () => void } | null>(null);
-  const cancel = useCallback(() => active.current?.cancel(), []);
+  const active = useRef<Running | null>(null);
+  const cancel = useCallback(() => {
+    const running = active.current;
+    if (!running) return;
+    active.current = null;
+    running.animation.stop();
+    running.cleanup();
+    running.resolve();
+  }, []);
   useEffect(() => cancel, [cancel, src]);
-  const transition = useCallback((closing: boolean) => {
+
+  const track = useCallback((running: Running) => {
+    const animation = running.animation;
+    void animation.finished.then(() => {
+      if (active.current !== running || running.animation !== animation) return;
+      // 关闭落地后副本留在缩略图上，由卸载收走；打开落地后交还真图。
+      if (!running.closing) {
+        running.cleanup();
+        active.current = null;
+      }
+      running.resolve();
+    });
+  }, []);
+
+  const start = useCallback((element: HTMLElement, box: DOMRect | null, closing: boolean, animation: AnimationPlaybackControls, cleanup: () => void) => {
+    let resolve = () => {};
+    const done = new Promise<void>(settle => { resolve = settle; });
+    const running: Running = { element, box, closing, animation, done, resolve, cleanup };
+    active.current = running;
+    track(running);
+    return done;
+  }, [track]);
+
+  const transition = useCallback((closing: boolean): Promise<void> => {
     const img = image.current;
-    const last = active.current?.element.getBoundingClientRect();
-    active.current?.cancel();
-    if (!img || !motionAvailable() || prefersReducedMotion()) return;
-    const duration = closing ? MOTION_DURATION.fast : MOTION_DURATION.base;
-    const ease = closing ? MOTION_EASE.subtle : MOTION_EASE.out;
+    if (!img || !motionAvailable() || prefersReducedMotion()) {
+      cancel();
+      return Promise.resolve();
+    }
+    const origin = typeof source.current === 'function' ? source.current() : source.current;
+    const running = active.current;
+    // 打开还在飞：同一份副本掉头飞回，motion 接着当前的位置与速度走，不先停。
+    if (closing && running?.box && !running.closing && visible(origin)) {
+      const box = running.box;
+      running.closing = true;
+      running.animation = animate(running.element, {
+        x: origin.left - box.left, y: origin.top - box.top,
+        scaleX: origin.width / box.width, scaleY: origin.height / box.height,
+      }, MOTION_SPRING.snappy);
+      track(running);
+      return running.done;
+    }
+    cancel();
     const target = img.getBoundingClientRect();
-    const origin = source.current;
     const stage = closing ? viewport.current?.getBoundingClientRect() : null;
     // A body-level copy would reveal the pixels currently clipped by the stage.
     const clipped = closing && (!stage || target.left < stage.left || target.right > stage.right ||
       target.top < stage.top || target.bottom > stage.bottom);
-    if (clipped || !origin || !visible(origin) || !visible(target)) {
-      const animation = clearOnFinish(animate(img, { scale: closing ? [1, .96] : [.96, 1] }, { duration, ease }), img, ['transform']);
-      const running = { element: img, cancel: () => { animation.stop(); img.style.removeProperty('transform'); active.current = null; } };
-      active.current = running;
-      void animation.finished.then(() => { if (active.current === running) active.current = null; });
-      return;
+    if (clipped || !visible(origin) || !visible(target)) {
+      const timing = closing ? { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } : { duration: MOTION_DURATION.base, ease: MOTION_EASE.out };
+      const animation = animate(img, { scale: closing ? [1, .96] : [.96, 1] }, timing);
+      return start(img, null, closing, animation, () => { img.style.removeProperty('transform'); });
     }
-    const from = closing ? last ?? target : origin, to = closing ? origin : target;
+    // 副本的布局框始终是大图那一端：打开从缩略图的偏移收回 0，关闭从 0 飞到缩略图的偏移。
+    const box = target;
+    const offset = { x: origin.left - box.left, y: origin.top - box.top, scaleX: origin.width / box.width, scaleY: origin.height / box.height };
     const copy = img.cloneNode(false) as HTMLImageElement;
     copy.alt = '';
     copy.setAttribute('aria-hidden', 'true');
     copy.className = 'media-checker pointer-events-none fixed z-[60] max-w-none rounded-lg';
-    Object.assign(copy.style, { left: `${to.left}px`, top: `${to.top}px`, width: `${to.width}px`, height: `${to.height}px`, transformOrigin: 'top left' });
+    Object.assign(copy.style, {
+      left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px`, transformOrigin: 'top left',
+      // 动画下一帧才开始跑：打开的起点先写进样式，这一帧不在大图位置闪一下。
+      transform: closing ? 'none' : `translate(${offset.x}px, ${offset.y}px) scale(${offset.scaleX}, ${offset.scaleY})`,
+    });
     document.body.append(copy);
     img.style.visibility = 'hidden';
-    const animation = animate(copy, { x: [from.left - to.left, 0], y: [from.top - to.top, 0],
-      scaleX: [from.width / to.width, 1], scaleY: [from.height / to.height, 1],
-      opacity: closing ? [1, 0] : [1, 1] }, { duration, ease });
-    const cancel = () => { animation.stop(); copy.remove(); img.style.removeProperty('visibility'); active.current = null; };
-    const running = { element: copy, cancel };
-    active.current = running;
-    void animation.finished.then(() => { if (active.current === running) { copy.remove(); if (!closing) img.style.removeProperty('visibility'); active.current = null; } });
-  }, [image, viewport]);
+    const animation = animate(copy, closing
+      ? { x: offset.x, y: offset.y, scaleX: offset.scaleX, scaleY: offset.scaleY }
+      : { x: [offset.x, 0], y: [offset.y, 0], scaleX: [offset.scaleX, 1], scaleY: [offset.scaleY, 1] },
+    MOTION_SPRING.snappy);
+    return start(copy, box, closing, animation, () => { copy.remove(); img.style.removeProperty('visibility'); });
+  }, [image, viewport, cancel, track, start]);
+
   return { transition, cancel };
 }

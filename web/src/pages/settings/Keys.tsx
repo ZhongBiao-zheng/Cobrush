@@ -54,7 +54,7 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
   const [savedAlias, setSavedAlias] = useState<string | null>(() => new URLSearchParams(window.location.search).get('saved'));
   useEffect(() => {
     if (!savedAlias) return;
-    const timer = window.setTimeout(() => setSavedAlias(null), 2000);
+    const timer = window.setTimeout(() => setSavedAlias(null), 1500);
     return () => window.clearTimeout(timer);
   }, [savedAlias]);
   const [query, setQuery] = useState('');

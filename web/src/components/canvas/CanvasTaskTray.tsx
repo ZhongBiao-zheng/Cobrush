@@ -2,12 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 
 import { Button } from '@/components/ui/button';
+import { DotFlow } from '@/components/ui/dot-flow';
 import { CheckIcon, ErrorIcon, LoadingIcon, StopIcon } from '@/components/ui/icons';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { SwapIcon } from '@/components/ui/swap-icon';
 import { Hint } from '@/components/ui/tooltip';
 import {
-  animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, motionAvailable, prefersReducedMotion, useAnimateOnChange,
+  animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, MOTION_SPRING, motionAvailable, prefersReducedMotion, useAnimateOnChange,
 } from '@/lib/motion';
 import { modelDisplayName } from '@/lib/modelCatalog';
 import { cn } from '@/lib/utils';
@@ -126,15 +127,10 @@ export function CanvasTaskTray({
 
   const animated = motionAvailable();
   const y = prefersReducedMotion() ? 0 : 4;
+  // 生成中与节点状态胶囊里的小图标同一种画法（迷你波点），一屏上「生成中」只有一种样子。
   const icon = phase === 'done' ? <CheckIcon size="sm" className="text-status-done" />
     : phase === 'failed' ? <ErrorIcon size="sm" />
-      : <LoadingIcon size="sm" className="animate-spin" />;
-  const capsule = (
-    <>
-      <SwapIcon swapKey={phase} variant={phase === 'done' ? 'pop' : 'subtle'}>{icon}</SwapIcon>
-      <span ref={labelRef} className="tabular-nums">{summary}</span>
-    </>
-  );
+      : <span className="relative block size-4 overflow-hidden rounded-full" aria-hidden="true"><DotFlow step={4} /></span>;
 
   return (
     <AnimatePresence initial={false}>
@@ -142,22 +138,35 @@ export function CanvasTaskTray({
         <motion.div
           key="canvas-task-tray"
           className="pointer-events-auto flex items-center rounded-full border border-border bg-glass p-1.5 backdrop-blur-glass shell-glow"
+          // 文案长短变了（「3 个生成中 · 2 个排队」↔「已全部完成」）宽度用 snappy 接住，不硬跳。
+          layout={!prefersReducedMotion()}
           initial={animated ? { opacity: 0, y } : false}
           animate={{ opacity: 1, y: 0, transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } }}
           exit={animated ? { opacity: 0, transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } } : undefined}
+          transition={{ layout: MOTION_SPRING.snappy }}
         >
-          {phase === 'done' ? (
-            <span role="status" className="flex h-8 items-center gap-2 px-3 text-xs text-foreground">{capsule}</span>
-          ) : (
-            <Popover open={popoverOpen} onOpenChange={next => {
-              setOpen(next);
-              // 失败清单看过、关掉托盘就算处理了；点行跳转不经过这里，可以回来接着点下一条。
-              if (!next && phase === 'failed') setFailures([]);
-            }}>
+          <span role="status" className="sr-only">{phase === 'done' ? '已全部完成' : ''}</span>
+          {/* 「全部完成」也留在同一个按钮里：图标在原位换成勾才播得出 pop，外壳不重挂。 */}
+          <Popover open={popoverOpen} onOpenChange={next => {
+            if (phase === 'done') return;
+            setOpen(next);
+            // 失败清单看过、关掉托盘就算处理了；点行跳转不经过这里，可以回来接着点下一条。
+            if (!next && phase === 'failed') setFailures([]);
+          }}>
               <PopoverTrigger asChild>
                 <Button variant="ghost" size="sm"
-                  className={cn('h-8 gap-2 rounded-full px-3 text-xs font-normal', phase === 'failed' && 'text-destructive hover:text-destructive')}>
-                  {capsule}
+                  aria-disabled={phase === 'done' || undefined}
+                  tabIndex={phase === 'done' ? -1 : undefined}
+                  data-press={phase === 'done' ? 'none' : undefined}
+                  className={cn(
+                    'h-8 gap-2 rounded-full px-3 text-xs font-normal',
+                    phase === 'failed' && 'text-destructive hover:text-destructive',
+                    phase === 'done' && 'cursor-default text-foreground hover:bg-transparent',
+                  )}>
+                  <motion.span layout={!prefersReducedMotion() && 'position'} className="flex items-center gap-2">
+                    <SwapIcon swapKey={phase} variant={phase === 'done' ? 'pop' : 'subtle'}>{icon}</SwapIcon>
+                    <span ref={labelRef} className="tabular-nums">{summary}</span>
+                  </motion.span>
                 </Button>
               </PopoverTrigger>
               <PopoverContent side="top" align="end" className="w-80 p-1">
@@ -186,8 +195,7 @@ export function CanvasTaskTray({
                   </div>
                 )}
               </PopoverContent>
-            </Popover>
-          )}
+          </Popover>
         </motion.div>
       )}
     </AnimatePresence>

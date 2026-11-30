@@ -1,6 +1,7 @@
 import { copySharedNodes, reproduceFrozen } from '@/api/collabTransfer';
 import { useRetained, useRetainedSession } from '@/components/ui/retained';
 import { RailHover } from '@/components/ui/rail-hover';
+import { SidePanelMotion } from '@/components/ui/side-panel-motion';
 import { ZOOM_DOCK_BUTTON_CLASS, ZOOM_DOCK_PERCENT_CLASS } from '@/components/zoomDock';
 import { Lightbox } from '@/components/Lightbox';
 import { FrozenGenerationDetails } from '@/components/canvas/FrozenGenerationDetails';
@@ -99,14 +100,16 @@ import {
   canvasStackMemberMotion,
   clearStackMemberMotion,
   playStackMemberExit,
+  playStackMemberReturn,
   type CanvasNodeContextValue,
   type CanvasStackMemberMotion,
   type FlowNode,
 } from '@/components/canvas/CanvasEditorViews';
-import { AnimatePresence, cubicBezier, motion } from 'motion/react';
-import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, motionAvailable, prefersReducedMotion, shakeOnError, viewportMotionMs, type AnimationPlaybackControls } from '@/lib/motion';
+import { AnimatePresence, motion } from 'motion/react';
+import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, motionAvailable, prefersReducedMotion, shakeOnError, type AnimationPlaybackControls } from '@/lib/motion';
 import { CanvasSnapGuides } from '@/components/canvas/CanvasSnapGuides';
 import { canvasSnapFollowerIds, createCanvasSnapController } from '@/pages/canvas/canvasSnapGuides';
+import { canvasViewportMove } from '@/pages/canvas/canvasViewportMove';
 import { CANVAS_SELECT_KIND_COMMANDS, canvasSameKindIds, canvasSameKindKey } from '@/pages/canvas/canvasSelectSame';
 import { canvasNodeRunDisplayError, canvasNodeRunState, isReversePromptJob } from '@/components/canvas/CanvasNodeRunStatus';
 import { layerDecompositionModelChoices } from '@/components/canvas/canvasLayerDecomposition';
@@ -549,8 +552,6 @@ const CANVAS_SNAPSHOT_SLOW_MS = 400;
 const CANVAS_HISTORY_HINT_MS = 1500;
 /** 读得比这快就不显示加载转圈（Q12：延迟 300ms 后显示）。 */
 const CANVAS_LOADING_DELAY_MS = 300;
-/** 屏上 A→B 的视口平移用 in-out 曲线（与 --ease-atelier-in-out 同值）。 */
-const CANVAS_VIEWPORT_EASE_IN_OUT = cubicBezier(...MOTION_EASE.inOut);
 /** 带动作或多条的提示要留出读完、点按钮的时间。 */
 const TOOL_NOTICE_LONG_MS = 6000;
 const REPRODUCE_CONFLICT_MESSAGE = '画布已更新，请重试';
@@ -580,10 +581,9 @@ export function CanvasEditor(props: {
 
 function ReadOnlyZoomDock() {
   const flow = useReactFlow();
-  const viewportMotion = () => ({ duration: viewportMotionMs(MOTION_DURATION.fast) });
-  return <CanvasZoomDock assetControl={null} minimapToggle={null} onZoomIn={() => void flow.zoomIn(viewportMotion())}
-    onZoomOut={() => void flow.zoomOut(viewportMotion())} onResetZoom={() => void flow.zoomTo(1, viewportMotion())}
-    onFitView={() => void flow.fitView({ ...viewportMotion(), padding: 0.12 })} />;
+  return <CanvasZoomDock assetControl={null} minimapToggle={null} onZoomIn={() => void flow.zoomIn(canvasViewportMove('step'))}
+    onZoomOut={() => void flow.zoomOut(canvasViewportMove('step'))} onResetZoom={() => void flow.zoomTo(1, canvasViewportMove('step'))}
+    onFitView={() => void flow.fitView({ ...canvasViewportMove('travel'), padding: 0.12 })} />;
 }
 
 function CanvasEditorInner({
@@ -601,6 +601,8 @@ function CanvasEditorInner({
   const [referencesOpen, setReferencesOpen] = useState(false);
   const [referencePreview, setReferencePreview] = useState<CreationAsset | null>(null);
   const [specsOpen, setSpecsOpen] = useState(false);
+  // 规范抽屉的会话号：每次打开加一作 key（重新读取）；关上后仍挂着，退场带着原内容播完。
+  const [specsSession, setSpecsSession] = useState(0);
   const [projects, setProjects] = useState<CanvasProject[]>([]);
   const [keys, setKeys] = useState<KeyView[]>([]);
   const [routes, setRoutes] = useState<ModelRoute[]>([]);
@@ -727,6 +729,7 @@ function CanvasEditorInner({
   const shownMattingPrompt = useRetained(mattingPrompt);
   const shownLayerPreviewId = useRetained(layerPreviewId);
   const shownCompareViewId = useRetained(compareViewId);
+  const shownReferencePreview = useRetained(referencePreview);
   const [angleBusy, setAngleBusy] = useState(false);
   const [angleError, setAngleError] = useState<string | null>(null);
   const [mediaReplaceTarget, setMediaReplaceTarget] = useState<MediaReplaceTarget | null>(null);
@@ -3102,7 +3105,7 @@ function CanvasEditorInner({
     const viewport = getViewport();
     await runViewportCommand(() => setViewport(
       { x: viewport.x + targetLeft - box.left, y: viewport.y + targetTop - box.top, zoom },
-      { duration: viewportMotionMs(MOTION_DURATION.base), ease: CANVAS_VIEWPORT_EASE_IN_OUT },
+      canvasViewportMove('travel'),
     ));
   }
 
@@ -3376,7 +3379,7 @@ function CanvasEditorInner({
     if (dx || dy) {
       const viewport = getViewport();
       void runViewportCommand(() => setViewport({ x: viewport.x + dx, y: viewport.y + dy, zoom },
-        { duration: viewportMotionMs(MOTION_DURATION.base) }));
+        canvasViewportMove('travel')));
     }
   }
 
@@ -4453,7 +4456,7 @@ function CanvasEditorInner({
     const dx = Math.max(12 - left, Math.min(0, window.innerWidth - 12 - left - width));
     const dy = Math.max(12 - top, Math.min(0, window.innerHeight - 12 - top - height));
     if (dx || dy) void runViewportCommand(() => setViewport({ x: tx + dx, y: ty + dy, zoom },
-      { duration: viewportMotionMs(MOTION_DURATION.fast) }));
+      canvasViewportMove('travel')));
     return unsubscribe;
   }, [createMenu, flowStore, runViewportCommand, setViewport]);
 
@@ -4467,7 +4470,7 @@ function CanvasEditorInner({
       const bounds = canvasArrangeBounds(lockedViews.map(node => ({
         id: node.id, ...node.position, ...canvasNodeRenderedSize(node, current.content_versions),
       })));
-      if (bounds) void runViewportCommand(() => fitBounds(bounds, { duration: viewportMotionMs(MOTION_DURATION.fast), padding: 0.14 }));
+      if (bounds) void runViewportCommand(() => fitBounds(bounds, { ...canvasViewportMove('travel'), padding: 0.14 }));
       notify.info('图层已锁定，未重排');
       return;
     }
@@ -4489,7 +4492,7 @@ function CanvasEditorInner({
       const group = [...expanded.nodes, ...current.nodes].find(node => node.id === expanded.groupId);
       if (group?.size) {
         const bounds = { ...group.position, ...group.size };
-        void runViewportCommand(() => fitBounds(bounds, { duration: viewportMotionMs(MOTION_DURATION.fast), padding: 0.14 }));
+        void runViewportCommand(() => fitBounds(bounds, { ...canvasViewportMove('travel'), padding: 0.14 }));
       }
     } catch (error) {
       setError((error as Error).message);
@@ -4739,28 +4742,27 @@ function CanvasEditorInner({
     return true;
   }
 
-  const viewportMotion = () => ({ duration: viewportMotionMs(MOTION_DURATION.fast) });
   const zoomInStep = () => {
     if (getZoom() >= CANVAS_MAX_ZOOM - 0.0005) return;
-    void runViewportCommand(() => zoomIn(viewportMotion()));
+    void runViewportCommand(() => zoomIn(canvasViewportMove('step')));
   };
   const zoomOutStep = () => {
     if (getZoom() <= CANVAS_MIN_ZOOM + 0.0005) return;
-    void runViewportCommand(() => zoomOut(viewportMotion()));
+    void runViewportCommand(() => zoomOut(canvasViewportMove('step')));
   };
   const zoomToActual = () => {
     if (Math.abs(getZoom() - 1) < 0.001) return;
-    void runViewportCommand(() => zoomTo(1, viewportMotion()));
+    void runViewportCommand(() => zoomTo(1, canvasViewportMove('step')));
   };
   const fitAllNodes = () => {
-    void runViewportCommand(() => fitView({ ...viewportMotion(), padding: 0.12 }));
+    void runViewportCommand(() => fitView({ ...canvasViewportMove('travel'), padding: 0.12 }));
   };
   /** 适配选中：视口对准当前选中节点的包围盒；没有选中时不动，返回 false。 */
   const fitSelectedNodes = (): boolean => {
     const selected = (latestDocument.current?.nodes ?? []).filter(node => latestSelectedNodeIds.current.has(node.id));
     const bounds = canvasArrangeBounds(selected.map(arrangeBox));
     if (!bounds) return false;
-    void runViewportCommand(() => fitBounds(bounds, { ...viewportMotion(), padding: 0.12 }));
+    void runViewportCommand(() => fitBounds(bounds, { ...canvasViewportMove('travel'), padding: 0.12 }));
     return true;
   };
 
@@ -4878,12 +4880,11 @@ function CanvasEditorInner({
   const toggleResultStack = useCallback((coverId: string) => {
     const cover = latestDocument.current?.nodes.find(node => node.id === coverId);
     if (!cover) return;
-    // 收回途中又点了一次：停在当前位置，按展开处理（成员本来就还挂着）。
+    // 收回途中又点了一次：从当前位置播回原位，按展开处理（成员本来就还挂着）；新动画直接接管收回，不先 stop。
     const collapsing = resultStackCollapses.current.get(coverId);
     if (collapsing) {
       resultStackCollapses.current.delete(coverId);
-      collapsing.controls.forEach(control => control.stop());
-      clearStackMemberMotion(collapsing.shells);
+      playStackMemberReturn(collapsing.shells);
       return;
     }
     const opening = !expandedResultStackIdsRef.current.has(coverId);
@@ -5801,6 +5802,19 @@ function CanvasEditorInner({
     setMediaOperationError(null);
     let placeholderHandedOver = false;
     let commandLocked = false;
+    // 占位卡原位淡出（fast，与 CanvasPlaceholderCard 的退场同值）再摘掉：成功时与结果交叉，失败时也不当场消失。
+    const retirePlaceholders = () => {
+      if (!mediaPlaceholdersRef.current.length) return;
+      if (!motionAvailable()) {
+        updateMediaPlaceholders([]);
+        return;
+      }
+      const leaving = mediaPlaceholdersRef.current.map(piece => ({ ...piece, leaving: true }));
+      updateMediaPlaceholders(leaving);
+      window.setTimeout(() => {
+        if (mediaPlaceholdersRef.current === leaving) updateMediaPlaceholders([]);
+      }, MOTION_DURATION.fast * 1000);
+    };
     try {
       const initial = latestDocument.current;
       if (!initial) return;
@@ -5889,12 +5903,8 @@ function CanvasEditorInner({
       // 结果节点接替占位卡：结果淡入、占位卡留在原位淡出，两层交叉，不露画布。
       markCanvasNodesEntering(createdNodes.map(node => node.id), placeholder ? 1 : undefined);
       if (placeholder && motionAvailable()) {
-        const leaving = mediaPlaceholdersRef.current.map(piece => ({ ...piece, leaving: true }));
         placeholderHandedOver = true;
-        updateMediaPlaceholders(leaving);
-        window.setTimeout(() => {
-          if (mediaPlaceholdersRef.current === leaving) updateMediaPlaceholders([]);
-        }, MOTION_DURATION.base * 1000);
+        retirePlaceholders();
       }
       setDocument(synced);
       setSelectedConnectionIds(new Set());
@@ -5908,7 +5918,7 @@ function CanvasEditorInner({
     } finally {
       if (commandLocked) documentCommandInFlight.current = false;
       mediaOperationInFlight.current = false;
-      if (!placeholderHandedOver) updateMediaPlaceholders([]);
+      if (!placeholderHandedOver) retirePlaceholders();
       setMediaOperationBusy(false);
       if (saveQueued.current) void flushSave().catch(() => {
         setError('图片处理已完成，但并发编辑尚未保存。请检查服务后重试。');
@@ -6142,15 +6152,16 @@ function CanvasEditorInner({
   const editSourceByResultNodeId = useMemo(() => new Map<string, CanvasImageEditNode>(
     JSON.parse(editSourceSignature),
   ), [editSourceSignature]);
-  const locateNodeHandler = useRef<(id: string) => void>(() => undefined);
-  locateNodeHandler.current = (nodeId: string) => {
+  const locateNodeHandler = useRef<(id: string, instant?: boolean) => void>(() => undefined);
+  locateNodeHandler.current = (nodeId: string, instant = false) => {
     const current = latestDocument.current;
     const node = current?.nodes.find(item => item.id === nodeId);
     if (!current || !node) return;
     selectOnlyNode(nodeId);
     const size = canvasNodeRenderedSize(node, current.content_versions);
+    // 从 Agent、确认卡、任务托盘定位：画布平移过去（看得出往哪边走了），不瞬移；刚打开画布时的定位直接到位。
     void runViewportCommand(() => setCenter(node.position.x + size.width / 2,
-      node.position.y + size.height / 2, { zoom: getZoom(), duration: 0 }));
+      node.position.y + size.height / 2, { zoom: getZoom(), ...(instant ? { duration: 0 } : canvasViewportMove('travel')) }));
   };
   const locateNode = useCallback((nodeId: string) => locateNodeHandler.current(nodeId), []);
   // 首页「打开所在位置」带 `?node=`：文档载入后定位一次，再把参数从地址栏去掉。
@@ -6162,8 +6173,8 @@ function CanvasEditorInner({
     params.delete('node');
     const query = params.toString();
     window.history.replaceState(window.history.state, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
-    requestAnimationFrame(() => locateNode(nodeId));
-  }, [documentLoaded, locateNode]);
+    requestAnimationFrame(() => locateNodeHandler.current(nodeId, true));
+  }, [documentLoaded]);
   const [projectAssets, setProjectAssets] = useState<CreationAsset[]>([]);
   const [assetsRevision, setAssetsRevision] = useState(0);
   const refreshProjectAssets = useCallback(async () => {
@@ -6333,7 +6344,7 @@ function CanvasEditorInner({
       bottom = Math.max(bottom, node.position.y + size.height);
     }
     void runViewportCommand(() => setCenter((left + right) / 2, (top + bottom) / 2,
-      { zoom: getZoom(), duration: viewportMotionMs(MOTION_DURATION.slow) }));
+      { zoom: getZoom(), ...canvasViewportMove('travel') }));
   };
 
   // 框选时选中数每帧在变；context 只关心「是否多选」，依赖写成 size 会让所有节点跟着每帧重渲染。
@@ -6730,15 +6741,17 @@ function CanvasEditorInner({
   const shownLayerPreviewNode = document.nodes.find(node => node.id === shownLayerPreviewId);
   const maskEditSourceTitle = document.nodes.find(node => node.id === maskEditData?.source_node_id)?.title;
 
+  const setMinimap = (show_minimap: boolean) => commit(current => ({
+    ...current,
+    settings: { ...current.settings, show_minimap },
+  }), true);
+  const toggleMinimap = () => setMinimap(!document.settings.show_minimap);
   const minimapToggle = (
     <Hint label={document.settings.show_minimap ? '关闭小地图' : '打开小地图'}><Toggle
       aria-label={document.settings.show_minimap ? '关闭小地图' : '打开小地图'}
       pressed={document.settings.show_minimap}
       className={CANVAS_CHROME_BUTTON_CLASS}
-      onPressedChange={show_minimap => commit(current => ({
-        ...current,
-        settings: { ...current.settings, show_minimap },
-      }), true)}
+      onPressedChange={setMinimap}
     ><MinimapIcon /></Toggle></Hint>
   );
   const toggleAssetLibrary = () => {
@@ -6773,7 +6786,7 @@ function CanvasEditorInner({
         { padding: 0.14, minZoom: CANVAS_MIN_ZOOM, maxZoom: CANVAS_MAX_ZOOM })
       : getZoom();
     void runViewportCommand(() => setCenter(node.position.x + size.width / 2, node.position.y + size.height / 2,
-      { zoom, duration: viewportMotionMs(MOTION_DURATION.slow) }));
+      { zoom, ...canvasViewportMove('travel') }));
     return node.id;
   };
   jumpToNodeRef.current = jumpToNode;
@@ -7037,7 +7050,7 @@ function CanvasEditorInner({
               maskColor="var(--scrim)"
               onClick={(event, position) => {
                 event.stopPropagation();
-                void runViewportCommand(() => setCenter(position.x, position.y, { zoom: getZoom(), duration: viewportMotionMs(MOTION_DURATION.fast) }));
+                void runViewportCommand(() => setCenter(position.x, position.y, { zoom: getZoom(), ...canvasViewportMove('travel') }));
               }}
             />
             </CanvasChromeFade>
@@ -7229,7 +7242,7 @@ function CanvasEditorInner({
                       <EditIcon aria-hidden="true" />重命名
                     </DropdownMenuItem>
                     <DropdownMenuItem className="gap-2" onSelect={() => setReferencesOpen(true)}><LibraryIcon />项目参考库</DropdownMenuItem>
-                    <DropdownMenuItem className="gap-2" onSelect={() => setSpecsOpen(true)}>
+                    <DropdownMenuItem className="gap-2" onSelect={() => { setSpecsSession(session => session + 1); setSpecsOpen(true); }}>
                       <TextFileIcon aria-hidden="true" />规范
                     </DropdownMenuItem>
                     <DropdownMenuItem
@@ -7319,9 +7332,8 @@ function CanvasEditorInner({
                 className={cn('h-9 gap-1.5 px-3', agentOpen && !agentHidden && 'bg-secondary text-primary hover:text-primary')}
               >
                 <AiIcon />Agent
-                {agentIndicator === 'running' && (
-                  <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-primary motion-reduce:animate-none" />
-                )}
+                {/* 运行中与 Agent 面板待办里进行中的一项同一个转圈（文字进程不用波点）；减弱动态效果时照转。 */}
+                {agentIndicator === 'running' && <LoadingIcon size="sm" aria-hidden="true" className="animate-spin text-primary" />}
                 {agentIndicator === 'awaiting' && (
                   <span className="flex items-center gap-1 text-xs text-primary">
                     <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />待确认
@@ -7335,12 +7347,13 @@ function CanvasEditorInner({
         {!materialPick && (
           <div className="canvas-mobile-rail absolute left-3 top-1/2 isolate z-20 flex max-h-[calc(100dvh-8rem)] -translate-y-1/2 flex-col items-center gap-1 overflow-y-auto rounded-full border border-border bg-glass p-1.5 backdrop-blur-glass shell-glow md:contents md:max-h-none md:overflow-visible">
           <div className="canvas-tool-dock contents md:absolute md:isolate md:z-20 md:flex md:max-h-[calc(100dvh-17rem)] md:flex-col md:items-center md:gap-0 md:overflow-y-auto md:rounded-full md:border md:border-border md:bg-glass md:p-1.5 md:backdrop-blur-glass md:shell-glow">
-            <RailHover />
+            <RailHover suppressTip={addOpen} />
             <span className="xl:hidden">
               <ToolButton buttonRef={addTriggerRef} label={addOpen ? '关闭添加菜单' : '添加节点'} active={addOpen} expanded={addOpen} controlsId="canvas-add-menu" onClick={() => { setCreateMenu(null); setAddOpen(value => !value); }}><SwapIcon swapKey={addOpen}>{addOpen ? <CloseIcon /> : <AddIcon />}</SwapIcon></ToolButton>
             </span>
             <ToolButton label="选择工具" active={!addOpen && !createMenu} onClick={() => { setAddOpen(false); setCreateMenu(null); }}><SelectIcon /></ToolButton>
-            <div className="my-1 h-px w-7 bg-border" />
+            {/* 分隔线只在后面还有一组按钮时出现：窄屏接视图与资产入口，宽屏接添加按钮组；md–xl 两组都不在。 */}
+            <div className="my-1 h-px w-7 bg-border md:hidden xl:block" />
             <div className="hidden xl:contents">
               {/* 按使用频率排：文本、图片、视频、上传，再是语音、音乐，低频的对比放最后。 */}
               <ToolButton label="添加文本节点" onClick={() => addTextNode(null)}><TextIcon /></ToolButton>
@@ -7352,15 +7365,16 @@ function CanvasEditorInner({
               <ToolButton label="添加对比节点" onClick={() => addCompareNode(null)}><CompareIcon /></ToolButton>
               <PluginCanvasActionItems hostPlugins={hostPlugins} onRun={runPluginCanvasAction} layout="toolbar" />
             </div>
+            {/* 窄屏没有底部两组浮条，视图与资产入口并进这条工具栏。放在 dock 里（窄屏 dock 是 contents，排版不变），
+                与其他按钮共用 RailHover 的悬停底色与名字提示。 */}
+            {narrowViewport && (
+              <div className="contents">
+                <ToolButton label="适应全部节点" onClick={fitAllNodes}><ExpandIcon /></ToolButton>
+                <ToolButton label={document.settings.show_minimap ? '关闭小地图' : '打开小地图'} active={document.settings.show_minimap} popup={false} onClick={toggleMinimap}><MinimapIcon /></ToolButton>
+                <ToolButton buttonRef={assetLibraryTriggerRef} label="资产" active={Boolean(libraryMode)} expanded={Boolean(libraryMode)} controlsId="canvas-library-panel" popup={false} onClick={toggleAssetLibrary}><LibraryIcon /></ToolButton>
+              </div>
+            )}
           </div>
-          {/* 窄屏没有底部两组浮条，视图与资产入口并进这条工具栏。 */}
-          {narrowViewport && (
-            <div className="contents">
-              <ToolButton label="适应全部节点" onClick={fitAllNodes}><ExpandIcon /></ToolButton>
-              {minimapToggle}
-              <ToolButton buttonRef={assetLibraryTriggerRef} label="资产" active={Boolean(libraryMode)} expanded={Boolean(libraryMode)} controlsId="canvas-library-panel" popup={false} onClick={toggleAssetLibrary}><LibraryIcon /></ToolButton>
-            </div>
-          )}
           <AnimatePresence>
           {addOpen && (
             <motion.div
@@ -7434,7 +7448,7 @@ function CanvasEditorInner({
         {/* 资产库与 Agent 面板：窄屏共用右侧一个位置（互切时交叉淡化）；宽屏并列，资产库挪到左侧。 */}
         <AnimatePresence initial={false}>
         {libraryMode && (
-          <CanvasSidePanelMotion key="library">
+          <SidePanelMotion key="library">
           <AssetPanel
             key={libraryPanelKey}
             openTemplates={libraryMode === 'templates'}
@@ -7463,14 +7477,14 @@ function CanvasEditorInner({
               await handleUploads(files, menu, undefined, '已放到画布', kinds);
             }}
           />
-          </CanvasSidePanelMotion>
+          </SidePanelMotion>
         )}
 
         {agentOpen && (
-          <CanvasSidePanelMotion key="agent">
+          <SidePanelMotion key="agent" hidden={agentHidden}>
           <CanvasAgentPanel
             key={projectId}
-            className={cn('canvas-library-panel', agentHidden && 'hidden')}
+            className="canvas-library-panel"
             projectId={projectId}
             selectedNodes={document.nodes
               .filter(node => selectedNodeIds.has(node.id))
@@ -7483,21 +7497,22 @@ function CanvasEditorInner({
             onOpenKeySettings={() => leaveCanvas(() => setLocation('/settings/providers'))}
             onLocateNode={locateNode}
           />
-          </CanvasSidePanelMotion>
+          </SidePanelMotion>
         )}
         </AnimatePresence>
 
         <Dialog open={referencesOpen} onOpenChange={setReferencesOpen}><DialogContent className="max-h-[85dvh] overflow-y-auto">
           <DialogTitle>项目参考库</DialogTitle>
-          {referencesOpen && <ProjectReferenceLibrary visible projectId={projectId} refreshKey={assetsRevision} onAssetsChanged={refreshProjectAssets}
-            onOpen={setReferencePreview} onUse={asset => { void insertCreationAsset(asset.asset_id, {}, selectedNode && selectedDraft ? selectedNode.id : undefined); }} />}
+          {/* 弹窗内容只在打开与退场期间挂着（Radix Presence），不再按 referencesOpen 条件挂：关闭那一刻不清空。 */}
+          <ProjectReferenceLibrary visible projectId={projectId} refreshKey={assetsRevision} onAssetsChanged={refreshProjectAssets}
+            onOpen={setReferencePreview} onUse={asset => { void insertCreationAsset(asset.asset_id, {}, selectedNode && selectedDraft ? selectedNode.id : undefined); }} />
         </DialogContent></Dialog>
         <Dialog open={!!referencePreview} onOpenChange={open => { if (!open) setReferencePreview(null); }}><DialogContent>
-          <DialogTitle>{referencePreview?.title}</DialogTitle>
-          {referencePreview && assetMediaContent(referencePreview) && <MediaPreview assetId={referencePreview.asset_id}
-            content={assetMediaContent(referencePreview)!} alt={referencePreview.title} className="max-h-[75vh] w-full object-contain" />}
+          <DialogTitle>{shownReferencePreview?.title}</DialogTitle>
+          {shownReferencePreview && assetMediaContent(shownReferencePreview) && <MediaPreview assetId={shownReferencePreview.asset_id}
+            content={assetMediaContent(shownReferencePreview)!} alt={shownReferencePreview.title} className="max-h-[75vh] w-full object-contain" />}
         </DialogContent></Dialog>
-        {specsOpen && <ProjectSpecsDrawer key={projectId} projectId={projectId} onClose={() => setSpecsOpen(false)} />}
+        {specsSession > 0 && <ProjectSpecsDrawer key={`${projectId}:${specsSession}`} projectId={projectId} open={specsOpen} onClose={() => setSpecsOpen(false)} />}
 
         <TeamShareDialog
           request={shareRequest}
@@ -7549,8 +7564,7 @@ function CanvasEditorInner({
                   setHistoryHint(null);
                   void runViewportCommand(() => setCenter(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2, {
                     zoom: getZoom(),
-                    duration: viewportMotionMs(MOTION_DURATION.slow),
-                    ease: CANVAS_VIEWPORT_EASE_IN_OUT,
+                    ...canvasViewportMove('travel'),
                     // 只平移：默认的 smooth 插值远距离时会先拉远再推近。
                     interpolate: 'linear',
                   }));
@@ -8593,24 +8607,6 @@ function CanvasZoomDock({
     </div>
     </div>
     </>
-  );
-}
-
-/** 右侧面板（资产库、画布 Agent）的进出场：从右侧 16px 滑入并淡入 200ms，收起 150ms 淡出。
- *  面板本身是 fixed 定位，外层铺满视口：带 transform 的祖先会成为 fixed 的定位参照，铺满才不改面板位置。
- *  外层不接事件，只有面板本身接。减弱动态效果时只淡变。 */
-function CanvasSidePanelMotion({ children }: { children: ReactNode }) {
-  const animated = motionAvailable();
-  const reduced = prefersReducedMotion();
-  return (
-    <motion.div
-      className="pointer-events-none fixed inset-0 z-40 [&>*]:pointer-events-auto"
-      initial={animated ? { opacity: 0, x: reduced ? 0 : 16 } : false}
-      animate={{ opacity: 1, x: 0, transition: { duration: MOTION_DURATION.base, ease: MOTION_EASE.out } }}
-      exit={animated ? { opacity: 0, transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } } : undefined}
-    >
-      {children}
-    </motion.div>
   );
 }
 

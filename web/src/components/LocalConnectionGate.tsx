@@ -36,6 +36,17 @@ function useOutageLevel(connection: ConnectionSnapshot): OutageLevel {
   return elapsed < OUTAGE_QUIET_MS ? 'quiet' : 'reconnecting';
 }
 
+/** 阻断刚开始、还在静默期内：返回 true。持续超过 OUTAGE_QUIET_MS 后返回 false（该变灰了）；阻断结束立即复位。 */
+function useTransientBlock(active: boolean) {
+  const [expired, setExpired] = useState(false);
+  useEffect(() => {
+    if (!active) { setExpired(false); return; }
+    const timer = setTimeout(() => setExpired(true), OUTAGE_QUIET_MS);
+    return () => clearTimeout(timer);
+  }, [active]);
+  return active && !expired;
+}
+
 /** 浏览器报告的联网状态：本机断网时与「Atelier 服务无响应」「单个供应商故障」分开提示。 */
 function useOnline() {
   const [online, setOnline] = useState(() => window.navigator.onLine !== false);
@@ -64,6 +75,10 @@ export function LocalConnectionGate({ children }: { children: ReactNode }) {
   // 启动页：自动重连到警示级或已暂停才露错误与「重试」，之前一律「启动中…」。
   const startupFailed = level === 'warning' || level === 'paused';
   const blocked = !ready || viewOnly;
+  // 拦操作当帧生效（下面的捕获与全局监听）；变灰的外观跟断线胶囊同一个静默期：抖一下就恢复时整屏不闪灰。
+  // 只读、已暂停、已到警示级这些不是一闪而过的状态，直接变灰；变灰本身由控件的 opacity 过渡淡入（150ms）。
+  const transientBlock = useTransientBlock(blocked && !viewOnly && (level === 'none' || level === 'quiet'));
+  const dimmed = viewOnly || (blocked && !transientBlock);
   const showViewOnly = activated && ((ready && viewOnly) || takingOver);
   const viewOnlyAnchor = useWordmarkAnchor(showViewOnly && !immersiveCanvas);
 
@@ -166,7 +181,7 @@ export function LocalConnectionGate({ children }: { children: ReactNode }) {
 
   return (
     <>
-      <fieldset disabled={blocked} className="m-0 min-w-0 border-0 p-0"
+      <fieldset disabled={dimmed} className="m-0 min-w-0 border-0 p-0"
         aria-busy={!ready} onPointerDownCapture={stopEditing} onKeyDownCapture={stopEditing}
         onClickCapture={preventEditing} onChangeCapture={preventEditing}
         onBeforeInputCapture={preventEditing} onDropCapture={preventEditing} onSubmitCapture={preventEditing}>
@@ -180,8 +195,9 @@ export function LocalConnectionGate({ children }: { children: ReactNode }) {
           </div>
         </>}
       </StartupScreen>}
-      <AnimatePresence>
-        {outageNotice ? <OutageCapsule key="outage" level={level} connection={connection} onRetry={reconnect} />
+      {/* 胶囊换级（重连中 → 无响应 → 已暂停）或换成「网络已断开」：旧的淡出后新的再淡入，不叠在一起、宽度不当帧跳。 */}
+      <AnimatePresence mode="wait">
+        {outageNotice ? <OutageCapsule key={`outage-${connection.versionConflict ? 'conflict' : level}`} level={level} connection={connection} onRetry={reconnect} />
           : activated && ready && !online && <StatusCapsule key="offline" tone="warning"><p role="status">网络已断开</p></StatusCapsule>}
       </AnimatePresence>
       {/* 只读是常驻状态而非故障：顶栏字标右侧的胶囊，不压导航。它必须留在 fieldset 之外
@@ -190,9 +206,9 @@ export function LocalConnectionGate({ children }: { children: ReactNode }) {
       <AnimatePresence>
       {showViewOnly && <Hint key="view-only" label="另一页面正在编辑"><motion.div
         data-connection-controls
-        // 与断线胶囊同一套进退场：200ms 落位淡入，150ms 淡出。
+        // 与断线胶囊、画布浮条同一套进退场：150ms 带 4px 落位淡入，150ms 淡出。
         initial={motionAvailable() ? { opacity: 0, y: -4 } : false}
-        animate={{ opacity: 1, y: 0, transition: { duration: MOTION_DURATION.base, ease: MOTION_EASE.out } }}
+        animate={{ opacity: 1, y: 0, transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } }}
         exit={motionAvailable() ? { opacity: 0, transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } } : undefined}
         className={`fixed z-50 flex h-10 items-center gap-2.5 rounded-full border border-border bg-glass pl-1.5 pr-1.5 text-sm backdrop-blur-glass sm:pl-3.5 ${immersiveCanvas ? 'inset-x-3 top-3 mx-auto w-fit' : viewOnlyAnchor ? '' : 'left-20 top-2 sm:left-24 lg:left-32 lg:top-5'}`}
         style={viewOnlyAnchor && !immersiveCanvas ? { left: viewOnlyAnchor.left, top: viewOnlyAnchor.top } : { marginTop: 'env(safe-area-inset-top)' }}>
@@ -264,7 +280,7 @@ function StatusCapsule({ tone, children }: { tone: 'neutral' | 'warning'; childr
   return <motion.div
     data-connection-controls
     initial={{ opacity: 0, y: -4 }}
-    animate={{ opacity: 1, y: 0, transition: { duration: MOTION_DURATION.base, ease: MOTION_EASE.out } }}
+    animate={{ opacity: 1, y: 0, transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } }}
     exit={{ opacity: 0, transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } }}
     className={cn(
       'fixed inset-x-3 top-3 z-50 mx-auto flex min-h-9 w-fit max-w-full flex-wrap items-center justify-center gap-2.5 rounded-full border bg-popover py-1 pl-3.5 pr-1 text-sm',

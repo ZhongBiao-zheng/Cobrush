@@ -1,10 +1,10 @@
 import { displaySubjectPrompt } from '@/components/assets/SubjectMentions';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, useAnimateOnChange } from '@/lib/motion';
+import { useEffect, useState, type ReactNode } from 'react';
 import { getCanvasAgentBatchItems, agentSessionPath } from '@/api/canvas';
 import { creationAssetMediaUrl } from '@/api/creationAssets';
 import { AgentReplyActions, AgentStatusSwap, AgentWorkingLabel, agentWorkingPhase, elapsedBetween, formatAgentElapsed } from '@/components/agent/AgentTurnStatus';
-import { AgentMarkdown, AgentStreamingMarkdown, TOOL_LABELS, agentToolStatusLabel, useAgentToolLabels } from '@/components/agent/AgentMarkdown';
+import { TOOL_LABELS, agentToolStatusLabel, useAgentToolLabels } from '@/components/agent/AgentMarkdown';
+import { AgentReplyBody, useAgentStreamHandoff } from '@/components/agent/AgentStreamHandoff';
 import { AgentSuggestions, parseAgentReply } from '@/components/agent/AgentSuggestions';
 import { AgentChoices } from '@/components/agent/AgentTurnOutcome';
 import { CanvasAgentApprovalCard } from '@/components/agent/CanvasAgentApprovalCard';
@@ -86,39 +86,6 @@ function TurnAttachmentStack({ urls, onLightbox }: { urls: { src: string; alt: s
   );
 }
 
-/** 一轮结束时推荐追问出现：整组 200ms 淡入并从下方 4px 落位；加载历史时已在的不动。 */
-function SuggestionsFade({ shown, children }: { shown: boolean; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useAnimateOnChange(shown, (next, _previous, reduced) => {
-    const element = ref.current;
-    if (!next || !element) return;
-    clearOnFinish(animate(element, reduced ? { opacity: [0, 1] } : { opacity: [0, 1], y: [4, 0] },
-      { duration: reduced ? MOTION_DURATION.fast : MOTION_DURATION.base, ease: MOTION_EASE.out }), element);
-  }, { keepWhenReduced: true });
-  return <div ref={ref}>{children}</div>;
-}
-
-/** 一轮刚结束：暂存的流式尾帧盖在最终回复上同位淡出，最终回复淡入（底边对齐——流式文字的末段就是最终回复）。
- *  旧层从第一帧起不进读屏、不接收交互。 */
-function SettlingReply({ streamed, children }: { streamed: string; children: ReactNode }) {
-  const replyRef = useRef<HTMLDivElement>(null);
-  const streamRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (!replyRef.current || !streamRef.current) return;
-    streamRef.current.inert = true;
-    clearOnFinish(animate(replyRef.current, { opacity: [0, 1] }, { duration: MOTION_DURATION.base, ease: MOTION_EASE.out }), replyRef.current);
-    animate(streamRef.current, { opacity: [1, 0] }, { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle });
-  }, []);
-  return (
-    <div className="grid">
-      <div ref={replyRef} className="col-start-1 row-start-1 self-end">{children}</div>
-      <div ref={streamRef} aria-hidden="true" className="pointer-events-none col-start-1 row-start-1 self-end">
-        <AgentStreamingMarkdown text={parseAgentReply(streamed).body || streamed} />
-      </div>
-    </div>
-  );
-}
-
 function StepGroup({ steps, awaiting }: { steps: StudioAgentStep[]; awaiting: boolean }) {
   const first = steps[0];
   const [expanded, setExpanded] = useState(false);
@@ -175,7 +142,7 @@ function GenerationPlanCard({ jobs }: { jobs: Job[] }) {
   const noun = jobs.every(job => job.kind === 'video') ? '视频'
     : jobs.some(job => job.kind === 'video') ? '作品' : '图片';
   const pending = jobs.some(job => job.status === 'pending' || job.status === 'pending_confirm');
-  const status = pending ? '生成中' : doneCount === jobs.length ? '生成完成' : '已结束';
+  const status = pending ? '生成中…' : doneCount === jobs.length ? '生成完成' : '已结束';
   const statusText = `(${doneCount}/${jobs.length}) ${noun}${status}`;
   return (
     <div className="space-y-2 pt-1">
@@ -270,28 +237,28 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
   const startedAt = user?.created_at;
   const elapsed = running || awaiting ? null : elapsedBetween(startedAt, messages.at(-1)?.created_at);
   const replyText = visibleReplies.map(item => item.body).join('\n\n');
-  const workingPhase = agentWorkingPhase(Boolean(running && agent.streaming));
+  const streamBody = running && agent.streaming ? parseAgentReply(agent.streaming).body || agent.streaming : '';
+  const workingPhase = agentWorkingPhase(Boolean(streamBody));
   const choices = last && turn.status === 'idle' ? lastAssistant?.choices ?? null : null;
-  // 一轮结束：流式尾帧与最终回复同位交叉淡化（见 SettlingReply）。尾帧按本轮与最终回复的 message_id 暂存：
-  // 只有流式期间还不存在、结束时新出现的那条助手回复才接这一帧。
-  const lastReplyId = visibleReplies.at(-1)?.message.message_id;
-  const lastStreamed = useRef<{ text: string; before: string | undefined } | null>(null);
-  useEffect(() => {
-    if (running && agent.streaming) lastStreamed.current = { text: agent.streaming, before: lastReplyId };
-  }, [running, agent.streaming, lastReplyId]);
-  const [settling, setSettling] = useState<{ text: string; messageId: string } | null>(null);
-  useAnimateOnChange(running, nowRunning => {
-    const streamed = lastStreamed.current;
-    lastStreamed.current = null;
-    const final = visibleReplies.at(-1)?.message;
-    if (nowRunning || !streamed || final?.role !== 'assistant' || final.message_id === streamed.before) return;
-    setSettling({ text: streamed.text, messageId: final.message_id });
+  // 一轮结束：流式块所在的槽位交给最终回复（见 useAgentStreamHandoff）——正文是在流式文字后面追加的就由同一个实例接着画，
+  // 已显影的词不重播；对不上才与流式尾帧交叉淡化。
+  const lastReply = visibleReplies.at(-1);
+  const handoff = useAgentStreamHandoff({
+    scope: turn.turn_id,
+    live: running,
+    streamed: streamBody,
+    lastReply: lastReply && { id: lastReply.message.message_id, body: lastReply.body },
   });
-  useEffect(() => {
-    if (!settling) return;
-    const timer = window.setTimeout(() => setSettling(null), MOTION_DURATION.base * 1000);
-    return () => window.clearTimeout(timer);
-  }, [settling]);
+  const replyItems = visibleReplies.map(item => {
+    const id = item.message.message_id;
+    return <div key={handoff.keyOf(id)}><AgentReplyBody text={item.body} phase={handoff.phaseOf(id)} streamed={handoff.streamedOf(id)} /></div>;
+  });
+  if (streamBody) replyItems.push(<div key={handoff.streamKey}><AgentReplyBody text={streamBody} phase="streaming" /></div>);
+  // 复制行只给在这里看着结束的一轮播入场：打开历史、切会话、往上加载更早的记录时直接在位。
+  const [sawLive, setSawLive] = useState(running || awaiting);
+  if ((running || awaiting) && !sawLive) setSawLive(true);
+  const showActions = !running && !awaiting && Boolean(replyText);
+  const showRetry = Boolean(onRetry && last && (turn.status === 'failed' || turn.status === 'interrupted'));
   const attachmentUrls = [
     ...turn.attachment_ids.map(id => ({
       src: agentSessionPath(null, session.session_id) + '/attachments/' + encodeURIComponent(id),
@@ -303,7 +270,7 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
     })),
   ];
   return <section className="space-y-4">
-    <div className="ml-auto flex max-w-[60%] flex-col items-end gap-2">
+    <div className="ml-auto flex max-w-[85%] flex-col items-end gap-2 sm:max-w-[60%]">
       <TurnAttachmentStack urls={attachmentUrls} onLightbox={setLightboxSrc} />
       {user?.text && <p className="whitespace-pre-wrap break-words rounded-2xl bg-secondary px-4 py-3 text-sm text-foreground">{user.text}</p>}
     </div>
@@ -312,13 +279,15 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
         aria-disabled={awaiting} onClick={() => { if (!awaiting) setOverride({ status: turn.status, open: !open }); }}>
         <AgentStatusSwap swapKey={running ? workingPhase.label : `${turn.status}:${title}`}>
           {running ? <AgentWorkingLabel {...workingPhase} since={startedAt} /> : <>
-            {turn.status === 'idle' && !generationFailed && <span data-draw className="inline-flex"><CheckIcon size="sm" /></span>}
+            {turn.status === 'idle' && !generationFailed && <CheckIcon size="sm" />}
             {title}
-            {elapsed !== null && <span className="tabular-nums opacity-70">· {formatAgentElapsed(elapsed)}</span>}
+            {elapsed !== null && <span className="tabular-nums">· {formatAgentElapsed(elapsed)}</span>}
           </>}
         </AgentStatusSwap>
         <ChevronRightIcon size="sm" className={`transition-transform ${open ? 'rotate-90' : ''}`} />
       </Button>
+      {/* 报错只放一份、紧跟标题行：不随过程区收起展开，收起的过程里不会同时出现两份。 */}
+      {errors.map(m => <p key={m.message_id} className="whitespace-pre-wrap text-xs text-destructive">{m.text}</p>)}
       {/* 过程区展开收起走高度动画：确认卡裁决、一轮结束时收起，不整块消失。 */}
       <Collapse open={open}><div className="space-y-2.5 border-l border-border pl-3.5 text-xs text-muted-foreground">
         {user?.title && (
@@ -330,7 +299,6 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
         {groupSteps(turn.steps).map(group => <StepGroup key={group[0].step_id} steps={group}
           awaiting={awaiting && session.pending_approvals.some(item => item.call_id === group[0].step_id)} />)}
         <GenerationPlanCard jobs={sortedJobs} />
-        {errors.map(m => <p key={m.message_id} className="whitespace-pre-wrap text-destructive">{m.text}</p>)}
         {executing && <p className="flex items-center gap-1.5 text-muted-foreground">
           <LoadingIcon size="sm" className="animate-spin" />执行中…
         </p>}
@@ -338,37 +306,32 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
           disabled={agent.pending} onDecide={decide}
           loadBatchItems={id => getCanvasAgentBatchItems(null, session.session_id, id)} />}
       </div></Collapse>
-      {!open && errors.map(m => <p key={m.message_id} className="whitespace-pre-wrap text-xs text-destructive">{m.text}</p>)}
     </div>
-    {visibleReplies.length > 0 && (
-      <div className="space-y-2 text-muted-foreground">
-        {visibleReplies.map(item => settling?.messageId === item.message.message_id
-          ? <SettlingReply key={item.message.message_id} streamed={settling.text}><AgentMarkdown text={item.body} /></SettlingReply>
-          : <div key={item.message.message_id}><AgentMarkdown text={item.body} /></div>)}
+    {replyItems.length > 0 && <div className="space-y-2 text-muted-foreground">{replyItems}</div>}
+    {/* 回复下面一行槽位：进行中放工具状态（下一段文字到达时原位换成完成态），结束后原位换成复制行，高度不变、下面的作品不跳。 */}
+    {(running ? Boolean(agent.tool || streamBody) : showActions) && (
+      <div className="flex min-h-7 items-center">
+        {running ? agent.tool && (
+          <p className="text-xs text-muted-foreground">
+            <SwapLabel active={agent.tool.running}
+              on={agentToolStatusLabel(agent.tool.name, toolLabels, true)}
+              off={agentToolStatusLabel(agent.tool.name, toolLabels, false)} />
+          </p>
+        ) : <AgentReplyActions text={replyText} appear={sawLive} />}
       </div>
-    )}
-    {!running && !awaiting && replyText && <AgentReplyActions text={replyText} />}
-    {running && agent.streaming && (
-      <div className="text-muted-foreground">
-        <AgentStreamingMarkdown text={parseAgentReply(agent.streaming).body || agent.streaming} />
-      </div>
-    )}
-    {/* 运行中的工具单独一行：下一段文字到达时原位换成完成态，不被清空。 */}
-    {running && agent.tool && (
-      <p className="text-xs text-muted-foreground">
-        <SwapLabel active={agent.tool.running}
-          on={agentToolStatusLabel(agent.tool.name, toolLabels, true)}
-          off={agentToolStatusLabel(agent.tool.name, toolLabels, false)} />
-      </p>
     )}
     {hasJobs && <div data-testid="agent-multi-job-batch" className="pt-1">{renderJobs(sortedJobs)}</div>}
-    {onPickChoice && choices && <AgentChoices key={lastAssistant?.message_id} choices={choices} onPick={onPickChoice} />}
-    {onRetry && last && (turn.status === 'failed' || turn.status === 'interrupted') && (
-      <Button variant="secondary" size="sm" className="h-8 text-xs" disabled={agent.pending} onClick={onRetry}>重试</Button>
-    )}
-    {onPickSuggestion && <SuggestionsFade shown={suggestions.length > 0}>
-      <AgentSuggestions suggestions={suggestions} onPick={onPickSuggestion} />
-    </SuggestionsFade>}
+    {/* 选项、重试、追问：一轮结束时从 0 高度展开，发出下一条消息时收起（收起期间沿用最后一份），不当场消失。
+        外层常驻：收起后不留空隙，section 的间距也不跳。 */}
+    <div>
+      {onPickChoice && <AgentChoices choices={choices} onPick={onPickChoice} />}
+      <Collapse open={showRetry}>
+        <div className="pt-2">
+          <Button variant="secondary" size="sm" className="h-8 text-xs" disabled={agent.pending} onClick={onRetry}>重试</Button>
+        </div>
+      </Collapse>
+      {onPickSuggestion && <AgentSuggestions suggestions={suggestions} onPick={onPickSuggestion} />}
+    </div>
     {lightboxSrc && <Lightbox src={lightboxSrc} onClose={() => setLightboxSrc(null)} />}
   </section>;
 }

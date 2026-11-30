@@ -75,7 +75,8 @@ export function Collapse({ open, appear = false, keepMounted = false, onFocusEsc
     const controls = animate(
       element,
       { height: [from, 0], opacity: 0 },
-      { duration: MOTION_DURATION.base, ease: MOTION_EASE.inOut },
+      // 收起与展开同一节奏（slow + in-out，DESIGN「展开收起」「列表里结束的一项」）：高度收回是位置变化，不按淡出退场算。
+      { duration: MOTION_DURATION.slow, ease: MOTION_EASE.inOut },
     );
     running.current = controls;
     void controls.finished.then(() => {

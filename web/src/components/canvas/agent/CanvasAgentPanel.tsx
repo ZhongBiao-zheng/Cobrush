@@ -2,7 +2,8 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type K
 import { RevealImage } from '@/components/ui/reveal-image';
 import { AgentProcessToggle } from '@/components/agent/AgentProcessToggle';
 import { AgentReplyActions, AgentStatusSwap, AgentWorkingLabel, agentWorkingPhase, elapsedBetween } from '@/components/agent/AgentTurnStatus';
-import { AgentMarkdown, AgentStreamingMarkdown, agentToolStatusLabel, useAgentToolLabels } from '@/components/agent/AgentMarkdown';
+import { agentToolStatusLabel, useAgentToolLabels } from '@/components/agent/AgentMarkdown';
+import { AgentReplyBody, useAgentStreamHandoff, type AgentReplyPhase } from '@/components/agent/AgentStreamHandoff';
 import { AgentSuggestions, parseAgentReply } from '@/components/agent/AgentSuggestions';
 import { AgentChoices } from '@/components/agent/AgentTurnOutcome';
 import { ArrowUpIcon, AttachIcon, CheckIcon, ChevronDownIcon, CloseIcon, ErrorIcon, ImageFileIcon, NewChatIcon, SkillIcon, StopIcon, TextFileIcon, ThinkingIcon, ToolIcon, VideoFileIcon } from '@/components/ui/icons';
@@ -65,6 +66,9 @@ const THUMB_DISPLAY_WIDTH = 160;
 
 /** 列表距底不到这么多时算「在底部」：流式输出与新消息只在这时自动贴底，往上翻过就不再拽回来。 */
 const STICK_TO_BOTTOM_PX = 24;
+
+/** 回复下面一行的槽位：进行中是状态行，结束后原位换成复制行；同一高度，交接时列表不跳。 */
+const FOOTER_SLOT = '-mt-1.5 flex min-h-7 items-center';
 
 
 /** 新到达的一项（不是打开面板、切会话时已有的历史）挂载时轻轻淡入并上移 4px；减弱动态效果时只淡入。 */
@@ -140,11 +144,14 @@ function NodeChips({ message, onLocateNode }: { message: CanvasAgentMessage; onL
   </span>;
 }
 
-const Message = memo(function Message({ projectId, message, arriving, onLocateNode }: {
+const Message = memo(function Message({ projectId, message, arriving, onLocateNode, phase = 'static', streamed }: {
   projectId: string;
   message: CanvasAgentMessage;
   arriving: boolean;
   onLocateNode?: (nodeId: string) => void;
+  /** 回复正文怎么画（流式中、结束交接、静态），见 AgentReplyBody。 */
+  phase?: AgentReplyPhase;
+  streamed?: string;
 }) {
   const labels = useAgentToolLabels();
   const ref = useArrival<HTMLDivElement>(arriving);
@@ -209,7 +216,7 @@ const Message = memo(function Message({ projectId, message, arriving, onLocateNo
   return (
     <div ref={ref} className="flex flex-col gap-1">
       {message.reasoning_summary && <Reasoning text={message.reasoning_summary} />}
-      {message.text && <AgentMarkdown text={parseAgentReply(message.text).body} />}
+      {message.text && <AgentReplyBody text={phase === 'streaming' ? message.text : parseAgentReply(message.text).body} phase={phase} streamed={streamed} />}
     </div>
   );
 });
@@ -264,25 +271,6 @@ function buildTurnFooters(messages: CanvasAgentMessage[], inProgress: boolean) {
     footers.set(last.id, { text: replies.map(reply => reply.body).join('\n\n'), elapsed: elapsedBetween(start, turn.at(-1)?.created_at) });
   });
   return footers;
-}
-
-/** 一轮刚结束：最后一段流式文字盖在最终回复上同位淡出，最终回复淡入（底边对齐——流式文字的末段就是最终回复）。 */
-function SettlingReply({ streamed, children }: { streamed: string; children: ReactNode }) {
-  const replyRef = useRef<HTMLDivElement>(null);
-  const streamRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (!replyRef.current || !streamRef.current) return;
-    clearOnFinish(animate(replyRef.current, { opacity: [0, 1] }, { duration: MOTION_DURATION.base, ease: MOTION_EASE.out }), replyRef.current);
-    animate(streamRef.current, { opacity: [1, 0] }, { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle });
-  }, []);
-  return (
-    <div className="grid">
-      <div ref={replyRef} className="col-start-1 row-start-1 self-end">{children}</div>
-      <div ref={streamRef} aria-hidden="true" className="pointer-events-none col-start-1 row-start-1 self-end">
-        <AgentMarkdown text={parseAgentReply(streamed).body || streamed} />
-      </div>
-    </div>
-  );
 }
 
 export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, onOpenKeySettings, onLocateNode, className }: {
@@ -427,24 +415,18 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
 
   // 已结束的每一轮（一条用户消息到下一条之前）：最后一条回复下面挂复制与用时。进行中的那一轮不挂。
   const turnFooters = buildTurnFooters(messages, running || awaiting || sending);
-  const workingPhase = agentWorkingPhase(Boolean(running && streaming));
+  const streamBody = running && streaming ? parseAgentReply(streaming).body || streaming : '';
+  const workingPhase = agentWorkingPhase(Boolean(streamBody));
 
-  // 一轮结束：流式文字与最终回复同位交叉淡化（见 SettlingReply）。
-  const lastStreamed = useRef('');
-  useEffect(() => { if (running && streaming) lastStreamed.current = streaming; }, [running, streaming]);
-  const [settling, setSettling] = useState<{ text: string; messageId: string } | null>(null);
-  useAnimateOnChange(running, (nowRunning, _was, reduced) => {
-    const streamed = lastStreamed.current;
-    lastStreamed.current = '';
-    const final = messages.at(-1);
-    if (nowRunning || reduced || !streamed || final?.role !== 'assistant') return;
-    setSettling({ text: streamed, messageId: final.message_id });
+  // 一轮结束：流式块的槽位交给最终回复，状态行的槽位交给它下面的复制行（见 useAgentStreamHandoff）——
+  // 正文接着由同一个流式实例画、已显影的词不重播；底部状态行原位换成「已完成 · 用时」那一行，列表不跳。
+  const lastReplyMessage = [...messages].reverse().find(message => message.role === 'assistant' && parseAgentReply(message.text).body);
+  const handoff = useAgentStreamHandoff({
+    scope: sessionKey,
+    live: running || sending,
+    streamed: streamBody,
+    lastReply: lastReplyMessage && { id: lastReplyMessage.message_id, body: parseAgentReply(lastReplyMessage.text).body },
   });
-  useEffect(() => {
-    if (!settling) return;
-    const timer = window.setTimeout(() => setSettling(null), MOTION_DURATION.base * 1000);
-    return () => window.clearTimeout(timer);
-  }, [settling]);
 
   // 列表读到之后，只有列表里的模型能发（Key 里停用的文本模型不再可用）。
   const modelReady = !agent.models || Boolean(selectedModel);
@@ -578,40 +560,45 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
             node = <ProcessGroup key={block.id} projectId={projectId} messages={block.messages} steps={block.steps}
               arriving={block.messages.some(arriving)} />;
           } else {
-            const item = <Message key={block.message.message_id} projectId={projectId} message={block.message}
-              onLocateNode={onLocateNode}
-              arriving={arriving(block.message) && settling?.messageId !== block.message.message_id} />;
-            node = settling?.messageId === block.message.message_id
-              ? <SettlingReply key={block.message.message_id} streamed={settling.text}>{item}</SettlingReply>
-              : item;
+            const id = block.message.message_id;
+            node = <Message key={handoff.keyOf(id)} projectId={projectId} message={block.message}
+              onLocateNode={onLocateNode} arriving={arriving(block.message)}
+              phase={handoff.phaseOf(id)} streamed={handoff.streamedOf(id)} />;
           }
-          const footerId = block.kind === 'message' ? block.message.message_id : null;
-          const footer = footerId ? turnFooters.get(footerId) : undefined;
-          const withFooter = footer
-            ? [node, <AgentReplyActions key={`${footerId}:actions`} text={footer.text} elapsed={footer.elapsed} className="-mt-1.5" />]
+          const footerMessage = block.kind === 'message' ? block.message : null;
+          const footer = footerMessage ? turnFooters.get(footerMessage.message_id) : undefined;
+          const withFooter = footer && footerMessage
+            ? [node, <div key={handoff.footerKeyOf(footerMessage.message_id)} className={FOOTER_SLOT}>
+              <AgentReplyActions text={footer.text} elapsed={footer.elapsed}
+                appear={handoff.handedOff(footerMessage.message_id) || arriving(footerMessage)} />
+            </div>]
             : [node];
           return holdsDecision ? [...withFooter, decisionLine] : withFooter;
-        })}
-        {outgoing && (
-          <Message projectId={projectId} arriving message={{
+        }).concat(
+          outgoing ? [<Message key={outgoing.id} projectId={projectId} arriving message={{
             role: 'user', title: outgoing.title, text: outgoing.text, reasoning_summary: null, references: [],
             turn_id: null, message_id: outgoing.id, sequence: 0, created_at: '',
-          }} />
-        )}
-        {choices && <AgentChoices key={lastMessage?.message_id} choices={choices} onPick={pickChoice} />}
-        <AgentSuggestions suggestions={suggestions} onPick={value => { setText(value); textareaRef.current?.focus(); }} />
-        {running && streaming && <AgentStreamingMarkdown text={parseAgentReply(streaming).body || streaming} />}
-        {/* 工具状态单独一行贴在底部：文字到达时原位换成完成态，不被清空。 */}
-        {(running || sending) && (
-          <p className="flex items-center gap-2 text-xs text-muted-foreground">
+          }} />] : [],
+          streamBody ? [<Message key={handoff.streamKey} projectId={projectId} arriving={false} phase="streaming" message={{
+            role: 'assistant', title: null, text: streamBody, reasoning_summary: null, references: [],
+            turn_id: null, message_id: handoff.streamKey, sequence: 0, created_at: '',
+          }} />] : [],
+          // 状态行贴在底部：思考中… / 输出中…（原位换字）+ 工具状态（文字到达时原位换成完成态）。
+          // 一轮结束时这个槽位原位换成最终回复下面的复制行（同一个 key）。
+          running || sending ? [<div key={handoff.footerKey} className={cn(FOOTER_SLOT, 'gap-2 text-xs text-muted-foreground')}>
             <AgentStatusSwap swapKey={workingPhase.label}>
               <AgentWorkingLabel {...workingPhase} since={sending ? undefined : [...messages].reverse().find(message => message.role === 'user')?.created_at} />
             </AgentStatusSwap>
             {tool && <SwapLabel active={tool.running}
               on={agentToolStatusLabel(tool.name, labels, true)}
               off={agentToolStatusLabel(tool.name, labels, false)} />}
-          </p>
+          </div>] : [],
         )}
+        {/* 选项与追问：一轮结束时从 0 高度展开，发出下一条消息时收起。外层常驻并抵掉列表的 gap，收起后不留空隙。 */}
+        <div className="-mt-3">
+          <AgentChoices choices={choices} onPick={pickChoice} className="pt-5" />
+          <AgentSuggestions suggestions={suggestions} className="pt-5" onPick={value => { setText(value); textareaRef.current?.focus(); }} />
+        </div>
         {/* 确认卡出现时从 0 高度展开；执行或取消后收回，原位置留下结论行。 */}
         <Collapse open={awaiting && Boolean(session)}>
           {approvalCard && (

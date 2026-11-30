@@ -70,9 +70,9 @@ export function ProviderRow({ row, overdue, pending, saved = false, failedTick =
       initial={canAnimate ? (reduced ? { opacity: 0 } : { height: 0 }) : false}
       animate={canAnimate ? (reduced ? { opacity: 1 } : { height: 'auto' }) : undefined}
       exit={canAnimate ? (reduced ? { opacity: 0, transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } }
-        : { height: 0, transition: { duration: MOTION_DURATION.base, ease: MOTION_EASE.inOut } }) : undefined}
-      transition={{ duration: MOTION_DURATION.base, ease: MOTION_EASE.out }}
-      className={`group/row overflow-hidden transition-[opacity,background-color] duration-200 hover:bg-secondary/40 ${saved ? 'bg-primary/5' : ''} ${enabled ? '' : 'opacity-50 hover:opacity-80'}`}
+        : { height: 0, transition: { duration: MOTION_DURATION.slow, ease: MOTION_EASE.inOut } }) : undefined}
+      transition={{ duration: MOTION_DURATION.slow, ease: MOTION_EASE.inOut }}
+      className={`group/row overflow-hidden transition-[opacity,background-color] duration-150 hover:bg-secondary/40 ${saved ? 'bg-primary/5' : ''} ${enabled ? '' : 'opacity-50 hover:opacity-80'}`}
     >
       <motion.div
         initial={canAnimate ? (reduced ? { opacity: 0 } : { opacity: 0, y: -4 }) : false}

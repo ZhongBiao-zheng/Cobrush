@@ -3,7 +3,10 @@ import { Background, Handle, Position, ReactFlow, useReactFlow, type Node, type 
 import { AnimatePresence, motion } from 'motion/react';
 import { authenticateCollab, listCollabPeers } from '@/api/collab';
 import { AnnotationLayer } from '@/components/canvas/annotation/AnnotationLayer';
-import { CanvasNodeCard, CanvasNodeContext, ResultStackChrome, type CanvasFlowNode } from '@/components/canvas/CanvasEditorViews';
+import {
+  CanvasNodeCard, CanvasNodeContext, ResultStackChrome, canvasStackMemberMotion, clearStackMemberMotion, playStackMemberExit,
+  playStackMemberReturn, type CanvasFlowNode, type CanvasStackMemberMotion,
+} from '@/components/canvas/CanvasEditorViews';
 import { resultStackMembers, resultStackOwners } from '@/lib/canvasResultStacks';
 import { CanvasCompareSurface } from '@/components/canvas/CanvasCompareSurface';
 import { SharedPluginNodeBody } from '@/components/canvas/SharedPluginNodeBody';
@@ -41,7 +44,8 @@ import { SwapIcon } from '@/components/ui/swap-icon';
 import { Hint } from '@/components/ui/tooltip';
 import { useRetained, useRetainedSession } from '@/components/ui/retained';
 import { markCanvasNodesEntering, playCanvasNodeEntrance } from '@/components/canvas/canvasNodeAttention';
-import { MOTION_DURATION, MOTION_EASE, MOTION_SPRING, prefersReducedMotion, shakeOnError, viewportMotionMs } from '@/lib/motion';
+import { MOTION_DURATION, MOTION_EASE, MOTION_SPRING, prefersReducedMotion, shakeOnError, type AnimationPlaybackControls } from '@/lib/motion';
+import { canvasViewportMove } from './canvasViewportMove';
 import { cn } from '@/lib/utils';
 import { errorText } from '@/lib/errorText';
 import type { CanvasContentVersion, CanvasDocument, CanvasNode, CanvasPoint, JsonValue } from '@/schema/canvas';
@@ -231,12 +235,64 @@ export function SharedCanvasView({ transport, projectId, onBack, zoomDock }: {
   const collapsedMembers = useMemo(() => new Map(
     [...owners].filter(([,cover]) => !expandedStacks.has(cover)),
   ), [owners, expandedStacks]);
+  // 结果组展开 / 收起的成员动效，与主画布同一套：展开时登记成员起点，成员卡片挂载时各取一次；
+  // 收起时先在成员外壳上播收回，播完再藏；收回途中再点一次就从当前位置播回原位。
+  const stackDoc = useRef(doc);
+  stackDoc.current = doc;
+  const stackOwners = useRef(owners);
+  stackOwners.current = owners;
+  const expandedStacksRef = useRef(expandedStacks);
+  expandedStacksRef.current = expandedStacks;
+  const stackEntrances = useRef(new Map<string, CanvasStackMemberMotion>());
+  const stackCollapses = useRef(new Map<string, {controls:AnimationPlaybackControls[]; shells:Element[]}>());
+  const consumeStackEntrance = useCallback((memberId:string) => {
+    const entrance = stackEntrances.current.get(memberId) ?? null;
+    stackEntrances.current.delete(memberId);
+    return entrance;
+  }, []);
   const toggleStack = useCallback((id:string) => {
-    setExpandedStacks(current => {
+    const nodes = stackDoc.current?.nodes ?? [];
+    const cover = nodes.find(node => node.id === id);
+    const setExpanded = (open:boolean) => setExpandedStacks(current => {
       const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (open) next.add(id);
+      else next.delete(id);
       return next;
+    });
+    const collapsing = stackCollapses.current.get(id);
+    if (collapsing) {
+      stackCollapses.current.delete(id);
+      playStackMemberReturn(collapsing.shells);
+      return;
+    }
+    const motions = cover ? nodes
+      .filter(node => stackOwners.current.get(node.id) === id)
+      .sort((a, b) => Math.hypot(a.position.x - cover.position.x, a.position.y - cover.position.y)
+        - Math.hypot(b.position.x - cover.position.x, b.position.y - cover.position.y))
+      .map((member, index) => ({memberId:member.id, motion:canvasStackMemberMotion(cover.position, member.position, index)})) : [];
+    if (!expandedStacksRef.current.has(id)) {
+      for (const {memberId, motion} of motions) stackEntrances.current.set(memberId, motion);
+      // 没挂载上的成员（在视口外）不留着起点，免得之后平移过去才补播。
+      window.setTimeout(() => stackEntrances.current.clear(), MOTION_DURATION.slow * 1000);
+      setExpanded(true);
+      return;
+    }
+    const members = motions.flatMap(({memberId, motion}) => {
+      const shell = region.current?.querySelector(`.react-flow__node[data-id="${CSS.escape(memberId)}"] .canvas-node-shell`);
+      return shell ? [{shell, motion}] : [];
+    });
+    const shells = members.map(member => member.shell);
+    const controls = playStackMemberExit(shells, members.map(member => member.motion));
+    if (!controls) {
+      setExpanded(false);
+      return;
+    }
+    stackCollapses.current.set(id, {controls, shells});
+    void Promise.all(controls.map(control => control.finished)).then(() => {
+      if (stackCollapses.current.get(id)?.controls !== controls) return;
+      stackCollapses.current.delete(id);
+      setExpanded(false);
+      window.requestAnimationFrame(() => clearStackMemberMotion(shells));
     });
   }, []);
   useEffect(() => {
@@ -293,21 +349,46 @@ export function SharedCanvasView({ transport, projectId, onBack, zoomDock }: {
   }), []);
   const guest = useSharedNodeContext({doc, room:liveRoom, peerKey, projectId, owner:room?.owner_display_name || '房主', editable,
     mediaUrl:guestMediaUrl, surfaceRef:region, selectNode:selectOne, showDetails:openDetails,
-    resultStackOwnerById:owners, expandedResultStackIds:expandedStacks, toggleResultStack:toggleStack, onResize:resize});
+    resultStackOwnerById:owners, expandedResultStackIds:expandedStacks, toggleResultStack:toggleStack,
+    consumeResultStackEntrance:consumeStackEntrance, onResize:resize});
   const {viewNode, dismissPanel} = guest;
   useEffect(() => { dismissPanel(null); }, [selectedIds, dismissPanel]);
-  const nodes = useMemo(() => doc?.nodes.map<SharedNode | GuestNode>(node => {
-    const version = nodeVersion(node, doc);
+  // 在场消息约 80ms 一条、自己拖动每次 pointermove 都会重算这里：只有输入变了的节点才换新对象，
+  // 其余沿用上一次的引用，xyflow 按引用比较，不会让每张卡片（含生成面板与波点）都跟着重渲染。
+  const nodeCache = useRef(new Map<string, {key:readonly unknown[]; node:SharedNode | GuestNode}>());
+  const nodes = useMemo(() => {
+    if (!doc) return [];
+    const liveDoc = doc;
     const others = members.filter(member=>member.client_id !== clientId);
-    const remote = dragging[node.id] ? undefined : others.find(member=>member.positions?.[node.id])?.positions[node.id];
-    const position = dragging[node.id] ?? resizing[node.id]?.position ?? remote ?? node.position;
+    const cache = new Map<string, {key:readonly unknown[]; node:SharedNode | GuestNode}>();
+    const result = doc.nodes.map<SharedNode | GuestNode>(node => {
+      const remote = dragging[node.id] ? undefined : others.find(member=>member.positions?.[node.id])?.positions[node.id];
+      const position = dragging[node.id] ?? resizing[node.id]?.position ?? remote ?? node.position;
+      const member = others.find(member=>member.selected_node_ids.includes(node.id));
+      const card = GUEST_CARD_TYPES.has(node.type);
+      const key = [node, card ? viewNode : doc, position.x, position.y, Boolean(remote), collapsedMembers.has(node.id),
+        measured.current.get(node.id), editable, owners.has(node.id), immovableIds.has(node.id), resizing[node.id]?.size,
+        selectedIds.includes(node.id), lockOrigins.get(node.id), member?.client_id, member?.display_name, member?.color_index,
+        expandedStacks.has(node.id), toggleStack, transport, projectId, submit];
+      const cached = nodeCache.current.get(node.id);
+      const built = cached && cached.key.length === key.length && cached.key.every((value, index) => Object.is(value, key[index]))
+        ? cached.node : buildNode(node, position, remote, member);
+      cache.set(node.id, {key, node:built});
+      return built;
+    });
+    nodeCache.current = cache;
+    return result;
+
+    function buildNode(node:CanvasNode, position:CanvasPoint, remote:CanvasPoint | undefined, member:RoomMember | undefined): SharedNode | GuestNode {
+    const doc = liveDoc;
+    const version = nodeVersion(node, doc);
     if (GUEST_CARD_TYPES.has(node.type)) {
       const lock = canvasNodeLockView(lockOrigins.get(node.id), false)?.view;
       return { id: node.id, type: 'canvasNode' as const, position, hidden:collapsedMembers.has(node.id), measured:measured.current.get(node.id),
         className: remote ? 'shared-remote-moving' : undefined,
         draggable:editable && !owners.has(node.id) && !immovableIds.has(node.id), zIndex: node.z_index,
         style: resizing[node.id]?.size ?? canvasNodeRenderedSize(node, doc.content_versions), selected: selectedIds.includes(node.id),
-        data: {domain:viewNode(node), lock, member:others.find(member=>member.selected_node_ids.includes(node.id))} };
+        data: {domain:viewNode(node), lock, member} };
     }
     return { id: node.id, type: 'shared', position, measured:measured.current.get(node.id), hidden:collapsedMembers.has(node.id),
       className: remote ? 'shared-remote-moving' : undefined,
@@ -315,12 +396,13 @@ export function SharedCanvasView({ transport, projectId, onBack, zoomDock }: {
       style: canvasNodeRenderedSize(node, doc.content_versions), selected: selectedIds.includes(node.id),
       data: {node,version,editable,doc,projectId,lock:canvasNodeLockView(lockOrigins.get(node.id), false)?.view.badge,
         stackTotal:node.type === 'image' && node.data.result_stack ? 1 + resultStackMembers(doc,node).length : 0,
-        stackExpanded:expandedStacks.has(node.id), toggleStack, member:others.find(member=>member.selected_node_ids.includes(node.id)),
+        stackExpanded:expandedStacks.has(node.id), toggleStack, member,
         url:version?.kind === 'image' ? transport.mediaUrl(projectId, version.version_id,400) : undefined,
         mediaUrl:id=>transport.mediaUrl(projectId,id,400),
         onPayloadChange:(payload,basePayload)=>submit({kind:'plugin_payload_update',node_id:node.id,base_payload:basePayload,patch:{data:{payload}}})},
     };
-  }) ?? [], [doc, projectId, transport, selectedIds, dragging, resizing, editable, members, clientId, submit, owners, immovableIds, lockOrigins, collapsedMembers, expandedStacks, toggleStack, viewNode]);
+    }
+  }, [doc, projectId, transport, selectedIds, dragging, resizing, editable, members, clientId, submit, owners, immovableIds, lockOrigins, collapsedMembers, expandedStacks, toggleStack, viewNode]);
   const edges = useMemo(() => doc?.connections.flatMap(edge => {
     const source = collapsedMembers.get(edge.source_node_id) ?? edge.source_node_id;
     const target = collapsedMembers.get(edge.target_node_id) ?? edge.target_node_id;
@@ -375,7 +457,7 @@ export function SharedCanvasView({ transport, projectId, onBack, zoomDock }: {
     const end = flowToScreenPosition({x:node.position.x+size.width,y:node.position.y+size.height});
     if (start.x >= box.left && start.y >= box.top && end.x <= box.right && end.y <= box.bottom) return;
     void setCenter(node.position.x+size.width/2, node.position.y+size.height/2,
-      {zoom:getZoom(), duration:viewportMotionMs(MOTION_DURATION.slow)});
+      {zoom:getZoom(), ...canvasViewportMove('travel')});
   }
   async function addPlugin(plugin:PluginPackageLock, contribution:PluginNodeContribution) {
     if (!doc) return;

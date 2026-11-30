@@ -16,7 +16,8 @@ import { FILE_DRAG_HINT, fileDragProps } from '@/lib/fileDrag';
 import { MOTION_DURATION, motionAvailable } from '@/lib/motion';
 import { LIGHTBOX_ZOOM_STEP, useLightboxZoom } from './useLightboxZoom';
 import { ZOOM_DOCK_BUTTON_CLASS, ZOOM_DOCK_PERCENT_CLASS } from './zoomDock';
-import { useLightboxTransition } from './useLightboxTransition';
+import { trapTabFocus } from './lightboxFocusTrap';
+import { useLightboxTransition, type LightboxSourceRect } from './useLightboxTransition';
 
 export interface LightboxMediaMeta {
   frozenGeneration?: { generation: CanvasFrozenGeneration; mediaUrl: (versionId: string) => string };
@@ -87,7 +88,8 @@ export function Lightbox({
   onDownload, onUseAsReference, onCopyPrompt, onDelete, deleting = false, closeOnKey,
 }: {
   src: string;
-  sourceRect?: DOMRect | null;
+  /** 缩略图位置：传函数时开合那一刻现取（缩略图在大图开着时可能移了位）。 */
+  sourceRect?: LightboxSourceRect;
   bottomActions?: ReactNode;
   imageOverlay?: ReactNode;
   onClose: () => void;
@@ -151,9 +153,14 @@ export function Lightbox({
       return;
     }
     setClosing(true);
-    transition(true);
-    closeTimer.current = window.setTimeout(() => onCloseRef.current(), MOTION_DURATION.fast * 1000);
+    // 遮罩淡出（fast）与图片飞回都播完再卸载：飞回是弹簧，落地可能晚于遮罩。
+    const scrimFaded = new Promise<void>(resolve => { closeTimer.current = window.setTimeout(resolve, MOTION_DURATION.fast * 1000); });
+    void Promise.all([transition(true), scrimFaded]).then(() => onCloseRef.current());
   }, [transition]);
+  /** 跟手操作打断开场过渡；关闭途中不打断（飞回要落地）。 */
+  const interruptTransition = useCallback(() => {
+    if (!closingRef.current) cancelTransition();
+  }, [cancelTransition]);
 
   const deleteCurrent = useCallback(() => {
     const remove = onDeleteRef.current;
@@ -175,16 +182,7 @@ export function Lightbox({
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (closingRef.current) return;
-      if (e.key === 'Tab' && dialog.current) {
-        const controls = dialog.current.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input, textarea, select, [contenteditable=true], [tabindex="0"]');
-        const first = controls[0], last = controls[controls.length - 1];
-        if (e.shiftKey && (document.activeElement === dialog.current || document.activeElement === first)) {
-          e.preventDefault(); last?.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault(); first?.focus();
-        }
-        return;
-      }
+      if (trapTabFocus(e, dialog.current)) return;
       if (e.key === 'Escape') {
         e.preventDefault(); e.stopPropagation(); requestClose(); return;
       }
@@ -305,25 +303,25 @@ export function Lightbox({
   const canCopyImage = Boolean(onDownload || downloadName);
 
   const mediaStage = <>
-    {/* 与画布右下角缩放栏同一形态：− 百分比 +，再加一颗「适配 / 实际大小」切换。图片原尺寸就放得下时两者同画面，切换禁用。 */}
+    {/* 与画布右下角缩放栏同一形态：− 百分比 +，再加一颗「适应 / 实际大小」切换。图片原尺寸就放得下时两者同画面，切换禁用。 */}
     <div role="group" aria-label="图片缩放" className="relative z-10 mx-auto my-1 flex shrink-0 items-center gap-1 rounded-full border border-border bg-card p-1"
       onClick={event => event.stopPropagation()}>
       <Button variant="ghost" size="icon" type="button" aria-label="缩小" disabled={percent <= 25} className={DOCK_BUTTON_CLASS}
-        onClick={() => { cancelTransition(); zoomStep(-1); }}><MinusIcon aria-hidden="true" /></Button>
+        onClick={() => { interruptTransition(); zoomStep(-1); }}><MinusIcon aria-hidden="true" /></Button>
       <output aria-label="当前缩放" className={`${ZOOM_DOCK_PERCENT_CLASS} grid place-items-center`}>{percent}%</output>
       <Button variant="ghost" size="icon" type="button" aria-label="放大" disabled={percent >= 400} className={DOCK_BUTTON_CLASS}
-        onClick={() => { cancelTransition(); zoomStep(1); }}><AddIcon aria-hidden="true" /></Button>
+        onClick={() => { interruptTransition(); zoomStep(1); }}><AddIcon aria-hidden="true" /></Button>
       <div className="mx-1 h-5 w-px bg-border" />
-      <Hint label={preset === null ? '实际大小' : '适配'}>
-        <Button variant="ghost" size="icon" type="button" aria-label={preset === null ? '实际大小' : '适配'}
+      <Hint label={preset === null ? '实际大小' : '适应'}>
+        <Button variant="ghost" size="icon" type="button" aria-label={preset === null ? '实际大小' : '适应'}
           disabled={fitsWhole && (preset === null || preset === 1)} className={DOCK_BUTTON_CLASS}
-          onClick={() => { cancelTransition(); zoomTo(preset === null ? 1 : null); }}>
+          onClick={() => { interruptTransition(); zoomTo(preset === null ? 1 : null); }}>
           <SwapIcon swapKey={preset === null}>{preset === null ? <ExpandIcon aria-hidden="true" /> : <CollapseIcon aria-hidden="true" />}</SwapIcon>
         </Button>
       </Hint>
     </div>
     <div ref={viewport} data-lightbox-viewport="" {...handlers}
-      onPointerDownCapture={cancelTransition} onWheelCapture={cancelTransition}
+      onPointerDownCapture={interruptTransition} onWheelCapture={interruptTransition}
       className="relative min-h-0 w-full flex-1 touch-none overflow-hidden [container-type:size] data-[pannable=true]:cursor-grab data-[dragging=true]:cursor-grabbing">
       <div ref={plane} className="absolute inset-0 grid grid-cols-1 grid-rows-1 place-items-center">
         {layers.map(layer => <div key={layer.src} className="relative col-start-1 row-start-1" onClick={event => event.stopPropagation()}>
@@ -342,7 +340,7 @@ export function Lightbox({
     return createPortal(
       <div
         data-state={closing ? 'closed' : 'open'}
-        className="scrim-fade fixed inset-0 z-50 flex items-center justify-center bg-scrim p-3 md:p-6"
+        className="scrim-fade fixed inset-0 z-50 flex items-center justify-center bg-scrim p-3 data-[state=closed]:pointer-events-none md:p-6"
         onClick={requestClose}
       >
         <div
@@ -517,7 +515,7 @@ export function Lightbox({
   return createPortal(
     <div ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-label="图片预览"
       data-state={closing ? 'closed' : 'open'}
-      className="scrim-fade fixed inset-0 z-50 flex items-center justify-center bg-scrim"
+      className="scrim-fade fixed inset-0 z-50 flex items-center justify-center bg-scrim data-[state=closed]:pointer-events-none"
       onClick={requestClose}
     >
       <div className="flex h-[90dvh] w-[90vw] flex-col pt-12 sm:pt-0">

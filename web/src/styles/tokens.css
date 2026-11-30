@@ -1011,7 +1011,9 @@
   }
 
   /* 生成中波点（DotFlow）的四色，由画布读一个带这个类的隐藏元素解析：
-     深色主题直接用主题色；浅色主题统一压到 L 0.5，保证对白底的对比（原色对白只有 1.2–2.3:1）。 */
+     深色主题直接用主题色；浅色主题把明度设成 L 0.52（绝对值，不是在已压暗的 --primary / --brand-* 上再压一次）。
+     浅色的 --primary 只压到对卡片 3:1（lightAccentColor），波点要 4.5:1：七套预设主题共 21 色按 sRGB 截断实算，
+     L 0.52 对白卡最低 4.8:1、对 #F2F2F3 画布最低 4.6:1；L 0.5 偏暗（最高 6.7:1），0.53 起对画布跌破 4.5。 */
   .dot-flow-palette {
     --dot-flow-1: var(--primary);
     --dot-flow-2: var(--brand-2);
@@ -1019,10 +1021,10 @@
     --dot-flow-4: var(--brand-4);
   }
   :root.light .dot-flow-palette {
-    --dot-flow-1: oklch(from var(--primary) 0.5 c h);
-    --dot-flow-2: oklch(from var(--brand-2) 0.5 c h);
-    --dot-flow-3: oklch(from var(--brand-3) 0.5 c h);
-    --dot-flow-4: oklch(from var(--brand-4) 0.5 c h);
+    --dot-flow-1: oklch(from var(--primary) 0.52 c h);
+    --dot-flow-2: oklch(from var(--brand-2) 0.52 c h);
+    --dot-flow-3: oklch(from var(--brand-3) 0.52 c h);
+    --dot-flow-4: oklch(from var(--brand-4) 0.52 c h);
   }
   /* Agent 回复：
      - 扫光只在「思考中…」（还没有文字时）出现，亮带窄、2s 一轮含停顿；文字开始流出后状态字静止，视线交给正文。
@@ -1045,7 +1047,7 @@
     80%, 100% { background-position: 0 0; }
   }
   .agent-word-in {
-    animation: agentWordIn var(--motion-slow) var(--ease-atelier-subtle) both;
+    animation: agentWordIn var(--motion-slow) var(--ease-atelier-subtle) backwards;
   }
   @keyframes agentWordIn {
     from { opacity: 0; filter: blur(2px); }

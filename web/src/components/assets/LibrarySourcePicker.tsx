@@ -65,6 +65,9 @@ export function LibrarySourcePicker({ open, initial, onClose, onChoose, limit }:
   const [scope, setScope] = useState('mine');
   const [source, setSource] = useState<Tab | 'library'>(initial);
   useEffect(() => { if (open) { setSource(initial); setScope('mine'); setSelected([]); } }, [open, initial]);
+  // 每打开一次记一次：作列表的 key，重新打开时重新读取；关闭期间沿用上一份。
+  const [opened, setOpened] = useState({ open, count: open ? 1 : 0 });
+  if (open !== opened.open) setOpened({ open, count: opened.count + (open ? 1 : 0) });
   const choose = (s: Source) => setSelected(current => current.some(item => sourceKey(item) === sourceKey(s))
     ? current.filter(item => sourceKey(item) !== sourceKey(s)) : [...current, s]);
   return <Dialog open={open} onOpenChange={v => { if (!v) onClose(); }}><DialogContent>
@@ -76,7 +79,9 @@ export function LibrarySourcePicker({ open, initial, onClose, onChoose, limit }:
       <Select value={source} onValueChange={v => setSource(v as typeof source)}><SelectTrigger aria-label="素材来源"><SelectValue /></SelectTrigger>
         <SelectContent><SelectItem value="history">历史</SelectItem><SelectItem value="canvas">画布</SelectItem>
           <SelectItem value="library">我的文件夹</SelectItem></SelectContent></Select>
-      {open && (source === 'library' ? <FolderSources onChoose={choose} selected={selected} /> : <SourceList tab={source} onChoose={choose} selected={selected} />)}
+      {/* 内容不跟着 open 卸载：关闭的 150ms 退场里沿用最后一份，不先缩成只剩标题的空壳。打开前从没挂过时不请求。 */}
+      {opened.count > 0 && (source === 'library' ? <FolderSources key={opened.count} onChoose={choose} selected={selected} />
+        : <SourceList key={opened.count} tab={source} onChoose={choose} selected={selected} />)}
     </>}
     <Button disabled={!selected.length || (limit !== undefined && selected.length > limit)}
       onClick={() => { onChoose(selected); onClose(); }}>添加 {selected.length} 项</Button>

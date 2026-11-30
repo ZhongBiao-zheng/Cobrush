@@ -101,7 +101,8 @@ export function StudioSessionControls({ agent, disabled = false }: {
       <div className="group/title flex min-w-0 items-center gap-0.5">
         <Button ref={anchor} variant="ghost" aria-label="切换对话" aria-expanded={open}
           className="h-9 min-w-0 shrink gap-1 rounded-full px-2 text-base font-semibold" onClick={() => setOpen(!open)}>
-          <span className="max-w-60 truncate">{title}</span><ChevronDownIcon size="sm" className="text-muted-foreground" />
+          {/* 换对话时标题 150ms 淡入（文案换态），重命名不重播 */}
+          <span key={agent.selectedSessionId ?? ''} className="content-swap-in max-w-60 truncate">{title}</span><ChevronDownIcon size="sm" className="text-muted-foreground" />
         </Button>
         {canRenameCurrent && current && (
           <Hint label="重命名当前对话">

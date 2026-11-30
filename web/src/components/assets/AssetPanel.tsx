@@ -6,6 +6,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { MOTION_DURATION, MOTION_EASE } from '@/lib/motion';
 import { loadUiPrefs, saveUiPref } from '@/lib/uiPrefs';
 import { cn } from '@/lib/utils';
+import { useRetained } from '@/components/ui/retained';
 import type { CreationAssetPanelProps } from './creationAssetPanelModel';
 import { FolderPicker } from './FolderPicker';
 import { saveToLibrary } from './saveToLibrary';
@@ -65,6 +66,8 @@ export function AssetPanel(props: CreationAssetPanelProps & { openTemplates?: bo
   useEffect(() => {
     if (directed) { interacted.current = true; setTab('library'); }
   }, [directed]);
+  // 选择器受控开合：关闭期间沿用最后一份请求，退场动画带着原内容播完。
+  const saveRequest = useRetained(props.saveRequest);
   function choose(value: string) {
     if (value !== 'history' && value !== 'library' && value !== 'templates') return;
     interacted.current = true;
@@ -86,9 +89,9 @@ export function AssetPanel(props: CreationAssetPanelProps & { openTemplates?: bo
         </motion.div>}
       </AnimatePresence>
     </div>
-    {props.saveRequest && <FolderPicker open onClose={() => props.onSaveRequestHandled?.(props.saveRequest!.requestId)}
+    {saveRequest && <FolderPicker open={Boolean(props.saveRequest)} onClose={() => props.onSaveRequestHandled?.(saveRequest.requestId)}
       onChoose={async folder => {
-        await saveToLibrary(folder.id, props.saveRequest!);
+        await saveToLibrary(folder.id, saveRequest);
         notify.info('已加入 ' + folder.name, { action: { label: '打开', onClick: () => navigate(folder.id) } });
       }} />}
   </aside>;
