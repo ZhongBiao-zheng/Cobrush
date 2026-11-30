@@ -221,7 +221,8 @@ def check_models(items, scope):
             }
         row = by_kind[item.kind].get((item.alias, item.model))
         if scope is not None and row is None:
-            raise ValueError("当前创作设置不允许使用这个类型或模型")
+            allowed = "、".join(f"{alias or '自动'} / {model}" for alias, model in by_kind[item.kind]) or "无"
+            raise ValueError(f"当前创作设置不允许使用这个类型或模型。可用：{allowed}")
         if row is not None and item.kind == "video":
             maximum = row["capabilities"]["count"]["max"]
             if item.count > maximum:
@@ -292,7 +293,8 @@ def media_path(sid, ref):
         media = asset_media_content(asset)
         mentioned = any(asset_id in turn.asset_ids for turn in session.turns)
         if not media or not (
-            mentioned or (asset.category and media.mime_type.startswith("image/"))
+            mentioned or (asset.category and not asset.project_ids
+                          and media.mime_type.startswith("image/"))
         ):
             raise ValueError("素材不在本机参考库或本轮引用中")
         return creation_asset_media_path(asset_id), media.mime_type.split("/")[0]
@@ -787,7 +789,8 @@ class StudioWorkspace:
             limit = int(args.get("limit", 12))
             if not 1 <= limit <= 12:
                 raise ValueError("limit 需为 1–12")
-            return library.search_library(None, args.get("category"), limit)
+            # 创作台对话不属于任何画布项目：项目里的定稿素材只有用户引用了才用。
+            return library.search_library(None, args.get("category"), limit, unassigned_only=True)
         if name == "search_history":
             return search_history(sid, HistorySearch.model_validate(args))
         if name in SKILL_TOOLS:

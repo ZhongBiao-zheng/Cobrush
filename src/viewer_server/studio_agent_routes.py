@@ -42,6 +42,7 @@ from character_workflow.lib.studio_agent import (
     estimate_rows,
     items_for,
     media_path,
+    studio_models,
 )
 from viewer_server.routes import _canvas_if_match, _read_media_upload, _start_studio_job_task
 from viewer_server.sse import hub
@@ -79,6 +80,10 @@ def workspace(sid):
 
 def begin(sid, payload, *, validate_only=False):
     started = False
+    rows = None
+    if not validate_only:
+        scope = runtime.ModelScope.of(sessions.read(sid))
+        rows = {kind: studio_models(scope, kind) for kind in scope.kinds()}
 
     def update(session, now):
         nonlocal started
@@ -137,6 +142,9 @@ def begin(sid, payload, *, validate_only=False):
                         "text": build_prompt_variable_template(asset.content.segments, {}),
                     }
                 )
+        if rows is not None and (note := runtime.models_note(rows, session.history)):
+            # 紧跟用户原话，附件与引用的图片仍在后面。
+            content.insert(1 if text else 0, {"type": "input_text", "text": note})
         if payload.skill and validate_only:
             skills.read_skill(payload.skill)
         elif payload.skill:

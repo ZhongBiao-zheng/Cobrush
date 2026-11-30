@@ -109,6 +109,45 @@ class ModelScope:
 
 ALL_MODELS = ModelScope()
 
+MODELS_NOTE_PREFIX = "[可用生成模型]"
+
+
+def _caps_text(caps: dict) -> str:
+    parts = []
+    count = caps.get("count") or {}
+    if count.get("max", 1) > 1:
+        parts.append(f"count {count.get('min', 1)}–{count['max']}")
+    for name in ("ratio", "resolution", "quality", "complexity"):
+        if caps.get(name):
+            parts.append(f"{name} " + "/".join(caps[name]))
+    if caps.get("duration"):
+        parts.append(f"duration {caps['duration']['min']}–{caps['duration']['max']}s")
+    return "；".join(parts)
+
+
+def models_note(rows_by_kind: dict[str, list[dict]], history: list) -> str | None:
+    """每轮把当前设置下能用的生成模型附在用户消息里，模型按最新一份选，不沿用旧轮次的 alias。
+
+    和上一份相同就不再附：只追加在新消息里，不改写已发历史，缓存前缀不变。"""
+    lines = [MODELS_NOTE_PREFIX + "（提交时 alias 与 model 取同一行；比例写 params.ratio，数量写顶层 count）"]
+    for kind, rows in rows_by_kind.items():
+        label = "图片" if kind == "image" else "视频"
+        if not rows:
+            lines.append(f"- {label}：没有可用模型，请用户到「模型偏好」选择")
+        for row in rows:
+            caps = _caps_text(row.get("capabilities") or {})
+            lines.append(f"- {label} alias={row['alias']} model={row['model']}" + (f"：{caps}" if caps else ""))
+    text = "\n".join(lines)
+    for item in reversed(history):
+        if item.get("role") != "user" or not isinstance(item.get("content"), list):
+            continue
+        previous = next((part.get("text") for part in item["content"]
+                         if part.get("type") == "input_text"
+                         and str(part.get("text", "")).startswith(MODELS_NOTE_PREFIX)), None)
+        if previous is not None:
+            return None if previous == text else text
+    return text
+
 CREATION_MODE_PROMPTS = {
     "all": "",
     "image": "\n\n当前是「图像创作」模式：只生成图片，不要生成视频。",
@@ -2685,12 +2724,17 @@ def begin_user_turn(project_id: str, session_id: str, text: str, node_ids: list[
 
     用户在输入框点选了 Skill：把它的正文直接附在本条消息里，不靠模型自己判断要不要 load_skill。"""
     item, references = user_item(project_id, text, node_ids)
+    scope = ModelScope.of(read_canvas_agent_session(project_id, session_id))
+    rows = {kind: scope.models(kind) for kind in scope.kinds()}
 
     def update(current: CanvasAgentSession, now: str) -> dict:
         if current.status in {"running", "awaiting_approval"}:
             raise CanvasToolError("SESSION_BUSY", "上一轮还没结束", 409)
         if not current.model or not current.model_alias:
             raise CanvasToolError("INVALID_PARAMETERS", "请先选择对话模型", 422)
+        if note := models_note(rows, current.history):
+            # 紧跟用户原话，图片仍在末尾。
+            item["content"].insert(1, {"type": "input_text", "text": note})
         if skill:
             checkpoint = budget.ReplayBudget.load(context_budget_path(project_id, session_id))
             prompt = skills.selected_skill_prompt(skill, current.history, compacted=checkpoint.compacted)

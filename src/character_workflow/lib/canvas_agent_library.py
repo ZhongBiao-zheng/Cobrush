@@ -47,9 +47,13 @@ def preview(project_id: str, asset_id: str) -> tuple[str, int, int]:
     return image_preview(creation_asset_media_path(asset_id))
 
 
-def search_library(project_id: str | None, category: str | None, limit: int) -> dict:
+def search_library(project_id: str | None, category: str | None, limit: int,
+                   *, unassigned_only: bool = False) -> dict:
+    """project_id=None 时搜全部参考素材；unassigned_only 只留没归到任何画布项目的（创作台用）。"""
     rows = []
     for asset in list_creation_assets(project_id=project_id, has_category=True).assets:
+        if unassigned_only and asset.project_ids:
+            continue
         media = asset_media_content(asset)
         if not media or not media.mime_type.startswith("image/") or (category and asset.category != category):
             continue
