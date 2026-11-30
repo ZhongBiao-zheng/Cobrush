@@ -77,7 +77,8 @@ it.each([
       : { scale: [.96, 1] });
   }
   fireEvent.click(screen.getByRole('button', { name: '关闭' }));
-  expect(animate).toHaveBeenCalledTimes(reduced ? 0 : 2);
+  // 原位不在视口里：关闭不缩放，随遮罩原地淡出。
+  expect(animate).toHaveBeenCalledTimes(reduced ? 0 : flying ? 2 : 1);
   expect(Boolean(document.body.querySelector(':scope > img[aria-hidden="true"]'))).toBe(flying);
   unmount();
   expect(document.body.querySelector(':scope > img[aria-hidden="true"]')).toBeNull();
@@ -99,7 +100,7 @@ it('hands the image back to the user when they zoom during the opening flight', 
   expect(screen.getByLabelText('当前缩放')).toHaveTextContent('56%');
 });
 
-it('shrinks a zoomed and clipped image inside its viewport on close', async () => {
+it('fades a zoomed and clipped image in place on close', async () => {
   vi.spyOn(motion, 'motionAvailable').mockReturnValue(true);
   vi.spyOn(motion, 'prefersReducedMotion').mockReturnValue(false);
   const animate = vi.spyOn(motion, 'animate').mockReturnValue({
@@ -111,9 +112,10 @@ it('shrinks a zoomed and clipped image inside its viewport on close', async () =
   fireEvent.click(screen.getByRole('button', { name: '放大' }));
   const image = screen.getByAltText('大图');
   vi.mocked(image.getBoundingClientRect).mockReturnValue(new DOMRect(90, 60, 820, 500));
+  const calls = animate.mock.calls.length;
   fireEvent.click(screen.getByRole('button', { name: '关闭' }));
   expect(document.body.querySelector(':scope > img[aria-hidden="true"]')).toBeNull();
-  expect(animate).toHaveBeenLastCalledWith(image, { scale: [1, .96] }, expect.anything());
+  expect(animate).toHaveBeenCalledTimes(calls);
 });
 
 it('steps through discrete levels and disables the fit toggle when the image already fits', async () => {

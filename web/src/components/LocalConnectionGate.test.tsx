@@ -139,8 +139,12 @@ describe('local connection gate', () => {
     await act(async () => { await connectionFetch('/api/config', { method: 'PUT' }).catch(() => {}); });
     // 自动恢复中的断线 1.5 秒内静默，抖一下就恢复时不闪（规格 2.4）。
     expect(screen.queryByText('重连中…')).not.toBeInTheDocument();
+    // 静默期：当帧就不能聚焦、点击（inert），外观先不变灰（还不是原生 disabled）。
+    const fieldset = editor.closest('fieldset')!;
+    expect(fieldset.inert).toBe(true); expect(editor).not.toBeDisabled();
     await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
     expect(screen.getByText('重连中…')).toBeInTheDocument();
+    expect(editor).toBeDisabled(); expect(fieldset.inert).toBe(false);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument(); expect(editor).toHaveValue('尚未保存的手稿');
     server();
     await act(async () => { await vi.advanceTimersByTimeAsync(3000); });

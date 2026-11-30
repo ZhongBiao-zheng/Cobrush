@@ -328,6 +328,8 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
   const lastMessage = status === 'idle' ? messages.at(-1) : undefined;
   const suggestions = lastMessage?.role === 'assistant' ? parseAgentReply(lastMessage.text).suggestions : [];
   const choices = lastMessage?.role === 'assistant' ? lastMessage.choices ?? null : null;
+  // 一次提问的身份：会话 + 消息。同一个问题被再问一次是新的一组，可以重新作答。
+  const askingId = choices && session && lastMessage ? `${session.session_id}:${lastMessage.message_id}` : null;
   const usageLabel = session ? agentUsageLabel(agent.usage) : null;
   // 确认卡收回期间（已不在等确认）仍显示最后一批，收完才卸载。
   const lastApprovals = useRef<{ key: string; sessionId: string; approvals: CanvasAgentApproval[] } | null>(null);
@@ -596,7 +598,7 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
         )}
         {/* 选项与追问：一轮结束时从 0 高度展开，发出下一条消息时收起。外层常驻并抵掉列表的 gap，收起后不留空隙。 */}
         <div className="-mt-3">
-          <AgentChoices choices={choices} onPick={pickChoice} className="pt-5" />
+          <AgentChoices choices={choices} askingId={askingId} onPick={pickChoice} className="pt-5" />
           <AgentSuggestions suggestions={suggestions} className="pt-5" onPick={value => { setText(value); textareaRef.current?.focus(); }} />
         </div>
         {/* 确认卡出现时从 0 高度展开；执行或取消后收回，原位置留下结论行。 */}

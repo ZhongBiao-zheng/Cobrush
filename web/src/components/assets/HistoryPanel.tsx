@@ -124,13 +124,16 @@ export function AssetItemList({ pages, position, onReference, onScrollTop, onCan
   const { items, more, reload, refreshHead, removeOutputs, loading, error, hasMore } = pages;
   // 换筛选后旧内容先留着，150ms 后才降透明度；新内容到了淡回不透明（DESIGN「慢一步才给的反馈」）。
   const stale = useDelayedFlag(Boolean(pages.refreshing));
+  // 瀑布流的列位跟着「这批内容属于哪个筛选」走：换筛选后旧内容还留着的那段不算，新筛选的首批结果到了（items 换了）才算新筛选、整体重排。
+  const filterKey = `${position.kind}\n${position.q}`;
+  const layoutFilter = useRef({ filter: filterKey, items });
+  if (layoutFilter.current.items !== items) layoutFilter.current = { filter: filterKey, items };
   const [moving, setMoving] = useState<HistoryItem | null>(null);
   const [renaming, setRenaming] = useState<HistoryItem | null>(null);
   const [newTitle, setNewTitle] = useState('');
   const [pickRows, setPickRows] = useState<HistoryItem[] | null>(null);
   const [selection, setSelection] = useState(new Set<string>());
   const [preview, setPreview] = useState<HistoryItem | null>(null);
-  const [previewRect, setPreviewRect] = useState<DOMRect | null>(null);
   const [text, setText] = useState('');
   const shownPreview = useRetained(preview?.kind === 'image' ? null : preview);
   const [removing, setRemoving] = useState(new Set<string>());
@@ -139,6 +142,16 @@ export function AssetItemList({ pages, position, onReference, onScrollTop, onCan
   const [busy, setBusy] = useState(false);
   const anchor = useRef<string>();
   const list = useRef<HTMLDivElement>(null);
+  // 大图开合那一刻现取这一条缩略图的布局框；卡片不在（筛掉、收起中）或已滚出列表可见区就返回 null，大图原地淡出。
+  const thumbnailRect = (row: HistoryItem) => {
+    const root = list.current;
+    const card = root?.querySelector<HTMLElement>(`[data-history-key="${CSS.escape(historyKey(row))}"] > div > div`);
+    if (!root || !card) return null;
+    const rect = card.getBoundingClientRect();
+    const view = root.getBoundingClientRect();
+    const shown = rect.height > 0 && rect.bottom > view.top && rect.top < view.bottom && rect.right > view.left && rect.left < view.right;
+    return shown ? rect : null;
+  };
   const restore = useRef(position.top);
   const selectRequest = useRef(0);
   // 任务出结果后刷新：比刷新前最新一条还新的卡片在顶部淡入；首屏与翻页加载的不播。
@@ -355,7 +368,7 @@ export function AssetItemList({ pages, position, onReference, onScrollTop, onCan
       }}>
       {groups.map(([label, rows]) => <section key={label} className={cn('transition-opacity', stale && 'opacity-60')}>
         {label && <h3 className="sticky top-0 z-10 bg-panel py-2 text-xs font-normal text-muted-foreground">{label}</h3>}
-        <AssetMasonry compact items={rows} itemKey={historyKey} ratio={historyRatio}>{row =>
+        <AssetMasonry compact layoutKey={layoutFilter.current.filter} items={rows} itemKey={historyKey} ratio={historyRatio}>{row =>
           <HistoryCard showTitle={library} canvasMenu={onCanvas && <DropdownMenuItem onSelect={() => void action('canvas', [row])}><CanvasIcon />添加到画布</DropdownMenuItem>}
             extraMenu={library && <><DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => { setNewTitle(row.filename); setRenaming(row); }}><EditIcon />重命名</DropdownMenuItem>
@@ -364,7 +377,7 @@ export function AssetItemList({ pages, position, onReference, onScrollTop, onCan
               <DropdownMenuSeparator /></>} item={row} selecting={selection.size > 0} checked={selection.has(historyKey(row))} busy={busy}
             removing={removing.has(historyKey(row))} onToggle={range => toggle(row, range)}
             arrived={Date.parse(row.submitted_at) > arrivedAfter.current} highlighted={restored.has(historyKey(row))}
-            onPreview={rect => { setPreviewRect(rect); setPreview(row); }} onAction={key => void action(key, [row])} />
+            onPreview={() => setPreview(row)} onAction={key => void action(key, [row])} />
         }</AssetMasonry>
       </section>)}
       {loading && <div className="delayed-reveal my-4 flex justify-center"><LoadingIcon aria-label="加载中" className="animate-spin text-muted-foreground" /></div>}
@@ -392,8 +405,8 @@ export function AssetItemList({ pages, position, onReference, onScrollTop, onCan
         <Button disabled={!newTitle.trim()}>保存</Button></form>
     </DialogContent></Dialog>
     <FolderPicker open={pickRows !== null} onClose={() => setPickRows(null)} onChoose={f => addTo(pickRows || [], f)} />
-    {preview?.kind === 'image' && <HistoryLightbox item={preview} items={items} sourceRect={previewRect}
-      onNavigate={row => { setPreviewRect(null); setPreview(row); }} onClose={() => setPreview(null)}
+    {preview?.kind === 'image' && <HistoryLightbox item={preview} items={items} sourceRect={() => thumbnailRect(preview)}
+      onNavigate={setPreview} onClose={() => setPreview(null)}
       deleting={busy} excluded={new Set([...lightboxDeleting, ...removing])} onReference={row => void action('reference', [row])}
       onDelete={row => new Promise<boolean>(resolve => {
         const key = historyKey(row);
@@ -415,7 +428,9 @@ export function AssetItemList({ pages, position, onReference, onScrollTop, onCan
 
 /** 历史里的大图：只在图片之间翻页，带「用作参考」「删除」，从被点的卡片飞入。 */
 function HistoryLightbox({ item, items, sourceRect, deleting, excluded, onNavigate, onClose, onReference, onDelete }: {
-  item: HistoryItem; items: HistoryItem[]; sourceRect: DOMRect | null; deleting: boolean;
+  item: HistoryItem; items: HistoryItem[];
+  /** 当前这张的缩略图位置：开合那一刻现取，翻页后跟着当前这张走。 */
+  sourceRect: () => DOMRect | null; deleting: boolean;
   /** 正在删除或收起中的条目：不作为上一张 / 下一张（当前这张除外，用来定位邻居）。 */
   excluded: ReadonlySet<string>;
   onNavigate: (item: HistoryItem) => void; onClose: () => void;

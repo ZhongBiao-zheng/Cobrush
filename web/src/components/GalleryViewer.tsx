@@ -71,6 +71,8 @@ type DragState = {
   startView: View;
   samples: { t: number; x: number; y: number }[];
   axis: null | 'x' | 'down' | 'pan' | 'none';
+  /** 按下时命中的那张图（按身份）；按在空白处为 null。按下就捕获了指针，松手时的 target 只会是舞台，命中只能在这里记。 */
+  hitKey: string | null;
 };
 type PinchState = { distance: number; mid: Point; view: View; center: Point };
 
@@ -133,6 +135,8 @@ export function GalleryViewer({ items, index, onIndexChange, onClose, sourceImag
   const pendingRemoval = useRef<(() => void) | null>(null);
   const view = useRef<View>({ scale: 1, x: 0, y: 0 });
   const drag = useRef<DragState | null>(null);
+  /** 上一下轻点落在哪张图上（只记当前这张）。 */
+  const tappedKey = useRef<string | null>(null);
   const touches = useRef(new Map<number, Point>());
   const pinch = useRef<PinchState | null>(null);
   const wheelSwipe = useRef({ dx: 0, locked: false, timer: 0 });
@@ -263,6 +267,10 @@ export function GalleryViewer({ items, index, onIndexChange, onClose, sourceImag
     pendingRemoval.current = null;
     removal?.();
   };
+  /** 待移除的那张等轨道停稳、手也松开才真正拿掉：轨道结束与手势结束都来问一次，谁后到谁执行。 */
+  const settleRemoval = () => {
+    if (!drag.current && !pinch.current && !trackGliding.current) flushRemoval();
+  };
 
   const moveTrack = (x: number, glide: boolean, velocity?: number) => {
     const track = trackRef.current;
@@ -277,7 +285,7 @@ export function GalleryViewer({ items, index, onIndexChange, onClose, sourceImag
       void controls.finished.then(() => {
         if (trackAnimation.current !== controls) return;
         trackGliding.current = false;
-        if (!drag.current) flushRemoval();
+        settleRemoval();
       });
       return;
     }
@@ -285,7 +293,7 @@ export function GalleryViewer({ items, index, onIndexChange, onClose, sourceImag
     trackAnimation.current = animate(track, { x }, { duration: 0 });
     trackGliding.current = false;
     track.style.transform = `translateX(${x}px)`;
-    if (!drag.current) flushRemoval();
+    settleRemoval();
   };
 
   const settleMedia = (media: HTMLElement, controls: AnimationPlaybackControls) => {
@@ -336,8 +344,8 @@ export function GalleryViewer({ items, index, onIndexChange, onClose, sourceImag
     closing.current = true;
     drag.current = null;
     pinch.current = null;
-    // 遮罩淡出后图片还在飞回：这段时间不再拦页面的点击。
-    if (dialogRef.current) dialogRef.current.style.pointerEvents = 'none';
+    // 遮罩淡出后图片还在飞回：这段时间照样拦着页面的点击，直到卸载。放开的话，趁飞回点了另一张，
+    // 这次关闭的回调落地时会把刚打开的那张一起清掉。
     if (!animated) { finishClose(); return; }
     // 轨道停在原地，按布局框算落点：打开或翻页中途关闭也落在墙上的正确位置。
     trackAnimation.current?.stop();
@@ -416,6 +424,7 @@ export function GalleryViewer({ items, index, onIndexChange, onClose, sourceImag
     zoomTo(view.current.scale * factor);
   };
 
+
   // 换张：离开的那张若放大着，跟着滑走时收回适应大小；新的一张从适应大小开始。
   const previousKey = useRef(item.key);
   useLayoutEffect(() => {
@@ -427,9 +436,22 @@ export function GalleryViewer({ items, index, onIndexChange, onClose, sourceImag
     setZoomState('fit');
   }, [item.key, animated, reduced]);
 
-  // 轨道对准当前张：换了一张（按身份，不按下标）才滑过去；尺寸到达、舞台变化、前面插入或移除只是重排，当场到位。
   const latest = useRef({ open, close, go, moveTrack, zoomBy, zoomTo, applyView, syncView, zoomLimits, index, count: items.length });
   latest.current = { open, close, go, moveTrack, zoomBy, zoomTo, applyView, syncView, zoomLimits, index, count: items.length };
+
+  // 舞台或当前这张的布局框变了（窗口缩窄、尺寸晚到）：已放大的平移按新边界收回，不把图留在舞台外面。
+  const currentBox = boxes[index];
+  useLayoutEffect(() => {
+    if (closing.current || view.current.scale <= 1 + ZOOM_EPSILON || drag.current?.axis === 'pan' || pinch.current) return;
+    const { x, y, scale } = view.current;
+    const limits = latest.current.zoomLimits(scale);
+    const next = { scale, x: clamp(x, -limits.x, limits.x), y: clamp(y, -limits.y, limits.y) };
+    if (next.x === x && next.y === y) return;
+    view.current = next;
+    latest.current.applyView(false);
+  }, [stage, currentBox?.width, currentBox?.height]);
+
+  // 轨道对准当前张：换了一张（按身份，不按下标）才滑过去；尺寸到达、舞台变化、前面插入或移除只是重排，当场到位。
   const placedKey = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (!stage || drag.current?.axis === 'x') return;
@@ -604,16 +626,19 @@ export function GalleryViewer({ items, index, onIndexChange, onClose, sourceImag
     // 只认第一根手指 / 主键：其余指针不打断正在进行的拖动。
     if (drag.current || pinch.current) return;
     syncView();
-    const track = readTransform(trackRef.current);
+    const target = event.target as Element;
+    const slide = target.closest('[data-gallery-media]') ? target.closest<HTMLElement>('[data-gallery-index]') : null;
+    tappedKey.current = null;
     drag.current = {
       id: event.pointerId,
       touch: event.pointerType === 'touch',
       x: event.clientX,
       y: event.clientY,
-      startTrack: animated && track ? track.x : trackX.current,
+      startTrack: trackX.current,
       startView: { ...view.current },
       samples: [{ t: event.timeStamp, x: event.clientX, y: event.clientY }],
       axis: null,
+      hitKey: slide ? items[Number(slide.dataset.galleryIndex)]?.key ?? null : null,
     };
     event.currentTarget.setPointerCapture?.(event.pointerId);
   };
@@ -623,14 +648,24 @@ export function GalleryViewer({ items, index, onIndexChange, onClose, sourceImag
     if (pinch.current) { movePinch(); return; }
     const state = drag.current;
     if (!state || state.id !== event.pointerId || !stage) return;
-    const dx = event.clientX - state.x;
-    const dy = event.clientY - state.y;
+    let dx = event.clientX - state.x;
+    let dy = event.clientY - state.y;
     pushSample(state.samples, { t: event.timeStamp, x: event.clientX, y: event.clientY });
     if (!state.axis) {
       if (Math.hypot(dx, dy) <= (state.touch ? TOUCH_CLICK_SLOP_PX : CLICK_SLOP_PX)) return;
       state.axis = view.current.scale > 1 + ZOOM_EPSILON ? 'pan'
         : Math.abs(dx) >= Math.abs(dy) ? 'x'
           : dy > 0 && opened.current ? 'down' : 'none';
+      // 从这一帧起跟手：轨道或缩放层可能还在滑，按它此刻的位置和此刻的指针重新起算，不跳回按下时的位置。
+      if (state.axis === 'x' || state.axis === 'pan') {
+        const track = readTransform(trackRef.current);
+        if (state.axis === 'x') state.startTrack = animated && track ? track.x : trackX.current;
+        else { syncView(); state.startView = { ...view.current }; }
+        state.x = event.clientX;
+        state.y = event.clientY;
+        dx = 0;
+        dy = 0;
+      }
     }
     if (state.axis === 'pan') {
       const limits = zoomLimits(state.startView.scale);
@@ -654,6 +689,7 @@ export function GalleryViewer({ items, index, onIndexChange, onClose, sourceImag
       if (touches.current.size >= 2) return;
       pinch.current = null;
       if (view.current.scale <= 1 + ZOOM_EPSILON) zoomTo(1);
+      settleRemoval();
       return;
     }
     const state = drag.current;
@@ -661,12 +697,12 @@ export function GalleryViewer({ items, index, onIndexChange, onClose, sourceImag
     drag.current = null;
     const cancelled = event.type === 'pointercancel';
     if (!state.axis) {
-      if (cancelled) return;
-      const target = event.target as Element;
-      const slide = target.closest<HTMLElement>('[data-gallery-index]');
-      // 点空白处关闭（与点背景一致）；点邻图翻到那张。
-      if (!slide || !target.closest('[data-gallery-media]')) close();
-      else if (Number(slide.dataset.galleryIndex) !== index) go(Number(slide.dataset.galleryIndex));
+      // 点空白处关闭（与点背景一致）；点邻图翻到那张；点当前这张记下来，给双击缩放认。
+      const hit = state.hitKey === null ? -1 : items.findIndex(entry => entry.key === state.hitKey);
+      if (!cancelled && state.hitKey === null) { close(); return; }
+      if (!cancelled && hit >= 0 && hit !== index) { go(hit); return; }
+      if (!cancelled && hit === index) tappedKey.current = state.hitKey;
+      settleRemoval();
       return;
     }
     const velocity = releaseVelocity(state.samples, event.timeStamp);
@@ -676,7 +712,9 @@ export function GalleryViewer({ items, index, onIndexChange, onClose, sourceImag
       const limits = zoomLimits(view.current.scale);
       view.current = { ...view.current, x: clamp(view.current.x, -limits.x, limits.x), y: clamp(view.current.y, -limits.y, limits.y) };
       applyView(true);
+      settleRemoval();
     } else if (state.axis === 'x') {
+      // 松手后轨道要么滑回、要么翻页：待移除的动作等它停稳，由轨道那一端执行。
       const next = cancelled ? index
         : dx < -SWIPE_DISTANCE_PX || velocity.x < -SWIPE_VELOCITY ? index + 1
           : dx > SWIPE_DISTANCE_PX || velocity.x > SWIPE_VELOCITY ? index - 1 : index;
@@ -686,12 +724,13 @@ export function GalleryViewer({ items, index, onIndexChange, onClose, sourceImag
       } else moveTrack(targetX, true, velocity.x * 1000);
     } else if (state.axis === 'down') {
       if (!cancelled && (dy > DISMISS_DISTANCE_PX || velocity.y > DISMISS_VELOCITY)) close();
-      else dismissCancel();
-    }
+      else { dismissCancel(); settleRemoval(); }
+    } else settleRemoval();
   };
 
+  // dblclick 的 target 同样被捕获成舞台：认的是第二下轻点按在了当前这张上。
   const onDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
-    if (closing.current || !(event.target as Element).closest('[data-gallery-slide="current"] [data-gallery-media]')) return;
+    if (closing.current || tappedKey.current !== item.key) return;
     syncView();
     if (view.current.scale > 1 + ZOOM_EPSILON) zoomTo(1);
     else zoomTo(DOUBLE_CLICK_ZOOM, { x: event.clientX, y: event.clientY });

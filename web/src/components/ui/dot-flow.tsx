@@ -237,9 +237,11 @@ function watchTheme() {
   reducedQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
 }
 
+/** 最后一个实例卸载：停止观察，同时作废取色缓存——不观察期间切了主题也没人知道，下一次挂载的首帧重新取色。 */
 function unwatchTheme() {
   themeObserver?.disconnect();
   themeObserver = null;
+  palette = null;
 }
 
 /** 点距：至少 baseStep，面积大时放大到点数不超过 MAX_DOTS。 */

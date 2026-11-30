@@ -23,23 +23,31 @@ export function AgentReplyBody({ text, phase = 'static', streamed = '' }: {
 }
 
 /** 流式尾帧（静态，不重播显影）盖在最终正文上同位淡出，最终正文淡入；只动透明度，fast + subtle。底边对齐：流式文字的末段就是最终回复。
- *  旧层从第一帧起不进读屏、不接收交互。 */
+ *  旧层绝对定位、不参与行高：行高只由最终正文决定。两者高度不同时，容器从旧层高度随淡化收放到新高度（fast + in-out，顶部裁掉），
+ *  下面的内容跟着平滑移动，不在旧层卸载那一帧跳。旧层从第一帧起不进读屏、不接收交互。 */
 function AgentCrossfade({ streamed, children }: { streamed: string; children: ReactNode }) {
+  const boxRef = useRef<HTMLDivElement>(null);
   const replyRef = useRef<HTMLDivElement>(null);
   const streamRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
+    const box = boxRef.current;
     const reply = replyRef.current;
     const stream = streamRef.current;
-    if (!reply || !stream) return;
+    if (!box || !reply || !stream) return;
     stream.inert = true;
     const fade = { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle };
     clearOnFinish(animate(reply, { opacity: [0, 1] }, fade), reply, ['opacity']);
     animate(stream, { opacity: [1, 0] }, fade);
+    const from = stream.offsetHeight;
+    const to = reply.offsetHeight;
+    if (from !== to) {
+      clearOnFinish(animate(box, { height: [`${from}px`, `${to}px`] }, { duration: MOTION_DURATION.fast, ease: MOTION_EASE.inOut }), box, ['height']);
+    }
   }, []);
   return (
-    <div className="grid">
-      <div ref={replyRef} className="col-start-1 row-start-1 self-end">{children}</div>
-      <div ref={streamRef} aria-hidden="true" className="pointer-events-none col-start-1 row-start-1 self-end">
+    <div ref={boxRef} className="relative flex flex-col justify-end overflow-hidden">
+      <div ref={replyRef}>{children}</div>
+      <div ref={streamRef} aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0">
         <AgentMarkdown text={streamed} />
       </div>
     </div>

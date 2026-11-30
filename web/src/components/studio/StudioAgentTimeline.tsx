@@ -240,6 +240,8 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
   const streamBody = running && agent.streaming ? parseAgentReply(agent.streaming).body || agent.streaming : '';
   const workingPhase = agentWorkingPhase(Boolean(streamBody));
   const choices = last && turn.status === 'idle' ? lastAssistant?.choices ?? null : null;
+  // 一次提问的身份：会话 + 消息。同一个问题被再问一次是新的一组，可以重新作答。
+  const askingId = choices && lastAssistant ? `${session.session_id}:${lastAssistant.message_id}` : null;
   // 一轮结束：流式块所在的槽位交给最终回复（见 useAgentStreamHandoff）——正文是在流式文字后面追加的就由同一个实例接着画，
   // 已显影的词不重播；对不上才与流式尾帧交叉淡化。
   const lastReply = visibleReplies.at(-1);
@@ -324,7 +326,7 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
     {/* 选项、重试、追问：一轮结束时从 0 高度展开，发出下一条消息时收起（收起期间沿用最后一份），不当场消失。
         外层常驻：收起后不留空隙，section 的间距也不跳。 */}
     <div>
-      {onPickChoice && <AgentChoices choices={choices} onPick={onPickChoice} />}
+      {onPickChoice && <AgentChoices choices={choices} askingId={askingId} onPick={onPickChoice} />}
       <Collapse open={showRetry}>
         <div className="pt-2">
           <Button variant="secondary" size="sm" className="h-8 text-xs" disabled={agent.pending} onClick={onRetry}>重试</Button>

@@ -366,7 +366,8 @@ interface MaterialPickState {
 }
 
 interface PreviewState {
-  sourceRect: DOMRect | null;
+  /** 大图开合那一刻现取节点在画布上的位置（大图开着时画布可能平移、缩放过）。 */
+  sourceRect: () => DOMRect | null;
   nodeId: string;
   title: string;
   version: CanvasContentVersion;
@@ -5004,8 +5005,9 @@ function CanvasEditorInner({
   const previewContent = useCallback((versionId: string, title: string, nodeId: string) => {
     const version = latestDocument.current?.content_versions[versionId];
     if (version) {
-      const shell = editorRegionRef.current?.querySelector(`.react-flow__node[data-id="${CSS.escape(nodeId)}"]`);
-      setPreview({ nodeId, title, version, sourceRect: shell?.getBoundingClientRect() ?? null });
+      const sourceRect = () => editorRegionRef.current
+        ?.querySelector(`.react-flow__node[data-id="${CSS.escape(nodeId)}"]`)?.getBoundingClientRect() ?? null;
+      setPreview({ nodeId, title, version, sourceRect });
     }
   }, []);
 

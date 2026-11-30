@@ -75,10 +75,17 @@ export function LocalConnectionGate({ children }: { children: ReactNode }) {
   // 启动页：自动重连到警示级或已暂停才露错误与「重试」，之前一律「启动中…」。
   const startupFailed = level === 'warning' || level === 'paused';
   const blocked = !ready || viewOnly;
-  // 拦操作当帧生效（下面的捕获与全局监听）；变灰的外观跟断线胶囊同一个静默期：抖一下就恢复时整屏不闪灰。
-  // 只读、已暂停、已到警示级这些不是一闪而过的状态，直接变灰；变灰本身由控件的 opacity 过渡淡入（150ms）。
+  // 拦操作当帧生效：静默期里整块 inert（不能 Tab 聚焦、不触发 onFocus 预取、点不动），外观不变；
+  // 变灰的外观跟断线胶囊同一个静默期，到期才换成原生 disabled（控件的 :disabled 样式 150ms 淡入），抖一下就恢复时整屏不闪灰。
+  // 静默期不直接用 disabled：:disabled 外观写在各控件自己的类上，没法只撤掉断线带来的那份而保留控件自身的禁用外观。
+  // 只读、已暂停、已到警示级这些不是一闪而过的状态，直接变灰。
   const transientBlock = useTransientBlock(blocked && !viewOnly && (level === 'none' || level === 'quiet'));
   const dimmed = viewOnly || (blocked && !transientBlock);
+  const quietBlocked = blocked && !dimmed;
+  const fieldsetRef = useRef<HTMLFieldSetElement>(null);
+  useLayoutEffect(() => {
+    if (fieldsetRef.current) fieldsetRef.current.inert = quietBlocked;
+  }, [quietBlocked]);
   const showViewOnly = activated && ((ready && viewOnly) || takingOver);
   const viewOnlyAnchor = useWordmarkAnchor(showViewOnly && !immersiveCanvas);
 
@@ -181,7 +188,7 @@ export function LocalConnectionGate({ children }: { children: ReactNode }) {
 
   return (
     <>
-      <fieldset disabled={dimmed} className="m-0 min-w-0 border-0 p-0"
+      <fieldset ref={fieldsetRef} disabled={dimmed} className="m-0 min-w-0 border-0 p-0"
         aria-busy={!ready} onPointerDownCapture={stopEditing} onKeyDownCapture={stopEditing}
         onClickCapture={preventEditing} onChangeCapture={preventEditing}
         onBeforeInputCapture={preventEditing} onDropCapture={preventEditing} onSubmitCapture={preventEditing}>

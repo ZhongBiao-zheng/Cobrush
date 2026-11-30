@@ -1,5 +1,5 @@
 import { Children, createContext, Fragment, memo, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { animate, MOTION_DURATION, MOTION_EASE, MOTION_SPLIT_STAGGER, motionAvailable, prefersReducedMotion } from '@/lib/motion';
+import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, MOTION_SPLIT_STAGGER, motionAvailable, prefersReducedMotion } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import { usePlugins } from '@/plugin-host/registry';
 import type { PluginEntry } from '@/schema/plugins';
@@ -90,8 +90,9 @@ interface StreamClock {
   lastDot: { parent: Element | null; x: number; y: number } | null;
 }
 
-/** done：这段流已经结束（最终正文接手了这个实例），末尾圆点淡出，不再有新的光标位置。 */
-const StreamContext = createContext<{ clock: StreamClock; done: boolean } | null>(null);
+/** done：这段流已经结束（最终正文接手了这个实例），末尾圆点淡出，不再有新的光标位置。
+ *  quiet：这一帧是改写前文后的整体重画（整段一起短淡入），此刻挂上的词不再逐个显影。 */
+const StreamContext = createContext<{ clock: StreamClock; done: boolean; quiet: boolean } | null>(null);
 
 /** 正在写的段落：每个词包一层 span，key 是它在这段文字里的序号——已经出现的词重渲染时保持同一个元素，
  *  只有新到的词挂载时播一次显影（透明、2px 模糊到清晰），不会整行反复重播。 */
@@ -111,14 +112,17 @@ const MAX_STAGGER_LAG_MS = MOTION_DURATION.fast * 1000;
 
 function StreamWord({ children }: { children: ReactNode }) {
   const stream = useContext(StreamContext);
+  // 改写前文后整体重画时挂上的词不显影（由外层整体淡入）；只在挂载时定一次，之后追加文字时也不补播。
+  const [quiet] = useState(() => Boolean(stream?.quiet));
   // 只在挂载时排一次队：重渲染不改 delay，已显影的词不受影响。
   const [delay] = useState(() => {
-    if (!stream) return 0;
+    if (!stream || stream.quiet) return 0;
     const now = performance.now();
     const slot = Math.min(Math.max(now, stream.clock.nextWordSlot + WORD_STAGGER_MS), now + MAX_STAGGER_LAG_MS);
     stream.clock.nextWordSlot = slot;
     return Math.round(slot - now);
   });
+  if (quiet) return <span>{children}</span>;
   return <span className="agent-word-in" style={delay ? { animationDelay: `${delay}ms` } : undefined}>{children}</span>;
 }
 
@@ -166,6 +170,8 @@ export interface StreamingMarkdownScan {
   fence: { char: string; length: number } | null;
   /** 围栏外空行之后的位置：下一行确认是顶格的新块才成为切分点。 */
   pendingBoundary: number | null;
+  /** 围栏外最近一个非空行是列表项、引用或引用定义：空行之后仍和它放在同一个解析单元里。 */
+  previousJoins: boolean;
   /** 已确认的切分点：之前的部分不会再变。 */
   boundary: number;
   /** 依次确认过的全部切分点（最后一个就是 boundary）：流式渲染按它分段。 */
@@ -173,13 +179,18 @@ export interface StreamingMarkdownScan {
 }
 
 const FENCE_PATTERN = /^\s*(`{3,}|~{3,})(.*)$/;
+/** 与空行前后的内容同属一个解析单元的行：列表项（松散列表的编号要连着数）、引用、引用定义（链接要找得到它）。 */
+const JOINING_LINE = /^(?:[-*+](?:\s|$)|\d{1,9}[.)](?:\s|$)|>|\[[^\]]+\]:)/;
+/** 还在写的行停在这些前缀上时，还看不出是不是列表项或引用定义（「1」可能是「1.」，「[x]」可能是「[x]:」）。 */
+const UNDECIDED_PREFIX = /^(?:\d{1,9}|\[[^\]]*|\[[^\]]+\])$/;
 
 function emptyScan(text: string): StreamingMarkdownScan {
-  return { text, offset: 0, fence: null, pendingBoundary: null, boundary: 0, boundaries: [] };
+  return { text, offset: 0, fence: null, pendingBoundary: null, previousJoins: false, boundary: 0, boundaries: [] };
 }
 
 /** 从上次的进度接着扫：文本只在末尾追加时不回头；不是追加（换了回复）就从头扫。
- *  切分点只落在围栏外的空行之后、且下一行顶格开始新块时；缩进续行（列表续段、缩进代码）不切。 */
+ *  切分点只落在围栏外的空行之后、且下一行顶格开始新块时；缩进续行（列表续段、缩进代码）不切。
+ *  分段后每段独立解析，所以跨空行仍属同一结构的不切：下一行是列表项、引用或引用定义，或空行前是列表项、引用、引用定义。 */
 export function scanStreamingMarkdown(text: string, previous?: StreamingMarkdownScan): StreamingMarkdownScan {
   const scan = previous && text.startsWith(previous.text) ? { ...previous, text } : emptyScan(text);
   let lineStart = scan.offset;
@@ -193,8 +204,11 @@ export function scanStreamingMarkdown(text: string, previous?: StreamingMarkdown
     } else if (!line.trim()) {
       scan.pendingBoundary = lineEnd + 1;
     } else {
-      if (scan.pendingBoundary !== null && !/^\s/.test(line)) confirmBoundary(scan, scan.pendingBoundary);
+      if (scan.pendingBoundary !== null && !/^\s/.test(line) && !scan.previousJoins && !JOINING_LINE.test(line)) {
+        confirmBoundary(scan, scan.pendingBoundary);
+      }
       scan.pendingBoundary = null;
+      scan.previousJoins = !fence && JOINING_LINE.test(line.trimStart());
       // 反引号围栏的信息串里不能再有反引号，否则是行内代码。
       if (fence && !(fence[1][0] === '`' && fence[2].includes('`'))) {
         scan.fence = { char: fence[1][0], length: fence[1].length };
@@ -203,8 +217,10 @@ export function scanStreamingMarkdown(text: string, previous?: StreamingMarkdown
     lineStart = lineEnd + 1;
   }
   scan.offset = lineStart;
-  // 正在写的行：首字一到就知道是不是顶格的新块，不必等整行写完。
-  if (!scan.fence && scan.pendingBoundary !== null && lineStart < text.length && !/\s/.test(text[lineStart])) {
+  // 正在写的行：一看得出是顶格的新块（不是列表项、引用、引用定义）就切，不必等整行写完。
+  const partial = text.slice(lineStart);
+  if (!scan.fence && scan.pendingBoundary !== null && !scan.previousJoins && partial && !/\s/.test(partial[0])
+      && !JOINING_LINE.test(partial) && !UNDECIDED_PREFIX.test(partial)) {
     confirmBoundary(scan, scan.pendingBoundary);
     scan.pendingBoundary = null;
   }
@@ -233,17 +249,42 @@ const StreamSegment = memo(function StreamSegment({ text, cursor }: { text: stri
   );
 });
 
+function sharedPrefixLength(a: string, b: string) {
+  let index = 0;
+  while (index < a.length && index < b.length && a[index] === b[index]) index += 1;
+  return index;
+}
+
 /** 流式回复：按切分点分成一段段 Markdown 块，每段以起点位置为 key。服务端按块推送，每次只有最后一段重新解析。
+ *  - 改写了已写完的段（改动落在最后一段之前）：各段起点都可能变，逐段重挂会让没改的后文重播显影；
+ *    改为整段换一代 key 一起重画、词不逐个显影，外层整体 fast 淡入一次。
  *  - 一段写完（切分点前移）时它保持同一个元素：末尾还在显影的词照常播完，不会一下子变清晰；
  *    新的一段是新元素，第一批词从头显影，不会落进播完动画的旧 span 里蹦出来。
  *  - 词按序号保持同一元素，旧词不重播（见 streamWords）；末尾一个会滑动的小圆点。
  *  - done：一轮结束、最终正文接手同一个实例（见 AgentReplyBody）：相同的部分原样不动，多出来的部分照常显影，圆点淡出。 */
 export function AgentStreamingMarkdown({ text, done = false }: { text: string; done?: boolean }) {
   const scanRef = useRef<StreamingMarkdownScan | undefined>(undefined);
-  const scan = scanStreamingMarkdown(text, scanRef.current);
+  // 改写记录：第几代（段落 key 的前缀），以及改写后那一刻的正文（之后再追加的词照常显影）。
+  const rewriteRef = useRef<{ generation: number; text: string | null }>({ generation: 0, text: null });
+  const previousScan = scanRef.current;
+  if (previousScan && !text.startsWith(previousScan.text) && sharedPrefixLength(previousScan.text, text) < previousScan.boundary) {
+    rewriteRef.current = { generation: rewriteRef.current.generation + 1, text };
+  }
+  const scan = scanStreamingMarkdown(text, previousScan);
   scanRef.current = scan;
+  const { generation } = rewriteRef.current;
+  const quiet = rewriteRef.current.text === text;
   const [clock] = useState<StreamClock>(() => ({ nextWordSlot: 0, lastDot: null }));
-  const stream = useMemo(() => ({ clock, done }), [clock, done]);
+  const stream = useMemo(() => ({ clock, done, quiet }), [clock, done, quiet]);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const fadedGeneration = useRef(0);
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    if (!box || generation === fadedGeneration.current) return;
+    fadedGeneration.current = generation;
+    if (!motionAvailable()) return;
+    clearOnFinish(animate(box, { opacity: [0, 1] }, { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle }), box, ['opacity']);
+  }, [generation]);
   const starts = [0, ...scan.boundaries];
   const segments = starts.map((start, index) => {
     const last = index === starts.length - 1;
@@ -251,8 +292,8 @@ export function AgentStreamingMarkdown({ text, done = false }: { text: string; d
   }).filter(segment => segment.last || segment.text);
   return (
     <StreamContext.Provider value={stream}>
-      <div className="relative space-y-2">
-        {segments.map(segment => <StreamSegment key={segment.start} text={segment.text} cursor={segment.last} />)}
+      <div ref={boxRef} className="relative space-y-2">
+        {segments.map(segment => <StreamSegment key={`${generation}:${segment.start}`} text={segment.text} cursor={segment.last} />)}
       </div>
     </StreamContext.Provider>
   );

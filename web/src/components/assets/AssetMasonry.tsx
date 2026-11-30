@@ -25,12 +25,15 @@ export function masonryColumns<T>(items: T[], ratio: (item: T) => number, placed
 }
 
 /** 已摆好的卡片留在原列：尺寸后到、往后追加、插到前面（新结果）、中间插回（撤销删除）、删掉其中几项都不换列；
- *  只有列表本身换了（筛选：同时有增有删，或已有项换了顺序）才整体重排。跨列移动在 React 里必然重挂，所以只在内容整体换掉时重排。
+ *  只有列表本身换了才整体重排：换了筛选（layoutKey 变了——筛到原列表的子集时光看 key 分不清是删了几项还是换了筛选），
+ *  或同时有增有删、已有项换了顺序。跨列移动在 React 里必然重挂，所以只在内容整体换掉时重排。
  *  新出现的项按两列当前总高度放进较短的一列。 */
-function useStableColumns<T>(items: T[], itemKey: (item: T) => string, ratio: (item: T) => number): [T[], T[]] {
-  const placement = useRef<{ keys: string[]; columns: Map<string, Column> }>({ keys: [], columns: new Map() });
+function useStableColumns<T>(items: T[], itemKey: (item: T) => string, ratio: (item: T) => number, layoutKey: string): [T[], T[]] {
+  const placement = useRef<{ layoutKey: string; keys: string[]; columns: Map<string, Column> }>({ layoutKey, keys: [], columns: new Map() });
   const keys = items.map(itemKey);
-  const previous = placement.current;
+  const previous = placement.current.layoutKey === layoutKey
+    ? placement.current
+    : { layoutKey, keys: [], columns: new Map<string, Column>() };
   const present = new Set(keys);
   const survivors = previous.keys.filter(key => present.has(key));
   const kept = keys.filter(key => previous.columns.has(key));
@@ -56,21 +59,23 @@ function useStableColumns<T>(items: T[], itemKey: (item: T) => string, ratio: (i
   // 同样的输入算出同样的结果，渲染期写入可重入（StrictMode 双渲染不会摆出两种布局）。
   const next = new Map<string, Column>();
   columns.forEach((column, index) => column.forEach(item => next.set(itemKey(item), index as Column)));
-  placement.current = { keys, columns: next };
+  placement.current = { layoutKey, keys, columns: next };
   return columns;
 }
 
 /** 新卡片插到列顶时，被顶下去的卡片在列内平移（snappy），不瞬移。 */
 const CARD_SHIFT = { layout: MOTION_SPRING.snappy };
 
-export function AssetMasonry<T>({ items, itemKey, ratio, children, compact = false }: {
+export function AssetMasonry<T>({ items, itemKey, ratio, children, compact = false, layoutKey = '' }: {
   compact?: boolean;
+  /** 列表属于哪一个筛选：变了就按新内容整体重排；同一筛选下的删除、撤销、头部插入保列。 */
+  layoutKey?: string;
   items: T[];
   itemKey: (item: T) => string;
   ratio: (item: T) => number;
   children: (item: T) => ReactNode;
 }) {
-  const [left, right] = useStableColumns(items, itemKey, ratio);
+  const [left, right] = useStableColumns(items, itemKey, ratio, layoutKey);
   return <div className={compact ? 'grid grid-cols-2 items-start gap-1' : 'grid grid-cols-2 items-start gap-2'}>
     <div className={compact ? 'min-w-0 space-y-1' : 'min-w-0 space-y-2'}>
       {left.map(item => <motion.div key={itemKey(item)} layout="position" transition={CARD_SHIFT}>{children(item)}</motion.div>)}

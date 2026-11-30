@@ -156,6 +156,16 @@ export interface CanvasTarget {
   name: string;
 }
 
+/** 出现过「生成中」的轮次第一次以失败出现时记下时刻，之后一直返回这个时刻；没经过生成中的历史记录返回 undefined。 */
+function stampFailedAt(seenPending: Set<string>, failedAt: Map<string, number>, key: string): number | undefined {
+  if (!seenPending.has(key)) return undefined;
+  const known = failedAt.get(key);
+  if (known !== undefined) return known;
+  const now = Date.now();
+  failedAt.set(key, now);
+  return now;
+}
+
 /** 一轮记录的稳定 key：客户端 id 优先，其次 job_id。
  *  对话轮用 client_message_id：乐观轮与服务端确认后的正式轮共用它（turn_id 会从占位 id 换成正式 id），
  *  确认时整轮不重挂、不重播入场；正式 turn_id 仍只用于服务端操作。会话维度由 Studio 按会话 ID 给整个列表上 key。 */
@@ -426,9 +436,18 @@ export function RoundList({
   });
   // 出现过「生成中」的轮次：完成时结果卡垫上占位交接层，结果在它上面淡入；历史记录直接显示。
   const seenPendingKeys = useRef(new Set<string>());
+  // 失败交接按实际发生「生成中 → 失败」的那一刻计时：筛选藏起再放出、往上加载导致重挂时，
+  // 只播还在有效期里的剩余部分，过了期就直接是提示行，不再重播一秒失败格。
+  const failedAtByKey = useRef(new Map<string, number>());
   useEffect(() => {
-    for (const round of rounds) if (round.kind === 'pending') seenPendingKeys.current.add(roundKey(round));
+    for (const round of rounds) {
+      const key = roundKey(round);
+      if (round.kind === 'pending') seenPendingKeys.current.add(key);
+      // 失败时没挂载（在未加载的更早历史里）的轮次也从这一刻起算。
+      else if (round.kind === 'failed') stampFailedAt(seenPendingKeys.current, failedAtByKey.current, key);
+    }
   }, [rounds]);
+  const failedAt = (key: string) => stampFailedAt(seenPendingKeys.current, failedAtByKey.current, key);
   const [leavingKeys, removeAfterFade] = useLeavingRounds();
   // 前后各一张先预取，翻页时新图多半已在缓存里，不经过空白。
   const lightboxNeighbours = useMemo(() => (lightboxIndex < 0 ? [] : [
@@ -593,7 +612,7 @@ export function RoundList({
       <FailedCard
         firstNumber={firstNumber}
         round={r}
-        justFailed={seenPendingKeys.current.has(key)}
+        failedAt={failedAt(key)}
         embedded={embedded}
         embeddedLayout={embeddedLayout}
         showActions={!embedded || rounds.length === 1}
@@ -1723,7 +1742,7 @@ function StageBadge({ label }: { label: string }) {
 }
 
 function FailedCard({
-  round, embedded, embeddedLayout, firstNumber, showActions, justFailed,
+  round, embedded, embeddedLayout, firstNumber, showActions, failedAt,
   onDeleteFailed,
   onDismissLocal,
   onReEdit,
@@ -1740,8 +1759,8 @@ function FailedCard({
   showActions: boolean;
   round: Extract<RoundState, { kind: 'failed' }>;
   firstNumber?: number;
-  /** 这一轮刚从「生成中」变成失败（或已停止）：失败格原位淡入，警示图标微抖一次。 */
-  justFailed: boolean;
+  /** 这一轮从「生成中」变成失败（或已停止）的时刻；历史记录没有。交接期内重挂只播剩余部分，过期不再重播。 */
+  failedAt?: number;
   onDeleteFailed?: (jobId: string) => void | Promise<void>;
   onDismissLocal?: (clientKey: string) => void | Promise<void>;
   onReEdit?: (config: RoundConfig, jobId?: string) => void | Promise<void>;
@@ -1758,12 +1777,15 @@ function FailedCard({
   const summary = round.canceled ? round.reason : round.failure?.message ?? failureSummary(round.reason);
   const [copyState, copy] = useCopyFeedback();
   // 失败交接：只给刚失败、能按原比例排出失败格的整轮记录；减弱动态效果时直接是提示行。
+  // 挂载那一刻还剩多少交接时间：刚失败是整整一秒，筛选藏起再放出时只剩余下的部分，过期为 0。
+  const [holdMs] = useState(() => (failedAt === undefined ? 0 : Math.max(0, failedAt + FAILURE_HOLD_MS - Date.now())));
+  const justFailed = holdMs > 0;
   const [handoff, setHandoff] = useState(() => justFailed && !embedded && Boolean(config) && motionAvailable() && !prefersReducedMotion());
   useEffect(() => {
     if (!handoff) return;
-    const timer = setTimeout(() => setHandoff(false), FAILURE_HOLD_MS);
+    const timer = setTimeout(() => setHandoff(false), holdMs);
     return () => clearTimeout(timer);
-  }, [handoff]);
+  }, [handoff, holdMs]);
   const actionRowShown = Boolean(config && showActions);
   // 主修复动作至多一个；「重试」与操作行的「再次生成」是同一件事，那时不重复给。
   const action = !round.canceled && onFailureAction ? round.failure?.action : undefined;

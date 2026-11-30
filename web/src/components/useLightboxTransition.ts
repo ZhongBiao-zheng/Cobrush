@@ -26,7 +26,8 @@ type Running = {
 
 /** 缩略图 ↔ 大图的共享元素过渡：一份图片副本挂在 body 上飞（能越过缩放视口的裁切），与首页大图同一条 snappy 弹簧。
  *  打开中途关闭时同一份副本直接掉头，带着速度飞回；关闭飞回落地，不在半空淡出。
- *  缩略图不在视口里、或大图放大后被视口裁切，就原地缩放（随遮罩淡出）。返回的 Promise 在这一段播完或被取消时兑现。 */
+ *  打开时缩略图不在视口里就从 96% 原地放大；关闭时原位已不在视口里、或大图放大后被视口裁切，就随遮罩原地淡出，不缩放。
+ *  返回的 Promise 在这一段播完或被取消时兑现。 */
 export function useLightboxTransition(image: RefObject<HTMLImageElement>, viewport: RefObject<HTMLDivElement>, sourceRect: LightboxSourceRect, src: string) {
   const source = useRef(sourceRect);
   source.current = sourceRect;
@@ -88,9 +89,10 @@ export function useLightboxTransition(image: RefObject<HTMLImageElement>, viewpo
     // A body-level copy would reveal the pixels currently clipped by the stage.
     const clipped = closing && (!stage || target.left < stage.left || target.right > stage.right ||
       target.top < stage.top || target.bottom > stage.bottom);
-    if (clipped || !visible(origin) || !visible(target)) {
-      const timing = closing ? { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } : { duration: MOTION_DURATION.base, ease: MOTION_EASE.out };
-      const animation = animate(img, { scale: closing ? [1, .96] : [.96, 1] }, timing);
+    // 关闭时原位不在视口里（或大图被裁切）：不缩放，随遮罩原地 fast 淡出（scrim-fade 管整层透明度）。
+    if (closing && (clipped || !visible(origin) || !visible(target))) return Promise.resolve();
+    if (!visible(origin) || !visible(target)) {
+      const animation = animate(img, { scale: [.96, 1] }, { duration: MOTION_DURATION.base, ease: MOTION_EASE.out });
       return start(img, null, closing, animation, () => { img.style.removeProperty('transform'); });
     }
     // 副本的布局框始终是大图那一端：打开从缩略图的偏移收回 0，关闭从 0 飞到缩略图的偏移。
