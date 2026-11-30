@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
-import { CheckIcon, CopyIcon } from '@/components/ui/icons';
+import { CheckIcon, CopyIcon, EditIcon, ThinkingIcon } from '@/components/ui/icons';
 import { SwapIcon } from '@/components/ui/swap-icon';
 import { Hint } from '@/components/ui/tooltip';
-import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, MOTION_STAGGER, prefersReducedMotion } from '@/lib/motion';
+import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, MOTION_STAGGER, prefersReducedMotion, useAnimateOnChange } from '@/lib/motion';
 import { useCopyFeedback } from '@/lib/useCopyFeedback';
 import { cn } from '@/lib/utils';
 
@@ -32,15 +32,24 @@ function useNow() {
   return now;
 }
 
-/** 处理中：状态字带一道扫光（减弱动态效果时静止），后面跟着走的秒数。 */
-export function AgentWorkingLabel({ label = '处理中', since, className }: {
+/** 进行中的说法：还没有文字时是「思考中」，文字开始流出后是「输出中」。 */
+export function agentWorkingPhase(streaming: boolean): { label: string; icon: ReactNode } {
+  return streaming
+    ? { label: '输出中', icon: <EditIcon size="sm" /> }
+    : { label: '思考中', icon: <ThinkingIcon size="sm" /> };
+}
+
+/** 处理中：图标 + 状态字（带一道扫光，减弱动态效果时静止）+ 走的秒数。 */
+export function AgentWorkingLabel({ label = '处理中', icon, since, className }: {
   label?: string;
+  icon?: ReactNode;
   since?: string;
   className?: string;
 }) {
   const seconds = elapsedBetween(since, useNow());
   return (
     <span className={cn('inline-flex items-center gap-1.5', className)}>
+      {icon}
       <span className="agent-shimmer">{label}</span>
       {seconds !== null && <span className="tabular-nums text-muted-foreground/70">{formatAgentElapsed(seconds)}</span>}
     </span>
@@ -93,4 +102,32 @@ export function AgentReplyActions({ text, elapsed, className }: {
       )}
     </div>
   );
+}
+
+/** 状态换段（思考中 → 输出中 → 已完成）：新内容由模糊、透明到清晰（约 150ms），其中带 data-draw 的勾按笔画描出。
+ *  首次挂载不播（打开历史会话时不动）。 */
+export function AgentStatusSwap({ swapKey, children, className }: {
+  swapKey: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useAnimateOnChange(swapKey, (_value, _previous, reduced) => {
+    const element = ref.current;
+    if (!element) return;
+    clearOnFinish(animate(element, { opacity: [0, 1], filter: ['blur(4px)', 'blur(0px)'] }, {
+      duration: MOTION_DURATION.fast, ease: MOTION_EASE.out,
+    }), element, ['opacity', 'filter']);
+    if (reduced) return;
+    element.querySelectorAll<SVGPathElement>('[data-draw] path').forEach(path => {
+      const length = path.getTotalLength?.() ?? 0;
+      if (!length) return;
+      path.style.strokeDasharray = `${length}`;
+      void animate(path, { strokeDashoffset: [length, 0] }, { duration: 0.2, delay: 0.05, ease: MOTION_EASE.out }).then(() => {
+        path.style.strokeDasharray = '';
+        path.style.strokeDashoffset = '';
+      });
+    });
+  }, { keepWhenReduced: true });
+  return <span ref={ref} className={cn('inline-flex items-center gap-1.5', className)}>{children}</span>;
 }

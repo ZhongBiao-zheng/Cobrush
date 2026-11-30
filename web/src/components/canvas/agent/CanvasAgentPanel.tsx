@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { RevealImage } from '@/components/ui/reveal-image';
 import { AgentProcessToggle } from '@/components/agent/AgentProcessToggle';
-import { AgentReplyActions, AgentWorkingLabel, elapsedBetween } from '@/components/agent/AgentTurnStatus';
+import { AgentReplyActions, AgentStatusSwap, AgentWorkingLabel, agentWorkingPhase, elapsedBetween } from '@/components/agent/AgentTurnStatus';
 import { AgentMarkdown, AgentStreamingMarkdown, agentToolStatusLabel, useAgentToolLabels } from '@/components/agent/AgentMarkdown';
 import { AgentSuggestions, parseAgentReply } from '@/components/agent/AgentSuggestions';
 import { AgentChoices } from '@/components/agent/AgentTurnOutcome';
@@ -427,6 +427,7 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
 
   // 已结束的每一轮（一条用户消息到下一条之前）：最后一条回复下面挂复制与用时。进行中的那一轮不挂。
   const turnFooters = buildTurnFooters(messages, running || awaiting || sending);
+  const workingPhase = agentWorkingPhase(Boolean(running && streaming));
 
   // 一轮结束：流式文字与最终回复同位交叉淡化（见 SettlingReply）。
   const lastStreamed = useRef('');
@@ -603,7 +604,9 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
         {/* 工具状态单独一行贴在底部：文字到达时原位换成完成态，不被清空。 */}
         {(running || sending) && (
           <p className="flex items-center gap-2 text-xs text-muted-foreground">
-            <AgentWorkingLabel since={sending ? undefined : [...messages].reverse().find(message => message.role === 'user')?.created_at} />
+            <AgentStatusSwap swapKey={workingPhase.label}>
+              <AgentWorkingLabel {...workingPhase} since={sending ? undefined : [...messages].reverse().find(message => message.role === 'user')?.created_at} />
+            </AgentStatusSwap>
             {tool && <SwapLabel active={tool.running}
               on={agentToolStatusLabel(tool.name, labels, true)}
               off={agentToolStatusLabel(tool.name, labels, false)} />}

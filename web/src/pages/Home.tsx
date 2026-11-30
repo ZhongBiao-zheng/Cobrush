@@ -66,7 +66,7 @@ export function Home() {
   );
   const viewingIndex = viewingPath === null ? -1 : items.findIndex(item => item.path === viewingPath);
   const viewing = viewingIndex >= 0 ? items[viewingIndex] : null;
-  const viewerItems = useMemo(() => items.map(item => ({ key: item.path, src: galleryImageSrc(item), title: item.filename })), [items]);
+  const viewerItems = useMemo(() => items.map(item => ({ key: item.path, src: galleryImageSrc(item), caption: item.prompt?.trim() || item.filename })), [items]);
 
   /** 从首页撤下一张：直接写隐藏清单（画布图也收得进），给撤销 toast，撤销放回原位。 */
   const itemsRef = useRef(items);

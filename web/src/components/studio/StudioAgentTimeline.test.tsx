@@ -80,7 +80,7 @@ it('推荐追问只在最后一轮正常结束时出现，没有约定格式就�
 it('运行时默认收起工具步骤，待确认强制展开，停止后能展开查看步骤', () => {
   const view = (status: StudioAgentTurn['status']) => <TurnCards agent={makeAgent(status)} jobs={[]} renderJobs={() => null} />;
   const tree = render(view('running'));
-  const running = screen.getByRole('button', { name: /^处理中/ });
+  const running = screen.getByRole('button', { name: /^思考中/ });
   expect(screen.queryByRole('button', { name: '复制回复' })).toBeNull();
   expect(running).toHaveAttribute('aria-expanded', 'false');
   fireEvent.click(running);

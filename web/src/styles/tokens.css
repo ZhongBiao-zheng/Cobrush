@@ -884,39 +884,6 @@
   .canvas-flow .react-flow__connection-path {
     stroke-dasharray: 5 5;
   }
-  @keyframes canvasGenerationSpin {
-    to { transform: rotate(360deg); }
-  }
-  @keyframes canvasGenerationBreathe {
-    50% { opacity: 0.28; transform: scale(0.72); }
-  }
-  .canvas-generation-indicator {
-    position: relative;
-    display: grid;
-    place-items: center;
-    border: 1px solid color-mix(in srgb, var(--status-running) 48%, transparent);
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--status-running) 8%, transparent);
-  }
-  .canvas-generation-indicator::before {
-    position: absolute;
-    inset: 0.3rem;
-    border-radius: inherit;
-    background: color-mix(in srgb, var(--status-running) 18%, transparent);
-    content: '';
-    animation: canvasGenerationBreathe 1.4s ease-in-out infinite;
-  }
-  .canvas-generation-indicator svg {
-    position: relative;
-    animation: canvasGenerationSpin 900ms linear infinite;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    /* 呼吸是缩放，关掉；转圈表示仍在运行，保留。 */
-    .canvas-generation-indicator::before {
-      animation: none;
-    }
-  }
-
   @media (min-width: 40rem) {
     .canvas-editor-top {
       padding-top: max(0.75rem, env(safe-area-inset-top));
@@ -1043,24 +1010,40 @@
     -webkit-user-drag: none;
   }
 
-  /* Agent 回复（对标参考实测见 .scratch/motion-polish/timings.md）：
-     处理中的状态字有一道扫光；流式文字的新词由模糊、透明到清晰（约 0.3s）；末尾一个小圆点。 */
+  /* 生成中波点（DotFlow）的四色，由画布读一个带这个类的隐藏元素解析：
+     深色主题直接用主题色；浅色主题统一压到 L 0.5，保证对白底的对比（原色对白只有 1.2–2.3:1）。 */
+  .dot-flow-palette {
+    --dot-flow-1: var(--primary);
+    --dot-flow-2: var(--brand-2);
+    --dot-flow-3: var(--brand-3);
+    --dot-flow-4: var(--brand-4);
+  }
+  :root.light .dot-flow-palette {
+    --dot-flow-1: oklch(from var(--primary) 0.5 c h);
+    --dot-flow-2: oklch(from var(--brand-2) 0.5 c h);
+    --dot-flow-3: oklch(from var(--brand-3) 0.5 c h);
+    --dot-flow-4: oklch(from var(--brand-4) 0.5 c h);
+  }
+  /* Agent 回复（按参考逐帧拟合，见 .scratch/motion-polish/compare-report.md）：
+     状态字的扫光亮带窄、扫过约 1.2s 后停 0.3s；流式新词约 0.48s 由透明、模糊显影，模糊比透明度晚退；末尾一个小圆点。 */
   .agent-shimmer {
-    background: linear-gradient(90deg, var(--muted-foreground) 35%, var(--foreground) 50%, var(--muted-foreground) 65%) 0 0 / 300% 100%;
+    background: linear-gradient(90deg, var(--muted-foreground) 45%, var(--foreground) 50%, var(--muted-foreground) 55%) 100% 0 / 300% 100%;
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
-    animation: agentShimmer 1.8s linear infinite;
+    animation: agentShimmer 1.6s linear infinite;
   }
   @keyframes agentShimmer {
-    from { background-position: 100% 0; }
-    to { background-position: 0 0; }
+    0% { background-position: 100% 0; }
+    80%, 100% { background-position: 0 0; }
   }
   .agent-word-in {
-    animation: agentWordIn 320ms var(--ease-atelier-out) both;
+    animation: agentWordIn 480ms cubic-bezier(0.25, 0.1, 0.25, 1) both;
   }
   @keyframes agentWordIn {
-    from { opacity: 0; filter: blur(4px); }
+    0% { opacity: 0; filter: blur(4px); }
+    30% { filter: blur(3.6px); }
+    100% { opacity: 1; filter: blur(0); }
   }
   .agent-stream-dot {
     display: inline-block;

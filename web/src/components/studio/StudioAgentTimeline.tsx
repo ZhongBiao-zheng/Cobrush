@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, useAnimateOnChange } from '@/lib/motion';
 import { getCanvasAgentBatchItems, agentSessionPath } from '@/api/canvas';
 import { creationAssetMediaUrl } from '@/api/creationAssets';
-import { AgentReplyActions, AgentWorkingLabel, elapsedBetween, formatAgentElapsed } from '@/components/agent/AgentTurnStatus';
+import { AgentReplyActions, AgentStatusSwap, AgentWorkingLabel, agentWorkingPhase, elapsedBetween, formatAgentElapsed } from '@/components/agent/AgentTurnStatus';
 import { AgentMarkdown, AgentStreamingMarkdown, TOOL_LABELS, agentToolStatusLabel, useAgentToolLabels } from '@/components/agent/AgentMarkdown';
 import { AgentSuggestions, parseAgentReply } from '@/components/agent/AgentSuggestions';
 import { AgentChoices } from '@/components/agent/AgentTurnOutcome';
@@ -270,6 +270,7 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
   const startedAt = user?.created_at;
   const elapsed = running || awaiting ? null : elapsedBetween(startedAt, messages.at(-1)?.created_at);
   const replyText = visibleReplies.map(item => item.body).join('\n\n');
+  const workingPhase = agentWorkingPhase(Boolean(running && agent.streaming));
   const choices = last && turn.status === 'idle' ? lastAssistant?.choices ?? null : null;
   // 一轮结束：流式尾帧与最终回复同位交叉淡化（见 SettlingReply）。尾帧按本轮与最终回复的 message_id 暂存：
   // 只有流式期间还不存在、结束时新出现的那条助手回复才接这一帧。
@@ -309,11 +310,13 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
     <div className="space-y-2">
       <Button variant="ghost" size="sm" className={`-ml-2 h-7 text-xs ${generationFailed ? 'text-destructive' : 'text-muted-foreground'}`} aria-expanded={open}
         aria-disabled={awaiting} onClick={() => { if (!awaiting) setOverride({ status: turn.status, open: !open }); }}>
-        {running ? <AgentWorkingLabel since={startedAt} /> : <>
-          {turn.status === 'idle' && !generationFailed && <CheckIcon size="sm" />}
-          {title}
-          {elapsed !== null && <span className="tabular-nums opacity-70">· {formatAgentElapsed(elapsed)}</span>}
-        </>}
+        <AgentStatusSwap swapKey={running ? workingPhase.label : `${turn.status}:${title}`}>
+          {running ? <AgentWorkingLabel {...workingPhase} since={startedAt} /> : <>
+            {turn.status === 'idle' && !generationFailed && <span data-draw className="inline-flex"><CheckIcon size="sm" /></span>}
+            {title}
+            {elapsed !== null && <span className="tabular-nums opacity-70">· {formatAgentElapsed(elapsed)}</span>}
+          </>}
+        </AgentStatusSwap>
         <ChevronRightIcon size="sm" className={`transition-transform ${open ? 'rotate-90' : ''}`} />
       </Button>
       {/* 过程区展开收起走高度动画：确认卡裁决、一轮结束时收起，不整块消失。 */}

@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { LoadingIcon, WarningIcon } from '@/components/ui/icons';
+import { DotFlow } from '@/components/ui/dot-flow';
+import { WarningIcon } from '@/components/ui/icons';
 import { Hint } from '@/components/ui/tooltip';
 import { MOTION_DURATION, MOTION_EASE, motionAvailable } from '@/lib/motion';
 import { cn } from '@/lib/utils';
@@ -18,7 +19,7 @@ export function SharedGenerationStatus({ run }: { run: CanvasNode['collab_run'] 
           ? 'border-[color:var(--status-running)]/30 text-[color:var(--status-running)]'
           : 'border-[color:var(--status-failed)]/30 text-[color:var(--status-failed)]')}>
       {shown.status === 'pending'
-        ? <span className="canvas-generation-indicator size-5 shrink-0" aria-hidden="true"><LoadingIcon size="lg" /></span>
+        ? <span className="relative size-5 shrink-0 overflow-hidden rounded-full" aria-hidden="true"><DotFlow step={4} /></span>
         : <WarningIcon size="sm" aria-hidden="true" />}
       <Hint label={[`由${shown.initiated_by}发起`, shown.error].filter(Boolean).join('：')}>
         <span tabIndex={0} className="truncate">

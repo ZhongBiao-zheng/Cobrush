@@ -1,4 +1,5 @@
-import { Children, Fragment, memo, useMemo, useRef, type ReactNode } from 'react';
+import { Children, Fragment, memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { animate, MOTION_DURATION, MOTION_EASE, motionAvailable, prefersReducedMotion } from '@/lib/motion';
 import { usePlugins } from '@/plugin-host/registry';
 import type { PluginEntry } from '@/schema/plugins';
 import ReactMarkdown, { type Components } from 'react-markdown';
@@ -89,9 +90,46 @@ function streamWords(children: ReactNode): ReactNode {
     if (typeof child !== 'string') return child;
     const tokens = child.match(STREAM_TOKENS) ?? [];
     return <Fragment>{tokens.map((token, index) => token === STREAM_CURSOR
-      ? <span key={index} aria-hidden="true" className="agent-stream-dot" />
-      : /^\s+$/.test(token) ? token : <span key={index} className="agent-word-in">{token}</span>)}</Fragment>;
+      ? <StreamDot key="cursor" />
+      : /^\s+$/.test(token) ? token : <StreamWord key={index}>{token}</StreamWord>)}</Fragment>;
   });
+}
+
+/** 同一批到达的词依次错开入场（每词 30ms），积压最多 300ms，大段一次到达也不拖尾。 */
+const WORD_STAGGER_MS = 30;
+const MAX_STAGGER_LAG_MS = 300;
+let nextWordSlot = 0;
+
+function StreamWord({ children }: { children: ReactNode }) {
+  // 只在挂载时排一次队：重渲染不改 delay，已显影的词不受影响。
+  const [delay] = useState(() => {
+    const now = performance.now();
+    const slot = Math.min(Math.max(now, nextWordSlot + WORD_STAGGER_MS), now + MAX_STAGGER_LAG_MS);
+    nextWordSlot = slot;
+    return Math.round(slot - now);
+  });
+  return <span className="agent-word-in" style={delay ? { animationDelay: `${delay}ms` } : undefined}>{children}</span>;
+}
+
+/** 末尾圆点：位置变了就从旧位置滑过去（约 150ms），换行、跳到新段落太远时直接到位。 */
+const DOT_GLIDE_MAX_PX = 240;
+let lastDot: { parent: Element | null; x: number; y: number } | null = null;
+
+function StreamDot() {
+  const ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const dot = ref.current;
+    if (!dot) return;
+    const position = { parent: dot.offsetParent, x: dot.offsetLeft, y: dot.offsetTop };
+    const previous = lastDot;
+    lastDot = position;
+    if (!previous || previous.parent !== position.parent || !motionAvailable() || prefersReducedMotion()) return;
+    const dx = previous.x - position.x;
+    const dy = previous.y - position.y;
+    if ((dx === 0 && dy === 0) || Math.hypot(dx, dy) > DOT_GLIDE_MAX_PX) return;
+    animate(dot, { x: [dx, 0], y: [dy, 0] }, { duration: MOTION_DURATION.fast, ease: MOTION_EASE.out });
+  });
+  return <span ref={ref} aria-hidden="true" className="agent-stream-dot" />;
 }
 
 const STREAMING_COMPONENTS: Components = {
@@ -166,14 +204,14 @@ export function splitStreamingMarkdown(text: string, scan = scanStreamingMarkdow
 }
 
 /** 流式回复：写完的段落与正在写的尾段分开渲染。服务端按块推送，每次只有尾段重新解析；
- *  尾段逐词入场（2026-11-30 对标参考改；词按序号保持同一元素，旧词不重播，见 streamWords），末尾一个静态小圆点。 */
+ *  尾段逐词入场（2026-11-30 对标参考改；词按序号保持同一元素，旧词不重播，见 streamWords），末尾一个会滑动的小圆点。 */
 export function AgentStreamingMarkdown({ text }: { text: string }) {
   const scanRef = useRef<StreamingMarkdownScan | undefined>(undefined);
   const scan = scanStreamingMarkdown(text, scanRef.current);
   scanRef.current = scan;
   const [stable, tail] = splitStreamingMarkdown(text, scan);
   return (
-    <div className="space-y-2">
+    <div className="relative space-y-2">
       {stable && <AgentMarkdown text={stable} />}
       <div className="break-words text-sm">
         <ReactMarkdown components={STREAMING_COMPONENTS}>{tail + STREAM_CURSOR}</ReactMarkdown>

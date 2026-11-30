@@ -3,7 +3,6 @@ import { AnimatePresence, motion } from 'motion/react';
 
 import { Button } from '@/components/ui/button';
 import { DotFlow } from '@/components/ui/dot-flow';
-import { LoadingIcon } from '@/components/ui/icons';
 import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, motionAvailable, useAnimateOnChange } from '@/lib/motion';
 
 import { presentJobError, type JobErrorAction } from '@/lib/errorPresentation';
@@ -212,12 +211,8 @@ export function CanvasNodeRunOverlay({
         >
           {shown.state.status === 'loading' && !shown.compact && <DotFlow />}
           {shown.state.status === 'loading' && shown.compact && (
-            <span
-              data-canvas-generation-indicator="true"
-              className="canvas-generation-indicator size-5 shrink-0"
-              aria-hidden="true"
-            >
-              <LoadingIcon size="lg" />
+            <span data-canvas-generation-indicator="true" className="relative size-5 shrink-0 overflow-hidden rounded-full" aria-hidden="true">
+              <DotFlow step={4} />
             </span>
           )}
           <Hint label={shown.state.detail || shown.state.label}><span

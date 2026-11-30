@@ -1939,6 +1939,11 @@ _GALLERY_SLOTS = ("portrait", "promo", "turnaround")
 _GALLERY_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
 
 
+def _gallery_prompt(job) -> str:
+    """大图说明行用：用户写的主体提示词（subject_prompt），没有就用完整提示词。"""
+    return (job.params.subject_prompt if job.params else None) or job.prompt or ""
+
+
 @router.get("/gallery/recent")
 def gallery_recent(limit: int = Query(default=24, ge=1, le=100)) -> dict:
     """Return random character images from portrait/promo/turnaround.
@@ -1951,6 +1956,7 @@ def gallery_recent(limit: int = Query(default=24, ge=1, le=100)) -> dict:
     hidden = set(hidden_paths)
     hidden_canvases = set(hidden_canvas_ids)
     studio_dir = _project_root() / "studio"
+    prompts: dict[str, str] = {}
     if studio_dir.exists():
         studio_root = studio_dir.resolve()
         seen_studio_paths: set[str] = set()
@@ -1978,6 +1984,7 @@ def gallery_recent(limit: int = Query(default=24, ge=1, le=100)) -> dict:
                 except (OSError, ValueError, RuntimeError):
                     continue
                 seen_studio_paths.add(rel)
+                prompts.setdefault(job.job_id, _gallery_prompt(job))
                 items.append({
                     "character_id": None,
                     "project_id": None,
@@ -2015,6 +2022,14 @@ def gallery_recent(limit: int = Query(default=24, ge=1, le=100)) -> dict:
             "job_id": canvas_job_id,
             "mtime": mtime,
         })
+    for it in items:
+        job_id = it["job_id"]
+        if job_id and job_id not in prompts:
+            try:
+                prompts[job_id] = _gallery_prompt(read_job(job_id))
+            except (FileNotFoundError, OSError, ValueError):
+                prompts[job_id] = ""
+        it["prompt"] = (prompts.get(job_id) or "") if job_id else ""
     favorites = set(_read_gallery_favorites())
     ratings = _read_gallery_ratings()
     for it in items:

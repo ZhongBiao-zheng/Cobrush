@@ -14,6 +14,8 @@ export interface GalleryItem {
   job_id: string | null;
   mtime: number;
   rating?: number;
+  /** 来源任务的主体提示词（大图说明行）；找不到任务为空串。 */
+  prompt?: string;
 }
 
 export async function fetchGalleryRecent(limit = 24): Promise<GalleryItem[]> {
