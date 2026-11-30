@@ -2,6 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { listKeys, modelModality, type KeyView } from '@/api/keys';
 import { remoteProjectPath } from '@/api/collab';
 import { ApiError, requestJson } from '@/api/http';
+import {
+  intentOf, isFinalRejection, latestAttempt, readAttempts, removeAttempt, writeAttempt,
+  type SubmissionAttempt, type Source,
+} from './sharedRunAttempts';
 import { ProviderBrandIcon } from '@/components/ProviderBrandIcon';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -28,61 +32,6 @@ interface Choice {
   input_cny_per_m?: number | null; output_cny_per_m?: number | null;
   /** 自己的供应商：留着密钥配置，按最终提交参数本地估价。 */
   key?: KeyView;
-}
-
-type Source = 'local' | 'borrowed';
-
-interface SubmissionAttempt {
-  source: Source;
-  body: {
-    request_id: string; expected_revision: number; surface_node_id: string;
-    model: string; prompt: string; requested_count: number; params: Record<string, unknown>;
-    channel_id?: string; alias?: string;
-  };
-  /** 这次提交的表单内容（供应商、渠道、模型、提示词、张数）：同样内容重试沿用同一个 request_id。 */
-  intent: string;
-  at: number;
-  refreshRevision?: boolean;
-}
-
-/** 提交记录按 request_id 存（命名空间：房主 + 项目 + 节点）。只有确定的终态（成功、或服务端明确拒绝不会受理）才删；
- *  502、超时、断网都不算终态，同样内容再提交沿用原 request_id，房主按它去重，不会重复计费。
- *  每个回执只改自己 request_id 那条，不碰别的。 */
-const MAX_ATTEMPTS = 20;
-
-function readAttempts(key: string): Record<string, SubmissionAttempt> {
-  try {
-    const saved = JSON.parse(sessionStorage.getItem(key) ?? '{}');
-    return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
-  } catch { return {}; }
-}
-
-function writeAttempt(key: string, attempt: SubmissionAttempt) {
-  const rows = Object.values({...readAttempts(key), [attempt.body.request_id]: attempt})
-    .sort((a, b) => b.at - a.at).slice(0, MAX_ATTEMPTS);
-  sessionStorage.setItem(key, JSON.stringify(Object.fromEntries(rows.map(row => [row.body.request_id, row]))));
-}
-
-function removeAttempt(key: string, requestId: string) {
-  const rows = readAttempts(key);
-  if (!(requestId in rows)) return;
-  delete rows[requestId];
-  if (Object.keys(rows).length) sessionStorage.setItem(key, JSON.stringify(rows));
-  else sessionStorage.removeItem(key);
-}
-
-function latestAttempt(key: string): SubmissionAttempt | null {
-  return Object.values(readAttempts(key)).sort((a, b) => b.at - a.at)[0] ?? null;
-}
-
-function intentOf(source: Source, channel: string, model: string, prompt: string, count: number) {
-  return JSON.stringify([source, channel, model, prompt, count]);
-}
-
-/** 服务端明确拒绝、同一个 request_id 再发也不会受理：版本冲突（409）、超时与限流不算，留着记录重试。 */
-function isFinalRejection(reason: unknown) {
-  return reason instanceof ApiError && reason.status >= 400 && reason.status < 500
-    && ![408, 409, 425, 429].includes(reason.status);
 }
 
 /** 打开过、还没提交的提示词草稿（键含房主、项目、节点）：房主重启要重新鉴权时操作条会卸载，重新打开时恢复文字。

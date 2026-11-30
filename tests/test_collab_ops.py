@@ -131,3 +131,37 @@ def test_upload_undo_preserves_immutable_bytes_and_recreates_author_on_redo():
     assert not read_canvas_document(pid).nodes and resolve_canvas_media(pid, version.version_id)[0].is_file()
     submit(pid, "restore", "redo-upload", 2, undo_of="undo-upload")
     assert read_canvas_document(pid).nodes[0].created_by_client == "a"
+
+
+def _draft_node(node_id, draft):
+    return {**node(node_id), "data": {"generation_draft": draft}}
+
+
+def test_guest_draft_edit_keeps_host_provider_and_private_params(monkeypatch):
+    from character_workflow.lib import collab_sanitize
+
+    monkeypatch.setattr(collab_sanitize, "_alias_offers", lambda alias, model: model == "m-shared")
+    pid = create_canvas_project("草稿").project_id
+    host = {"mode": "image", "prompt": "旧", "model": "m1", "alias": "host-key",
+            "params": {"n": 2, "ratio": "1:1", "creation_asset_source_title": "房主素材"},
+            "updated_at": "2026-11-30T00:00:00Z"}
+    submit(pid, "node_add", "add", 0, node=_draft_node("n", host))
+    # 访客看到的是脱敏草稿：没有 alias，也没有私有参数。
+    submit(pid, "node_update", "edit", 1, actor="b", node_id="n", patch={"data": {"generation_draft": {
+        "mode": "image", "prompt": "新", "model": "m1", "params": {"n": 3, "size": "1024x1024"},
+        "updated_at": "x"}}})
+    draft = read_canvas_document(pid).nodes[0].data.generation_draft
+    assert (draft.prompt, draft.model, draft.alias) == ("新", "m1", "host-key")
+    params = draft.params.model_dump(exclude_none=True)
+    assert params["n"] == 3 and params["size"] == "1024x1024" and "ratio" not in params
+    assert params.get("creation_asset_source_title") == "房主素材"
+
+    submit(pid, "node_update", "model", 2, actor="b", node_id="n", patch={"data": {"generation_draft": {
+        "model": "m2", "params": {"n": 1}}}})
+    draft = read_canvas_document(pid).nodes[0].data.generation_draft
+    assert (draft.model, draft.alias) == ("m2", None)
+    assert "creation_asset_source_title" not in draft.params.model_dump(exclude_none=True)
+
+    with pytest.raises(CollabOpError, match="草稿字段无效"):
+        submit(pid, "node_update", "alias", 3, actor="b", node_id="n",
+               patch={"data": {"generation_draft": {"alias": "guest-key"}}})

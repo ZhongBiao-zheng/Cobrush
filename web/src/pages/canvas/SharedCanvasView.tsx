@@ -3,13 +3,14 @@ import { Background, Handle, Position, ReactFlow, useReactFlow, type Node, type 
 import { AnimatePresence, motion } from 'motion/react';
 import { authenticateCollab, listCollabPeers } from '@/api/collab';
 import { AnnotationLayer } from '@/components/canvas/annotation/AnnotationLayer';
-import { ResultStackChrome } from '@/components/canvas/CanvasEditorViews';
+import { CanvasNodeCard, CanvasNodeContext, ResultStackChrome, type CanvasFlowNode } from '@/components/canvas/CanvasEditorViews';
 import { resultStackMembers, resultStackOwners } from '@/lib/canvasResultStacks';
 import { CanvasCompareSurface } from '@/components/canvas/CanvasCompareSurface';
 import { SharedPluginNodeBody } from '@/components/canvas/SharedPluginNodeBody';
 import { orderedLayerStackParts } from '@/components/canvas/canvasLayerOrder';
 import { SharedAnnotation, SharedImageEdit, SharedLayerOrder, SharedNodeEdit } from './SharedNodeTools';
 import { useCollabRoom, type RoomMember } from './useCollabRoom';
+import { useSharedNodeContext } from './useSharedNodeContext';
 import {
   CANVAS_LOCKED_NOTICE, canvasImmovableIds, canvasLockedDeletionSuffix, canvasLockOrigins, canvasNodeLockView,
   partitionCanvasLockedDeletion, type CanvasNodeLockView,
@@ -54,7 +55,18 @@ type SharedNode = Node<{
   stackTotal:number; stackExpanded:boolean; toggleStack:(id:string)=>void; lock?:CanvasNodeLockView['badge'];
   doc:CanvasDocument; projectId:string; mediaUrl:(id:string)=>string; onPayloadChange:(payload:JsonValue,basePayload:JsonValue)=>void;
 }, 'shared'>;
-const nodeTypes = { shared: SharedNodeCard };
+/** 图片、视频、音频、文本节点用房主同款节点卡（含节点内生成面板）；其余类型第二步再换。 */
+type GuestNode = Node<CanvasFlowNode['data'] & { member?: RoomMember }, 'canvasNode'>;
+const GUEST_CARD_TYPES = new Set<CanvasNode['type']>(['image', 'video', 'audio', 'text']);
+
+function GuestNodeCard(props: NodeProps<GuestNode>) {
+  const { member } = props.data;
+  return <div className="relative size-full rounded-lg" style={member ? {outline:'2px solid '+memberColor(member), outlineOffset:2} : undefined}>
+    {member && <span className="absolute right-0 top-full z-10 mt-1 rounded bg-card px-1 text-xs" style={{color:memberColor(member)}}>{member.display_name}</span>}
+    <CanvasNodeCard {...(props as unknown as NodeProps<CanvasFlowNode>)} />
+  </div>;
+}
+const nodeTypes = { shared: SharedNodeCard, canvasNode: GuestNodeCard };
 const proOptions = { hideAttribution: true };
 
 function nodeVersion(node: CanvasNode, document: CanvasDocument) {
@@ -139,6 +151,9 @@ export function SharedCanvasView({ transport, projectId, onBack, zoomDock }: {
   const uploadButton = useRef<HTMLButtonElement>(null);
   const [dragging, setDragging] = useState<Record<string,CanvasPoint>>({});
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
+  /** xyflow 量到的节点尺寸：受控节点每次换新对象都要带上，否则节点会被当成未测量而隐藏。 */
+  const measured = useRef(new Map<string, {width:number; height:number}>());
+  const [resizing, setResizing] = useState<Record<string, {position:CanvasPoint; size:{width:number; height:number}}>>({});
   const uploadRef = useRef<HTMLInputElement>(null);
   const region = useRef<HTMLElement>(null);
   const {screenToFlowPosition, flowToScreenPosition, setCenter, getZoom} = useReactFlow();
@@ -267,12 +282,34 @@ export function SharedCanvasView({ transport, projectId, onBack, zoomDock }: {
   const removableIds = [...removable];
   const deletable = editable && removableIds.length > 0 && removableIds.every(id =>
     doc?.nodes.find(node => node.id === id)?.created_by_client === liveRoom.clientId);
-  const nodes = useMemo(() => doc?.nodes.map<SharedNode>(node => {
+  const selectOne = useCallback((id:string) => { setSelectedIds([id]); setSelectedEdge(null); }, []);
+  const openDetails = useCallback((id:string) => { setSelectedIds(previous => previous.includes(id) ? previous : [id]); setDetailId(id); }, []);
+  const guestMediaUrl = useCallback((versionId:string, displayWidth?:number) => transport.mediaUrl(projectId, versionId, displayWidth), [transport, projectId]);
+  const resize = useCallback((id:string, layout:{position:CanvasPoint; size:{width:number; height:number}} | null) => setResizing(current => {
+    if (layout) return {...current, [id]:layout};
+    const next = {...current};
+    delete next[id];
+    return next;
+  }), []);
+  const guest = useSharedNodeContext({doc, room:liveRoom, peerKey, projectId, owner:room?.owner_display_name || '房主', editable,
+    mediaUrl:guestMediaUrl, surfaceRef:region, selectNode:selectOne, showDetails:openDetails,
+    resultStackOwnerById:owners, expandedResultStackIds:expandedStacks, toggleResultStack:toggleStack, onResize:resize});
+  const {viewNode, dismissPanel} = guest;
+  useEffect(() => { dismissPanel(null); }, [selectedIds, dismissPanel]);
+  const nodes = useMemo(() => doc?.nodes.map<SharedNode | GuestNode>(node => {
     const version = nodeVersion(node, doc);
     const others = members.filter(member=>member.client_id !== clientId);
     const remote = dragging[node.id] ? undefined : others.find(member=>member.positions?.[node.id])?.positions[node.id];
-    const position = dragging[node.id] ?? remote ?? node.position;
-    return { id: node.id, type: 'shared', position, hidden:collapsedMembers.has(node.id),
+    const position = dragging[node.id] ?? resizing[node.id]?.position ?? remote ?? node.position;
+    if (GUEST_CARD_TYPES.has(node.type)) {
+      const lock = canvasNodeLockView(lockOrigins.get(node.id), false)?.view;
+      return { id: node.id, type: 'canvasNode' as const, position, hidden:collapsedMembers.has(node.id), measured:measured.current.get(node.id),
+        className: remote ? 'shared-remote-moving' : undefined,
+        draggable:editable && !owners.has(node.id) && !immovableIds.has(node.id), zIndex: node.z_index,
+        style: resizing[node.id]?.size ?? canvasNodeRenderedSize(node, doc.content_versions), selected: selectedIds.includes(node.id),
+        data: {domain:viewNode(node), lock, member:others.find(member=>member.selected_node_ids.includes(node.id))} };
+    }
+    return { id: node.id, type: 'shared', position, measured:measured.current.get(node.id), hidden:collapsedMembers.has(node.id),
       className: remote ? 'shared-remote-moving' : undefined,
       draggable:editable && !owners.has(node.id) && !immovableIds.has(node.id), zIndex: node.type === 'group' ? -1 : node.z_index,
       style: canvasNodeRenderedSize(node, doc.content_versions), selected: selectedIds.includes(node.id),
@@ -283,7 +320,7 @@ export function SharedCanvasView({ transport, projectId, onBack, zoomDock }: {
         mediaUrl:id=>transport.mediaUrl(projectId,id,400),
         onPayloadChange:(payload,basePayload)=>submit({kind:'plugin_payload_update',node_id:node.id,base_payload:basePayload,patch:{data:{payload}}})},
     };
-  }) ?? [], [doc, projectId, transport, selectedIds, dragging, editable, members, clientId, submit, owners, immovableIds, lockOrigins, collapsedMembers, expandedStacks, toggleStack]);
+  }) ?? [], [doc, projectId, transport, selectedIds, dragging, resizing, editable, members, clientId, submit, owners, immovableIds, lockOrigins, collapsedMembers, expandedStacks, toggleStack, viewNode]);
   const edges = useMemo(() => doc?.connections.flatMap(edge => {
     const source = collapsedMembers.get(edge.source_node_id) ?? edge.source_node_id;
     const target = collapsedMembers.get(edge.target_node_id) ?? edge.target_node_id;
@@ -415,7 +452,9 @@ export function SharedCanvasView({ transport, projectId, onBack, zoomDock }: {
   useEffect(() => {
     if (!editable || tool || detailId) return;
     function shortcuts(event:KeyboardEvent) {
-      if (event.target instanceof Element && event.target.closest('input,textarea,[contenteditable=true],[role=dialog]')) return;
+      // 与本机画布同一判定：节点内提示词框是 contenteditable，菜单与弹窗里也不触发。
+      if (event.target instanceof HTMLElement && event.target.isContentEditable) return;
+      if (event.target instanceof Element && event.target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role=dialog],[role=alertdialog],[role=menu],[role=listbox]')) return;
       const mod = event.ctrlKey || event.metaKey;
       if (mod && event.key.toLowerCase() === 'z') {event.preventDefault(); if (event.shiftKey) liveRoom.redo(); else liveRoom.undo();}
       if (mod && event.key.toLowerCase() === 'g' && selectedIds.length) {event.preventDefault();addGroup();}
@@ -432,12 +471,13 @@ export function SharedCanvasView({ transport, projectId, onBack, zoomDock }: {
   return <section ref={region} onDragOver={event => {if (editable && event.dataTransfer.types.includes('Files')) event.preventDefault();}}
     onDrop={event => {if (editable && event.dataTransfer.files.length) {event.preventDefault();
       void upload(event.dataTransfer.files, screenToFlowPosition({x:event.clientX,y:event.clientY}));}}} aria-label="共享画布编辑器" className="canvas-editor-region relative h-full min-h-0 bg-background">
-    {doc && <ReactFlow<SharedNode> nodes={nodes} edges={edges} nodeTypes={nodeTypes} proOptions={proOptions}
+    {doc && <CanvasNodeContext.Provider value={guest.context}><ReactFlow<SharedNode | GuestNode> nodes={nodes} edges={edges} nodeTypes={nodeTypes} proOptions={proOptions}
       nodesDraggable={editable} nodesConnectable={editable} edgesReconnectable={false} deleteKeyCode={null}
       multiSelectionKeyCode={['Shift','Meta','Control']} selectionKeyCode={null}
       className={cn('canvas-flow canvas-flow-shared', connecting && 'canvas-flow-connecting')} fitView fitViewOptions={{maxZoom: 1}} zoomOnDoubleClick={false} minZoom={0.08} maxZoom={5}
       onPaneClick={() => {setSelectedIds([]);setSelectedEdge(null);}}
       onNodesChange={changes=>{
+        for (const change of changes) if (change.type === 'dimensions' && change.dimensions) measured.current.set(change.id, change.dimensions);
         const selections = changes.filter(change=>change.type === 'select');
         if (selections.length) setSelectedIds(previous=>{
           const next = new Set(previous);
@@ -460,7 +500,7 @@ export function SharedCanvasView({ transport, projectId, onBack, zoomDock }: {
       onNodeDoubleClick={(_, node) => showDetails(node.id)}
       onNodeContextMenu={event => event.preventDefault()}>
       <Background />
-    </ReactFlow>}
+    </ReactFlow></CanvasNodeContext.Provider>}
     {/* 与本地画布同一顶栏容器：桌面版避开红绿灯与窗口拖动区，失焦时一起降对比度；状态条在下方同列。 */}
     <div className="canvas-editor-top pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col items-start gap-2 p-2 sm:gap-3 sm:p-3 md:p-4">
     <header className="pointer-events-auto flex min-w-0 max-w-full items-center gap-2 rounded-xl border border-border bg-glass p-1.5 pr-3 backdrop-blur-glass shell-glow">
@@ -517,7 +557,7 @@ export function SharedCanvasView({ transport, projectId, onBack, zoomDock }: {
       exit={{opacity:0, y:prefersReducedMotion() ? 0 : 4, transition:{duration:MOTION_DURATION.fast, ease:MOTION_EASE.subtle}}}
       transition={{duration:MOTION_DURATION.fast, ease:MOTION_EASE.subtle}}
       className="absolute bottom-3 left-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1 rounded-lg border border-border bg-glass p-1.5 backdrop-blur-glass shell-glow">
-      {canEdit && selectedNode && room && <SharedCanvasGenerate key={selectedNode.id} disabled={offline}
+      {canEdit && selectedNode && room && !GUEST_CARD_TYPES.has(selectedNode.type) && <SharedCanvasGenerate key={selectedNode.id} disabled={offline}
         peerKey={peerKey} projectId={projectId} node={selectedNode} revision={doc.revision}
         frozen={selectedVersion?.frozen_generation} owner={room.owner_display_name} allowBorrow={liveRoom.allowBorrow}
         hasInputs={selectedHasInputs} />}

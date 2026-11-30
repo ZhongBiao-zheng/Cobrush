@@ -345,6 +345,12 @@ export interface CanvasNodeContextValue {
   deleteNode: (id: string) => void;
   /** 点标题旁的锁解锁；没有编辑权时不给。 */
   unlockNode?: (id: string) => void;
+  /** 媒体地址：缺省取本机项目；共享画布的访客经房主代理取（只分缩略图与原图两档）。 */
+  mediaUrl?: (versionId: string, displayWidth?: number) => string;
+  /** false：不显示节点工具条（共享画布访客用自己的操作条）。 */
+  nodeToolbar?: boolean;
+  /** 只读（共享画布仅查看）：不出生成面板、不能改尺寸与标题。 */
+  readOnly?: boolean;
 }
 
 export const CanvasNodeContext = createContext<CanvasNodeContextValue | null>(null);
@@ -437,6 +443,7 @@ export function CanvasNodeCard({ data, selected, dragging = false }: NodeProps<C
   );
   const nodePanelAllowed = Boolean(
     context
+    && !context.readOnly
     && !context.annotationController?.nodeId
     && selected
     && !context.multiSelectionActive
@@ -532,7 +539,7 @@ export function CanvasNodeCard({ data, selected, dragging = false }: NodeProps<C
   const annotating = context?.annotationController?.nodeId === node.id;
   const annotationToolbar = useAnnotationToolbarSwap(annotating);
   // 选中节点的工具条进出场各 150ms 淡变；xyflow 的 NodeToolbar 自己决定挂不挂，这里延迟卸载让淡出播完。
-  const toolbarPresence = useFadePresence(Boolean(context)
+  const toolbarPresence = useFadePresence(Boolean(context) && context?.nodeToolbar !== false
     && !context?.multiSelectionActive && !(annotating && context?.annotationController?.fullscreen)
     && Boolean(selected || toolbarOverlayOpen));
   const annotation = node.type === 'image' && node.data.annotation?.version_id === node.data.current_version_id ? node.data.annotation : null;
@@ -636,7 +643,7 @@ export function CanvasNodeCard({ data, selected, dragging = false }: NodeProps<C
     >
       <CanvasNodeFlash nodeId={node.id} />
       <NodeResizer
-        isVisible={selected && !data.lock?.frozen && !stackCoverId && !annotating && !context.multiSelectionActive && !replacingMedia}
+        isVisible={selected && !context.readOnly && !data.lock?.frozen && !stackCoverId && !annotating && !context.multiSelectionActive && !replacingMedia}
         keepAspectRatio={(node.type === 'image' && !node.data.display.free_resize) || node.type === 'image_edit'}
         minWidth={node.type === 'text' ? 220 : node.type === 'layer_stack' ? 560 : 240}
         minHeight={node.type === 'text' ? 120 : node.type === 'layer_stack' ? 320 : 150}
@@ -661,6 +668,7 @@ export function CanvasNodeCard({ data, selected, dragging = false }: NodeProps<C
             maxLength={120}
             size="sm"
             triggerLabel={`重命名节点 ${node.title}`}
+            disabled={context.readOnly}
             className="nodrag min-w-0 font-medium text-foreground"
             onSave={title => renameNode(node.id, title)}
           />
@@ -787,7 +795,7 @@ export function CanvasNodeCard({ data, selected, dragging = false }: NodeProps<C
       </NodeToolbar>
       {context.annotationController && content?.kind === 'image' && <AnnotationFullscreen
         open={annotating && context.annotationController.fullscreen}
-        title={node.title} src={canvasMediaUrl(context.projectId, content.version_id)} width={content.width ?? 1024} height={content.height ?? 1024}
+        title={node.title} src={context.mediaUrl?.(content.version_id) ?? canvasMediaUrl(context.projectId, content.version_id)} width={content.width ?? 1024} height={content.height ?? 1024}
         editor={annotationEditor} onCollapse={context.annotationController.collapse}
         undo={context.annotationController.undo} redo={context.annotationController.redo}
         canUndo={context.annotationController.canUndo} canRedo={context.annotationController.canRedo}
@@ -957,14 +965,14 @@ export function CanvasNodeCard({ data, selected, dragging = false }: NodeProps<C
           )}
           {content && content.kind !== 'text' && content.pending_shared_original && (
             <div className="relative grid size-full place-items-center">
-              {content.kind === 'image' && <img src={canvasMediaUrlAtWidth(context.projectId,content.version_id,512)}
+              {content.kind === 'image' && <img src={context.mediaUrl?.(content.version_id, 512) ?? canvasMediaUrlAtWidth(context.projectId,content.version_id,512)}
                 alt="" className="absolute inset-0 size-full object-contain" onError={event=>{event.currentTarget.hidden=true;}} />}
               <p role="status" className="relative rounded-md bg-card/90 px-2 py-1 text-sm text-muted-foreground">等待房主补齐原件</p>
             </div>
           )}
           {content && content.kind !== 'text' && !content.pending_shared_original && (
             <CanvasNodeMediaPreview
-              projectId={context.projectId} version={content} cardWidth={node.size?.width ?? 320}
+              projectId={context.projectId} mediaUrl={context.mediaUrl} version={content} cardWidth={node.size?.width ?? 320}
               title={node.title}
               fit={node.type === 'image' || node.type === 'video' ? node.data.display.fit : 'contain'}
               freeResize={(node.type === 'image' || node.type === 'video') && node.data.display.free_resize}
@@ -2752,7 +2760,9 @@ export function CanvasGenerationComposer({
           )}
         />
       ) : null}
-      {(!usesVideoFrameSlots || connectedMaterialNodeIds.size > 0) && (
+      {/* 共享画布访客暂不能选参考素材（没有 beginMaterialPick），没连素材时整块不出。 */}
+      {(!usesVideoFrameSlots || connectedMaterialNodeIds.size > 0)
+        && (context.beginMaterialPick || connectedMaterialNodeIds.size > 0) && (
         <CanvasMaterialConnections
           node={node}
           materials={materialReferences}
@@ -4232,12 +4242,13 @@ function CanvasCrossfadeImage({ src, alt, fitClassName, className, onReady }: {
 }
 
 /** 缩略图跨档时只更新媒体，兄弟节点的生成表单无需重渲染。 */
-function CanvasNodeMediaPreview({ projectId, version, cardWidth, ...props }:
+function CanvasNodeMediaPreview({ projectId, mediaUrl, version, cardWidth, ...props }:
   Omit<Parameters<typeof MediaPreview>[0], 'kind' | 'src'> & {
-    projectId: string; version: CanvasMediaVersion; cardWidth: number;
+    projectId: string; mediaUrl?: CanvasNodeContextValue['mediaUrl']; version: CanvasMediaVersion; cardWidth: number;
   }) {
   const bitmapWidth = useCanvasImageBitmapWidth(cardWidth);
-  const src = version.kind === 'image' ? canvasMediaUrlAtWidth(projectId, version.version_id, bitmapWidth)
+  const src = mediaUrl ? mediaUrl(version.version_id, version.kind === 'image' ? bitmapWidth ?? undefined : undefined)
+    : version.kind === 'image' ? canvasMediaUrlAtWidth(projectId, version.version_id, bitmapWidth)
     : canvasMediaUrl(projectId, version.version_id);
   return <MediaPreview {...props} kind={version.kind} src={src} />;
 }

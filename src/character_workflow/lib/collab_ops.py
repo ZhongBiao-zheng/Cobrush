@@ -210,6 +210,14 @@ def _update_node(node, patch, base_payload=None):
         for key in ("active_run_id", "error"):
             if key in data and data[key] != raw["data"].get(key):
                 raise CollabOpError(403, "运行状态只能由房主服务更新")
+        if "generation_draft" in data:
+            # 访客读到的是脱敏草稿：整份写回会抹掉房主的供应商与私有参数，按公开字段合并。
+            from character_workflow.lib.collab_sanitize import merge_guest_draft
+            try:
+                draft = merge_guest_draft(raw["data"].get("generation_draft"), data["generation_draft"], _now())
+            except ValueError as error:
+                raise CollabOpError(422, str(error)) from error
+            data = {**data, "generation_draft": draft}
         patch = {**patch, "data": {**raw["data"], **data}}
     return _NODE.validate_python({**raw, **patch})
 

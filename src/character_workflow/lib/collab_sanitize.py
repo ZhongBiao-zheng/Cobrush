@@ -274,3 +274,54 @@ def _public_document(document) -> dict:
         "connections": [_public_values(row.model_dump()) for row in document.connections],
         "content_versions": {key: _public_values(_version_view(version)) for key, version in document.content_versions.items()},
     }
+
+
+_GUEST_DRAFT_FIELDS = frozenset({"mode", "prompt", "input_policy", "model", "params", "updated_at"})
+
+
+def _alias_offers(alias: str, model_id: str) -> bool:
+    from character_workflow.lib.keys import find_by_alias
+
+    key = find_by_alias(alias)
+    return bool(key and any(item.id == model_id for item in key.models))
+
+
+def merge_guest_draft(original: dict | None, incoming, now: str, *, lookup=_workflow_inputs,
+                      offers=_alias_offers) -> dict:
+    """访客写共享草稿：只收公开字段，房主的供应商与访客看不到的参数原样保留。
+
+    模型换了：房主供应商不提供新模型就清空供应商，只对旧模型有意义的私有参数一并丢掉。
+    """
+    if not isinstance(incoming, dict) or incoming.keys() - _GUEST_DRAFT_FIELDS:
+        raise ValueError("生成草稿字段无效")
+    params = incoming.get("params", {})
+    if not isinstance(params, dict):
+        raise ValueError("生成参数必须是对象")
+    original = original or {}
+    old_params = original.get("params") or {}
+    alias, old_model = original.get("alias"), original.get("model", "")
+    model = incoming.get("model", old_model)
+    if not isinstance(model, str):
+        raise ValueError("模型无效")
+    same_model = model == old_model
+    if not same_model and alias and not offers(alias, model):
+        alias = None
+    hidden = {}
+    if same_model:
+        shown = draft_public_params(old_params, alias, old_model, lookup)
+        hidden = {key: value for key, value in old_params.items()
+                  if key not in shown and key != "workflow_inputs"}
+        controls = old_params.get("workflow_inputs")
+        if isinstance(controls, dict):
+            hidden["workflow_inputs"] = {key: value for key, value in controls.items()
+                                         if key not in shown.get("workflow_inputs", {})}
+    public = draft_public_params(params, alias, model, lookup)
+    merged = {**hidden, **public}
+    if hidden.get("workflow_inputs") or public.get("workflow_inputs"):
+        merged["workflow_inputs"] = {**hidden.get("workflow_inputs", {}), **public.get("workflow_inputs", {})}
+    return {
+        "mode": incoming.get("mode", original.get("mode")),
+        "prompt": incoming.get("prompt", original.get("prompt", "")),
+        "input_policy": incoming.get("input_policy", original.get("input_policy", "all_connected")),
+        "model": model, "alias": alias, "params": merged, "updated_at": now,
+    }
