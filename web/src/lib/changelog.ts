@@ -32,6 +32,18 @@ export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = {
 
 /** 新版在前，最新日志必须覆盖插件当前版本。 */
 export const CHANGELOG: ChangelogEntry[] = [
+  { version: '5.145.0', date: '2026-11-30', headline: 'Agent 出图不锁输入框、记得本对话的历史，共享画布访客与房主同款', changes: [
+    { kind: 'feat', text: 'Agent 等出图时输入框不再锁住：可以接着说下一条，上一批在后台照常出完，结果落回原来那一轮。' },
+    { kind: 'feat', text: 'Agent 会查这段对话的生成记录：说「之前那张」「上次的风格」时从本对话的历史里找参考，不再拿画布项目里的素材当参考。' },
+    { kind: 'feat', text: 'Agent 知道当前能用的模型、比例和张数，竖版、横版按你说的出；选错模型或参数时直接说明可用的选项。' },
+    { kind: 'feat', text: '结果图可以直接拖到输入框当参考图；作品详情里显示这次用到的参考图。' },
+    { kind: 'feat', text: '局域网共享画布：访客用和房主一样的节点卡，在节点上直接改提示词、直接生成；Windows 收不到广播时，打开共享列表会在本网段找房主。' },
+    { kind: 'feat', text: '供应商与模型图标默认彩色，外观设置里可以换回黑白。控制台左下角直接显示团队网关的局域网地址。' },
+    { kind: 'fix', text: 'Agent 生成失败时，失败的图占一个和成品同样大小的格子，原因、重试和删除都在格子里，这一轮标题写「生成失败」；删掉失败记录，这一轮一起消失。' },
+    { kind: 'fix', text: 'Agent 出的图与普通记录同样大小；操作行去掉重复的「用作参考」，图片左下角就有。' },
+    { kind: 'fix', text: 'Tuzi 上带倍率的对话模型（如 DeepSeek V4 Flash）也能显示花费。' },
+    { kind: 'fix', text: '修复 Windows 桌面版顶栏右侧的主题、设置等按钮上半截点不动的问题。' },
+  ] },
   { version: '5.144.0', date: '2026-11-27', headline: '改名 Cobrush，文本节点改版，创作台默认 Agent', changes: [
     { kind: 'feat', text: '产品改名为 Cobrush。桌面版直接运行新安装包即可替换旧的 Atelier，作品、设置和运行环境都保留；Mac 上装好后可以把「应用程序」里的旧 Atelier 移到废纸篓。' },
     { kind: 'feat', text: '首次打开先选择作品存放位置，可以放到 C 盘以外的磁盘。' },
