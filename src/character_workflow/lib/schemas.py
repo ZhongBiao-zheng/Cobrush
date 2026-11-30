@@ -2163,6 +2163,11 @@ class CanvasAgentSession(AgentSession):
     created_node_ids: list[str] = Field(default_factory=list, max_length=5000)
 
 
+class CanvasAgentSessionView(CanvasAgentSession):
+    """HTTP response only. Wait state belongs to the live turn; omitted unless true."""
+    detachable: bool = Field(default=False, exclude_if=lambda v: not v)
+
+
 class StudioAgentStep(BaseModel):
     step_id: str
     tool: str
@@ -2284,6 +2289,7 @@ class CanvasAgentSessionSummary(BaseModel):
     project_id: str = Field(pattern=r"^canvas-[a-z0-9-]{8,64}$")
     title: CanvasProjectName
     status: CanvasAgentStatus
+    detachable: bool = Field(default=False, exclude_if=lambda v: not v)
     revision: int = Field(ge=0)
     sequence: int = Field(ge=0)
     message_count: int = Field(ge=0)

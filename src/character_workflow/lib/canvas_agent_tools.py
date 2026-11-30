@@ -822,4 +822,4 @@ async def wait_for_run(principal, payload: GetRunInput):
     from character_workflow.lib import canvas_agent_vision as vision
 
     return await vision.wait_for_run(lambda: get_run(principal, payload),
-                                     lambda ids: image_versions(payload.project_id, ids))
+                                     lambda ids: image_versions(payload.project_id, ids), run_id=payload.run_id)

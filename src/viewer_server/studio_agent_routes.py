@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from character_workflow.lib.agent_context import MEDIA_SCHEME
 from character_workflow.lib import (
     agent_output,
+    agent_waits,
     agent_usage,
     canvas_agent_cost as cost,
     canvas_agent_runtime as runtime,
@@ -76,14 +77,14 @@ def workspace(sid):
     return StudioWorkspace(sid, schedule, hub.broadcast)
 
 
-def begin(sid, payload):
+def begin(sid, payload, *, validate_only=False):
     started = False
 
     def update(session, now):
         nonlocal started
         if any(turn.client_message_id == payload.client_message_id for turn in session.turns):
             return {}
-        if session.status in {"running", "awaiting_approval"}:
+        if not validate_only and session.status in {"running", "awaiting_approval"}:
             raise CanvasToolError("SESSION_BUSY", "上一轮还没结束", 409)
         if not session.model or not session.model_alias:
             raise CanvasToolError("INVALID_PARAMETERS", "请先选择对话模型", 422)
@@ -136,7 +137,9 @@ def begin(sid, payload):
                         "text": build_prompt_variable_template(asset.content.segments, {}),
                     }
                 )
-        if payload.skill:
+        if payload.skill and validate_only:
+            skills.read_skill(payload.skill)
+        elif payload.skill:
             checkpoint = runtime.budget.ReplayBudget.load(sessions.context_budget_path(sid))
             prompt = skills.selected_skill_prompt(payload.skill, session.history, compacted=checkpoint.compacted)
             content.append({"type": "input_text", "text": prompt})
@@ -148,12 +151,14 @@ def begin(sid, payload):
             attachment_ids=payload.attachment_ids,
             asset_ids=payload.asset_ids,
         )
+        started = True
+        if validate_only:
+            return {}
         title = (
             session.title
             if session.turns or session.title != "新对话"
             else (re.sub(r"\s+", " ", text).strip()[:40] or "参考素材")
         )
-        started = True
         return {
             **with_appended_messages(session, [msg], now),
             "title": title,
@@ -243,6 +248,13 @@ def patch_session(session_id: CanvasAgentSessionId, payload: CanvasAgentSessionU
 @router.post(T + "/messages", status_code=202)
 async def send(session_id: CanvasAgentSessionId, payload: Message):
     async with guard(session_id):
+        if agent_waits.detachable(None, session_id):
+            row, fresh = await asyncio.to_thread(begin, session_id, payload, validate_only=True)
+            if not fresh:
+                return sessions.public(row)
+            task = _tasks.get(session_id)
+            if task and agent_waits.request_detach(None, session_id):
+                await asyncio.shield(task)
         row, started = await asyncio.to_thread(begin, session_id, payload)
         if started:
             launch(workspace(session_id))

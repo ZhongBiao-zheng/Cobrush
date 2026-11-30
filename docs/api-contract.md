@@ -534,6 +534,12 @@ sequence，只保存可见消息、reasoning summary、稳定 node/version 引�
 与会话历史，只重写 `project_id`。当前打开会话、panel 宽度、焦点和流式临时态属于浏览器呈现，
 不进入 Session 或 `canvas.json`。
 
+画布和创作台 Agent 的会话详情、列表项有可选运行时字段 `detachable: boolean`。当前轮只剩生成结果等待时为 true，其余时候为 false 或省略。该字段不落盘；进入和离开等待阶段分别推送 `canvas-agent` / `studio-agent` 会话事件，带 `kind: "session"`、`session_id`、`detachable` 及原有的工作区定位字段。
+
+`POST .../agent/sessions/{session_id}/messages` 在该阶段接受新消息（202）。服务端先结束上一轮的等待，将旧轮收为 `idle`，再开始新轮。创作台已受理的 `client_message_id` 重发仍返回原会话。等待回执增加 `{detached: true, note, runs: {<id>: {status} | {lookup_error}}}`，创作台用 job_id、画布用 run_id。已提交的生成保留原回执、任务归属及计费，未结束的任务标为 `running` 并计入旧轮 `turn_result.running`。转后台不触发模型修复或重新提交。思考、提交和待确认期间发新消息仍返回 409。`/cancel` 和重启恢复沿用原语义。
+
+两端 `list_models` 图片行的 `capabilities.ratio` 和 `capabilities.resolution` 为渠道支持的字符串数组，无可选值时为 null；声明式模型沿用模板的选项。创作台生成用 `params.ratio`（例如 `"9:16"`）及可选的 `params.resolution`，数量放在生成项顶层 `count`。比例无效的工具错误列出可选值，未开放的参数报告字段名。
+
 Agent 每次调对话模型都在 `.runtime/agent-usage/YYYY-MM.jsonl` 追加一行
 `{ time, project_id, session_id, alias, model, provider, source, input_tokens, output_tokens, cached_tokens, cache_write_tokens, cache_reported, cost_cny, cost_source }`（只有统计字段，不记提示词与对话内容），
 按请求计价（`estimate_text_cost_cny`），`cost_cny: null` 为未计价；`cost_source` 为 `price_table` / `host` / null。经局域网网关（provider=atelier）的请求由主机结算，本机记 null、`source: "lan"`、`cost_source: "host"`；每轮对话带 `X-Atelier-Call-Tag: <session_id>:<会话 revision>`，轮次结束（含失败、停止）后台查 `/gateway/v1/me?call_tag=`，查到后追加一行 `kind: "host_settlement"`（token 记 0、`cost_cny` 为主机结算额），会话合计与用量页的经网关金额只取这些行。查不到（主机不可达、还没写完用量）的标记存在 `.runtime/agent-usage/pending-host.json`，下一轮结束或读会话用量时补查，超过 1 天放弃；旧主机不回 `call_tag` 字段时放弃补查，界面保持「主机结算」。
@@ -1647,10 +1653,12 @@ Agent 侧（Canvas MCP，ADR-0036，只认 Agent 会话、不挂项目；本机�
 以下路径均接在会话详情端点后。
 
 - `POST /attachments` 接收单个 multipart 图片并返回 attachment_id。`GET /attachments/{attachment_id}` 读取本会话已登记的图片。
-- `POST /messages` 接收 `{client_message_id,text,skill?,attachment_ids?,asset_ids?}`，锁内认领轮次并返回 202。同一消息 ID 重放只执行一次。
+- `POST /messages` 接收 `{client_message_id,text,skill?,attachment_ids?,asset_ids?}`，锁内认领轮次并返回 202。同一消息 ID 重放只执行一次。会话详情返回 `detachable: true` 时，新消息将等待中的批次转入后台；旧轮的 `turns[].status` 变为 `idle`，已提交的 Job 仍归旧轮。
 - `POST /approvals` 沿用画布的 decisions 与逐项勾选。`GET /approvals/{call_id}/items` 返回批次估价明细。Studio 的逐项明细和确认摘要共用同一估价行，包含模型显示名、实际数量与脱敏提示词的前 40 字，超长以省略号结尾。`POST /cancel` 停止当前轮次。更新维护期间禁发新消息，已接入轮次仍可审批或停止。更新等待同时统计 Studio 的运行中和待审批会话。服务重启时将遗留的运行中轮次记为 interrupted，保留待审批轮次。
 - `GET /jobs` 返回当前会话的 Studio 手动任务和 Agent 任务。默认会话同时包含显式指定默认 ID 的任务和会话字段为空的历史任务。普通会话只包含会话 ID 匹配的任务。Agent 的 `get_run` 与 `read_media` 读取任务时遵守同一归属规则。历史任务文件按原样保留。
 - `GET /usage` 返回累计对话用量（字段同画布会话 usage）。创作台没有待办，Agent 不提供 `update_plan`。模型、技能、生成模型、确认金额共用已有 `/api/canvas/agent` 全局端点。
+
+创作台工具 `search_history(query?, kind?, limit=8)` 按提示词子串匹配（忽略大小写），kind 可选 image 或 video，limit 为 1–12。返回 `{jobs, attach_images}`，按提交时间从新到旧，仅包含本对话已完成且仍有产物的任务。默认对话含未指定会话的普通模式记录。每行含 `number, job_id, kind, prompt, model, submitted_at, from_agent, outputs`，有记录时附 `ratio` 和 `size`。prompt 最多 200 字，outputs 的 `media_ref` 形如 `output:<job_id>:<稳定序号>`，跳过已删除的单张。每行第一个产物参与编号联系表，视频取代表帧。模型通过 `read_media` 细看或用 media_ref 作生成参考。`search_library` 查询已定稿参考库。
 
 Studio Job 的 API 投影提供可选只读字段 `studio_agent_session_id` 与 `studio_agent_turn_id`。只有 studio 命名空间可有会话关联，turn_id 必须随 session_id。关联保存在 Job 文件的 `params._studio_agent` 扩展中，旧版可读取和回写同一任务文件。会话字段为空的 Job 省略此扩展。Agent 提交时写入会话与轮次，手动再次生成时按当次请求确定会话归属。生成用的参考媒体复制到 `.runtime/uploads` 后登记在普通 JobParams 中。每个生成项创建一个 Job，count 存入 n。批次 1–20 项，每项最多 4 份，声明式视频只支持 1 条。视频按实际提交条数乘单价估价，超出协议上限的请求在审批前退回。批次按规范化后的参考和控制参数估价，超过阈值先确认。同一轮内模型复用生成调用 ID 时，相同参数重放复用原 Job；更改生成参数产生新请求，重新估价并应用当前确认规则。提交期间部分成功的任务保留。
 

@@ -1,8 +1,23 @@
 """Configured generation models exposed to Canvas tools."""
 from character_workflow.lib import keys
 from character_workflow.lib.generation_pricing import estimate_submission
-from character_workflow.lib.image_size_catalog import is_tuzi_gpt25
+from character_workflow.lib.image_size_catalog import image_size_options, is_tuzi_gpt25
 from character_workflow.lib.canvas_tool_common import CanvasToolError
+
+
+def _common_options(options):
+    first, *rest = options
+    return [value for value in first or [] if all(value in (other or []) for other in rest)] or None
+
+
+def _image_dimensions(key, model):
+    channels = [(key.provider, key.base_url, model.id)]
+    if key.provider == "atelier" and model.via:
+        channels = [(m.provider, m.base_url, m.model_id) for m in model.via]
+    sizes = [image_size_options(*channel) for channel in channels]
+    return (_common_options(s["ratios"] for s in sizes),
+            _common_options(s["resolutions"] for s in sizes))
+
 
 def model_configuration(alias: str, model_id: str, kind: str):
     key = keys.find_by_alias(alias)
@@ -87,6 +102,9 @@ def model_rows(kind: str) -> list[dict]:
             complexity = (["low", "medium", "high"]
                           if kind == "image" and supports_image_complexity(model.id) else None)
             price = _default_cost(key, model, kind)
+            ratios = resolutions = None
+            if kind == "image":
+                ratios, resolutions = _image_dimensions(key, model)
             rows.append({"alias": key.alias, "provider": key.provider, "model": model.id,
                          "name": model.name, "kind": kind, "protocol": configured.protocol,
                          "reference_limits": limits, "estimated_cost_cny": price,
@@ -99,8 +117,8 @@ def model_rows(kind: str) -> list[dict]:
                                                   key.provider, model.id)),
                                           "fixed_quality": (fixed_nano_resolution_quality(model.id)
                                                             if kind == "image" else None),
-                                          "size": None, "ratio": None, "duration": duration,
-                                          "resolution": None},
+                                          "size": None, "ratio": ratios, "duration": duration,
+                                          "resolution": resolutions},
                          "request_limits": {"max_references": 12},
                          "capability_basis": "当前本地适配器约束；null 表示未确认，prepare 会校验已知限制",
                          "price_basis": "未计价" if price is None else "默认参数生成 1 份的估价，以供应商实际账单为准"})
@@ -157,7 +175,12 @@ def _auto_rows(kind: str, rows: list[dict]) -> list[dict]:
             continue
         _, candidate, _ = route_preview(route)
         selected = next((m for m in members if m["alias"] == candidate), None)
-        auto.append({**members[0], "estimated_cost_cny": selected["estimated_cost_cny"] if selected else None,
+        capabilities = dict(members[0]["capabilities"])
+        if kind == "image" and members[0]["protocol"] != "declarative":
+            for field in ("ratio", "resolution"):
+                capabilities[field] = _common_options(m["capabilities"][field] for m in members)
+        auto.append({**members[0], "capabilities": capabilities,
+                     "estimated_cost_cny": selected["estimated_cost_cny"] if selected else None,
                      "price_basis": selected["price_basis"] if selected else "未计价",
                      "alias": None, "provider": None, "model": route.id,
                      "name": route.name, "route_members": [m.alias for m in route.members]})

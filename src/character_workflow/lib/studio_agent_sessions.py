@@ -7,7 +7,7 @@ from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from character_workflow.lib import data_root, jobs, trash
+from character_workflow.lib import agent_waits, data_root, jobs, trash
 from character_workflow.lib.agent_skill_catalog import SkillCatalog
 from character_workflow.lib.canvas_agent_sessions import _validate_session_id, output_path, read_session_output, save_session_output
 from character_workflow.lib.canvas_tool_common import CanvasToolError
@@ -140,7 +140,7 @@ def summaries():
             row = read(path.stem)
         except (ValueError, OSError, CanvasToolError):
             continue
-        sessions.append(row.model_dump(include=fields))
+        sessions.append({**row.model_dump(include=fields), **_wait_fields(row)})
     return sorted(sessions, key=lambda row: (row["session_id"] == DEFAULT_SESSION_ID, row["updated_at"]),
                   reverse=True)
 
@@ -240,7 +240,12 @@ def delete(sid, revision):
             raise CanvasToolError("SESSION_BUSY", "附件正在使用，请稍后重试", 409) from None
 
 
+def _wait_fields(session):
+    return ({"detachable": True} if session.status == "running"
+            and agent_waits.detachable(None, session.session_id) else {})
+
+
 def public(session):
     return session.model_dump(
         exclude={"history": True, "uploads": True, "pending_approvals": {"__all__": {"arguments"}}}
-    )
+    ) | _wait_fields(session)

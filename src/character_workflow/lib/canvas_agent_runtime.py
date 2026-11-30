@@ -23,7 +23,7 @@ from typing import Any, Awaitable, Callable
 
 from character_workflow.lib.agent_instructions import CORE
 from character_workflow.lib.agent_skill_catalog import SKILL_TOOLS, SkillCatalog
-from character_workflow.lib import agent_output
+from character_workflow.lib import agent_output, agent_waits
 from character_workflow.lib import agent_context, agent_context_budget as budget, agent_usage, canvas_templates
 from character_workflow.lib.atomic_io import atomic_write_json, read_text_with_retry
 from character_workflow.lib.file_lock import file_lock
@@ -149,6 +149,7 @@ class TurnContext:
 
     # An SDK cancellation cannot cancel a filesystem transaction already running in a thread.
     writes: dict[str, asyncio.Task] = field(default_factory=dict)
+    waits: agent_waits.TurnWaits | None = None
 
     async def write(self, call_id, operation):
         task = asyncio.create_task(operation)
@@ -796,7 +797,7 @@ def tool_error_label(text: str) -> str:
 
 TOOL_SPECS: dict[str, tuple[str, dict]] = {
     "ask_user_choice": ("发出主体选项并结束本轮。recommended 从 0 起。", agent_output.CHOICE_SCHEMA),
-    "search_library": ("搜索本项目已定稿参考图，返回资产 ID、标题、类别和尺寸，并附编号联系表，用 read_media 细看单张。",
+    "search_library": ("搜索本项目参考库中已定稿的图片，返回资产 ID、标题、类别和尺寸，并附编号联系表，用 read_media 细看单张。",
                        {"type": "object", "properties": {
                            "category": {"type": "string"},
                            "limit": {"type": "integer", "minimum": 1, "maximum": 12}}}),
@@ -1063,16 +1064,20 @@ def build_tools(skill_catalog=None) -> list:
                 return agent_output.ask_choice(turn, arguments)
             if turn.choices and (name in cost.GENERATION_TOOLS or name == "run_group"):
                 return agent_output.CHOICE_BLOCK
-            if name == "wait_for_run":
-                return await _wait_for_run(turn.project_id, str(arguments.get("run_id", "")))
+            if name in {"wait_for_run", "wait_for_runs"}:
+                with agent_waits.tool(turn.waits, call_id):
+                    try:
+                        if name == "wait_for_run":
+                            return await _wait_for_run(turn.project_id, str(arguments.get("run_id", "")))
+                        run_ids = arguments.get("run_ids")
+                        return await _wait_for_runs(turn.project_id, run_ids if isinstance(run_ids, list) else [])
+                    except agent_waits.WaitDetached as detached:
+                        return json.dumps(detached.receipt, ensure_ascii=False)
             if name == "read_media" and str(arguments.get("version_id", "")).startswith(vision.PREVIEW_PREFIX):
                 return await read_session_preview(
                     arguments["version_id"], turn, lambda: read_canvas_agent_session(turn.project_id, turn.session_id))
             if name == "update_plan":
                 return await asyncio.to_thread(_update_plan, turn, arguments)
-            if name == "wait_for_runs":
-                run_ids = arguments.get("run_ids")
-                return await _wait_for_runs(turn.project_id, run_ids if isinstance(run_ids, list) else [])
             tools.TURN_STOP.set(turn.stop)
             quote = quotes.pop(call_id, {})
             prices = [row["estimate_cny"] for row in quote.get("rows", [])]
@@ -1230,7 +1235,7 @@ READ_LABELS = {"ask_user_choice": "询问创作主体", "list_skills": "查看�
                "read_video_frames": "查看视频画面", "check_run": "核对生成结果",
                "read_media": "读取媒体信息", "wait_for_run": "等待生成结果",
                "wait_for_runs": "等待多个生成结果", "update_plan": "更新待办",
-               "search_library": "查找参考素材", "search_team": "查找团队库参考",
+               "search_library": "查找参考素材", "search_team": "查找团队库参考", "search_history": "查找对话生成记录",
                "read_spec": "读取类别规范"}
 
 
@@ -1627,6 +1632,8 @@ def build_agent(session: CanvasAgentSession, on_gateway_wait: Callable[[], None]
 
 def _choice_ends_turn(context, _results):
     from agents.agent import ToolsToFinalOutputResult
+    if context.context.waits and context.context.waits.detached:
+        return ToolsToFinalOutputResult(is_final_output=True, final_output="")
     choices = context.context.choices
     return ToolsToFinalOutputResult(is_final_output=choices is not None,
                                     final_output=choices.question if choices else None)
@@ -1797,6 +1804,7 @@ class DeltaBuffer:
     def __init__(self, notify: Notify, workspace):
         self.notify = notify
         self.workspace = workspace
+        self.waits = agent_waits.TurnWaits(workspace, notify)
         self.turn_media = vision.TurnMedia()
         self.pending = ""
         self.last = 0.0
@@ -1813,6 +1821,8 @@ class DeltaBuffer:
 
     def observe_response(self, response):
         # Inspect the full SDK response before parallel tools or approval checks can run.
+        self.waits.pending.clear()
+        self.waits.pending.update(item.call_id for item in response.output if item.type == "function_call")
         if self.context:
             for call in response.output:
                 if getattr(call, "name", None) == "ask_user_choice":
@@ -1963,6 +1973,7 @@ async def _prepare_sdk(session, history, buffer):
                           set(getattr(session, "created_node_ids", ())), ModelScope.of(session),
                           session.session_id, session.model_alias or "", session.model or "",
                           buffer.notify, cost.TurnSpend(session.history), turn=_turn_index(history), media=buffer.turn_media,
+                          waits=buffer.waits,
                           generation_tried=any(item.get("type") == "function_call" and item.get("name") in GENERATION_CALLS
                                                for item in _current_turn_items(history)))
     # 中断不返回结果，保留上下文以便核对已启动的调用和正在落盘的写操作。
@@ -2018,6 +2029,8 @@ def usage_hooks(observe_response=None, responses=None):
 
     class UsageHooks(RunHooks):
         async def on_tool_end(self, context, agent, tool, result):
+            if waits := getattr(context.context, "waits", None):
+                waits.answered(context.tool_call_id)
             if responses:
                 responses[-1].append({"type": "function_call_output", "call_id": context.tool_call_id,
                                       "output": str(result)})
@@ -2114,13 +2127,16 @@ async def run_workspace_turn(workspace, notify):
         buffer.turn_media = saved[1]
     try:
         if wait_for_approved := getattr(workspace, "wait_for_approved", None):
-            await wait_for_approved(base)
-        while True:
+            await wait_for_approved(base, buffer.waits)
+        if buffer.waits.detached:
+            await _finish_model_result(workspace, session, turn_id, base, None, None, detached=True)
+        while not buffer.waits.detached:
             result, context = await run_model(session, base, buffer)
             if result.interruptions and not getattr(context, "choices", None):
                 _save_paused_media(key, user_turn, buffer.turn_media)
             try:
-                continuation = await _finish_model_result(workspace, session, turn_id, base, result, context)
+                continuation = await _finish_model_result(workspace, session, turn_id, base, result,
+                                                          context, detached=buffer.waits.detached)
             except BaseException:
                 with _paused_media_lock:
                     if (saved := _paused_media.get(key)) and saved[1] is buffer.turn_media:
@@ -2157,14 +2173,16 @@ async def run_workspace_turn(workspace, notify):
         return
     finally:
         # 成功、失败、被停止都查：已经发生的请求主机都结算了。
+        buffer.waits.close()
         start_host_settlement(billing_session)
 
 
-async def _finish_model_result(workspace, session, turn_id, base, result, context):
-    new_items = [_sanitize(item) for item in _jsonable(result.to_input_list()[len(base):])]
+async def _finish_model_result(workspace, session, turn_id, base, result, context, *, detached=False):
+    # A resumed, approved submission can finish its wait before starting an SDK request.
+    new_items = [_sanitize(item) for item in _jsonable(result.to_input_list()[len(base):])] if result else []
     choices = getattr(context, "choices", None)
     pending = []
-    calls = [interruption.raw_item for interruption in result.interruptions]
+    calls = [interruption.raw_item for interruption in result.interruptions] if result else []
     if choices and calls:
         # The SDK can pause on a sibling write even after the choice executed.
         answered = _answered_call_ids(new_items)
@@ -2190,7 +2208,7 @@ async def _finish_model_result(workspace, session, turn_id, base, result, contex
             call_id=call.call_id, tool=call.name, arguments=call.arguments or "{}",
             summary=redact(summary)[:4000],
         ))
-    usage = result.context_wrapper.usage
+    usage = result.context_wrapper.usage if result else None
     notes: list[CanvasAgentMessageCreate] = []
     status = "awaiting_approval" if pending else "idle"
     error = None
@@ -2207,8 +2225,12 @@ async def _finish_model_result(workspace, session, turn_id, base, result, contex
         items = [*base, *new_items]
         current_items = _current_turn_items(items)
         turn_result, repair = await asyncio.to_thread(
-            agent_output.finish, workspace, current_items, turn=_turn_index(base), allow_repair=has_reply and not choices)
-        if choices:
+            agent_output.finish, workspace, current_items, turn=_turn_index(base),
+            allow_repair=has_reply and not choices and not detached)
+        if detached:
+            if turn_result.running and turn_result.status == "verified":
+                turn_result.status = "incomplete"
+        elif choices:
             notes = [CanvasAgentMessageCreate(role="assistant", turn_id=turn_id, choices=choices)]
         elif repair:
             status = "running"
@@ -2244,10 +2266,10 @@ async def _finish_model_result(workspace, session, turn_id, base, result, contex
             "pending_approvals": pending,
             "status": status,
             "error": error,
-            **workspace.created_fields(current, context.created_node_ids),
+            **workspace.created_fields(current, context.created_node_ids if context else set()),
             "token_usage": {
-                "input_tokens": current.token_usage.input_tokens + usage.input_tokens,
-                "output_tokens": current.token_usage.output_tokens + usage.output_tokens,
+                "input_tokens": current.token_usage.input_tokens + (usage.input_tokens if usage else 0),
+                "output_tokens": current.token_usage.output_tokens + (usage.output_tokens if usage else 0),
             },
         }
 

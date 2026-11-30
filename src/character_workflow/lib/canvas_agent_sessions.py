@@ -160,6 +160,7 @@ def read_canvas_agent_session(project_id: str, session_id: str) -> CanvasAgentSe
 
 
 def list_canvas_agent_sessions(project_id: str) -> CanvasAgentSessionList:
+    from character_workflow.lib.agent_waits import detachable
     with file_lock(canvas_agent_sessions_lock_path(project_id)):
         directory = _sessions_dir(project_id)
         if not directory.exists():
@@ -183,6 +184,7 @@ def list_canvas_agent_sessions(project_id: str) -> CanvasAgentSessionList:
             project_id=session.project_id,
             title=session.title,
             status=session.status,
+            detachable=session.status == "running" and detachable(project_id, session.session_id),
             revision=session.revision,
             sequence=session.sequence,
             message_count=len(session.messages),

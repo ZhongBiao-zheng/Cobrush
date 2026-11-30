@@ -18,7 +18,7 @@ import time
 import uuid
 from typing import Any, Callable
 
-from character_workflow.lib import agent_context, data_root
+from character_workflow.lib import agent_context, agent_waits, data_root
 
 ATTACH_KEY = "attach_images"
 # 插件工具返回的预览图（不是画布版本）存这里，attach_images 里写 PREVIEW_PREFIX + 文件名（ADR-0043）。
@@ -56,13 +56,10 @@ def succeeded_version_ids(run_view: dict) -> list[str]:
             if candidate.get("version_id") and candidate.get("status") == "succeeded"]
 
 
-async def wait_for_run(get_run: Callable[[], dict], image_versions: Callable[[list[str]], list[str]]) -> dict:
+async def wait_for_run(get_run: Callable[[], dict], image_versions: Callable[[list[str]], list[str]],
+                       *, run_id="") -> dict:
     """Poll a run until it reaches a terminal status or WAIT_SECONDS pass."""
-    deadline = time.monotonic() + WAIT_SECONDS
-    view = await asyncio.to_thread(get_run)
-    while view.get("status") not in TERMINAL_STATUSES and time.monotonic() < deadline:
-        await asyncio.sleep(POLL_SECONDS)
-        view = await asyncio.to_thread(get_run)
+    view = (await _poll({run_id: get_run}, (), "run_id"))[run_id]
     if view.get("status") not in TERMINAL_STATUSES:
         view = {**view, "note": "还在生成，稍后可再次调用 wait_for_run"}
     ids = succeeded_version_ids(view)
@@ -70,25 +67,38 @@ async def wait_for_run(get_run: Callable[[], dict], image_versions: Callable[[li
     return {**view, ATTACH_KEY: images} if images else view
 
 
-async def wait_for_runs(get_runs: dict[str, Callable[[], dict]], *, wake_on=()) -> dict[str, dict]:
+async def wait_for_runs(get_runs: dict[str, Callable[[], dict]], *, wake_on=(), id_field="run_id") -> dict[str, dict]:
     """一起等多个 run 到终态，最长 WAIT_SECONDS；查询出错的 run（带 lookup_error）不再查。"""
-    deadline = time.monotonic() + WAIT_SECONDS
+    views = await _poll(get_runs, wake_on, id_field)
+    return {run_id: view if "lookup_error" in view or view.get("status") in TERMINAL_STATUSES
+            else {**view, "note": "还在生成，稍后可再次调用 wait_for_runs"} for run_id, view in views.items()}
 
+
+async def _poll(get_runs, wake_on, id_field):
+    deadline = time.monotonic() + WAIT_SECONDS
     def done(view: dict) -> bool:
         return "lookup_error" in view or view.get("status") in TERMINAL_STATUSES
 
     views = {run_id: await asyncio.to_thread(get) for run_id, get in get_runs.items()}
     runners = set(wake_on)
-    while not all(done(view) for view in views.values()) and time.monotonic() < deadline:
-        if runners:
-            _, runners = await asyncio.wait(runners, timeout=POLL_SECONDS, return_when=asyncio.FIRST_COMPLETED)
-        else:
-            await asyncio.sleep(POLL_SECONDS)
-        for run_id, get in get_runs.items():
-            if not done(views[run_id]):
-                views[run_id] = await asyncio.to_thread(get)
-    return {run_id: view if done(view) else {**view, "note": "还在生成，稍后可再次调用 wait_for_runs"}
-            for run_id, view in views.items()}
+    if all(done(view) for view in views.values()):
+        return views
+    with agent_waits.polling() as signal:
+        if signal is not None:
+            runners.add(signal)
+        while time.monotonic() < deadline:
+            if runners:
+                _, runners = await asyncio.wait(runners, timeout=POLL_SECONDS, return_when=asyncio.FIRST_COMPLETED)
+            else:
+                await asyncio.sleep(POLL_SECONDS)
+            for run_id, get in get_runs.items():
+                if not done(views[run_id]):
+                    views[run_id] = await asyncio.to_thread(get)
+            if signal is not None and signal.done():
+                raise agent_waits.WaitDetached(views, id_field)
+            if all(done(view) for view in views.values()):
+                break
+    return views
 
 
 def pick_attachments(per_run: dict[str, list[str]]) -> tuple[list[str], list[str]]:
@@ -283,12 +293,14 @@ def with_attached_images(items: list[Any], data_url: Callable[[str], str | None]
         if refs:
             call_id = original.get("call_id")
             name = calls.get(call_id)
-            search = name in {"search_library", "search_team"} or (
+            search = name in {"search_library", "search_team", "search_history"} or (
                 name is None and all(ref.startswith(("asset:", "team:")) for ref in refs))
             refs = refs[:12 if search else MAX_ATTACH_IMAGES]
             if index < last_turn:
                 content.append(_omitted(refs))
-            elif search and isinstance(assets := json.loads(original["output"]).get("assets"), list):
+            elif search and isinstance(assets := json.loads(original["output"]).get(
+                "jobs" if name == "search_history" else "assets"
+            ), list):
                 content.extend(media.search_sheet((index, call_id), refs, data_url, assets))
             else:
                 content.extend(media.batch((index, call_id), refs, search, data_url, explicit=name == "read_media"))

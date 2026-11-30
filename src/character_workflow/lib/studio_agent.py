@@ -9,13 +9,14 @@ import json
 import re
 from collections import defaultdict, deque
 from contextlib import aclosing
+from datetime import datetime
 from functools import cached_property
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from character_workflow.lib import agent_context, agent_output
+from character_workflow.lib import agent_context, agent_output, agent_waits, data_root
 from character_workflow.lib import canvas_agent_cost as cost
 from character_workflow.lib import canvas_agent_library as library
 from character_workflow.lib import canvas_agent_runtime as runtime
@@ -41,6 +42,7 @@ INSTRUCTIONS = runtime.CORE + """
 
 ## 创作台
 参考素材使用用户附件、资产或本会话结果的 media_ref；本会话结果写作 `output:<job_id>:<序号>`，序号从 0 起。
+用户说「之前」「上次」「刚才那张」时，先用 search_history 找本对话的生成记录，再考虑 search_library。参考库保存已定稿素材。
 用 run_generation 或 run_generations 提交，设 wait=true 一起等待并看图；超时后按 job_id 继续等待。"""
 
 
@@ -57,6 +59,25 @@ class Reference(BaseModel):
     slot: Literal["reference", "first_frame", "last_frame"] = "reference"
 
 
+def _provider_sets_resolution(row):
+    # Match the Studio editor: OpenRouter omits the tier until the user selects one.
+    # For a route, the editor takes the first underlying channel for this decision.
+    provider = row["provider"]
+    if provider is None:
+        from character_workflow.lib.model_routes import find_route
+
+        first = find_route("image", row["model"]).members[0]
+        provider = first.via[0]["provider"] if first.via else first.provider
+    elif provider == "atelier":
+        from character_workflow.lib import keys
+
+        key = keys.find_by_alias(row["alias"])
+        model = next((m for m in key.models if m.id == row["model"]), None) if key else None
+        if model and model.via:
+            provider = model.via[0].provider
+    return provider == "openrouter"
+
+
 class Generation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     kind: Literal["image", "video"]
@@ -67,15 +88,30 @@ class Generation(BaseModel):
     references: list[Reference] = Field(default_factory=list, max_length=16)
     count: int = Field(default=1, ge=1, le=4)
 
-    def parameters(self, sid):
+    def parameters(self, sid, model_row=None):
         allowed = CANVAS_DRAFT_PARAM_FIELDS[self.kind] - {
             "workflow_inputs",
             "creation_asset_source_title",
             "n",
         }
-        if self.params.keys() - allowed:
-            raise ValueError("生成参数包含未开放的字段")
-        params = JobParams.model_validate({**self.params, "n": self.count}).model_dump(
+        unknown = self.params.keys() - allowed
+        if unknown:
+            hint = "。数量用顶层 count" if unknown & {"count", "n"} else ""
+            raise ValueError("生成参数包含未开放的字段：" + "、".join(sorted(unknown)) + hint)
+        values = {**self.params, "n": self.count}
+        if self.kind == "image" and "ratio" in values:
+            ratio = values["ratio"]
+            if model_row:
+                caps = model_row["capabilities"]
+                if ratio not in (caps["ratio"] or []):
+                    available = "、".join(caps["ratio"] or []) or "无"
+                    raise ValueError(f"不支持图片比例 {ratio}。可用比例：{available}")
+                resolutions = caps["resolution"] or []
+                if (resolutions and "resolution" not in values and ratio != "auto"
+                        and not _provider_sets_resolution(model_row)):
+                    values["resolution"] = "2K" if "2K" in resolutions else resolutions[0]
+            values.setdefault("size_mode", "auto" if ratio == "auto" else "ratio")
+        params = JobParams.model_validate(values).model_dump(
             exclude_none=True
         )
         refs = sorted(
@@ -112,6 +148,45 @@ class Batch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     wait: bool = False
     items: list[Generation] = Field(min_length=1, max_length=MAX_BATCH_GENERATIONS)
+
+
+class HistorySearch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query: str | None = None
+    kind: Literal["image", "video"] | None = None
+    limit: int = Field(default=8, ge=1, le=12)
+
+
+def search_history(sid, search: HistorySearch):
+    def submitted(job):
+        try:
+            return datetime.fromisoformat(job.submitted_at).timestamp()
+        except (OSError, OverflowError, ValueError):
+            return float("-inf")
+
+    query = (search.query or "").casefold()
+    matches = (job for job in list_jobs() if sessions.owns_job(sid, job)
+               and job.status == "done" and job.output_paths
+               and (search.kind is None or job.kind == search.kind)
+               and query in job.prompt.casefold())
+    rows, previews = [], []
+    root = data_root.resolve_data_root()
+    for job in sorted(matches, key=submitted, reverse=True):
+        outputs = [{"media_ref": f"output:{job.job_id}:{slot}"} for slot, path in output_slots(job)
+                   if (root / path).is_file()]
+        if not outputs:
+            continue
+        rows.append({"number": len(rows) + 1, "job_id": job.job_id, "kind": job.kind.value,
+                     "prompt": runtime.redact(job.prompt)[:200], "model": job.model,
+                     **job.params.model_dump(include={"ratio", "size"}, exclude_none=True),
+                     "submitted_at": job.submitted_at, "outputs": outputs,
+                     "from_agent": bool(job.studio_agent_turn_id)})
+        ref = outputs[0]["media_ref"]
+        previews.append("frames:" + json.dumps({"media_ref": ref, "count": 1})
+                        if job.kind == "video" else ref)
+        if len(rows) == search.limit:
+            break
+    return {"jobs": rows, "attach_images": previews}
 
 
 def items_for(tool, args):
@@ -154,6 +229,11 @@ def check_models(items, scope):
     return by_kind
 
 
+def model_row(models, item):
+    # 能力行只用于校验比例；查不到（含测试里替换掉的校验）就按未知能力处理。
+    return ((models or {}).get(item.kind) or {}).get((item.alias, item.model))
+
+
 def item_estimate(item, params):
     params = dict(params)
     alias, model = item.alias, item.model
@@ -174,7 +254,7 @@ def estimate_rows(items, sid, scope=None):
     models = check_models(items, scope)
     rows = []
     for index, item in enumerate(items):
-        params = item.parameters(sid)
+        params = item.parameters(sid, model_row(models, item))
         amount = item_estimate(item, params)
         prompt = " ".join(runtime.redact(item.prompt).split())
         rows.append(
@@ -227,7 +307,7 @@ def media_path(sid, ref):
     path = dict(output_slots(job)).get(slot)
     if path is None:
         raise ValueError("结果序号超出范围")
-    return Path(path), job.kind.value
+    return data_root.resolve_data_root() / path, job.kind.value
 
 
 def result_view(sid, job_id, check=False):
@@ -665,8 +745,9 @@ class StudioWorkspace:
         if name in {"run_generation", "run_generations"}:
             items = items_for(name, args)
             chosen = {index: item for index, item in enumerate(items) if index not in rejected}
-            check_models(chosen.values(), scope)
-            prepared = {index: item.parameters(sid) for index, item in chosen.items()}
+            models = check_models(chosen.values(), scope)
+            prepared = {index: item.parameters(sid, model_row(models, item))
+                        for index, item in chosen.items()}
             prices = [None] * len(items)
             rows = []
             for index, item in enumerate(items):
@@ -707,6 +788,8 @@ class StudioWorkspace:
             if not 1 <= limit <= 12:
                 raise ValueError("limit 需为 1–12")
             return library.search_library(None, args.get("category"), limit)
+        if name == "search_history":
+            return search_history(sid, HistorySearch.model_validate(args))
         if name in SKILL_TOOLS:
             return self.catalog.execute(name, args)
         if name in {"get_run", "check_run"}:
@@ -748,8 +831,12 @@ class StudioWorkspace:
             except (OSError, ValueError) as error:
                 return {"lookup_error": runtime.redact(str(error))}
 
-        views = await vision.wait_for_runs({jid: lambda jid=jid: lookup(jid) for jid in ids},
-                                          wake_on=[self.runners[jid] for jid in ids if jid in self.runners])
+        try:
+            views = await vision.wait_for_runs({jid: lambda jid=jid: lookup(jid) for jid in ids},
+                                               id_field="job_id",
+                                               wake_on=[self.runners[jid] for jid in ids if jid in self.runners])
+        except agent_waits.WaitDetached as detached:
+            return detached.receipt
         images = {}
         for jid, view in views.items():
             if view.get("outputs"):
@@ -776,7 +863,7 @@ class StudioWorkspace:
             result = {"runs": {jid: {"lookup_error": tool_error(error)} for jid in ids}}
         return json.dumps({**receipt, **result}, ensure_ascii=False)
 
-    async def wait_for_approved(self, history):
+    async def wait_for_approved(self, history, waits):
         # Approval handlers commit receipts before returning to the event loop. Replace each
         # receipt in-place before the resumed model request, keeping even an interrupted wait safe.
         waiting = set()
@@ -789,7 +876,8 @@ class StudioWorkspace:
                     waiting.add(cid)
             elif item.get("type") == "function_call_output" and cid in waiting:
                 waiting.discard(cid)
-                text = await self.waited_output(item["output"])
+                with agent_waits.tool(waits, cid):
+                    text = await self.waited_output(item["output"])
                 if text != item["output"]:
                     history[index] = {**item, "output": text}
                     def replace(current, now):
@@ -806,6 +894,7 @@ class StudioWorkspace:
             "ask_user_choice",
             "list_models",
             "search_library",
+            "search_history",
             "list_skills",
             "load_skill",
             "read_skill_file",
@@ -822,13 +911,18 @@ class StudioWorkspace:
         def build(name):
             # SDK 继续派发无需确认的工具；估价失败的这一次调用只能返回错误，不能执行任何生成。
             invalid_calls = {}
-            description, schema = runtime.TOOL_SPECS[name]
+            if name == "search_history":
+                description = "按提示词和类型查找本对话已完成的生成记录，附编号联系表，可用 media_ref 引用。"
+                schema = HistorySearch.model_json_schema()
+            else:
+                description, schema = runtime.TOOL_SPECS[name]
             if name in {"run_generation", "run_generations"}:
                 schema = runtime._inline_refs(
                     (Submission if name == "run_generation" else Batch).model_json_schema()
                 )
                 description = (
-                    "按创作参数提交付费 Studio 生成，返回 job_id，wait=true 时同时返回结果和预览；部分成功保留，禁止自动重试。"
+                    "提交付费 Studio 生成，数量用生成项顶层 count。图片的 params.ratio、params.resolution "
+                    "按 list_models 的可用值填写。返回 job_id，wait=true 时同时返回结果和预览；部分成功保留，禁止自动重试。"
                 )
             else:
                 schema = json.loads(
@@ -860,14 +954,16 @@ class StudioWorkspace:
                             args["media_ref"], ctx.context, lambda: sessions.read(self.session_id))
                     elif name.startswith("wait_for_"):
                         ids = args["job_ids"] if name == "wait_for_runs" else [args["job_id"]]
-                        output = json.dumps(await self.wait(ids), ensure_ascii=False)
+                        with agent_waits.tool(ctx.context.waits, call_id):
+                            output = json.dumps(await self.wait(ids), ensure_ascii=False)
                     else:
                         TURN_STOP.set(ctx.context.stop)
                         work = asyncio.to_thread(self.invoke_sync, name, args, ctx.context.scope, call_id)
                         if name in cost.GENERATION_TOOLS:
                             output = await ctx.context.write(call_id, work)
                             if args.get("wait") is True:
-                                output = await self.waited_output(output)
+                                with agent_waits.tool(ctx.context.waits, call_id):
+                                    output = await self.waited_output(output)
                             self.generation_outputs[call_id] = output
                         else:
                             output = await work

@@ -49,7 +49,7 @@ from pydantic import field_validator
 from character_workflow.lib.schemas import (
     JOB_PARAM_PATH_FIELDS,
     AccentThemes, AccentThemesUpdate,
-    CanvasAgentSession, CanvasAgentSessionCreate, CanvasAgentSessionId, CanvasAgentSessionList,
+    CanvasAgentSession, CanvasAgentSessionCreate, CanvasAgentSessionId, CanvasAgentSessionList, CanvasAgentSessionView,
     CanvasAngleRunCreate, CanvasCandidateDismiss, CanvasDocument, CanvasUpscaleEstimateRequest,
     CanvasUpscaleEstimateResponse, CanvasUpscaleRunCreate,
     CanvasCreationAssetInsertRequest, CanvasPasteRequest, CanvasPoint, CanvasReproduceRequest,
@@ -2736,7 +2736,7 @@ def post_canvas_agent_session(
 
 @router.get(
     "/canvas/projects/{project_id}/agent/sessions/{session_id}",
-    response_model=CanvasAgentSession,
+    response_model=CanvasAgentSessionView,
 )
 def get_canvas_agent_session(
     project_id: str,
@@ -2746,11 +2746,13 @@ def get_canvas_agent_session(
     from character_workflow.lib.canvas_agent_sessions import (
         public_session, read_canvas_agent_session,
     )
+    from character_workflow.lib.agent_waits import detachable
     from viewer_server.canvas_chat_routes import recover_if_stale
     try:
         session = recover_if_stale(read_canvas_agent_session(project_id, session_id))
         response.headers["ETag"] = f'"{session.revision}"'
-        return public_session(session)
+        return CanvasAgentSessionView(**public_session(session).model_dump(),
+                                      detachable=session.status == "running" and detachable(project_id, session_id))
     except (KeyError, ValueError) as error:
         _raise_canvas_agent_session_error(error)
 

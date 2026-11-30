@@ -9,11 +9,12 @@ import asyncio
 import logging
 import threading
 from datetime import datetime
+from weakref import WeakValueDictionary
 
 from fastapi import APIRouter, FastAPI, File, Form, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
-from character_workflow.lib import agent_usage
+from character_workflow.lib import agent_usage, agent_waits
 from character_workflow.lib import canvas_agent_cost as cost
 from character_workflow.lib import canvas_agent_runtime as runtime
 from character_workflow.lib import canvas_agent_skills as skills
@@ -35,6 +36,7 @@ router = APIRouter(prefix="/api/canvas")
 SESSION = "/projects/{project_id}/agent/sessions/{session_id}"
 
 _tasks: dict[tuple[str, str], asyncio.Task] = {}
+_send_locks: WeakValueDictionary[tuple[str, str], asyncio.Lock] = WeakValueDictionary()
 
 
 # 正在执行确认的会话：resolve_approvals 认领后状态已是 running，但这一轮的任务要等执行完才调度，
@@ -193,13 +195,19 @@ async def patch_session(project_id: str, session_id: str,
 @router.post(f"{SESSION}/messages", response_model=CanvasAgentSession, status_code=202)
 async def post_message(project_id: str, session_id: str,
                        payload: CanvasAgentTurnCreate) -> CanvasAgentSession:
-    if not await _previous_turn_done(project_id, session_id):
-        raise CanvasToolError("SESSION_BUSY", "上一轮还没结束", 409)
-    await _call(recover_if_stale, await _call(read_canvas_agent_session, project_id, session_id))
-    session = await _call(runtime.begin_user_turn, project_id, session_id, payload.text,
-                          payload.node_ids, payload.skill)
-    _schedule(project_id, session_id)
-    return public_session(session)
+    key = (project_id, session_id)
+    async with _send_locks.setdefault(key, asyncio.Lock()):
+        task = _tasks.get(key)
+        if task and payload.skill and agent_waits.detachable(*key):
+            await _call(skills.read_skill, payload.skill)
+        if task and agent_waits.request_detach(*key):
+            await asyncio.shield(task)
+        if not await _previous_turn_done(*key):
+            raise CanvasToolError("SESSION_BUSY", "上一轮还没结束", 409)
+        await _call(recover_if_stale, await _call(read_canvas_agent_session, *key))
+        session = await _call(runtime.begin_user_turn, *key, payload.text, payload.node_ids, payload.skill)
+        _schedule(*key)
+        return public_session(session)
 
 
 @router.post(f"{SESSION}/approvals", response_model=CanvasAgentSession, status_code=202)
