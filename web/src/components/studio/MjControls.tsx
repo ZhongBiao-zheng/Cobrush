@@ -15,6 +15,7 @@ import {
   normalizeProfileInput,
   normalizeVersion,
   tileSupported,
+  hdSupported,
   versionsFor,
   type MjParams,
 } from '@/lib/mjParams';
@@ -258,6 +259,15 @@ export function MjControls({
             </Section>
           )}
 
+          {hdSupported(value.botType, value.version) && (
+            <Section title="高清 HD" hint="单图边长翻倍">
+              <Segmented aria-label="高清开关" className="grid h-9 grid-cols-2 rounded-lg bg-popover p-0.5">
+                <SegmentedItem selected={value.hd} onSelect={() => onChange({ hd: true })} value="开启" className="text-xs">开启</SegmentedItem>
+                <SegmentedItem selected={!value.hd} onSelect={() => onChange({ hd: false })} value="关闭" className="text-xs">关闭</SegmentedItem>
+              </Segmented>
+            </Section>
+          )}
+
           {tileSupported(value.botType, value.version) && (
             <Section title="无缝平铺 tile" hint="出可四方连续的贴图">
               <Segmented aria-label="无缝平铺开关" className="grid h-9 grid-cols-2 rounded-lg bg-popover p-0.5">
@@ -272,12 +282,16 @@ export function MjControls({
   );
 }
 
-/** 换模型 / 换版本时，如果新组合不支持 tile 就把它一起关掉：控件会随之收起，留着
- *  tile=true 等于攒一个到提交时才被后端摘掉的死开关。 */
+/** 换模型 / 换版本时，如果新组合不支持 tile / HD 就把它一起关掉：控件会随之收起，留着
+ *  开关等于攒一个到提交时才被后端摘掉的死开关。 */
 function withTileGate(patch: Partial<MjParams>, current: MjParams): Partial<MjParams> {
   const botType = patch.botType ?? current.botType;
   const version = patch.version ?? current.version;
-  return tileSupported(botType, version) ? patch : { ...patch, tile: false };
+  return {
+    ...patch,
+    ...(tileSupported(botType, version) ? {} : { tile: false }),
+    ...(hdSupported(botType, version) ? {} : { hd: false }),
+  };
 }
 
 function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {

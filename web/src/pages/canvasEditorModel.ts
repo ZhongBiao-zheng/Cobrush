@@ -1732,7 +1732,7 @@ export function normalizeCanvasImageParams(
   const { reference_images: _images, reference_videos: _videos, reference_audios: _audios, quality, ...retained } = current;
   const params = normalizeImageSizeParams(model, provider, baseUrl, retained, capsOverride);
   if (isEvolinkMidjourney(model, provider)) {
-    for (const field of ['bot_type', 'mode', 'mj_version', 'mj_profile', 'mj_style_raw', 'mj_cref', 'mj_cw', 'mj_oref', 'mj_ow']) delete params[field];
+    for (const field of ['bot_type', 'mode', 'mj_version', 'mj_profile', 'mj_style_raw', 'mj_hd', 'mj_cref', 'mj_cw', 'mj_oref', 'mj_ow']) delete params[field];
   }
   params.n = caps.family === 'midjourney' ? MJ_IMAGES_PER_TASK : Math.max(1, Math.min(4, Number(current.n) || 1));
   if (caps.qualities?.length) {

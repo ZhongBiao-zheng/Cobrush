@@ -602,6 +602,32 @@ def test_niji_8_and_style_raw_flags(mj_key, tmp_path, monkeypatch):
     assert params["mj_flags"] == "--niji 8 --ar 1:1 --style raw"
 
 
+def test_hd_flag_on_niji_8(mj_key, tmp_path, monkeypatch):
+    """niji 8 + mj_hd 拼出 --hd 并回写 mj_flags。"""
+    posted = _wire(monkeypatch, submit={"code": 1, "description": "ok", "result": "t-1"})
+    params: dict = {"bot_type": "NIJI_JOURNEY", "mj_version": "8", "mj_hd": True, "ratio": "1:1"}
+
+    _render(tmp_path, n=4, params=params)
+
+    assert posted[0]["body"]["prompt"] == "a knight --niji 8 --ar 1:1 --hd"
+    assert params["mj_flags"] == "--niji 8 --ar 1:1 --hd"
+    assert not params.get("warnings")
+
+
+@pytest.mark.parametrize("bot_type,version", [
+    ("NIJI_JOURNEY", "7"), ("MID_JOURNEY", "8.2"), ("MID_JOURNEY", "7"),
+])
+def test_hd_dropped_on_untested_versions(mj_key, tmp_path, monkeypatch, bot_type, version):
+    """没实测过的组合可能被上游静默换成兜底模型照样计费：摘掉 --hd 并回传提示。"""
+    posted = _wire(monkeypatch, submit={"code": 1, "description": "ok", "result": "t-1"})
+    params: dict = {"bot_type": bot_type, "mj_version": version, "mj_hd": True, "ratio": "1:1"}
+
+    _render(tmp_path, n=4, params=params)
+
+    assert "--hd" not in posted[0]["body"]["prompt"]
+    assert any("niji 8" in w for w in params["warnings"])
+
+
 @pytest.mark.parametrize("bot_type,version", [
     ("NIJI_JOURNEY", "6"), ("NIJI_JOURNEY", "5"), ("MID_JOURNEY", "8.2"),
 ])

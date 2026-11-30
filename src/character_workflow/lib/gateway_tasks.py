@@ -50,7 +50,7 @@ _IMAGE_PARAMS = frozenset({
     "complexity", "output_format", "frame_count", "frame_duration_ms",
     "steps", "cfg_scale", "requested_size", "workflow_inputs",
     "bot_type", "mj_version", "mj_stylize", "mj_chaos", "mj_weird", "mj_seed", "mj_no",
-    "mj_tile", "mj_style_raw", "mj_iw", "mj_sref_code", "mj_profile", "mj_sw", "mj_cw", "mj_ow", "mj_flags",
+    "mj_tile", "mj_style_raw", "mj_hd", "mj_iw", "mj_sref_code", "mj_profile", "mj_sw", "mj_cw", "mj_ow", "mj_flags",
 })
 
 ALLOWED_PARAMS_BY_KIND = {

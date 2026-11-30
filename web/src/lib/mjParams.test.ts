@@ -9,6 +9,7 @@ import {
   normalizeProfileInput,
   normalizeVersion,
   tileSupported,
+  hdSupported,
   versionsFor,
   type MjParams,
 } from './mjParams';
@@ -75,6 +76,25 @@ describe('mjParamsToJob', () => {
   });
 });
 
+describe('HD', () => {
+  it('开了才发 mj_hd，并能从 job 还原', () => {
+    expect(mjParamsToJob({ ...MJ_DEFAULTS, hd: false })).not.toHaveProperty('mj_hd');
+    const out = mjParamsToJob({ ...MJ_DEFAULTS, botType: 'NIJI_JOURNEY', version: '8', hd: true });
+    expect(out.mj_hd).toBe(true);
+    expect(mjParamsFromJob(out).hd).toBe(true);
+  });
+
+  it('只在实测过的 niji 8 上开放', () => {
+    expect(hdSupported('NIJI_JOURNEY', '8')).toBe(true);
+    expect(hdSupported('NIJI_JOURNEY', '7')).toBe(false);
+    expect(hdSupported('MID_JOURNEY', '8.2')).toBe(false);
+  });
+
+  it('EvoLink 参数不继承 HD', () => {
+    expect(evolinkMjParams({ ...MJ_DEFAULTS, hd: true }).hd).toBe(false);
+  });
+});
+
 describe('normalizeProfileInput', () => {
   it('完整参数粘贴不会占用 64 位 ID 的长度预算', () => {
     const profile = 'a'.repeat(64);
@@ -104,6 +124,7 @@ describe('mjParamsFromJob', () => {
       no: 'blur',
       tile: true,
       styleRaw: true,
+      hd: true,
       iw: 2,
       sw: 250,
       cw: 50,

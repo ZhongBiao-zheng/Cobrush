@@ -176,6 +176,10 @@ _REF_VERSION_SUPPORT: dict[str, set[str]] = {
 # 白名单会把它们一起关掉。与 cref / oref 相反 —— 那两个是实测只有单一版本能用。
 _TILE_REJECTED: set[tuple[str, str]] = {("NIJI_JOURNEY", "7"), ("NIJI_JOURNEY", "8")}
 
+# --hd 只开放实测过的组合（2026-11-30 Tuzi：niji 8 同构图单图 1024² → 2048²）。
+# 其余版本未测：未上线的组合会被上游静默换成兜底模型照样计费，所以宁可摘掉并回传提示。
+_HD_SUPPORTED: set[tuple[str, str]] = {("NIJI_JOURNEY", "8")}
+
 _REF_SLOT_LABELS = {"cref": "角色参考", "oref": "Omni 参考"}
 
 
@@ -183,6 +187,12 @@ def _tile_rejected(params: dict[str, Any]) -> bool:
     bot_type = str(params.get("bot_type") or "MID_JOURNEY").strip().upper()
     version = str(params.get("mj_version") or "").strip()
     return (bot_type, version) in _TILE_REJECTED
+
+
+def _hd_supported(params: dict[str, Any]) -> bool:
+    bot_type = str(params.get("bot_type") or "MID_JOURNEY").strip().upper()
+    version = str(params.get("mj_version") or "").strip()
+    return (bot_type, version) in _HD_SUPPORTED
 _MAX_REFS_PER_SLOT = 4
 
 
@@ -274,6 +284,11 @@ def _append_flags(prompt: str, params: dict[str, Any],
     parts.extend(_ref_flags(params, params_in))
     if params.get("mj_style_raw"):
         parts.append("--style raw")
+    if params.get("mj_hd"):
+        if _hd_supported(params):
+            parts.append("--hd")  # 无值开关
+        else:
+            _warn(params_in, "高清（--hd）目前只支持 niji 8，本次已去掉。")
     if params.get("mj_tile"):
         if _tile_rejected(params):
             version = str(params.get("mj_version") or "").strip() or "7"

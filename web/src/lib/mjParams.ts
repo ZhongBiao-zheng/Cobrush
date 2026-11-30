@@ -27,6 +27,7 @@ export interface MjParams {
   no: string;
   tile: boolean;
   styleRaw: boolean;
+  hd: boolean;
   /** null = 不发（走上游默认权重）。sw 也适用于编号式 sref，其余权重需对应参考图。 */
   iw: number | null;
   sw: number | null;
@@ -47,6 +48,7 @@ export const MJ_DEFAULTS: MjParams = {
   no: '',
   tile: false,
   styleRaw: false,
+  hd: false,
   iw: null,
   sw: null,
   cw: null,
@@ -55,7 +57,7 @@ export const MJ_DEFAULTS: MjParams = {
 
 /** EvoLink V8.2 固定模型与速度，切换渠道时不继承 Tuzi 的专属参数。 */
 export function evolinkMjParams(params: MjParams): MjParams {
-  return { ...params, botType: 'MID_JOURNEY', mode: 'FAST', version: '8.2', profile: '', styleRaw: false, cw: null, ow: null };
+  return { ...params, botType: 'MID_JOURNEY', mode: 'FAST', version: '8.2', profile: '', styleRaw: false, hd: false, cw: null, ow: null };
 }
 
 export const MJ_BOT_TYPES: { value: MjBotType; label: string }[] = [
@@ -108,6 +110,12 @@ export function tileSupported(botType: MjBotType, version: string): boolean {
   return !(botType === 'NIJI_JOURNEY' && (version === '7' || version === '8'));
 }
 
+/** HD 的版本门禁 —— 与后端 mj_image._HD_SUPPORTED 一致（后端是权威，会摘掉并回传 warning）。
+ *  只开放实测过的组合：2026-11-30 Tuzi 上 niji 8 同构图单图 1024² → 2048²。 */
+export function hdSupported(botType: MjBotType, version: string): boolean {
+  return botType === 'NIJI_JOURNEY' && version === '8';
+}
+
 export const MJ_STYLIZE_STEPS = [0, 100, 250, 500, 750, 1000];
 export const MJ_CHAOS_STEPS = [0, 10, 25, 50, 100];
 export const MJ_WEIRD_STEPS = [0, 250, 1000, 3000];
@@ -152,6 +160,7 @@ export function mjParamsToJob(p: MjParams): Record<string, unknown> {
   if (p.no.trim()) out.mj_no = p.no.trim();
   if (p.tile) out.mj_tile = true;
   if (p.styleRaw) out.mj_style_raw = true;
+  if (p.hd) out.mj_hd = true;
   if (p.iw !== null) out.mj_iw = p.iw;
   if (p.sw !== null) out.mj_sw = p.sw;
   if (p.cw !== null) out.mj_cw = p.cw;
@@ -183,6 +192,7 @@ export function mjParamsFromJob(params: Record<string, unknown> | undefined): Mj
     no: typeof p.mj_no === 'string' ? p.mj_no : '',
     tile: p.mj_tile === true,
     styleRaw: p.mj_style_raw === true,
+    hd: p.mj_hd === true,
     iw: typeof p.mj_iw === 'number' ? p.mj_iw : null,
     sw: typeof p.mj_sw === 'number' ? p.mj_sw : null,
     cw: typeof p.mj_cw === 'number' ? p.mj_cw : null,
@@ -200,6 +210,7 @@ export function mjSummary(p: MjParams): string {
   if (p.chaos > 0) parts.push(`c${p.chaos}`);
   if (p.weird > 0) parts.push(`w${p.weird}`);
   if (p.styleRaw) parts.push('raw');
+  if (p.hd) parts.push('HD');
   if (p.tile) parts.push('平铺');
   return parts.join(' · ');
 }
