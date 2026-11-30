@@ -52,27 +52,25 @@ export function AgentSuggestions({ suggestions, onPick }: { suggestions: string[
   }, { keepWhenReduced: true });
   if (suggestions.length === 0) return null;
   return (
-    <div ref={ref} aria-label="推荐追问" className="flex max-w-[640px] flex-col items-stretch pt-2">
-      <span className="flex items-center gap-1.5 pb-1 text-xs text-subtle-foreground">
+    <div ref={ref} aria-label="推荐追问" className="flex flex-col items-start gap-2 pt-2">
+      <span className="flex items-center gap-1.5 text-xs text-subtle-foreground">
         <AiIcon size="sm" />继续探索
       </span>
-      {/* 竖排轻量文字行（参考 Grok / Searchable 的 follow-ups）：整行可点，悬停只提亮文字。 */}
-      <ul className="divide-y divide-border/60">
+      <div className="flex flex-wrap items-center gap-2">
         {suggestions.map((text, idx) => (
-          <li key={idx}>
-            <Button
-              variant="ghost"
-              size="sm"
-              type="button"
-              onClick={() => onPick(text)}
-              className="group h-auto w-full justify-start gap-2 rounded-md px-0 py-2 text-left text-sm font-normal text-muted-foreground hover:border-transparent hover:bg-transparent hover:text-foreground"
-            >
-              <ArrowToolIcon size="sm" className="shrink-0 text-subtle-foreground transition-colors group-hover:text-primary" />
-              <span className="min-w-0 flex-1">{text}</span>
-            </Button>
-          </li>
+          <Button
+            key={idx}
+            variant="outline"
+            size="sm"
+            type="button"
+            onClick={() => onPick(text)}
+            className="group h-auto rounded-full border-border bg-card/70 px-3.5 py-1.5 text-left text-xs font-normal text-muted-foreground transition-colors hover:border-primary/50 hover:bg-secondary/70 hover:text-foreground"
+          >
+            <span>{text}</span>
+            <ArrowToolIcon size="sm" className="ml-1 shrink-0 text-subtle-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
+          </Button>
         ))}
-      </ul>
+      </div>
     </div>
   );
 }

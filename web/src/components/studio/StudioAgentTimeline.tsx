@@ -11,7 +11,7 @@ import { Lightbox } from '@/components/Lightbox';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
 import { SwapLabel } from '@/components/ui/swap-label';
-import { AiIcon, ChevronRightIcon, ImageIcon, LoadingIcon, SkillIcon, ToolIcon } from '@/components/ui/icons';
+import { ChevronRightIcon, ImageIcon, LoadingIcon, SkillIcon, ToolIcon } from '@/components/ui/icons';
 import type { StudioAgentSession, StudioAgentStep, StudioAgentTurn } from '@/schema/canvas';
 import type { Job } from '@/schema/jobs';
 import type { StudioComposerState } from './StudioComposer';
@@ -188,10 +188,7 @@ function GenerationPlanCard({ jobs }: { jobs: Job[] }) {
           {jobs.map(job => (
             <li key={job.job_id} className="flex items-center justify-between gap-4 text-xs text-muted-foreground">
               <span className="min-w-0 flex-1 truncate">{displaySubjectPrompt(job.params?.subject_prompt ?? job.prompt ?? '')}</span>
-              <span className="flex shrink-0 items-center gap-1 tabular-nums text-foreground/80">
-                <AiIcon size="sm" />
-                {job.params?.n ?? 1}
-              </span>
+              <span className="shrink-0 tabular-nums text-foreground/80">{job.params?.n ?? 1} {job.kind === 'video' ? '条' : '张'}</span>
             </li>
           ))}
         </ul>
