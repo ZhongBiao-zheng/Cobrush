@@ -1,6 +1,81 @@
 {
   "announcements": [
     {
+      "id": "2026-11-vidu-q4-q3",
+      "date": "2026-11-30",
+      "version": "5.144.0",
+      "title": "Vidu Q4 / Q3 上线",
+      "summary": "生数新一代视频模型：Q4 Preview 最高 4K，最多 15 张图加 3 段音频参考；Q3 全系 7 款同步上线。兔子可用。",
+      "imageUrl": "https://image01.cf.vidu.studio/vidu/media-asset/2-caab577d.webp",
+      "models": [
+        {
+          "name": "Vidu Q4 Preview",
+          "ids": [
+            "viduq4-preview"
+          ]
+        },
+        {
+          "name": "Vidu Q3 Pro",
+          "ids": [
+            "viduq3-pro"
+          ]
+        },
+        {
+          "name": "Vidu Q3 Pro Fast",
+          "ids": [
+            "viduq3-pro-fast"
+          ]
+        },
+        {
+          "name": "Vidu Q3 Turbo",
+          "ids": [
+            "viduq3-turbo"
+          ]
+        },
+        {
+          "name": "Vidu Q3 Drama",
+          "ids": [
+            "viduq3-drama"
+          ]
+        },
+        {
+          "name": "Vidu Q3 Ad",
+          "ids": [
+            "viduq3-ad"
+          ]
+        },
+        {
+          "name": "Vidu Q3 Mix",
+          "ids": [
+            "viduq3-mix"
+          ]
+        },
+        {
+          "name": "Vidu Q3",
+          "ids": [
+            "viduq3"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-11-niji-8",
+      "date": "2026-11-30",
+      "version": "5.144.0",
+      "title": "Midjourney Niji 8 上线",
+      "summary": "Niji 最新动漫模型，出图更快；可开 --style raw 原始风格。兔子可用。",
+      "imageUrl": "https://pbs.twimg.com/ext_tw_video_thumb/2125387735380725760/pu/img/OnpG5kJdP1Q1Juy-.jpg",
+      "models": [
+        {
+          "name": "Midjourney",
+          "ids": [
+            "mj_imagine",
+            "mj_fast_imagine"
+          ]
+        }
+      ]
+    },
+    {
       "id": "2026-11-seedream-5-5",
       "date": "2026-11-13",
       "version": "5.136.0",
