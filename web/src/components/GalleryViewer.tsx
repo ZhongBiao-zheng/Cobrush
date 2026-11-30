@@ -68,6 +68,8 @@ type DragState = {
   x: number;
   y: number;
   startTrack: number;
+  /** 按下时的横坐标：翻页与否按整段手势的位移判断；接管时重设的 x 只用来算轨道位置。 */
+  originX: number;
   startView: View;
   samples: { t: number; x: number; y: number }[];
   axis: null | 'x' | 'down' | 'pan' | 'none';
@@ -349,6 +351,8 @@ export function GalleryViewer({ items, index, onIndexChange, onClose, sourceImag
     if (!animated) { finishClose(); return; }
     // 轨道停在原地，按布局框算落点：打开或翻页中途关闭也落在墙上的正确位置。
     trackAnimation.current?.stop();
+    // 淡出中的顶栏、箭头、胶片条不再响应（链接与下载点不中）；全屏层本身照样拦着页面。
+    for (const element of chromeEls()) element.inert = true;
     for (const element of [...chromeEls(), ...neighbourEls(item.key)]) animate(element, { opacity: 0 }, FAST_FADE);
     const slide = slideOf(item.key);
     const media = mediaOf(item.key);
@@ -635,6 +639,7 @@ export function GalleryViewer({ items, index, onIndexChange, onClose, sourceImag
       x: event.clientX,
       y: event.clientY,
       startTrack: trackX.current,
+      originX: event.clientX,
       startView: { ...view.current },
       samples: [{ t: event.timeStamp, x: event.clientX, y: event.clientY }],
       axis: null,
@@ -689,6 +694,12 @@ export function GalleryViewer({ items, index, onIndexChange, onClose, sourceImag
       if (touches.current.size >= 2) return;
       pinch.current = null;
       if (view.current.scale <= 1 + ZOOM_EPSILON) zoomTo(1);
+      else {
+        // 捏合期间舞台可能变了尺寸：松手时按此刻的边界收回平移。
+        const limits = zoomLimits(view.current.scale);
+        view.current = { ...view.current, x: clamp(view.current.x, -limits.x, limits.x), y: clamp(view.current.y, -limits.y, limits.y) };
+        applyView(true);
+      }
       settleRemoval();
       return;
     }
@@ -706,7 +717,6 @@ export function GalleryViewer({ items, index, onIndexChange, onClose, sourceImag
       return;
     }
     const velocity = releaseVelocity(state.samples, event.timeStamp);
-    const dx = event.clientX - state.x;
     const dy = event.clientY - state.y;
     if (state.axis === 'pan') {
       const limits = zoomLimits(view.current.scale);
@@ -715,9 +725,10 @@ export function GalleryViewer({ items, index, onIndexChange, onClose, sourceImag
       settleRemoval();
     } else if (state.axis === 'x') {
       // 松手后轨道要么滑回、要么翻页：待移除的动作等它停稳，由轨道那一端执行。
+      const swipe = event.clientX - state.originX;
       const next = cancelled ? index
-        : dx < -SWIPE_DISTANCE_PX || velocity.x < -SWIPE_VELOCITY ? index + 1
-          : dx > SWIPE_DISTANCE_PX || velocity.x > SWIPE_VELOCITY ? index - 1 : index;
+        : swipe < -SWIPE_DISTANCE_PX || velocity.x < -SWIPE_VELOCITY ? index + 1
+          : swipe > SWIPE_DISTANCE_PX || velocity.x > SWIPE_VELOCITY ? index - 1 : index;
       if (next !== index && next >= 0 && next < items.length) {
         releaseSpeed.current = velocity.x * 1000;
         go(next);

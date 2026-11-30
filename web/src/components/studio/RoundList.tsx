@@ -685,6 +685,7 @@ export function RoundList({
       {lightboxSrc && (
         <Lightbox
           src={lightboxSrc}
+          sourceRect={() => visibleThumbnailRect(lightboxSrc)}
           onClose={() => setLightboxSrc(null)}
           onPrevious={lightboxStep(-1)}
           onNext={lightboxStep(1)}
@@ -815,6 +816,16 @@ function PendingBatch({
         </div>}
       </section>
   );
+}
+
+/** 结果缩略图此刻在屏上的位置（大图开合的起止点）：按地址找记录流里的那张图，不在视口里就是 null，大图原地淡出。 */
+function visibleThumbnailRect(src: string): DOMRect | null {
+  for (const image of Array.from(document.querySelectorAll<HTMLImageElement>('img'))) {
+    if (image.getAttribute('src') !== src || image.closest('[role="dialog"]')) continue;
+    const rect = image.getBoundingClientRect();
+    if (rect.width > 0 && rect.bottom > 0 && rect.top < window.innerHeight) return rect;
+  }
+  return null;
 }
 
 function MediaActivationBoundary({
