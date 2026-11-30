@@ -32,6 +32,14 @@ export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = {
 
 /** 新版在前，最新日志必须覆盖插件当前版本。 */
 export const CHANGELOG: ChangelogEntry[] = [
+  { version: '5.146.0', date: '2026-11-30', headline: '更新不用手点，作品大图能横着翻，生成中有了流动波点', changes: [
+    { kind: 'feat', text: '已下载好的新版在下次打开时自动换上；新版启动不起来会自动回到原来的版本。' },
+    { kind: 'feat', text: '首页作品点开原位放大，左右滑动翻看，支持拖拽、缩放，下方显示提示词；关闭时缩回墙上原位。' },
+    { kind: 'feat', text: '生成中的卡片和画布节点换成流动的彩色波点。' },
+    { kind: 'feat', text: 'Agent 回复逐词显现，状态显示思考中、输出中和用时，回复下方可一键复制。' },
+    { kind: 'feat', text: 'Midjourney 选 niji 8 时可以开「高清 HD」，单张出 2048×2048。' },
+    { kind: 'fix', text: '画布左侧工具栏悬停时底色跟着指针滑动，提示更容易看清。' },
+  ] },
   { version: '5.145.0', date: '2026-11-30', headline: 'Agent 出图不锁输入框、记得本对话的历史，共享画布访客与房主同款', changes: [
     { kind: 'feat', text: 'Agent 等出图时输入框不再锁住：可以接着说下一条，上一批在后台照常出完，结果落回原来那一轮。' },
     { kind: 'feat', text: 'Agent 会查这段对话的生成记录：说「之前那张」「上次的风格」时从本对话的历史里找参考，不再拿画布项目里的素材当参考。' },
