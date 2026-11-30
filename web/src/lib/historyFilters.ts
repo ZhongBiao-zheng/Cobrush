@@ -41,7 +41,19 @@ export function roundTime(round: TimelineRound) {
   return round.kind === 'pending' ? round.startedAt : Date.parse(round.submittedAt);
 }
 
-export function mixedTimeline(manual: RoundState[], session: StudioAgentSession | null, jobs: Job[]): TimelineRound[] {
+const GENERATION_STEPS = new Set(['run_generation', 'run_generations']);
+
+/** 提交过生成、但任务记录已经全部删掉的轮次：随记录一起从历史里消失（飙哥 11-30 定）。
+ *  只在本对话的任务读全之后判断，读到之前不藏，免得整轮闪一下。 */
+function generationsAllDeleted(entry: AgentRound) {
+  if (entry.jobs.length > 0 || entry.turn.status === 'running' || entry.turn.status === 'awaiting_approval') return false;
+  const submitted = entry.turn.steps.some(step => step.status === 'completed' && GENERATION_STEPS.has(step.tool))
+    || entry.messages.some(message => (message.turn_result?.submitted ?? 0) > 0);
+  return submitted;
+}
+
+export function mixedTimeline(manual: RoundState[], session: StudioAgentSession | null, jobs: Job[],
+  { jobsLoaded = false }: { jobsLoaded?: boolean } = {}): TimelineRound[] {
   const turns = new Map<string, AgentRound>();
   for (const turn of session?.turns ?? []) {
     turns.set(turn.turn_id, { kind: 'agent', turn, messages: [], jobs: [], submittedAt: session!.created_at });
@@ -55,7 +67,8 @@ export function mixedTimeline(manual: RoundState[], session: StudioAgentSession 
   for (const job of jobs) {
     if (job.studio_agent_session_id === session?.session_id && job.studio_agent_turn_id) turns.get(job.studio_agent_turn_id)?.jobs.push(job);
   }
-  return [...manual, ...turns.values()].sort((a, b) => roundTime(a) - roundTime(b));
+  const agentRounds = [...turns.values()].filter(entry => !(jobsLoaded && generationsAllDeleted(entry)));
+  return [...manual, ...agentRounds].sort((a, b) => roundTime(a) - roundTime(b));
 }
 
 export function hasHistoryFilters(filters: HistoryFilters) {

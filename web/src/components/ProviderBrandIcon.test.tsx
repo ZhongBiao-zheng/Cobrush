@@ -1,8 +1,11 @@
 import { fireEvent, render } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ProviderBrandIcon } from './ProviderBrandIcon';
 import { PROVIDER_BRANDS, brandOfIcon } from './providerBrands';
 import { providerPresetId } from '@/pages/settings/providerPresets';
+
+// 这里测单色 SVG 的绘制；缺省已改为彩色（11-30），按选过黑白的设备来测。
+beforeEach(() => { localStorage.setItem('atelier:brand-icons', 'mono'); });
 
 describe('provider identity and local branding', () => {
   it.each([

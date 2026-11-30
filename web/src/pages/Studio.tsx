@@ -292,7 +292,11 @@ function StudioFull() {
     ...studioJobsToRounds(scopedJobs.filter(job => !job.studio_agent_turn_id), keys)
       .map(round => withHandoff(round, handoffs.current)),
   ], [localRounds, scopedId, scopedJobs, keys]);
-  const timeline = useMemo(() => mixedTimeline(rounds, session, scopedJobs), [rounds, session, scopedJobs]);
+  // 本对话的 Agent 任务读全之后才判断哪些轮次的记录已全部删除。
+  const [agentJobsLoadedFor, setAgentJobsLoadedFor] = useState<string | null>(null);
+  const timeline = useMemo(() => mixedTimeline(rounds, session, scopedJobs,
+    { jobsLoaded: !!session && agentJobsLoadedFor === session.session_id }),
+  [rounds, session, scopedJobs, agentJobsLoadedFor]);
   const visibleRounds = useMemo(() => filterRounds(timeline, historyFilters, favorites, hiddenPaths),
     [timeline, historyFilters, favorites, hiddenPaths]);
   const usage = session && agentUsageLabel(composer.agent.usage);
@@ -797,6 +801,7 @@ function StudioFull() {
     const atStart = new Map(latestJobs.current.map(job => [job.job_id, job]));
     const { jobs } = await listStudioAgentJobs(scopedId);
     if (scopeRef.current !== scopedId || request !== snapshotRequest.current) return;
+    setAgentJobsLoadedFor(scopedId);
     setPersistedJobs(current => {
       const incoming = new Map(jobs.map(job => [job.job_id, job]));
       const updated = current.filter(job => {

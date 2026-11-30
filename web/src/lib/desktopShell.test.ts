@@ -39,6 +39,13 @@ describe('desktop shell bridge', () => {
     expect(css).toMatch(/:root\[data-titlebar='overlay'\]\s*\{\s*app-region:\s*no-drag;\s*\}/);
   });
 
+  it('on Windows the top bars leave room for both the window buttons and the drag handle beside them', () => {
+    const css = readFileSync(`${process.cwd()}/src/styles/tokens.css`, 'utf-8').replace(/\/\*[\s\S]*?\*\//g, '');
+    // The handle sits just left of the window buttons; reserving only the buttons put it over the theme and settings buttons.
+    expect(css).toMatch(/\[data-shell='windows'\]\[data-titlebar='overlay'\] :is\(\.app-titlebar, \.canvas-editor-top\)\s*\{\s*padding-right:\s*calc\(var\(--titlebar-inset-right\) \+ var\(--titlebar-inset\)\);/);
+    expect(css).toMatch(/\[data-shell='windows'\]\[data-titlebar='overlay'\] \.desktop-window-handle\s*\{\s*right:\s*var\(--titlebar-inset-right\);/);
+  });
+
   it('moves full-window overlays only inside the desktop shell', () => {
     const css = readFileSync(`${process.cwd()}/src/styles/tokens.css`, 'utf-8').replace(/\/\*[\s\S]*?\*\//g, '');
     // The variable is only defined under data-titlebar, so in a browser the margin falls back to 0.

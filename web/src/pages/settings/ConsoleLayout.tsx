@@ -64,12 +64,12 @@ function LocalGatewayStatus() {
   }, []);
   if (!state?.enabled && !state?.config_error) return null;
   return <Hint label={state.config_error ?? state.status.error}><Link href="/settings/gateway"
-    className="content-swap-in mt-2 flex min-w-0 shrink-0 items-center gap-2 whitespace-nowrap px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground">
+    className="content-swap-in mt-2 flex min-w-0 shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground">
     <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${state.status.running
       ? 'bg-status-done' : state.status.error ? 'bg-destructive' : 'bg-status-pending'}`} />
     {/* 运行时直接写局域网地址：同事配网关就抄这一串。 */}
     <span className="truncate">{state.config_error ? '网关 · 配置损坏'
-      : state.status.running && state.status.addresses[0] ? <>网关 <span className="font-mono">{state.status.addresses[0]}:{state.status.port}</span></>
+      : state.status.running && state.status.addresses[0] ? <>网关 <span className="tabular-nums tracking-tighter">{state.status.addresses[0]}:{state.status.port}</span></>
       : state.status.running ? '网关 · 运行中' : state.status.error ? '网关 · 启动失败' : '网关 · 未运行'}</span>
   </Link></Hint>;
 }

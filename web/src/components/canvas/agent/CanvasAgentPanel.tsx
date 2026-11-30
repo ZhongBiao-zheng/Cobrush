@@ -3,7 +3,7 @@ import { RevealImage } from '@/components/ui/reveal-image';
 import { AgentProcessToggle } from '@/components/agent/AgentProcessToggle';
 import { AgentMarkdown, AgentStreamingMarkdown, agentToolStatusLabel, useAgentToolLabels } from '@/components/agent/AgentMarkdown';
 import { AgentSuggestions, parseAgentReply } from '@/components/agent/AgentSuggestions';
-import { AgentChoices, AgentTurnResult } from '@/components/agent/AgentTurnOutcome';
+import { AgentChoices } from '@/components/agent/AgentTurnOutcome';
 import { ArrowUpIcon, AttachIcon, CheckIcon, ChevronDownIcon, CloseIcon, ErrorIcon, ImageFileIcon, LoadingIcon, NewChatIcon, SkillIcon, StopIcon, TextFileIcon, ThinkingIcon, ToolIcon, VideoFileIcon } from '@/components/ui/icons';
 import { canvasMediaUrl, getCanvasAgentBatchItems } from '@/api/canvas';
 import { restoreTrash } from '@/api/trash';
@@ -209,7 +209,6 @@ const Message = memo(function Message({ projectId, message, arriving, onLocateNo
     <div ref={ref} className="flex flex-col gap-1">
       {message.reasoning_summary && <Reasoning text={message.reasoning_summary} />}
       {message.text && <AgentMarkdown text={parseAgentReply(message.text).body} />}
-      <AgentTurnResult result={message.turn_result} />
     </div>
   );
 });

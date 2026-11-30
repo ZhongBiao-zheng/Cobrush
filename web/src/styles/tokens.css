@@ -1011,8 +1011,10 @@
   :root[data-shell='macos'][data-titlebar='overlay'] :is(.app-titlebar, .canvas-editor-top) {
     padding-left: var(--titlebar-inset);
   }
-  :root[data-shell='windows'][data-titlebar='overlay'] .app-titlebar {
-    padding-right: calc(var(--titlebar-inset-right) + 0.5rem);
+  /* Windows：窗口按钮左边紧挨着一块拖动把手（.desktop-window-handle，宽 --titlebar-inset）。
+     顶栏要把按钮和把手的宽度一起让出来，否则把手压在主题、设置等按钮的上半截，那半截点不动。 */
+  :root[data-shell='windows'][data-titlebar='overlay'] :is(.app-titlebar, .canvas-editor-top) {
+    padding-right: calc(var(--titlebar-inset-right) + var(--titlebar-inset));
   }
   /* 拖动窗口：Electron 只认 app-region。拖动区里的元素收不到指针事件，叠在拖动区上的元素也一样，
      所以顶栏里可交互的元素、挂到 body 下的弹层与对话框都要声明 no-drag。

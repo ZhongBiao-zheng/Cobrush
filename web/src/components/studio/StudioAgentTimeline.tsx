@@ -5,7 +5,7 @@ import { getCanvasAgentBatchItems, agentSessionPath } from '@/api/canvas';
 import { creationAssetMediaUrl } from '@/api/creationAssets';
 import { AgentMarkdown, AgentStreamingMarkdown, TOOL_LABELS, agentToolStatusLabel, useAgentToolLabels } from '@/components/agent/AgentMarkdown';
 import { AgentSuggestions, parseAgentReply } from '@/components/agent/AgentSuggestions';
-import { AgentChoices, AgentTurnResult } from '@/components/agent/AgentTurnOutcome';
+import { AgentChoices } from '@/components/agent/AgentTurnOutcome';
 import { CanvasAgentApprovalCard } from '@/components/agent/CanvasAgentApprovalCard';
 import { Lightbox } from '@/components/Lightbox';
 import { Button } from '@/components/ui/button';
@@ -349,7 +349,6 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
       </p>
     )}
     {hasJobs && <div data-testid="agent-multi-job-batch" className="pt-1">{renderJobs(sortedJobs)}</div>}
-    <AgentTurnResult result={lastAssistant?.turn_result} />
     {onPickChoice && choices && <AgentChoices key={lastAssistant?.message_id} choices={choices} onPick={onPickChoice} />}
     {onRetry && last && (turn.status === 'failed' || turn.status === 'interrupted') && (
       <Button variant="secondary" size="sm" className="h-8 text-xs" disabled={agent.pending} onClick={onRetry}>重试</Button>

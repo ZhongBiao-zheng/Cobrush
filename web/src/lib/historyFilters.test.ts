@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import type { Job } from '@/schema/jobs';
 import type { RoundState } from '@/components/studio/RoundList';
-import { deriveGenMode, filterRounds, DEFAULT_HISTORY_FILTERS } from './historyFilters';
+import { deriveGenMode, filterRounds, mixedTimeline, DEFAULT_HISTORY_FILTERS } from './historyFilters';
+import type { StudioAgentSession } from '@/schema/canvas';
 
 function job(p: Partial<Job>): Job {
   return {
@@ -71,5 +72,21 @@ describe('filterRounds', () => {
   it('op=favorite 排除无产物的 pending 轮', () => {
     const pending: RoundState = { kind: 'pending', startedAt: Date.parse('2026-06-16T00:00:00Z'), mode: 'image', config: { prompt: 'x', model: 'm', referenceImages: [] } };
     expect(filterRounds([pending], { ...DEFAULT_HISTORY_FILTERS, op: 'favorite' }, favs, hidden)).toHaveLength(0);
+  });
+});
+
+describe('mixedTimeline', () => {
+  const turn = (id: string, tool: string) => ({ turn_id: id, client_message_id: id, status: 'idle' as const,
+    attachment_ids: [], asset_ids: [], steps: [{ step_id: id + '-s', tool, summary: '', status: 'completed' as const }] });
+  const session = { session_id: 's1', created_at: '2026-11-30T00:00:00Z', messages: [],
+    turns: [turn('t-gen', 'run_generation'), turn('t-chat', 'list_models')] } as unknown as StudioAgentSession;
+  const ids = (jobsLoaded: boolean, jobs: Job[] = []) =>
+    mixedTimeline([], session, jobs, { jobsLoaded }).map(r => r.kind === 'agent' ? r.turn.turn_id : '');
+
+  it('提交过生成、任务记录已全部删掉的轮次随记录一起消失；任务读全之前不藏', () => {
+    expect(ids(false)).toEqual(['t-gen', 't-chat']);
+    expect(ids(true)).toEqual(['t-chat']);
+    const job = { job_id: 'j', studio_agent_session_id: 's1', studio_agent_turn_id: 't-gen' } as Job;
+    expect(ids(true, [job])).toEqual(['t-gen', 't-chat']);
   });
 });
