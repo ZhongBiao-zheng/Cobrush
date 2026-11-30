@@ -131,7 +131,7 @@ HK caller保留模型ID，仅传递支持的quality与归一化尺寸，未把Na
 - **Tuzi**：`quota = (输入 − 缓存命中 + 缓存命中 × cache_ratio + 输出 × completion_ratio) × model_ratio`，取整；500000 quota = 1 美元，再乘 `usd_exchange_rate`。
   倍率取 `group_model_pricing[分组]` 的 `model_ratio` / `model_completion_ratio` / `model_cache_ratio`，补全倍率缺失时用模型行的 `completion_ratio`（账单：gpt-4.1-nano 用了 4）。
   同步时存入快照 `text_ratio`。按 token 计费的模型 `quota_type` 也是 1，判断依据是分组表里有 `model_ratio` 且没有表达式。
-  核对过的只有分组倍率 1、`pricing_source` 为 `group_override` / `global_fallback`、无生效分组倍率、无模型乘数的情形（claude-sonnet-5-5 1093 quota、gpt-4.1-nano 31 quota 两条逐位一致）。其余组合（如 `effective_group=azTb` ×2.86、`model_multiplier`、非 1 的分组倍率、表达式计价的文本模型）先未计价。缓存折扣没有实测。
+  核对过的情形（用户分组倍率都为 1）：`group_override` / `global_fallback` 无生效分组倍率、无模型乘数（claude-sonnet-5-5 1093 quota、gpt-4.1-nano 31 quota，11-18）；`global_fallback` 带生效分组时乘生效分组倍率（deepseek-v4-flash「官方优惠」×7，16 quota，11-30）；`group_multiplier` 带模型乘数时乘模型乘数（deepseek-chat ×5，593 quota，11-30）。账单日志把这个倍率记作 `group_ratio`。生效分组倍率与模型乘数同时出现、非 1 的用户分组倍率、表达式计价的文本模型先未计价。缓存折扣没有实测。
 - **TokenDance**：公开接口 `pricing.items` 中 `openai:chat-completions:input_tokens` / `completion_tokens` / `cached_tokens` 的 `millionTokens` 单价（元），按本次 prompt 千 token 数选档（下界含、上界不含）。
   账单两条：53/37 token 记 82 微元（计算 82.5，取整方式未确认）、1149/38 记 413 微元。推理模型的输出 token 不受 `max_tokens` 约束（seed-2.0-lite 限 16 实出 37）。
 - **OpenAI-HK**（2026-11-19 起）：`积分 = ⌈(输入 + 输出 × completion_ratio) × model_ratio × 2 × 分组倍率 ÷ 1e6 × 10000⌉`，积分 ÷ 10000 为元（倍率 1 = 每百万 token 2 元）。

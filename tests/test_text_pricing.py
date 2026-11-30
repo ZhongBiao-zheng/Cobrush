@@ -48,7 +48,7 @@ def _tuzi_body(**group_overrides):
             {"model_name": NANO, "quota_type": 1, "model_price": 0, "model_ratio": 0.05,
              "completion_ratio": 4, "enable_groups": ["default", "vip"]},
         ],
-        "group_ratio": {"default": 1, "vip": 1.5, "azTb": 2.86},
+        "group_ratio": {"default": 1, "vip": 1.5, "azTb": 2.86, "official": 7},
         "group_model_pricing": {"default": group, "vip": group},
     }
 
@@ -95,12 +95,24 @@ def test_tuzi_text_price_matches_the_bill(monkeypatch):
     assert generation_pricing.estimate_text_cost_cny(NANO, 618, 1, key=TUZI) == 0.000043
 
 
+def test_tuzi_effective_group_and_model_multiplier_match_the_bill(monkeypatch):
+    # 2026-11-30 账单：global_fallback 生效「官方优惠」×7，(26 + 2×2) × 0.077 × 7 = 16.17 扣 16 quota；
+    # group_multiplier 模型乘数 ×5，(25 + 53×4) × 0.5 × 5 = 592.5 扣 593 quota。汇率 0.7。
+    _sync_tuzi(monkeypatch, model_ratio={NANO: 0.077}, model_completion_ratio={NANO: 2},
+               effective_group={NANO: "official"})
+    assert generation_pricing.estimate_text_cost_cny(NANO, 26, 2, key=TUZI.model_copy(
+        update={"models": [keys.ModelSpec(id=NANO, name=NANO, modality="text")]})) == 0.000022
+    _sync_tuzi(monkeypatch, model_ratio={SONNET: 0.5}, model_completion_ratio={SONNET: 4},
+               pricing_source={SONNET: "group_multiplier"}, model_multiplier={SONNET: 5})
+    assert generation_pricing.estimate_text_cost_cny(SONNET, 25, 53, key=TUZI) == 0.00083
+
+
 @pytest.mark.parametrize("overrides,group", [
-    ({"effective_group": {SONNET: "azTb"}}, "default"),       # 生效分组倍率 2.86 没对过账
-    ({"model_multiplier": {SONNET: 5}}, "default"),           # 模型乘数没对过账
+    ({"effective_group": {SONNET: "azTb"}, "model_multiplier": {SONNET: 5}}, "default"),  # 两种倍率同时出现没对过账
+    ({"pricing_source": {SONNET: "group_multiplier"}, "effective_group": {SONNET: "azTb"}}, "default"),
     ({}, "vip"),                                              # 分组倍率 1.5 没对过账
     ({"billing_expr": {SONNET: 'v2:tier("x", 0.1)'}}, "default"),  # 表达式计价的文本模型
-    ({"pricing_source": {SONNET: "group_multiplier"}}, "default"),
+    ({"pricing_source": {SONNET: "unknown"}}, "default"),
 ])
 def test_tuzi_unverified_combinations_stay_unpriced(monkeypatch, overrides, group):
     _sync_tuzi(monkeypatch, **overrides)

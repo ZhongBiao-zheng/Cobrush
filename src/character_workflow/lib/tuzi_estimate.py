@@ -86,13 +86,35 @@ def estimate(*, model_id, provider, base_url, billing_group, protocol, n, size, 
 _QUOTA_PER_USD = 500_000
 
 
+def _text_factor(entry: dict) -> float | None:
+    """账单里乘在 model_ratio 上的倍率；没对过账的组合返回 None。"""
+    def ratio(name):
+        value = entry.get(name)
+        if value is None or value == 1:
+            return 1.0
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
+
+    effective, multiplier = ratio("effective_group_ratio"), ratio("model_multiplier")
+    if effective is None or multiplier is None:
+        return None
+    source = entry.get("pricing_source")
+    if source == "group_multiplier":
+        return multiplier if effective == 1 else None
+    if source in ("group_override", "global_fallback"):
+        return effective if multiplier == 1 else None
+    return None
+
+
 def text_cost_cny(*, billing_group, model_id, input_tokens, output_tokens, cached_tokens=0):
-    """按 token 计费的文本模型；只认 2026-11-18 付费小测逐位核对过的情形，其余返回 None（未计价）。
+    """按 token 计费的文本模型；只认付费小测逐位核对过的情形，其余返回 None（未计价）。
 
     账单公式：quota = (输入 - 缓存命中 + 缓存命中 × cache_ratio + 输出 × completion_ratio)
-    × model_ratio × 分组倍率；再按 500000 quota = 1 美元、乘 usd_exchange_rate 换成人民币。
-    核对过的只有分组倍率 1、没有生效分组倍率与模型乘数的情形（default 分组下 group_override
-    与 global_fallback 各一条），其余倍率组合没对过账，先不计价。缓存命中的折扣没有实测。
+    × model_ratio × 倍率；再按 500000 quota = 1 美元、乘 usd_exchange_rate 换成人民币。
+    倍率（账单日志里记作 group_ratio）：
+    - 2026-11-18 核对：用户分组倍率 1、没有生效分组倍率与模型乘数（group_override、global_fallback）→ 1。
+    - 2026-11-30 核对：global_fallback 带生效分组（deepseek-v4-flash →「官方优惠」×7，26+2 token 扣 16）
+      → 乘生效分组倍率；group_multiplier 带模型乘数（deepseek-chat ×5，25+53 token 扣 593）→ 乘模型乘数。
+    两者同时出现、用户分组倍率不为 1 的没对过账，先不计价。缓存命中的折扣没有实测。
     """
     group = (billing_group or "").strip()
     if not group:
@@ -106,9 +128,8 @@ def text_cost_cny(*, billing_group, model_id, input_tokens, output_tokens, cache
     entry = snapshot.get("text_ratio", {}).get(group, {}).get(model_id)
     if not isinstance(entry, dict) or snapshot.get("group_ratio", {}).get(group) != 1:
         return None
-    if (entry.get("pricing_source") not in ("group_override", "global_fallback")
-            or entry.get("effective_group_ratio") not in (None, 1)
-            or entry.get("model_multiplier") not in (None, 1)):
+    factor = _text_factor(entry)
+    if factor is None:
         return None
     ratio, completion = entry.get("model_ratio"), entry.get("completion_ratio")
     cache = entry.get("cache_ratio")
@@ -118,5 +139,5 @@ def text_cost_cny(*, billing_group, model_id, input_tokens, output_tokens, cache
     weighted = (input_tokens - cached + cached * (cache if isinstance(cache, (int, float)) else 1)
                 + output_tokens * completion)
     # 账单的 quota 是整数（31.1 记 31）。
-    result = math.floor(weighted * ratio + 0.5) / _QUOTA_PER_USD * rate
+    result = math.floor(weighted * ratio * factor + 0.5) / _QUOTA_PER_USD * rate
     return math.floor(result * 1_000_000 + 0.5) / 1_000_000 if math.isfinite(result) else None
