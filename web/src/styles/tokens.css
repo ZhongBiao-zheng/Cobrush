@@ -1157,17 +1157,22 @@
      深色主题直接用主题色；浅色主题把明度设成 L 0.52（绝对值，不是在已压暗的 --primary / --brand-* 上再压一次）。
      浅色的 --primary 只压到对卡片 3:1（lightAccentColor），波点要 4.5:1：七套预设主题共 21 色按 sRGB 截断实算，
      L 0.52 对白卡最低 4.8:1、对 #F2F2F3 画布最低 4.6:1；L 0.5 偏暗（最高 6.7:1），0.53 起对画布跌破 4.5。 */
+  /* 生成中波点（DotFlow）的弥散渐变五色，取自 2026-12-01 飙哥给的参考图：珊瑚、杏黄、粉、长春花蓝、藏青；
+     --dot-flow-bg 是同一张渐变垫在点阵下面的不透明度。浅色主题把杏黄与粉压深一点，免得点在白底上发虚；藏青提亮，
+     深色主题里藏青区的点也看得见。 */
   .dot-flow-palette {
-    --dot-flow-1: var(--primary);
-    --dot-flow-2: var(--brand-2);
-    --dot-flow-3: var(--brand-3);
-    --dot-flow-4: var(--brand-4);
+    --dot-flow-1: #ff6b3d;
+    --dot-flow-2: #ffbd5c;
+    --dot-flow-3: #f59ac2;
+    --dot-flow-4: #6f7cff;
+    --dot-flow-5: #3d43a8;
+    --dot-flow-bg: 0.22;
   }
   :root.light .dot-flow-palette {
-    --dot-flow-1: oklch(from var(--primary) 0.52 c h);
-    --dot-flow-2: oklch(from var(--brand-2) 0.52 c h);
-    --dot-flow-3: oklch(from var(--brand-3) 0.52 c h);
-    --dot-flow-4: oklch(from var(--brand-4) 0.52 c h);
+    --dot-flow-2: #f5a23c;
+    --dot-flow-3: #ec7fb0;
+    --dot-flow-5: #2a2f7a;
+    --dot-flow-bg: 0.32;
   }
   /* Agent 回复：
      - 扫光只在「思考中…」（还没有文字时）出现，亮带窄、2s 一轮含停顿；文字开始流出后状态字静止，视线交给正文。
