@@ -153,7 +153,7 @@ OpenAI-HK上述已核实型号的单价、Tuzi已支持规则内的单价、系�
 1. 核对渠道、分组、模型、档位和单位；同一模型的别名共用单价，不重复填数。
 2. 只在 `generation_prices.json` 改对应数字，并在本文更新日期与来源说明。前后端共同读取此文件；两端估价公式由共享用例校验。
 3. 更新已有 `generationCost.test.ts` 中对应价格断言。新增计费维度或模型路由时，才需改计算逻辑。
-4. 清理并重建前端（`make build`），暂存预期的 `web/dist`，运行 `make verify`；发布后刷新页面。
+4. 清理并重建前端（`make build`），暂存预期的 `web/dist`，跑 `generationCost.test.ts` 与后端估价用例；发布后刷新页面。
 
 调价仅影响新提交的 `params.estimated_cost_cny`。历史只读取提交时快照；有
 `actual_cost_cny` 时优先实际扣费，不因现价更新重算。OpenRouter 使用响应里的实际费用，

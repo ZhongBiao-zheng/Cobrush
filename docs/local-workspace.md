@@ -149,7 +149,7 @@ P1b 在读取请求体和路由处理前，校验实际监听端口对应的 Hos
 4. 大视频使用 Range 与原生媒体流，不能为了鉴权把全部素材一次性拉成 Blob；图库分页及媒体缓存有上限。
 5. 重启不会重复计费：持有供应商 task ID 时仅续查；请求是否送达不明时标记待核对，禁止自动重发。
    不承诺外部供应商无法保证的“严格 exactly-once”。
-6. 每个代码 PR 跑 `make verify`；UI 改动做真实页面验证。付费调用用 fake provider / fixture，
+6. 每个代码 PR 按 `CLAUDE.md`「验证与完成」的分级验证；UI 改动做真实页面验证。付费调用用 fake provider / fixture，
    不用用户密钥做自动回归；真实付费联调需另获明确授权。
 7. 桌面 Chrome / Edge 的真实 HTTPS→回环链路为首个验证目标；Safari / Firefox 不在通过前宣称支持。
    Windows / macOS / Linux 分别验证启动、文件权限、锁与重启，不能把 CI 单测当浏览器真机验收。

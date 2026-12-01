@@ -95,4 +95,4 @@
 - [ ] 4 每渠道 1 张 + 每项新能力 1 次真实请求，耗时与费用记录在案；产物文件头核对
 - [ ] 5 公告置顶 + changelog（发版时）
 - [ ] 6 文档同步
-- [ ] `make verify` 通过，提交推送 `main`，daily memory 记录
+- [ ] 按 `CLAUDE.md`「验证与完成」的分级验证通过，提交推送 `main`，daily memory 记录

@@ -129,7 +129,7 @@ make dev-unlink
 
 # 测试
 make test                                             # pytest + vitest
-make verify                                           # 交付前：完整 lint/test/clean build/产物一致性
+make verify                                           # 发版前 / 合并大分支：完整 lint/test/clean build/产物一致性（约 12 分钟）
 uv run pytest -v tests/test_jobs.py                   # 单个文件
 uv run pytest -v -k "test_pending_confirm"            # 按名字过滤
 cd web && pnpm test                                   # vitest run
@@ -151,7 +151,16 @@ uv run python src/viewer_server/server.py open-browser
 - 改代码前读 `LESSONS.md` 和 `docs/standards.md`（LESSONS 里出现 3 次的教训晋升到 standards）。
 - `make test`、单个 pytest 文件、`cd web && pnpm test`、`uv run ruff check src scripts tests`、`cd web && pnpm lint` 可以直接跑、修、重跑，不必逐步请示；pytest 由 autouse fixture 隔离 data root，不碰 `~/game-atelier`。
 - `make verify` 会重建入库的 `web/dist/`，跑之前先 stage 自己的改动，方便区分产物变化。
-- 完成标准：相关测试通过，`make verify` 通过，UI 改动在真实页面验证过，已提交并推送到 `main`；ADR-0029 的首次过渡尚未获准时，提交推送 `dev`。
+- 验证按改动范围分级（2026-12-01 飙哥定：小功能不跑完整 `make verify`，全量 pytest 约 10 分钟）：
+
+  | 改动 | 跑什么 |
+  |---|---|
+  | 小改动（单功能、几个文件） | 相关 pytest 文件 + 相关 vitest + `ruff` / `pnpm lint`；改了 `web/src` 再 `make build` 并提交 `web/dist` |
+  | 改 schema、持久化字段、公共 lib、跨模块 | 全量 pytest + 全量 vitest，加上一行的 lint 与构建 |
+  | 发版前、合并大分支 | 完整 `make verify` |
+
+  同一会话连续几个小改动，攒到推送前验一次。小改动漏掉的问题由 `main` 上的三平台 CI 兜底，推送后看 CI 结果。
+- 完成标准：按上表验证通过，UI 改动在真实页面验证过，已提交并推送到 `main`；ADR-0029 的首次过渡尚未获准时，提交推送 `dev`。
 - 先问再做：计费出图或出视频、推发布 tag、首次过渡合入 `main`、删除用户数据。
 
 ## 技术栈（新增依赖先说明理由）
@@ -185,7 +194,7 @@ uv run python src/viewer_server/server.py open-browser
 ### Product features
 
 共享资产、跨 Studio/Canvas 交互或领域对象变更，开发前读取 `docs/agents/product-feature-workflow.md`。
-先确认对象与操作语义；过程记录留本地，长期规则随代码提交。交付前运行 `make verify`，
+先确认对象与操作语义；过程记录留本地，长期规则随代码提交。交付前按「验证与完成」的分级验证，
 UI 改动需真实页面验证；用户明确授权后才合并，保留其他未合并工作。
 
 ### Model onboarding
