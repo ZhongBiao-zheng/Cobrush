@@ -8,8 +8,9 @@ import { cn } from '@/lib/utils';
 /**
  * 生成中的半色调波点：只表示「正在生成」，不表达进度。
  *
- * - 波点：方格点阵铺满整块（照 2026-12-01 飙哥给的参考录屏），卡片内部不垫背景。一条宽亮带斜着慢慢扫过、
- *   再加一团游走的亮斑，亮处的点大而实、暗处小而淡但看得见（半色调）。
+ * - 波点：方格点阵铺满整块并居中（四边留同样的边距，最外圈的点不被裁），点距约 12px，照 2026-12-01 飙哥给的参考录屏；
+ *   卡片内部不垫背景（占位与交接层都是页面底色）。一条宽亮带斜着慢慢扫过、再加一团游走的亮斑，
+ *   点的大小与不透明度沿同一条平滑曲线变化，从暗处的小淡点连续过渡到亮处的大实点，没有台阶（半色调）。
  * - 颜色克制（照即梦一类）：大部分点是中性的黑白灰（--dot-flow-neutral，深色主题浅灰、浅色主题深灰）；
  *   只有亮斑处和另一团游走的色团带颜色，取主题主色与第二色降彩度后的柔和版本（--dot-flow-1/2，随主题变）。
  *   逐像素在 OKLab 里从中性混向色团颜色（两个色团之间按权重混色相），交界柔和、不发灰发脏。
@@ -17,17 +18,18 @@ import { cn } from '@/lib/utils';
  * - 完成交接：revealFromDotFlow 从亮斑此刻的位置揭开——结果从这里圆形长大到盖满（in），
  *   或波点层从这里开洞直到全透（out）；slow + out 曲线，边缘带柔边（tokens.css 的 .dot-reveal-in/out）。减弱动态效果时不做。
  * - 性能：颜色逐像素算在 32px 宽的小画布上（不超过 32×64 个像素，每像素两个权重）再平滑放大；逐点亮度用可分离的波与高斯
- *   （每行每列各算一次）；点按亮度分三档透明度，各一条路径，每帧三次填充。所有实例共用一个循环：同屏不多于 6 块时 60fps，
+ *   （每行每列各算一次）；点按亮度分 12 档透明度，各一条路径，每帧 12 次填充。所有实例共用一个循环：同屏不多于 6 块时 60fps，
  *   更多时 30fps；不在视口内的不画，一块都看不见时循环停掉。点距随面积放大，单块不超过 2500 个点。
  * - 主题或主题色切换（<html> 的 class / style 变化）时重读颜色并立即重画。
  * - 减弱动态效果时照样流动，放慢到三分之一、30fps：表示进行中的指示不能停（DESIGN「减弱动态效果」）。
  * - 时间轴是全局的 performance.now()：同一个 seedKey 的两块（占位卡与它的完成交接层）画面连续，不重置。
  */
 
-const STEP_PX = 8;
+/** 点距与点的大小照参考录屏量：点距约 12px，最大的点直径约为点距的一半，暗处只剩一个小点 */
+const STEP_PX = 12;
 const MAX_DOTS = 2500;
-const MIN_RADIUS_RATIO = 0.1;
-const MAX_RADIUS_RATIO = 0.46;
+const MIN_RADIUS_RATIO = 0.05;
+const MAX_RADIUS_RATIO = 0.26;
 const MAX_DPR = 2;
 const SMOOTH_FRAME_MS = 1000 / 60;
 const BUSY_FRAME_MS = 1000 / 30;
@@ -38,12 +40,10 @@ const TINT_MAX_HEIGHT_PX = 64;
 /** 窄于这个宽度的画布不画点，只画流动的两色渐变 */
 const SMALL_PX = 32;
 const SEED_RANGE = 100;
-/** 亮度分档：低于 below 的点用这一档的不透明度。 */
-const TIERS = [
-  { below: 0.3, alpha: 0.35 },
-  { below: 0.6, alpha: 0.65 },
-  { below: Infinity, alpha: 0.95 },
-] as const;
+/** 不透明度分 12 档（按亮度均匀切），每档一条路径：档位够细，相邻点之间看不出台阶（3 档时交界处有一道硬边）。 */
+const ALPHA_LEVELS = 12;
+const MIN_ALPHA = 0.14;
+const MAX_ALPHA = 1;
 /** 亮度场：斜向亮带（波长约 1.6 个卡宽，约 7s 扫过一轮）+ 一团游走的亮斑；坐标以卡宽为单位。 */
 const BAND = { kx: 2.6, ky: 2.0, speed: 0.9, weight: 0.45 };
 const SPOT = { ax: 0.3, ay: 0.3, fx: 0.31, fy: 0.23, sigma: 0.28, weight: 0.6 };
@@ -286,8 +286,11 @@ function paintTint(instance: Instance, t: number, colors: Palette, full: boolean
 
 function paintDots(instance: Instance, t: number) {
   const { ctx, width, height, step } = instance;
-  const cols = Math.ceil(width / step);
-  const rows = Math.ceil(height / step);
+  // 点阵居中：列行数向下取整，四边留同样的边距（不少于半个点距），最外一圈的点不会被卡片边裁掉。
+  const cols = Math.max(1, Math.floor(width / step));
+  const rows = Math.max(1, Math.floor(height / step));
+  const originX = (width - (cols - 1) * step) / 2;
+  const originY = (height - (rows - 1) * step) / 2;
   // 亮度场按行列拆开：亮带 sin(a + b) = sin a·cos b + cos a·sin b，亮斑是可分离高斯；逐点只剩乘加。
   const phase = t * BAND.speed;
   const colA = new Float32Array(cols);
@@ -300,39 +303,40 @@ function paintDots(instance: Instance, t: number) {
   const spotY = (spot.y * height) / width;
   const k = 1 / (2 * SPOT.sigma * SPOT.sigma);
   for (let i = 0; i < cols; i++) {
-    const u = ((i + 0.5) * step) / width;
+    const u = (originX + i * step) / width;
     colA[i] = Math.sin(BAND.kx * u - phase);
     colB[i] = Math.cos(BAND.kx * u - phase);
     colG[i] = Math.exp(-(u - spot.x) * (u - spot.x) * k);
   }
   for (let j = 0; j < rows; j++) {
-    const v = ((j + 0.5) * step) / width;
+    const v = (originY + j * step) / width;
     rowA[j] = Math.cos(BAND.ky * v);
     rowB[j] = Math.sin(BAND.ky * v);
     rowG[j] = Math.exp(-(v - spotY) * (v - spotY) * k);
   }
-  const paths = TIERS.map(() => new Path2D());
+  const paths = Array.from({ length: ALPHA_LEVELS }, () => new Path2D());
   const minRadius = step * MIN_RADIUS_RATIO;
   const maxRadius = step * MAX_RADIUS_RATIO;
   for (let j = 0; j < rows; j++) {
-    const y = (j + 0.5) * step;
+    const y = originY + j * step;
     for (let i = 0; i < cols; i++) {
       const band = 0.5 + 0.5 * (colA[i] * rowA[j] + colB[i] * rowB[j]);
       let value = BASE_LIGHT + BAND.weight * band + SPOT.weight * colG[i] * rowG[j];
       if (value > 1) value = 1;
+      // 大小与亮度都走同一条平滑曲线（smoothstep），从暗处的小淡点连续过渡到亮处的大实点
       const eased = value * value * (3 - 2 * value);
       const radius = minRadius + (maxRadius - minRadius) * eased;
-      const x = (i + 0.5) * step;
-      const path = paths[value < TIERS[0].below ? 0 : value < TIERS[1].below ? 1 : 2];
+      const x = originX + i * step;
+      const path = paths[Math.min(ALPHA_LEVELS - 1, Math.floor(eased * ALPHA_LEVELS))];
       path.moveTo(x + radius, y);
       path.arc(x, y, radius, 0, Math.PI * 2);
     }
   }
   // 这一层只当遮罩用（下面 source-in 只取它的不透明度），颜色不会显示出来。
   ctx.fillStyle = 'white';
-  TIERS.forEach((tier, n) => {
-    ctx.globalAlpha = tier.alpha;
-    ctx.fill(paths[n]);
+  paths.forEach((path, level) => {
+    ctx.globalAlpha = MIN_ALPHA + (MAX_ALPHA - MIN_ALPHA) * ((level + 0.5) / ALPHA_LEVELS);
+    ctx.fill(path);
   });
   ctx.globalAlpha = 1;
 }

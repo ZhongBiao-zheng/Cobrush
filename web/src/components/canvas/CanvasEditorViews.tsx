@@ -409,7 +409,7 @@ export function CanvasPlaceholderCard({ id, data }: NodeProps<CanvasPlaceholderF
         role="status"
         aria-busy="true"
         aria-label={`图片，${data.label}`}
-        className="relative flex h-full items-end justify-start overflow-hidden rounded-lg border border-border bg-card/95 p-2 text-xs text-[color:var(--status-running)]"
+        className="relative flex h-full items-end justify-start overflow-hidden rounded-lg border border-border bg-background p-2 text-xs text-[color:var(--status-running)]"
       >
         <DotFlow seedKey={id} />
         <span className="relative truncate rounded-full bg-card/90 px-2.5 py-1">{data.label}</span>

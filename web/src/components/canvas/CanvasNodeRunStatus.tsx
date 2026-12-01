@@ -230,7 +230,7 @@ export function CanvasNodeRunOverlay({
             shown.compact
               ? 'bottom-2 left-2 max-w-[calc(100%-1rem)] items-center gap-1.5 rounded-md border bg-card/95 px-2 py-1.5'
               : shown.state.status === 'loading'
-                ? 'inset-0 items-end justify-start rounded-lg bg-card/95 p-2'
+                ? 'inset-0 items-end justify-start rounded-lg bg-background p-2'
                 : 'inset-0 flex-col items-center justify-center gap-3 rounded-lg bg-card/95 px-5 text-center',
             shown.state.status === 'loading'
               ? 'border-[color:var(--status-running)]/30 text-[color:var(--status-running)]'

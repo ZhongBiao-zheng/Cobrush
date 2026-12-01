@@ -160,7 +160,7 @@ export function CompletionUnderlay({ revealed, startedAt, expectedMs, progressKe
   }, [revealed, seedKey]);
   if (gone) return null;
   return (
-    <div ref={ref} aria-hidden data-testid="completion-underlay" className="absolute inset-0 flex items-center justify-center bg-card/40">
+    <div ref={ref} aria-hidden data-testid="completion-underlay" className="absolute inset-0 flex items-center justify-center bg-background">
       <DotFlow seedKey={seedKey} />
       <ProgressLine startedAt={startedAt} expectedMs={expectedMs} progressKey={progressKey} complete />
     </div>

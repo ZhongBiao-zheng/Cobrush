@@ -790,8 +790,8 @@ function PendingBatch({
               aria-busy="true"
               style={embeddedLayout === 'grid' ? undefined : aspectStyle(round.config)}
               className={embeddedLayout === 'grid'
-                ? 'relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-lg bg-card/40'
-                : 'relative flex w-[251.5px] items-center justify-center overflow-hidden rounded-md bg-card/40'}
+                ? 'relative flex aspect-square w-full items-center justify-center overflow-hidden rounded-lg'
+                : 'relative flex w-[251.5px] items-center justify-center overflow-hidden rounded-md'}
             >
               <DotFlow seedKey={`${roundKey(round)}:${i}`} />
               {i === 0 && !showActions && cancel && <div className="absolute bottom-2 right-2">{cancel}</div>}
