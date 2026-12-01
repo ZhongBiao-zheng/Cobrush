@@ -1,0 +1,259 @@
+"""即梦智能超清：caller 的提交 / 续查 / 报错，画布提交与估价，以及工具模型不进生成列表。"""
+from __future__ import annotations
+
+import base64
+import json
+from io import BytesIO
+
+import pytest
+from PIL import Image
+
+from character_workflow.lib import model_routes
+from character_workflow.lib.callers import jimeng_upscale
+from character_workflow.lib.callers.jimeng_upscale import JimengError, JimengUnconfirmed
+from character_workflow.lib.canvas_projects import (
+    create_canvas_project,
+    read_canvas_document,
+    replace_canvas_node_media,
+    save_canvas_document,
+)
+from character_workflow.lib.canvas_runs import (
+    CanvasRunCommandError,
+    submit_upscale_run,
+)
+from character_workflow.lib.generation_pricing import estimate_cost_cny
+from character_workflow.lib.keys import KeySpec, KeysDB, ModelSpec, model_modality, write_keys_db
+from character_workflow.lib.schemas import (
+    CanvasImageNode,
+    CanvasMediaDisplay,
+    CanvasMediaNodeData,
+    CanvasPoint,
+)
+from character_workflow.lib.smart_upscale import SMART_UPSCALE_BASE_URL, SMART_UPSCALE_MODEL_ID
+
+
+def _png(width: int, height: int, mode: str = "RGB", fmt: str = "PNG") -> bytes:
+    buffer = BytesIO()
+    Image.new(mode, (width, height), "white").save(buffer, fmt)
+    return buffer.getvalue()
+
+
+def _jimeng_key(**overrides) -> KeySpec:
+    values = dict(
+        alias="即梦", provider="custom", base_url=SMART_UPSCALE_BASE_URL, access_key="test-api-key",
+        models=[ModelSpec(name="智能超清", id=SMART_UPSCALE_MODEL_ID, modality="image",
+                          input_modalities=["image"])],
+        created_at="2026-12-01",
+    )
+    values.update(overrides)
+    return KeySpec(**values)
+
+
+class _Response:
+    def __init__(self, status: int, payload):
+        self.status_code = status
+        self._payload = payload
+        self.ok = 200 <= status < 300
+        self.headers = {}
+
+    def json(self):
+        return self._payload
+
+
+def _fake_post(responses: list[_Response], calls: list[dict]):
+    def post(url, headers=None, json=None, **kwargs):
+        calls.append({"url": url, "headers": headers, "json": json})
+        return responses.pop(0)
+    return post
+
+
+@pytest.fixture
+def jimeng(isolated_data_root, monkeypatch):
+    write_keys_db(KeysDB(default_alias="即梦", keys=[_jimeng_key()]))
+    monkeypatch.setattr(jimeng_upscale, "_POLL_INTERVAL", 0)
+    source = isolated_data_root / "source.png"
+    source.write_bytes(_png(400, 300))
+    return source
+
+
+def test_render_submits_once_then_polls_base64_result(jimeng, tmp_path, monkeypatch):
+    result = _png(800, 600)
+    calls: list[dict] = []
+    monkeypatch.setattr(jimeng_upscale.requests, "post", _fake_post([
+        _Response(200, {"code": 10000, "data": {"task_id": "T1"}, "message": "Success"}),
+        _Response(200, {"code": 10000, "data": {"status": "generating"}}),
+        _Response(200, {"code": 10000, "data": {
+            "status": "done", "binary_data_base64": [base64.b64encode(result).decode()]}}),
+    ], calls))
+    params = {"reference_images": [str(jimeng)], "resolution": "8K", "smart_upscale_detail": 30}
+    saves: list[dict] = []
+
+    paths = jimeng_upscale.render(model=SMART_UPSCALE_MODEL_ID, alias="即梦", output_dir=tmp_path,
+                                  params=params, on_params_changed=lambda: saves.append(
+                                      json.loads(json.dumps(params["jimeng_state"]))))
+
+    submit, *polls = calls
+    assert submit["url"] == "https://openapi.cv.volces.com/api/common/v3/submit_task_v2"
+    assert submit["headers"]["Authorization"] == "Bearer test-api-key"
+    assert submit["json"]["req_key"] == SMART_UPSCALE_MODEL_ID
+    assert submit["json"]["resolution"] == "8k"
+    assert submit["json"]["scale"] == 30
+    assert base64.b64decode(submit["json"]["binary_data_base64"][0]) == jimeng.read_bytes()
+    assert all(call["url"].endswith("/api/common/v3/get_result_v2") for call in polls)
+    assert json.loads(polls[0]["json"]["req_json"]) == {"return_url": False}
+    # 发送前先落「未确认」，拿到任务号再改写：中途退出也不会再提交一次。
+    assert saves[0] == {"uncertain": True}
+    assert saves[1] == {"uncertain": False, "task_id": "T1"}
+    assert len(paths) == 1 and paths[0].endswith(".png")
+    assert Image.open(paths[0]).size == (800, 600)
+    assert params["jimeng_state"]["terminal"] == "completed"
+
+
+def test_render_resumes_known_task_without_resubmitting(jimeng, tmp_path, monkeypatch):
+    calls: list[dict] = []
+    monkeypatch.setattr(jimeng_upscale.requests, "post", _fake_post([
+        _Response(200, {"code": 10000, "data": {
+            "status": "done", "binary_data_base64": [base64.b64encode(_png(10, 10)).decode()]}}),
+    ], calls))
+    params = {"reference_images": [str(jimeng)], "resolution": "4K",
+              "jimeng_state": {"task_id": "T9", "uncertain": False}}
+
+    jimeng_upscale.render(model=SMART_UPSCALE_MODEL_ID, alias="即梦", output_dir=tmp_path, params=params)
+
+    assert [call["json"]["task_id"] for call in calls] == ["T9"]
+
+
+def test_render_refuses_to_resubmit_unconfirmed_submission(jimeng, tmp_path, monkeypatch):
+    monkeypatch.setattr(jimeng_upscale.requests, "post", _fake_post([], []))
+    params = {"reference_images": [str(jimeng)], "resolution": "4K", "jimeng_state": {"uncertain": True}}
+
+    with pytest.raises(JimengUnconfirmed):
+        jimeng_upscale.render(model=SMART_UPSCALE_MODEL_ID, alias="即梦", output_dir=tmp_path, params=params)
+
+
+def test_render_marks_output_review_failure_terminal(jimeng, tmp_path, monkeypatch):
+    monkeypatch.setattr(jimeng_upscale.requests, "post", _fake_post([
+        _Response(200, {"code": 10000, "data": {"task_id": "T2"}}),
+        _Response(400, {"code": 50511, "data": None, "message": "Post Img Risk Not Pass"}),
+    ], []))
+    params = {"reference_images": [str(jimeng)], "resolution": "4K"}
+
+    with pytest.raises(JimengError, match="结果未通过即梦审核"):
+        jimeng_upscale.render(model=SMART_UPSCALE_MODEL_ID, alias="即梦", output_dir=tmp_path, params=params)
+
+    assert params["jimeng_state"]["terminal"] == "failed"
+    assert "T2" in params["jimeng_state"]["error"]
+
+
+def test_render_translates_gateway_auth_error_and_clears_state(jimeng, tmp_path, monkeypatch):
+    monkeypatch.setattr(jimeng_upscale.requests, "post", _fake_post([
+        _Response(401, {"ResponseMetadata": {"Error": {"Code": "InvalidAccessKey", "CodeN": 100009,
+                                                       "Message": "invalid key"}}}),
+    ], []))
+    params = {"reference_images": [str(jimeng)], "resolution": "4K"}
+
+    with pytest.raises(JimengError, match="即梦密钥无效，或账号没有开通智能超清") as raised:
+        jimeng_upscale.render(model=SMART_UPSCALE_MODEL_ID, alias="即梦", output_dir=tmp_path, params=params)
+
+    assert not isinstance(raised.value, JimengUnconfirmed)
+    assert params["jimeng_state"] == {}
+
+
+def test_render_server_error_on_submit_is_unconfirmed(jimeng, tmp_path, monkeypatch):
+    monkeypatch.setattr(jimeng_upscale.requests, "post", _fake_post([_Response(503, {})], []))
+    params = {"reference_images": [str(jimeng)], "resolution": "4K"}
+
+    with pytest.raises(JimengUnconfirmed):
+        jimeng_upscale.render(model=SMART_UPSCALE_MODEL_ID, alias="即梦", output_dir=tmp_path, params=params)
+
+    assert params["jimeng_state"] == {"uncertain": True}
+
+
+def test_prepare_input_shrinks_and_converts_to_limits(tmp_path):
+    source = tmp_path / "big.webp"
+    source.write_bytes(_png(6000, 3000, fmt="WEBP"))
+
+    prepared = Image.open(BytesIO(jimeng_upscale.prepare_input(source)))
+
+    assert prepared.format in ("JPEG", "PNG")
+    assert max(prepared.size) == 4096
+
+
+def test_prepare_input_rejects_extreme_aspect(tmp_path):
+    source = tmp_path / "strip.png"
+    source.write_bytes(_png(400, 100))
+
+    with pytest.raises(JimengError, match="1:3 – 3:1"):
+        jimeng_upscale.prepare_input(source)
+
+
+def test_price_only_on_official_api_key_host():
+    common = {"kind": "image", "provider": "custom", "model_id": SMART_UPSCALE_MODEL_ID}
+    assert estimate_cost_cny(base_url=SMART_UPSCALE_BASE_URL, **common) == 0.4
+    assert estimate_cost_cny(base_url="https://relay.example.com", **common) is None
+
+
+def test_smart_upscale_model_is_a_tool_not_a_generation_model(isolated_data_root):
+    key = _jimeng_key()
+    write_keys_db(KeysDB(default_alias="即梦", keys=[key]))
+
+    assert model_modality(key.models[0], key) == "tool"
+    assert all(route.members[0].model_id != SMART_UPSCALE_MODEL_ID for route in model_routes.list_routes())
+
+
+def _project_with_image(width: int, height: int):
+    project = create_canvas_project("智能超清")
+    current = read_canvas_document(project.project_id)
+    source = CanvasImageNode(
+        id="source-image", title="源图", type="image", position=CanvasPoint(x=0, y=0), z_index=0,
+        data=CanvasMediaNodeData(current_version_id=None, generation_draft=None, active_run_id=None,
+                                 display=CanvasMediaDisplay()),
+    )
+    saved = save_canvas_document(project.project_id, current.model_copy(update={"nodes": [source]}),
+                                 current.revision)
+    _, saved, _ = replace_canvas_node_media(project.project_id, source.id, "source.png", ".png",
+                                            _png(width, height), "image", saved.revision)
+    return project.project_id, saved
+
+
+def test_canvas_submit_freezes_smart_upscale_run(isolated_data_root):
+    write_keys_db(KeysDB(default_alias="即梦", keys=[_jimeng_key()]))
+    project_id, document = _project_with_image(1200, 800)
+
+    job, updated = submit_upscale_run(project_id, "source-image", document.revision, "8K", 30)
+
+    assert (job.alias, job.model) == ("即梦", SMART_UPSCALE_MODEL_ID)
+    assert job.prompt == "智能超清 8K"
+    assert job.params.resolution == "8K"
+    assert job.params.smart_upscale_detail == 30
+    assert len(job.params.reference_images or []) == 1
+    normalized = job.canvas_run.snapshot.normalized_params
+    assert normalized["preset_id"] == "canvas.smart_upscale"
+    assert normalized["upscale_target"] == "8K"
+    result = next(node for node in updated.nodes if node.id != "source-image")
+    assert result.title == "源图 8K"
+    assert result.data.generation_draft is None
+
+
+@pytest.mark.parametrize(("size", "target", "code"), [
+    ((1200, 800), "4K", "canvas_smart_upscale_unconfigured"),
+    ((4096, 2048), "4K", "canvas_upscale_not_needed"),
+    ((1200, 300), "4K", "canvas_upscale_ratio_unsupported"),
+])
+def test_canvas_submit_rejects_before_billing(isolated_data_root, size, target, code):
+    keys = [] if code == "canvas_smart_upscale_unconfigured" else [_jimeng_key()]
+    write_keys_db(KeysDB(default_alias="即梦" if keys else None, keys=keys))
+    project_id, document = _project_with_image(*size)
+
+    with pytest.raises(CanvasRunCommandError) as raised:
+        submit_upscale_run(project_id, "source-image", document.revision, target, 50)
+
+    assert raised.value.code == code
+
+
+def test_agent_model_catalog_does_not_offer_smart_upscale(isolated_data_root):
+    from character_workflow.lib.canvas_model_catalog import model_rows
+
+    write_keys_db(KeysDB(default_alias="即梦", keys=[_jimeng_key()]))
+
+    assert all(row.get("model") != SMART_UPSCALE_MODEL_ID for row in model_rows("image"))

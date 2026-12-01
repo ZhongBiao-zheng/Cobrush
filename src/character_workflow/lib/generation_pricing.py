@@ -259,6 +259,13 @@ def estimate_cost_cny(
         _normalize(provider) in ("seedream", "seedance", "volces", "volcengine-video")
     )
     if kind == "image":
+        from character_workflow.lib.smart_upscale import SMART_UPSCALE_HOST, is_smart_upscale_model
+
+        if is_smart_upscale_model(model_id):
+            # 即梦智能超清：按次计费、4K / 8K 同价，只认官方 API Key 入口。
+            if host != SMART_UPSCALE_HOST:
+                return None
+            return _priced(p["JIMENG_SMART_UPSCALE_YUAN_PER_IMAGE"] * count)
         if provider == "evolink":
             if (host and host != "api.evolink.ai") or model_id != "mj-v8.2" or (
                 proto and proto != "evolink"

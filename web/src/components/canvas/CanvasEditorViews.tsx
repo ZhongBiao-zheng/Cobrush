@@ -55,7 +55,6 @@ import {
   canvasMediaUrlAtWidth,
   canvasThumbnailWidth,
   downloadCanvasLayers,
-  estimateCanvasUpscale,
   type CanvasLayerExportFormat,
 } from '@/api/canvas';
 import { CanvasGroupFrame } from './CanvasGroupFrame';
@@ -77,9 +76,6 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { CanvasImageToolbarPreferencesDialog } from '@/components/canvas/CanvasImageToolbarPreferencesDialog';
@@ -118,7 +114,9 @@ import { formatCanvasBytes, formatCanvasImageInfo } from '@/components/canvas/ca
 import { useGenerationEstimate } from '@/lib/useGenerationEstimate';
 import { localComfyUrl, useComfyStatus } from '@/lib/useComfyStatus';
 import { formatGenerationCost } from '@/lib/generationCost';
-import { CANVAS_SAVE_ASSET_TEXT, CANVAS_SHARE_TEXT, CANVAS_UPSCALE_TARGETS, IMAGE_TOOLBAR_INLINE_LIMIT, orderedCanvasImageTools } from '@/components/canvas/canvasImageToolbar';
+import { CANVAS_SAVE_ASSET_TEXT, CANVAS_SHARE_TEXT, IMAGE_TOOLBAR_INLINE_LIMIT, orderedCanvasImageTools } from '@/components/canvas/canvasImageToolbar';
+import { CanvasSmartUpscalePopover } from '@/components/canvas/CanvasSmartUpscalePopover';
+import { SMART_UPSCALE_TARGETS, smartUpscaleAspectSupported, smartUpscaleCost, smartUpscaleKey } from '@/lib/smartUpscale';
 import { isUploadedImageMaterialNode } from '@/components/canvas/canvasNodePanelInteraction';
 import { providerForAlias, routeChannel, selectionImageCaps, storedAlias } from '@/lib/modelRoutes';
 import { VideoControls } from '@/components/studio/VideoControls';
@@ -176,7 +174,6 @@ import {
   resolveCanvasGenerationDraft,
   canvasNodeHasHideableContent,
   type CanvasPendingInput,
-  canvasUpscaleAutoChoice,
 } from '@/pages/canvasEditorModel';
 import { isSavableCanvasVersion, isShareableCanvasVersion } from '@/pages/canvasTeamActions';
 import type { CanvasNodeLockView } from '@/pages/canvas/canvasLock';
@@ -328,7 +325,9 @@ export interface CanvasNodeContextValue {
   openImageEdit?: (nodeId: string) => void;
   submitImageEdit?: (nodeId: string) => Promise<boolean>;
   openAngle: (node: CanvasContentNode) => void;
-  upscaleImage: (node: CanvasContentNode, target: CanvasUpscaleTarget) => void;
+  upscaleImage: (node: CanvasContentNode, target: CanvasUpscaleTarget, detail: number) => void;
+  /** 离开画布去供应商设置（智能超清未接入即梦时用）。 */
+  openProviderSettings?: () => void;
   createCompareNode?: (node: CanvasContentNode, source: CanvasCompareSource) => void;
   /** 图片工具栏里的插件动作：在图片旁建插件节点并连线。 */
   /** 插件在图片 / 视频工具栏「更多」里声明的动作：在素材右侧建插件节点并从素材连线。 */
@@ -763,7 +762,7 @@ export function CanvasNodeCard({ data, selected, dragging = false }: NodeProps<C
                 node={node}
                 content={content}
                 replacing={replacingMedia}
-                // 排队中的节点也禁用提交类工具（AI高清等），不让同一操作重复入队。
+                // 排队中的节点也禁用提交类工具（智能超清等），不让同一操作重复入队。
                 submitting={submittingNode || Boolean(context.queuedNodeIds?.has(node.id))}
                 context={context}
                 trailing={(
@@ -2033,48 +2032,7 @@ function updateToolbarTabStops(controls: HTMLElement[], active: HTMLElement | nu
 const MATTING_UNAVAILABLE_TOOL_IDS: ReadonlySet<CanvasImageQuickToolId> = new Set(['removeBackground']);
 const DELETE_KEY_HINT = /Mac/i.test(navigator.userAgent) ? '⌫' : 'Delete';
 
-/** AI高清某一档会用哪个模型：指定了就用指定的，否则按服务端同一规则自动选 Nano Banana。 */
-function upscaleModelName(context: CanvasNodeContextValue, target: CanvasUpscaleTarget): string | null {
-  const selection = context.canvasUiPreferences.upscale.tiers[target]?.selection;
-  const providers = context.generationProviders ?? context.keys;
-  if (selection) {
-    const key = providerForAlias(providers, selection.alias);
-    return key?.models.find(model => model.id === selection.model)?.name ?? selection.model;
-  }
-  const auto = CANVAS_UPSCALE_TARGETS.find(item => item.id === target)?.autoQuality
-    ? canvasUpscaleAutoChoice(context.keys)
-    : null;
-  return auto ? auto.model.name || auto.model.id : null;
-}
-
-/** AI高清各档的预计费用，由服务端按提交时同一套源图、模型与尺寸解析算出（不建任务）。
- *  返回 null 表示还在问；某档为 null 表示未计价。档位偏好变了重新问。 */
-function useUpscaleEstimates(
-  projectId: string,
-  nodeId: string,
-  versionId: string | undefined,
-  targets: readonly CanvasUpscaleTarget[],
-  preferences: CanvasNodeContextValue['canvasUiPreferences']['upscale'],
-): Partial<Record<CanvasUpscaleTarget, number | null>> | null {
-  const request = versionId && targets.length
-    ? JSON.stringify({ projectId, nodeId, versionId, targets, preferences })
-    : null;
-  const [result, setResult] = useState<{ request: string | null; estimates: Partial<Record<CanvasUpscaleTarget, number | null>> }>(
-    { request: null, estimates: {} });
-  useEffect(() => {
-    if (!request) return;
-    const asked = JSON.parse(request) as { projectId: string; nodeId: string; targets: CanvasUpscaleTarget[] };
-    let active = true;
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      estimateCanvasUpscale(asked.projectId, { surface_node_id: asked.nodeId, targets: asked.targets }, controller.signal)
-        .then(response => { if (active) setResult({ request, estimates: response.estimates }); })
-        .catch(() => { if (active) setResult({ request, estimates: {} }); });
-    }, 300);
-    return () => { active = false; window.clearTimeout(timer); controller.abort(); };
-  }, [request]);
-  return request && result.request === request ? result.estimates : null;
-}
+type ToolPopover = 'split' | 'upscale' | null;
 
 type ImageToolbarAction = {
   id: CanvasImageQuickToolId;
@@ -2088,8 +2046,6 @@ type ImageToolbarAction = {
   /** 下载链接可拖出的文件名与类型。 */
   file?: { name: string; mimeType: string };
   run: () => void;
-  /** 有菜单的按钮点击后展开选项，不直接执行 run。 */
-  menu?: Array<{ id: string; title: string; detail: string; onSelect: () => void }>;
 };
 
 function ImageNodeToolbar({
@@ -2124,13 +2080,26 @@ function ImageNodeToolbar({
       || (action.action.kind === 'host_call' && plugin.runtime === 'host' && isHostPluginId(plugin.id)))
       .map(action => ({ plugin, action, Icon: pluginIcon(action.icon) }))
   )), [plugins]);
+  // 切分与智能超清各有一个浮层，同一时间只开一个；锚在工具条上的按钮，按钮收进「更多」时锚在「更多」上。
   const splitAnchor = useRef<HTMLButtonElement>(null);
-  const splitOpenRef = useRef(false);
-  const [splitOpen, setSplitOpen] = useState(false);
-  function toggleSplit(open: boolean) {
-    splitOpenRef.current = open;
-    setSplitOpen(open);
-    updateMenuOpen(open);
+  const upscaleAnchor = useRef<HTMLButtonElement>(null);
+  const moreAnchor = useRef<HTMLButtonElement>(null);
+  const toolPopoverRef = useRef<ToolPopover>(null);
+  const [toolPopover, setToolPopover] = useState<ToolPopover>(null);
+  const popoverAnchor = useMemo(() => ({
+    get current() {
+      const tool = toolPopoverRef.current;
+      const inline = tool === 'upscale' ? upscaleAnchor.current : tool === 'split' ? splitAnchor.current : null;
+      return inline ?? moreAnchor.current;
+    },
+  }), []);
+  function openToolPopover(next: ToolPopover) {
+    toolPopoverRef.current = next;
+    setToolPopover(next);
+    updateMenuOpen(next !== null);
+  }
+  function returnPopoverFocus() {
+    popoverAnchor.current?.focus({ preventScroll: true });
   }
   const [settingsOpen, setSettingsOpen] = useState(false);
   // 「自定义工具条」从更多菜单里打开：菜单随后收起，不能把弹窗还开着的工具条一起收掉。
@@ -2146,10 +2115,7 @@ function ImageNodeToolbar({
   const imageContent = content?.kind === 'image' ? content : undefined;
   const currentVersionId = imageContent?.version_id;
   const sourceLongEdge = Math.max(imageContent?.width ?? 0, imageContent?.height ?? 0);
-  const upscaleTargets = useMemo(() => CANVAS_UPSCALE_TARGETS.filter(target => target.longEdge > sourceLongEdge)
-    .map(target => target.id), [sourceLongEdge]);
-  const upscaleCosts = useUpscaleEstimates(context.projectId, node.id, currentVersionId, upscaleTargets,
-    context.canvasUiPreferences.upscale);
+  const smartUpscale = useMemo(() => smartUpscaleKey(context.keys), [context.keys]);
   // 本机不支持抠图时不列抠图，后面的工具顺延（默认顺延出裁剪）。
   const definitions = orderedCanvasImageTools(context.canvasUiPreferences.image_toolbar.tool_ids)
     .filter(definition => definition.id !== 'removeBackground' || context.mattingAvailable !== false);
@@ -2197,32 +2163,22 @@ function ImageNodeToolbar({
       label: `切分 ${node.title}`,
       icon: <Icon />,
       disabled: !imageContent?.width || !imageContent.height || replacing,
-      run: () => toggleSplit(!splitOpenRef.current),
+      run: () => openToolPopover(toolPopoverRef.current === 'split' ? null : 'split'),
     };
     if (definition.id === 'upscale') {
-      const longEdge = Math.max(imageContent?.width ?? 0, imageContent?.height ?? 0);
-      const targets = CANVAS_UPSCALE_TARGETS.filter(target => target.longEdge > longEdge);
+      const reachable = SMART_UPSCALE_TARGETS.some(target => target.longEdge > sourceLongEdge);
+      const ratioOk = !imageContent?.width || !imageContent.height
+        || smartUpscaleAspectSupported(imageContent.width, imageContent.height);
       action = {
         ...common,
-        label: currentVersionId && targets.length === 0
-          ? `${node.title} 已达 8K，无需放大`
-          : `AI高清 ${node.title}`,
+        label: !currentVersionId ? `智能超清 ${node.title}`
+          : !reachable ? `${node.title} 已达 8K`
+            : !ratioOk ? `${node.title} 比例需在 1:3 – 3:1 之间`
+              : `智能超清 ${node.title}`,
         icon: <Icon />,
-        disabled: !currentVersionId || submitting || replacing || targets.length === 0,
-        run: () => undefined,
-        // 一次点击即提交计费重绘：菜单上写清用哪个模型、花多少钱。
-        menu: targets.map(target => {
-          const cost = upscaleCosts?.[target.id];
-          // 还在问价时只写模型；问到了写价格，未计价明说。
-          const price = upscaleCosts === null ? null : cost != null ? formatGenerationCost(cost) : '未计价';
-          const model = upscaleModelName(context, target.id);
-          return {
-            id: target.id,
-            title: target.id,
-            detail: model ? [model, price].filter(Boolean).join(' · ') : `长边 ${target.longEdge}px`,
-            onSelect: () => context.upscaleImage(node, target.id),
-          };
-        }),
+        disabled: !currentVersionId || submitting || replacing || !reachable || !ratioOk,
+        // 点击打开浮层选档位与细节，在浮层里提交（计费）。
+        run: () => openToolPopover(toolPopoverRef.current === 'upscale' ? null : 'upscale'),
       };
     }
     if (definition.id === 'removeBackground') action = {
@@ -2254,7 +2210,7 @@ function ImageNodeToolbar({
 
   // 菜单展开期间节点可能失去选中，工具栏要像设置弹窗一样保持可见。
   function updateMenuOpen(open: boolean) {
-    onOverlayOpenChange(open || settingsOpenRef.current || splitOpenRef.current);
+    onOverlayOpenChange(open || settingsOpenRef.current || toolPopoverRef.current !== null);
   }
 
   const layerActionDisabled = !currentVersionId || submitting || replacing;
@@ -2265,7 +2221,6 @@ function ImageNodeToolbar({
     icon: <BrushIcon />, disabled: editDisabled, run: () => context.openMaskEdit(node, 'inpaint'),
   };
   const inlineActions = [inpaintAction, ...actions.slice(0, IMAGE_TOOLBAR_INLINE_LIMIT)];
-  const splitInline = inlineActions.some(action => action.id === 'split');
   const overflowActions: ImageToolbarAction[] = [
     ...actions.slice(IMAGE_TOOLBAR_INLINE_LIMIT),
     { id: 'annotate' as CanvasImageQuickToolId, label: `标注 ${node.title}`, text: '标注', icon: <EditIcon />,
@@ -2295,8 +2250,8 @@ function ImageNodeToolbar({
   }
 
   return (
-    <Popover open={splitOpen} onOpenChange={toggleSplit}>
-      <PopoverAnchor virtualRef={splitAnchor} />
+    <Popover open={toolPopover !== null} onOpenChange={open => { if (!open) openToolPopover(null); }}>
+      <PopoverAnchor virtualRef={popoverAnchor} />
       {inlineActions.map(action => action.href ? (
         <MediaToolLink
           key={action.id}
@@ -2307,44 +2262,15 @@ function ImageNodeToolbar({
         >
           <SwapIcon swapKey={action.text}>{action.icon}</SwapIcon>
         </MediaToolLink>
-      ) : action.menu ? (
-        <DropdownMenu key={action.id} onOpenChange={updateMenuOpen}>
-          <DropdownMenuTrigger asChild>
-            <MediaToolButton
-              label={action.label}
-              text={action.text}
-              disabled={action.disabled}
-              onClick={() => undefined}
-            >
-              <SwapIcon swapKey={action.text}>{action.icon}</SwapIcon>
-            </MediaToolButton>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="center"
-            className="nodrag min-w-36"
-            onPointerDown={event => event.stopPropagation()}
-          >
-            {action.menu.map(item => (
-              <DropdownMenuItem
-                key={item.id}
-                className="justify-between gap-4 tabular-nums"
-                onSelect={item.onSelect}
-              >
-                <span>{item.title}</span>
-                <span className="text-xs text-muted-foreground">{item.detail}</span>
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
       ) : (
         <MediaToolButton
           key={action.id}
           label={action.label}
           text={action.text}
           shortcut={action.shortcut}
-          ref={action.id === 'split' ? splitAnchor : undefined}
-          aria-haspopup={action.id === 'split' ? 'dialog' : undefined}
-          aria-expanded={action.id === 'split' ? splitOpen : undefined}
+          ref={action.id === 'split' ? splitAnchor : action.id === 'upscale' ? upscaleAnchor : undefined}
+          aria-haspopup={action.id === 'split' || action.id === 'upscale' ? 'dialog' : undefined}
+          aria-expanded={action.id === 'split' || action.id === 'upscale' ? toolPopover === action.id : undefined}
           destructive={action.destructive}
           disabled={action.disabled}
           onClick={action.run}
@@ -2364,35 +2290,17 @@ function ImageNodeToolbar({
       <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border" />
       <DropdownMenu onOpenChange={updateMenuOpen}>
         <DropdownMenuTrigger asChild>
-          <MediaToolButton ref={splitInline ? undefined : splitAnchor} label={`${node.title} 的更多工具`} text="更多" onClick={() => undefined}>
+          <MediaToolButton ref={moreAnchor} label={`${node.title} 的更多工具`} text="更多" onClick={() => undefined}>
             <MoreIcon />
           </MediaToolButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent
           align="center"
-          onCloseAutoFocus={event => { if (splitOpenRef.current) event.preventDefault(); }}
+          onCloseAutoFocus={event => { if (toolPopoverRef.current) event.preventDefault(); }}
           className="nodrag min-w-40 [&_svg]:size-4"
           onPointerDown={event => event.stopPropagation()}
         >
-          {overflowActions.map(action => action.menu ? (
-            <DropdownMenuSub key={action.id}>
-              <DropdownMenuSubTrigger disabled={action.disabled} aria-label={action.label} className="gap-2">
-                {action.icon}{action.text}
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="min-w-36" onPointerDown={event => event.stopPropagation()}>
-                {action.menu.map(item => (
-                  <DropdownMenuItem
-                    key={item.id}
-                    className="justify-between gap-4 tabular-nums"
-                    onSelect={item.onSelect}
-                  >
-                    <span>{item.title}</span>
-                    <span className="text-xs text-muted-foreground">{item.detail}</span>
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-          ) : action.href ? (
+          {overflowActions.map(action => action.href ? (
             <DropdownMenuItem key={action.id} asChild className="gap-2">
               <a href={action.href} aria-label={action.label}>{action.icon}{action.text}</a>
             </DropdownMenuItem>
@@ -2445,10 +2353,15 @@ function ImageNodeToolbar({
           </>}
         </DropdownMenuContent>
       </DropdownMenu>
-      {imageContent?.width && imageContent.height ? <CanvasSplitGridPopover width={imageContent.width} height={imageContent.height}
-        onReturnFocus={() => splitAnchor.current?.focus({ preventScroll: true })}
-        onSubmit={operation => { toggleSplit(false); context.splitImage(node, operation); }}
-        onCustom={() => { toggleSplit(false); context.openMediaOperation(node, 'split'); }} /> : null}
+      {toolPopover === 'split' && imageContent?.width && imageContent.height ? <CanvasSplitGridPopover width={imageContent.width} height={imageContent.height}
+        onReturnFocus={returnPopoverFocus}
+        onSubmit={operation => { openToolPopover(null); context.splitImage(node, operation); }}
+        onCustom={() => { openToolPopover(null); context.openMediaOperation(node, 'split'); }} /> : null}
+      {toolPopover === 'upscale' && <CanvasSmartUpscalePopover sourceLongEdge={sourceLongEdge}
+        configured={smartUpscale !== null} cost={smartUpscaleCost(smartUpscale)}
+        onReturnFocus={returnPopoverFocus}
+        onSubmit={(target, detail) => { openToolPopover(null); context.upscaleImage(node, target, detail); }}
+        onConfigure={() => { openToolPopover(null); context.openProviderSettings?.(); }} />}
       <CanvasImageToolbarPreferencesDialog
         open={settingsOpen}
         value={context.canvasUiPreferences.image_toolbar}

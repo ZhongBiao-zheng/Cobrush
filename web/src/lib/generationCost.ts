@@ -9,7 +9,9 @@ import {
   GENERATION_USD_TO_CNY,
   HAPPYHORSE_1_0_YUAN_PER_SECOND,
   HAPPYHORSE_1_1_YUAN_PER_SECOND,
+  JIMENG_SMART_UPSCALE_YUAN_PER_IMAGE,
 } from '@/lib/generationPrices';
+import { isSmartUpscaleModel } from '@/lib/smartUpscaleModel';
 import { parsePixelSize } from '@/lib/studioSize';
 
 export interface GenerationCostRequest {
@@ -301,6 +303,11 @@ export function estimateGenerationCost(request: GenerationCostRequest): number |
   }
   if (request.kind === 'image' && request.provider.provider === 'comfyui') return 0;
   if (request.kind === 'image' && request.provider.provider === 'chatgpt' && request.model.id === 'gpt-image-2') return 0;
+  if (request.kind === 'image' && isSmartUpscaleModel(request.model.id)) {
+    // 即梦智能超清：按次计费、4K / 8K 同价，只认官方 API Key 入口。
+    if (hostname(request.provider.baseUrl) !== 'openapi.cv.volces.com') return null;
+    return priced(JIMENG_SMART_UPSCALE_YUAN_PER_IMAGE * Math.max(1, Math.floor(request.count ?? 1)));
+  }
 
   if (request.kind === 'image' && request.provider.provider === 'evolink') {
     const host = hostname(request.provider.baseUrl);

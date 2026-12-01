@@ -58,6 +58,9 @@ def _read_unlocked() -> CanvasUiPreferences:
         # Outcome: 只丢这一个键，其余内容照常严格校验
         if isinstance(raw, dict) and isinstance(raw.get("image_toolbar"), dict):
             raw["image_toolbar"].pop("show_labels", None)
+        # 旧版「AI高清」的档位偏好（upscale.tiers）随智能超清退役，同理只丢这个键。
+        if isinstance(raw, dict):
+            raw.pop("upscale", None)
         # strict 模式下 datetime 只在 JSON 校验路径接受字符串，所以丢键后仍走 JSON 校验。
         return CanvasUiPreferences.model_validate_json(json.dumps(raw))
     except (OSError, ValidationError, json.JSONDecodeError) as error:
@@ -80,7 +83,6 @@ def save_canvas_ui_preferences(payload: CanvasUiPreferencesUpdate) -> CanvasUiPr
             revision=current.revision + 1,
             image_toolbar=payload.image_toolbar,
             generation_defaults=payload.generation_defaults,
-            upscale=payload.upscale,
             updated_at=datetime.now(timezone.utc),
         )
         atomic_write_json(path, updated.model_dump(mode="json", exclude_none=True))

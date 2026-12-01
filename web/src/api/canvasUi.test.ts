@@ -21,19 +21,11 @@ it('reads and writes the complete revisioned Canvas UI preference document', asy
     audio: { selection: null, params: {} },
     music: { selection: null, params: {} },
   };
-  const upscale = {
-    tiers: {
-      '2K': { selection: null, quality: null, prompt: '使图片变清晰' },
-      '4K': { selection: null, quality: 'high' as const, prompt: '' },
-      '8K': { selection: { alias: 'tuzi', model: 'doubao-seedream-4-5' }, quality: null, prompt: '' },
-    },
-  };
   const response = {
     schema_version: 2,
     revision: 5,
     image_toolbar: imageToolbar,
     generation_defaults: generationDefaults,
-    upscale,
     updated_at: '2026-08-25T00:00:00Z',
   };
   const fetchMock = vi.fn()
@@ -42,7 +34,7 @@ it('reads and writes the complete revisioned Canvas UI preference document', asy
   vi.stubGlobal('fetch', fetchMock);
 
   await getCanvasUiPreferences();
-  await saveCanvasUiPreferences(4, imageToolbar, generationDefaults, upscale);
+  await saveCanvasUiPreferences(4, imageToolbar, generationDefaults);
 
   expect(fetchMock).toHaveBeenNthCalledWith(1, '/api/canvas/ui-preferences');
   expect(fetchMock).toHaveBeenNthCalledWith(
@@ -54,7 +46,6 @@ it('reads and writes the complete revisioned Canvas UI preference document', asy
         expected_revision: 4,
         image_toolbar: imageToolbar,
         generation_defaults: generationDefaults,
-        upscale,
       }),
     }),
   );

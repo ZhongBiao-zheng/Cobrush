@@ -676,9 +676,9 @@ it('omits removed actions even in saved preferences and keeps allowed tools moun
   expect(within(toolbar).getByRole('button', { name: '切分 图片' })).toBeInTheDocument();
   expect(within(toolbar).queryByRole('button', { name: '拆分 图片 的图层' })).not.toBeInTheDocument();
   const moreButton = within(toolbar).getByRole('button', { name: '图片 的更多工具' });
-  expect(within(toolbar).queryByRole('button', { name: 'AI高清 图片' })).not.toBeInTheDocument();
+  expect(within(toolbar).queryByRole('button', { name: '智能超清 图片' })).not.toBeInTheDocument();
   fireEvent.keyDown(moreButton, { key: 'Enter' });
-  expect(await screen.findByRole('menuitem', { name: 'AI高清 图片' })).toBeInTheDocument();
+  expect(await screen.findByRole('menuitem', { name: '智能超清 图片' })).toBeInTheDocument();
   expect(screen.queryByRole('menuitem', { name: '切分 图片' })).toBeNull();
   fireEvent.click(screen.getByRole('menuitem', { name: '拆分 图片 的图层' }));
   expect(context.createLayerDecomposition).toHaveBeenCalledWith(image);
@@ -1344,4 +1344,60 @@ it('revises the whole text when nothing is selected and refuses an empty request
   expect(context.submitTextRevision).toHaveBeenCalledWith('text', {
     instruction: '整体改短', selection: null, alias: 'text-key', model: 'gpt-5',
   });
+});
+
+function smartUpscaleCase(width: number, height: number, overrides: Partial<CanvasNodeContextValue> = {}) {
+  const image = { ...nodes[1], data: { ...nodes[1].data, current_version_id: 'version-image' } } as CanvasNode;
+  const context = nodeContext({
+    keys: [{
+      alias: '即梦', provider: 'custom', base_url: 'https://openapi.cv.volces.com', access_key: '', secret_key: null,
+      capabilities: [], created_at: '', notes: '',
+      models: [{ id: 'jimeng_i2i_seed3_tilesr_cvtob', name: '智能超清', modality: 'image' }],
+    }],
+    openProviderSettings: vi.fn(),
+    resolveVersion: versionResolver({
+      'version-image': {
+        version_id: 'version-image', kind: 'image', created_at: '2026-12-01T00:00:00Z', sha256: 'c'.repeat(64),
+        origin: { kind: 'upload', upload_id: 'upload-image' }, path: 'uploads/upload-image.png',
+        mime_type: 'image/png', bytes: 42, width, height, duration_ms: null,
+      },
+    }),
+    ...overrides,
+  });
+  render(<CanvasNodeContext.Provider value={context}><NodeCard data={{ domain: image }} selected /></CanvasNodeContext.Provider>);
+  return { image, context, toolbar: screen.getByRole('toolbar', { name: '图片 节点工具' }) };
+}
+
+it('opens the smart upscale popover and submits the chosen resolution and detail', async () => {
+  const { image, context, toolbar } = smartUpscaleCase(1200, 800);
+
+  fireEvent.click(within(toolbar).getByRole('button', { name: '智能超清 图片' }));
+  const popover = await screen.findByRole('dialog', { name: '智能超清' });
+  fireEvent.click(within(popover).getByRole('radio', { name: '8K' }));
+  fireEvent.click(within(popover).getByRole('button', { name: '超清 · 0.4¥' }));
+
+  expect(context.upscaleImage).toHaveBeenCalledWith(image, '8K', 50);
+});
+
+it('only offers resolutions above the source and blocks unsupported aspect ratios', async () => {
+  const { toolbar } = smartUpscaleCase(4096, 2048);
+  fireEvent.click(within(toolbar).getByRole('button', { name: '智能超清 图片' }));
+  const popover = await screen.findByRole('dialog', { name: '智能超清' });
+  expect(within(popover).getByRole('radio', { name: '已达 4K' })).toBeDisabled();
+  expect(within(popover).getByRole('radio', { name: '8K' })).toHaveAttribute('aria-checked', 'true');
+});
+
+it('disables smart upscale for sources outside 1:3 – 3:1', () => {
+  const { toolbar } = smartUpscaleCase(1200, 300);
+  expect(within(toolbar).getByRole('button', { name: '图片 比例需在 1:3 – 3:1 之间' })).toBeDisabled();
+});
+
+it('sends people to provider settings when 即梦 AI is not configured', async () => {
+  const { context, toolbar } = smartUpscaleCase(1200, 800, { keys: [] });
+  fireEvent.click(within(toolbar).getByRole('button', { name: '智能超清 图片' }));
+  const popover = await screen.findByRole('dialog', { name: '智能超清' });
+  expect(within(popover).queryByRole('slider')).not.toBeInTheDocument();
+  fireEvent.click(within(popover).getByRole('button', { name: '配置即梦密钥' }));
+  expect(context.openProviderSettings).toHaveBeenCalled();
+  expect(context.upscaleImage).not.toHaveBeenCalled();
 });

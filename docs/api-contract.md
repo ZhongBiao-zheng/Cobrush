@@ -234,7 +234,7 @@ compare 节点不提供任何连线、不参与生成。显示的是来源节点
 满了丢弃；同一来源只留最新一条，后来者顶替已占槽位。扩图结果对比它自己的原图时，按该结果生成快照的
 `normalized_params.image_edit` 几何把原图放回原位（实时计算，不持久化）。
 
-图片工具栏只在局部修改 / 扩图 / AI高清 结果上露出“对比”：原图取自生成快照；快照登记的原图节点仍显示该版本就直接连，
+图片工具栏只在局部修改 / 扩图 / 智能超清 结果上露出“对比”：原图取自生成快照；快照登记的原图节点仍显示该版本就直接连，
 否则新建一张固定原图版本的图片节点再连。分界位置只是本地显示状态。
 
 ### Tuzi 图片任务（5.42.3）
@@ -587,11 +587,10 @@ Agent 本次生成估价加上本轮已提交的估价超过它时，Auto 下也
 画布界面与生成偏好是工作区应用级状态，文件真源为 `.config/canvas-ui.json`，不属于任何画布项目。
 `GET /api/canvas/ui-preferences` 在文件不存在时返回 revision 0 的默认值且不制造文件；损坏或不符合严格
 schema 的文件返回 409，原字节保持不变。`PUT /api/canvas/ui-preferences` 请求为
-`{ expected_revision, image_toolbar, generation_defaults, upscale }`。`image_toolbar` 的工具 ID 必须来自固定枚举，
+`{ expected_revision, image_toolbar, generation_defaults }`。`image_toolbar` 的工具 ID 必须来自固定枚举，
 不允许重复但允许空清单；`generation_defaults` 严格包含 text/image/video/audio 四项，每项只保存可选的
-`{ alias, model }` 与该模态白名单参数；`upscale` 为 AI高清偏好 `{ tiers: { 2K, 4K, 8K } }`，每档 `{ selection, quality, prompt }`：
-selection 为 null 时服务端自动选模（只有 2K / 4K 有自动路线），quality 只对暴露质量档的模型生效，
-prompt 留空保存即恢复内置提示词（服务端填回全文，GET 永远返回实际生效的提示词）；缺失的档位按默认值补齐。媒体引用、蒙版、本机路径、运行回写字段和跨模态参数一律 422。
+`{ alias, model }` 与该模态白名单参数。媒体引用、蒙版、本机路径、运行回写字段和跨模态参数一律 422。
+旧版「AI高清」的档位偏好（顶层 `upscale` 键）已退役：读盘时丢弃，不判成损坏；新版不再写它。
 服务端在独立文件锁内校验 revision 并原子替换，冲突返回当前 revision。生成偏好只影响后续新建 Draft；
 模型保持自动选择时仍独立应用该模态默认参数。失效的显式模型回退首个 Runner 可路由
 模型且不继承旧参数，已有节点、Run Snapshot 与 Job
@@ -815,22 +814,24 @@ default Key、再按登记顺序选择首个支持至少一张参考图的图片
 机位参数、preset、真实 provider/alias/model 和受控最终 prompt 一并冻结。结果始终是独立图片节点及一条
 实际输入连接。
 
-`POST /canvas/projects/{id}/runs/upscale` 只接受 `surface_node_id / expected_revision / target(2K|4K|8K)`。服务端先校验
-源图长边小于目标长边（2048 / 4096 / 8192，否则 422 `canvas_upscale_not_needed`），再按 `ui-preferences.upscale.tiers[target]` 选模型：
-固定了 selection 就只用它（可以是任何画布可运行、吃参考图的图片模型，MJ 除外），失效返回 422 `canvas_upscale_model_stale`；
-未固定时只有 2K / 4K 有自动路线——在 quality 可调的 Nano Banana 基础型号里挑（默认 Key 优先、同一 Key 内 Pro 优先，
-未设 quality 时 2K=medium、4K=high），8K 或无可用型号返回 422 `canvas_upscale_model_missing`。
-分辨率按模型族取：Nano Banana / OpenRouter 用比例（取渠道支持列表中最接近源图的一档）加该档 quality 或分辨率档；
-按像素出图的模型（gpt-image / seedream / standard）按档位长边等比算出 WxH 走自定义尺寸，再套模型自身上下限
-（超出上限会被压回，如 seedream 8K 实际 4096²），比例不合法返回 422 `canvas_upscale_size_invalid`。提示词取该档
-`prompt`（preset id 仍为 `canvas.upscale` v1），
-把当前图片 Version 作为唯一 Snapshot input 冻结为 n=1 的图片 Run（`normalized_params.upscale_target` 记录档位）；结果是
-独立图片节点及一条实际输入连接。浏览器不能传 prompt、alias、model 或其他参数。
+`POST /canvas/projects/{id}/runs/upscale` 是「智能超清」（即梦 AI，req_key `jimeng_i2i_seed3_tilesr_cvtob`），只接受
+`surface_node_id / expected_revision / target(4K|8K) / detail(0–100，默认 50)`。提交前依次校验，任何一项不合格都不建任务：
+源图长边小于目标长边（4096 / 8192，否则 422 `canvas_upscale_not_needed`）；宽高比在 1:3 – 3:1 之间
+（否则 422 `canvas_upscale_ratio_unsupported`）；有一把启用、带密钥、模型清单含智能超清的自定义供应商（默认 Key 优先，
+否则 422 `canvas_smart_upscale_unconfigured`，前端给「去配置」跳供应商设置）。通过后把当前图片 Version 作为唯一
+Snapshot input 冻结为 n=1 的图片 Run：`params.resolution = target`、`params.smart_upscale_detail = detail`，
+`normalized_params` 记 `preset_id = canvas.smart_upscale` v1 与 `upscale_target`；结果是独立图片节点（不带生成草稿，
+这个模型不能用来生成）及一条实际输入连接。浏览器不能传 prompt、alias、model 或其他参数。
+旧版 AI高清 Run（`preset_id = canvas.upscale`）照常读取、对比与显示。
 
-`POST /canvas/projects/{id}/upscale/estimate` 是 AI高清菜单的纯估价：请求 `{ surface_node_id, targets: (2K|4K|8K)[] }`（1–3 档），
-响应 `{ estimates: { [target]: number | null } }`（元，与 `/api/pricing/estimate` 同口径）。与 `runs/upscale` 共用
-`_plan_upscale_unlocked`（源图作为一张参考图、档位尺寸、模型与自动路由解析），不建任务、不计费、不推进路由轮转；
-某档提交会被 422 拒绝（无需放大、未配模型、尺寸不合法）或无价格时该档为 null，项目或节点不存在返回 404。
+调用：`callers/jimeng_upscale.py`，API Key 鉴权（`Authorization: Bearer`），`POST https://openapi.cv.volces.com/api/common/v3/submit_task_v2`
+提交（`binary_data_base64` 一张原图、`resolution` 4k / 8k、`scale` = detail），再轮询 `get_result_v2`（`req_json` 显式
+`{"return_url": false}`，结果直接取 base64 PNG，省掉 CDN 下载）。原图是合规 JPEG / PNG（≤ 4.7MB、≤ 4096²、无 EXIF 旋转）时原样发，
+否则缩到 4096 内并转码。提交只发一次：发送前把 `params.jimeng_state.uncertain` 落盘，拿到 task_id 后改写；同一 Job 再跑时凭
+task_id 续查，`uncertain` 而无 task_id 时报「提交结果未确认」不重发。4xx 与业务错误码按接口文档翻成中文（审核未过、限流、
+密钥无效），5xx 与断连按 `task_submission` 归为未确认。价格 0.4 元 / 张（4K / 8K 同价，只在官方入口计价，
+`generation_prices.json` 的 `JIMENG_SMART_UPSCALE_YUAN_PER_IMAGE`）。即梦模型的计算模态是 `tool`：不进任何生成模型列表与自动路由。
+不做：AK/SK 签名入口（`visual.volcengineapi.com`）、局域网网关共享、水印与隐式标识参数（接口默认不加水印）。
 
 `POST /canvas/projects/{id}/media-operations` 只接受当前图片节点和不可变源 Version ID，并以
 discriminated union 执行 `crop`、`split` 或本机模型 `remove_background`。服务端用 Pillow 校验真实格式、摘要、静态帧、
@@ -1275,7 +1276,7 @@ status 保留真实状态（含 pending、done、failed，以及团队 canceled 
 | 图生图 | JSON `images:[{image_url:dataURL}]`，单参考图、单张输出；开放 |
 | 比例 / size | 追加三次文生图探针表明指定尺寸未被遵守，保持不开放 |
 | quality / background | 未验证；不开放控件 |
-| 多张输出 / 多参考图 / mask / 局部编辑 / 扩图 / AI 高清 | 未验证；不开放 |
+| 多张输出 / 多参考图 / mask / 局部编辑 / 扩图 | 未验证；不开放 |
 
 两次调用期间 auth.json 未改变，未触发刷新；真实刷新并发仍仅有隔离测试覆盖，不能用这两次调用证明与 CLI 同时刷新安全。
 

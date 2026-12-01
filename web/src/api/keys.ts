@@ -1,6 +1,7 @@
 import { ApiError, request, requestJson } from './http';
 import type { ModelRouteMember } from './models';
 import type { ModelDeclared } from '@/schema/httpProtocols';
+import { isSmartUpscaleModel } from '@/lib/smartUpscaleModel';
 export type ApiModality = 'image' | 'video' | 'audio' | 'llm' | string;
 export type ModelModality = 'text' | 'image' | 'video' | 'audio';
 export type ModelInputModality = 'text' | 'image' | 'video' | 'audio';
@@ -98,7 +99,8 @@ export interface WorkflowInput {
 }
 
 /** 模型分类的统一判定：模型级标注优先，未标注按 key 级 modalities 兜底。 */
-export function modelModality(
+/** 存进 keys.json 的模态（编辑供应商时用）；界面上判生成类型用 modelModality。 */
+export function storedModelModality(
   model: Pick<KeyModel, 'modality'> | undefined,
   key: { modalities?: ApiModality[] } | undefined,
 ): ModelModality {
@@ -108,6 +110,15 @@ export function modelModality(
   if (km.length === 1 && km[0] === 'audio') return 'audio';
   if (km.length === 1 && km[0] === 'llm') return 'text';
   return 'image';
+}
+
+/** 单项工具模型（即梦智能超清）返回 'tool'：只给对应工具用，不进生成模型列表。与服务端 keys.model_modality 同义。 */
+export function modelModality(
+  model: Pick<KeyModel, 'modality' | 'id'> | undefined,
+  key: { modalities?: ApiModality[] } | undefined,
+): ModelModality | 'tool' {
+  if (isSmartUpscaleModel(model?.id)) return 'tool';
+  return storedModelModality(model, key);
 }
 
 export async function listKeys(): Promise<{ keys: KeyView[] }> {

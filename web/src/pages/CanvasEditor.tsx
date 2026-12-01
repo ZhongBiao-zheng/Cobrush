@@ -239,7 +239,6 @@ import type {
   CanvasSize,
   CanvasTextVersion,
   CanvasUiPreferences,
-  CanvasUpscalePreferences,
   CanvasUpscaleTarget,
   CanvasVideoFrameSlot,
 } from '@/schema/canvas';
@@ -607,7 +606,7 @@ function CanvasEditorInner({
   const [projects, setProjects] = useState<CanvasProject[]>([]);
   const [keys, setKeys] = useState<KeyView[]>([]);
   const [routes, setRoutes] = useState<ModelRoute[]>([]);
-  // 生成节点选模型用的厂商列表 =「自动」+ 真实 KEY；局部编辑、分层、AI高清等单项工具仍只用真实 KEY。
+  // 生成节点选模型用的厂商列表 =「自动」+ 真实 KEY；局部编辑、分层、智能超清等单项工具仍只用真实 KEY。
   const providers = useMemo(() => withAutoProvider(keys, routes), [keys, routes]);
   const latestProviders = useRef(providers);
   useEffect(() => { latestProviders.current = providers; }, [providers]);
@@ -1764,6 +1763,7 @@ function CanvasEditorInner({
       });
     });
   }, [persistNow]);
+  const openProviderSettings = useCallback(() => leaveCanvas(() => setLocation('/settings/providers')), [leaveCanvas, setLocation]);
 
   /** 一次编辑改变了有效锁范围（成员脱离 / 并入锁定分组或结果组）：这次编辑提交后立即单独落盘，
    *  不和之后依赖新锁范围的操作合成一次保存（服务端按落盘时的锁范围守卫）。之后的编辑在保存队列里排队。 */
@@ -3946,7 +3946,6 @@ function CanvasEditorInner({
       preferences.revision,
       preferences.image_toolbar,
       { ...preferences.generation_defaults, [slot]: next },
-      preferences.upscale,
     )
       .then(saved => setCanvasUiPreferences(saved))
       // 版本冲突时重新读一次，下次出图就能接着记。
@@ -3958,7 +3957,7 @@ function CanvasEditorInner({
    *  排队中的节点按钮显示「排队中」。只串行「提交」这一步，提交之后的生成照常并行。
    *  排队项都是计费请求：「全部停止」、离开画布、卸载都把纪元加一，之前排进来的项轮到时一律不发；
    *  任务在真正调接口前还要再问一次 stillWanted（保存等待期间可能已经停止）。
-   *  dedupeKey 相同的项在排队或提交中时不重复入队（同图同档的 AI高清连点）。 */
+   *  dedupeKey 相同的项在排队或提交中时不重复入队（同图同档的 智能超清连点）。 */
   const submissionChain = useRef<Promise<unknown>>(Promise.resolve());
   const pendingSubmissions = useRef(0);
   const pendingSubmissionKeys = useRef(new Set<string>());
@@ -5734,6 +5733,7 @@ function CanvasEditorInner({
   const upscaleImageNow = useCallback(async (
     node: CanvasContentNode,
     target: CanvasUpscaleTarget,
+    detail: number,
     stillWanted: () => boolean,
   ) => {
     if (runSubmissionInFlight.current) return;
@@ -5741,7 +5741,7 @@ function CanvasEditorInner({
     setSubmittingNodeIds(current => new Set(current).add(node.id));
     try {
       if (!await persistNow()) {
-        setError('自动保存失败，AI高清尚未提交。请检查服务后重试。');
+        setError('自动保存失败，智能超清尚未提交。请检查服务后重试。');
         return;
       }
       if (!stillWanted()) return;
@@ -5751,18 +5751,19 @@ function CanvasEditorInner({
         surface_node_id: node.id,
         expected_revision: serverRevision.current,
         target,
+        detail,
       });
       mergeSubmittedRunDocument(run.document, run.job, dirtyAtSubmission);
       applyLocalJob(run.job);
       const resultId = run.job.canvas_run?.result_node_id;
       if (resultId) setSelectedNodeIds(new Set([resultId]));
-      announceToolNotice(`已提交“${node.title}”的 ${target} AI高清`);
+      announceToolNotice(`已提交“${node.title}”的 ${target} 智能超清`);
     } catch (submitError) {
       const message = (submitError as Error).message;
       setError(message);
       const code = submitError instanceof ApiError ? submitError.code : null;
-      setErrorAction(code === 'canvas_upscale_model_missing' || code === 'canvas_upscale_model_stale'
-        ? { message, label: '前往配置', run: () => { setError(null); openGenerationPreferences('upscale'); } }
+      setErrorAction(code === 'canvas_smart_upscale_unconfigured'
+        ? { message, label: '去配置', run: () => { setError(null); openProviderSettings(); } }
         : null);
     } finally {
       runSubmissionInFlight.current = false;
@@ -5778,13 +5779,13 @@ function CanvasEditorInner({
     applyLocalJob,
     flushSave,
     mergeSubmittedRunDocument,
-    openGenerationPreferences,
+    openProviderSettings,
     persistNow,
     projectId,
   ]);
-  const upscaleImage = useCallback((node: CanvasContentNode, target: CanvasUpscaleTarget): Promise<void> => queueSubmission(
+  const upscaleImage = useCallback((node: CanvasContentNode, target: CanvasUpscaleTarget, detail: number): Promise<void> => queueSubmission(
     node.id,
-    stillWanted => upscaleImageNow(node, target, stillWanted),
+    stillWanted => upscaleImageNow(node, target, detail, stillWanted),
     undefined,
     `upscale:${node.id}:${target}`,
   ), [queueSubmission, upscaleImageNow]);
@@ -5992,7 +5993,6 @@ function CanvasEditorInner({
   const persistCanvasUiPreferences = useCallback(async (
     imageToolbar: CanvasImageToolbarPreferences,
     generationDefaults: CanvasGenerationDefaults,
-    upscale: CanvasUpscalePreferences,
     successNotice: string,
   ) => {
     if (canvasUiPreferencesSaveInFlight.current) {
@@ -6004,7 +6004,6 @@ function CanvasEditorInner({
         canvasUiPreferences.revision,
         imageToolbar,
         generationDefaults,
-        upscale,
       );
       setCanvasUiPreferences(saved);
       setCanvasUiPreferencesError(null);
@@ -6030,13 +6029,11 @@ function CanvasEditorInner({
   ) => persistCanvasUiPreferences(
     value,
     canvasUiPreferences.generation_defaults,
-    canvasUiPreferences.upscale,
     '图片快捷工具已更新',
-  ), [canvasUiPreferences.generation_defaults, canvasUiPreferences.upscale, persistCanvasUiPreferences]);
+  ), [canvasUiPreferences.generation_defaults, persistCanvasUiPreferences]);
 
   const persistGenerationPreferences = useCallback(async (
     value: CanvasGenerationDefaults,
-    upscale: CanvasUpscalePreferences,
   ) => {
     setGenerationPreferencesSaving(true);
     setCanvasUiPreferencesError(null);
@@ -6044,7 +6041,6 @@ function CanvasEditorInner({
       await persistCanvasUiPreferences(
         canvasUiPreferences.image_toolbar,
         value,
-        upscale,
         '生成偏好已更新',
       );
       setGenerationPreferencesOpen(false);
@@ -6402,7 +6398,7 @@ function CanvasEditorInner({
   };
 
   /** 节点失败态上的修复动作（规格 2.3，与创作台同一张表）：密钥 / 余额 / 地址去供应商设置（有充值地址的直接外链），
-   *  服务无响应重新加载；重试只对普通生成直接再提交一次，反推、AI高清等预设任务与换模型、改提示词一样
+   *  服务无响应重新加载；重试只对普通生成直接再提交一次，反推、智能超清等预设任务与换模型、改提示词一样
    *  定位并选中发起生成的那个节点，交给用户在面板里改了再点生成。 */
   const runFailureAction = useCallback((job: Job, action: JobErrorAction) => {
     if (action.kind === 'topup' || action.kind === 'open_provider' || action.kind === 'edit_endpoint') {
@@ -6525,6 +6521,7 @@ function CanvasEditorInner({
     submitImageEdit,
     openAngle,
     upscaleImage,
+    openProviderSettings,
     createCompareNode,
     compareInputsByNodeId,
     pluginInputsByNodeId,
@@ -6579,6 +6576,7 @@ function CanvasEditorInner({
     narrowViewport,
     openAngle,
     upscaleImage,
+    openProviderSettings,
     createCompareNode,
     compareInputsByNodeId,
     pluginInputsByNodeId,
@@ -7661,7 +7659,6 @@ function CanvasEditorInner({
         <CanvasGenerationPreferencesDialog
           open={generationPreferencesOpen}
           value={canvasUiPreferences.generation_defaults}
-          upscale={canvasUiPreferences.upscale}
           initialTab={generationPreferencesTab}
           keys={keys}
           generationProviders={providers}
@@ -7671,7 +7668,7 @@ function CanvasEditorInner({
             setGenerationPreferencesOpen(open);
             if (!open) requestAnimationFrame(() => canvasMenuTriggerRef.current?.focus());
           }}
-          onSave={(value, upscale) => void persistGenerationPreferences(value, upscale)}
+          onSave={value => void persistGenerationPreferences(value)}
         />
 
         {shownMediaOperation && (

@@ -32,5 +32,6 @@
     "720p": 0.9,
     "1080p": 1.6
   },
-  "text_yuan_per_million_tokens": {}
+  "text_yuan_per_million_tokens": {},
+  "JIMENG_SMART_UPSCALE_YUAN_PER_IMAGE": 0.4
 }

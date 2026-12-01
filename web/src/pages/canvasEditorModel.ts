@@ -7,8 +7,7 @@ import { hasChannelMembers, providerForAlias, routeChannel, routeMemberChoices, 
 import type { Job, JobParams } from '@/schema/jobs';
 import { availableDeclared, type ModelDeclared } from '@/schema/httpProtocols';
 import { modelModality, type KeyModel, type KeyView } from '@/api/keys';
-import { imageFamily, isEvolinkMidjourney, supportsImageQuality } from '@/lib/modelFamily';
-import { maxReferenceImages } from '@/lib/referenceLimits';
+import { isEvolinkMidjourney } from '@/lib/modelFamily';
 import { audioCapsOf, audioProtocolOf, declaredAudioCaps, normalizeMusicParams, normalizeSpeechParams } from '@/lib/audioCaps';
 import type {
   CanvasContentNode,
@@ -1371,30 +1370,6 @@ function canvasVideoModelIsRoutable(key: KeyView, model: KeyView['models'][numbe
   if (!['seedance', 'kling', 'klingai', 'evolink', 'dashscope', 'openrouter', 'vidu'].includes(String(protocol))) return false;
   // Canvas Runner 明确拒绝 HappyHorse video-edit：它只收公网 URL，画布内容是本地版本。
   return protocol !== 'dashscope' || !model.id.toLowerCase().includes('video-edit');
-}
-
-/** AI高清可指定的模型：画布能运行、吃参考图的图片模型；MJ 不收（无尺寸参数且固定出四宫格）。与服务端 _upscale_model_eligible 同判据。 */
-export function canvasUpscaleModelChoices(keys: KeyView[]) {
-  return keys.flatMap(key => key.models
-    .filter(model => canvasGenerationModelSupportsMode(key, model, 'image')
-      && selectionImageCaps(key, model.id).sizeKind !== 'none'
-      && imageFamily(model.id) !== 'midjourney'
-      && (model.protocol === 'declarative'
-        ? (availableDeclared(model.declared)?.reference_images ?? 0) >= 1
-        : maxReferenceImages(model.id) >= 1))
-    .map(model => ({ key, model })));
-}
-
-/** 未固定模型时服务端会选的那一个：默认 Key 优先、quality 可调的 Nano Banana，Pro 优先。 */
-export function canvasUpscaleAutoChoice(keys: KeyView[]) {
-  for (const key of keys) {
-    const candidates = canvasUpscaleModelChoices([key])
-      .filter(choice => imageFamily(choice.model.id) === 'nano-banana' && supportsImageQuality(choice.model.id));
-    if (candidates.length) {
-      return candidates.find(choice => `${choice.model.id} ${choice.model.name}`.toLowerCase().includes('pro')) ?? candidates[0];
-    }
-  }
-  return null;
 }
 
 export type CanvasAudioFamily = 'speech' | 'music';

@@ -36,3 +36,9 @@
 - 原因：把放大的图复制到 body 会露出被舞台裁掉的区域。关闭时直接卸载弹窗会一起卸载正在退场的媒体。
 - 证据：2026-11-27 画布 Batch 3 复审。Lightbox 和 CanvasEditor 的回归分别检查关闭时的动画目标，以及退场结束前保留的正文。
 - 出现：1
+
+## 用派生值收窄能力时，搜一遍直接读原始字段的地方
+
+- 原因：给模型加计算模态 `tool`（不落盘）后，经过 `model_modality` 的入口都排除了它，但直接读存盘 `ModelSpec.modality` 的入口仍把它当图片生成模型。
+- 证据：2026-12-01 智能超清。`canvas_model_catalog.model_configuration` 直读 `model.modality`，Agent / MCP 模型目录会列出「智能超清」；补判据并加 `test_agent_model_catalog_does_not_offer_smart_upscale`（撤掉修复时该用例失败）。
+- 出现：1

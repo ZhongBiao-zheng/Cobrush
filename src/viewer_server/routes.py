@@ -50,8 +50,7 @@ from character_workflow.lib.schemas import (
     JOB_PARAM_PATH_FIELDS,
     AccentThemes, AccentThemesUpdate,
     CanvasAgentSession, CanvasAgentSessionCreate, CanvasAgentSessionId, CanvasAgentSessionList, CanvasAgentSessionView,
-    CanvasAngleRunCreate, CanvasCandidateDismiss, CanvasDocument, CanvasUpscaleEstimateRequest,
-    CanvasUpscaleEstimateResponse, CanvasUpscaleRunCreate,
+    CanvasAngleRunCreate, CanvasCandidateDismiss, CanvasDocument, CanvasUpscaleRunCreate,
     CanvasCreationAssetInsertRequest, CanvasPasteRequest, CanvasPoint, CanvasReproduceRequest,
     CanvasReproduceResponse,
     CanvasLayerDecompositionCreate,
@@ -236,7 +235,7 @@ def post_prompt(job_id: str, patch: WebEditableJobPatch) -> dict:
                 for owned in (
                     "provider_task_protocol", "provider_task_ids", "video_submission_attempts",
                     "mask_image", "markup_image", "image_edit", "mj_submission_ids", "mj_submit_uncertain",
-                    "comfyui_resume", "evolink_state", "edit_inputs", "edit_prompt",
+                    "comfyui_resume", "evolink_state", "jimeng_state", "edit_inputs", "edit_prompt",
                     "route_id", "route_order", "route_tried",
                     "gateway_idempotency_key", "gateway_request_fingerprint", "gateway_unconfirmed", "gateway_reattach_of", "gateway_cancel_pending",
                     "gateway_settlement", "gateway_charged_on",
@@ -2299,6 +2298,7 @@ def _create_user_job(
     params.mj_submission_ids = None
     params.mj_submit_uncertain = None
     params.evolink_state = None
+    params.jimeng_state = None
     params.comfyui_resume = None
     params.edit_inputs = None
     params.edit_prompt = None
@@ -3737,6 +3737,7 @@ def post_canvas_upscale_run(
             payload.surface_node_id,
             payload.expected_revision,
             payload.target,
+            payload.detail,
         )
     except KeyError:
         raise HTTPException(404, detail="找不到这个画布项目或图片节点") from None
@@ -3757,29 +3758,6 @@ def post_canvas_upscale_run(
     from viewer_server import routes as _self
     background.add_task(_self._run_canvas_job_safely, job.job_id)
     return CanvasRunResponse(job=job, document=document)
-
-
-@router.post(
-    "/canvas/projects/{project_id}/upscale/estimate",
-    response_model=CanvasUpscaleEstimateResponse,
-)
-def post_canvas_upscale_estimate(
-    project_id: str,
-    payload: CanvasUpscaleEstimateRequest,
-) -> CanvasUpscaleEstimateResponse:
-    """AI高清每档的预计费用：与 runs/upscale 共用源图、模型与尺寸解析，不建任务、不计费。"""
-    from character_workflow.lib.canvas_runs import CanvasRunCommandError, estimate_upscale_cost
-
-    estimates: dict[str, float | None] = {}
-    for target in dict.fromkeys(payload.targets):
-        try:
-            estimates[target] = estimate_upscale_cost(project_id, payload.surface_node_id, target)
-        except KeyError:
-            raise HTTPException(404, detail="找不到这个画布项目或图片节点") from None
-        except (CanvasRunCommandError, ValueError):
-            # 这一档提交时会被拒绝（无需放大、没配模型、尺寸不合法…）：不给价，点了由提交接口报原因。
-            estimates[target] = None
-    return CanvasUpscaleEstimateResponse(estimates=estimates)
 
 
 @router.post(

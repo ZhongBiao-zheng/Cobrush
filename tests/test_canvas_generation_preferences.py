@@ -3,7 +3,6 @@ import json
 from tests.local_client import LocalTestClient as TestClient
 
 from character_workflow.lib import data_root
-from character_workflow.lib.schemas import CANVAS_UPSCALE_DEFAULT_PROMPT
 from character_workflow.lib.canvas_runs import (
     _normalized_image_preference_params, _resolve_default_image_model,
 )
@@ -110,15 +109,30 @@ def test_generation_preferences_default_get_is_v2_and_does_not_write(isolated_da
             mode: {"selection": None, "params": {}}
             for mode in ("text", "image", "video", "audio", "music")
         },
-        "upscale": {
-            "tiers": {
-                target: {"selection": None, "quality": None, "prompt": CANVAS_UPSCALE_DEFAULT_PROMPT}
-                for target in ("2K", "4K", "8K")
-            },
-        },
         "updated_at": None,
     }
     assert not data_root.canvas_ui_file().exists()
+
+
+def test_generation_preferences_read_drops_retired_upscale_tiers(isolated_data_root):
+    """旧版 AI高清的档位偏好（upscale.tiers）随智能超清退役：读盘丢弃，不把整份偏好判成损坏。"""
+    path = data_root.canvas_ui_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "schema_version": 2,
+        "revision": 3,
+        "image_toolbar": {"tool_ids": ["upscale", "download"]},
+        "generation_defaults": {},
+        "upscale": {"tiers": {"2K": {"selection": None, "quality": "medium", "prompt": "旧提示词"}}},
+    }), encoding="utf-8")
+
+    response = _client(isolated_data_root).get("/api/canvas/ui-preferences")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["revision"] == 3
+    assert body["image_toolbar"]["tool_ids"] == ["upscale", "download"]
+    assert "upscale" not in body
 
 
 def test_generation_preferences_save_atomically_and_reject_stale_revision(isolated_data_root):

@@ -21,3 +21,6 @@ export const ARK_SEEDANCE_YUAN_PER_MILLION_TOKENS = prices.ARK_SEEDANCE_YUAN_PER
 // 阿里 DashScope 直连 HappyHorse：元 / 秒；t2v / i2v / r2v 同价。
 export const HAPPYHORSE_1_1_YUAN_PER_SECOND: Record<string, number> = prices.HAPPYHORSE_1_1_YUAN_PER_SECOND;
 export const HAPPYHORSE_1_0_YUAN_PER_SECOND: Record<string, number> = prices.HAPPYHORSE_1_0_YUAN_PER_SECOND;
+
+// 即梦智能超清：元 / 张，4K / 8K 同价，只在成功出图时计费（官方计费说明，2026-12-01 核实）。
+export const JIMENG_SMART_UPSCALE_YUAN_PER_IMAGE: number = prices.JIMENG_SMART_UPSCALE_YUAN_PER_IMAGE;

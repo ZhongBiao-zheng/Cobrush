@@ -217,6 +217,8 @@ class JobParams(BaseModel):
     mj_submit_uncertain: bool | None = None
     # EvoLink 的提交边界、原订单与下载进度；仅 runner 可写，不能复用到新订单。
     evolink_state: dict[str, Any] | None = None
+    # 即梦智能超清的提交恢复状态（task_id / uncertain / terminal），只由 caller 写。
+    jimeng_state: dict[str, Any] | None = None
     comfyui_resume: dict[str, str] | None = None
     # Canvas 多角度生成专用：结构化相机参数进入 Snapshot，caller 只消费最终 prompt。
     angle_horizontal: int | None = Field(default=None, ge=-60, le=60)
@@ -277,7 +279,8 @@ class JobParams(BaseModel):
     # 视频参数（kind=video）—— 做成一等公民以保证双端类型对齐
     seed: int | None = None
     duration: int | None = None            # 秒，1-60
-    resolution: str | None = None          # 480p | 720p | 1080p
+    resolution: str | None = None          # 480p | 720p | 1080p；智能超清为 4K | 8K
+    smart_upscale_detail: int | None = None  # 智能超清细节程度 0–100（只在画布请求边界校验）
     mode: str | None = None                # kling 生成档位 std | pro（≠ frame_mode）
     frame_mode: str | None = None          # auto | first | last | firstlast
     generate_audio: bool | None = None
@@ -719,68 +722,8 @@ class CanvasGenerationDefaults(BaseModel):
     music: CanvasMusicGenerationDefault = Field(default_factory=CanvasMusicGenerationDefault)
 
 
-# 源自画师资产库「通用高清-真实-Banana Pro」，去掉写实限定，卡通 / 矢量素材同样适用。
-CANVAS_UPSCALE_DEFAULT_PROMPT = (
-    "分析画面构图、光影、对比度、色彩饱和度与纯度。保持原有构图，保持原有背景不变，"
-    "保持与原图光影一致，无缝集成，完美融合，以原图风格为基础进行操作："
-    "不能缩放旋转画面，保持原有材质，保持明度不变，保持画面色相饱和度不变，"
-    "保持画面伽马值与对比度不变。按照以上指令基准守则进行以下操作："
-    "使图片变清晰，添加细节纹理，高清，4K，8K，超清画质，更精致的画质表现。"
-    "masterpiece, best quality, highres:1.2"
-)
-
-
-CanvasUpscaleTarget = Literal["2K", "4K", "8K"]
-CANVAS_UPSCALE_TARGETS: tuple[CanvasUpscaleTarget, ...] = ("2K", "4K", "8K")
-CANVAS_UPSCALE_LONG_EDGES: dict[str, int] = {"2K": 2048, "4K": 4096, "8K": 8192}
-
-
-class CanvasUpscaleTierPreferences(BaseModel):
-    """一个档位的 AI高清配置：模型、提示词、质量。
-
-    selection 为 None 时服务端自动选模（只有 2K / 4K 有 Nano Banana 自动路线）。
-    分辨率按模型族取：暴露 quality 的模型用 quality，按像素出图的模型直接用档位长边。
-    """
-    model_config = ConfigDict(extra="forbid", strict=True)
-    selection: CanvasGenerationModelSelection | None = None
-    quality: Literal["low", "medium", "high", "xhigh", "max", "auto"] | None = None
-    prompt: str = Field(default=CANVAS_UPSCALE_DEFAULT_PROMPT, max_length=4000)
-
-    @field_validator("prompt")
-    @classmethod
-    def default_when_blank(cls, value: str) -> str:
-        # 清空即恢复内置提示词，前端不必再持有第二份默认文案。
-        return value.strip() or CANVAS_UPSCALE_DEFAULT_PROMPT
-
-
-def _default_upscale_tiers() -> dict[CanvasUpscaleTarget, CanvasUpscaleTierPreferences]:
-    return {target: CanvasUpscaleTierPreferences() for target in CANVAS_UPSCALE_TARGETS}
-
-
-class CanvasUpscalePreferences(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-    tiers: dict[CanvasUpscaleTarget, CanvasUpscaleTierPreferences] = Field(
-        default_factory=_default_upscale_tiers,
-    )
-
-    @model_validator(mode="before")
-    @classmethod
-    def lift_single_model_shape(cls, value: object) -> object:
-        # 5.51.0 只存一个模型 + 一段提示词（`{selection, prompt}`），当时的 2K / 4K 都用它。
-        if isinstance(value, dict) and "tiers" not in value and {"selection", "prompt"} & set(value):
-            tier = {name: value[name] for name in ("selection", "prompt") if name in value}
-            return {"tiers": {target: dict(tier) for target in ("2K", "4K")}}
-        return value
-
-    @field_validator("tiers")
-    @classmethod
-    def every_tier_present(
-        cls, value: dict[CanvasUpscaleTarget, CanvasUpscaleTierPreferences],
-    ) -> dict[CanvasUpscaleTarget, CanvasUpscaleTierPreferences]:
-        return {
-            target: value.get(target) or CanvasUpscaleTierPreferences()
-            for target in CANVAS_UPSCALE_TARGETS
-        }
+# 即梦智能超清的档位（接口只支持 4K / 8K）；细节程度 0–100 由每次请求带上。
+CanvasUpscaleTarget = Literal["4K", "8K"]
 
 
 class CanvasUiPreferences(BaseModel):
@@ -789,7 +732,6 @@ class CanvasUiPreferences(BaseModel):
     revision: int = Field(default=0, ge=0)
     image_toolbar: CanvasImageToolbarPreferences
     generation_defaults: CanvasGenerationDefaults
-    upscale: CanvasUpscalePreferences = Field(default_factory=CanvasUpscalePreferences)
     updated_at: datetime | None = None
 
 
@@ -798,7 +740,6 @@ class CanvasUiPreferencesUpdate(BaseModel):
     expected_revision: int = Field(ge=0)
     image_toolbar: CanvasImageToolbarPreferences
     generation_defaults: CanvasGenerationDefaults
-    upscale: CanvasUpscalePreferences = Field(default_factory=CanvasUpscalePreferences)
 
 
 # 主题色：内置主题的 id 与名称和 web/src/lib/accentPresets.ts 一致（tests/test_accent_themes.py 对照）。
@@ -2460,19 +2401,8 @@ class CanvasUpscaleRunCreate(BaseModel):
     surface_node_id: str = Field(min_length=1, max_length=120)
     expected_revision: int = Field(ge=0)
     target: CanvasUpscaleTarget
-
-
-class CanvasUpscaleEstimateRequest(BaseModel):
-    """AI高清菜单的纯估价：与 CanvasUpscaleRunCreate 同一个源图节点，一次问几档；不建任务、不计费。"""
-    model_config = ConfigDict(extra="forbid")
-    surface_node_id: str = Field(min_length=1, max_length=120)
-    targets: list[CanvasUpscaleTarget] = Field(min_length=1, max_length=3)
-
-
-class CanvasUpscaleEstimateResponse(BaseModel):
-    """每档的预计费用（元，与 /api/pricing/estimate 同口径）；未计价或这一档提交会被拒绝时为 null。"""
-    model_config = ConfigDict(extra="forbid")
-    estimates: dict[CanvasUpscaleTarget, float | None]
+    # 细节生成程度（即梦 `scale`）：越高越允许补出新细节。
+    detail: int = Field(default=50, ge=0, le=100)
 
 
 class CanvasRunResponse(BaseModel):

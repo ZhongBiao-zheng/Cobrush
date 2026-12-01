@@ -5,7 +5,7 @@ import { imageControlCaps } from './imageControlCaps';
 import { normalizeImageSizeParams, prepareImageSizeSubmission } from './imageSizeMode';
 import { intersectImageCaps } from './modelRoutes';
 import { estimateGenerationCostForSubmission } from './generationCost';
-import { canvasGenerationModelSupportsMode, canvasUpscaleModelChoices } from '@/pages/canvasEditorModel';
+import { canvasGenerationModelSupportsMode } from '@/pages/canvasEditorModel';
 import { editModelChoices } from '@/components/canvas/imageEditGeometry';
 import { ModelPickerList } from '@/components/ModelPickerList';
 
@@ -28,7 +28,6 @@ describe('subscription image capabilities', () => {
   it('allows regular canvas generation without exposing unverified editing tools', () => {
     expect(canvasGenerationModelSupportsMode(key, key.models[0], 'image')).toBe(true);
     expect(editModelChoices([key])).toEqual([]);
-    expect(canvasUpscaleModelChoices([key])).toEqual([]);
   });
   it('records zero cost and labels the model as a subscription without a version claim', () => {
     expect(estimateGenerationCostForSubmission(key, 'gpt-image-2', 'image', { n: 1 })).toBe(0);

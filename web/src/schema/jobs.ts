@@ -53,6 +53,8 @@ export interface JobParams {
   mj_submission_ids?: string[];
   mj_submit_uncertain?: boolean;
   evolink_state?: Record<string, unknown>;
+  /** 即梦智能超清的提交恢复状态，只由服务端 caller 写。 */
+  jimeng_state?: Record<string, unknown>;
   comfyui_resume?: Record<string, string> | null;
   /** Canvas 多角度生成的服务端受控相机参数。 */
   angle_horizontal?: number;
@@ -139,6 +141,8 @@ export interface JobParams {
   seed?: number | null;
   duration?: number;
   resolution?: string;
+  /** 智能超清细节程度 0–100（即梦 `scale`）。 */
+  smart_upscale_detail?: number;
   mode?: string; // kling 生成档位 std|pro（≠ frame_mode）
   frame_mode?: 'auto' | 'first' | 'last' | 'firstlast';
   generate_audio?: boolean;

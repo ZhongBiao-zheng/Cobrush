@@ -23,7 +23,7 @@ interface ImageEditParams {
   source_width?: number; source_height?: number;
 }
 
-/** 局部修改 / 扩图 / AI高清 的结果 → 它的原图（扩图另带原图在结果画面里的位置）。
+/** 局部修改 / 扩图 / 智能超清 的结果 → 它的原图（扩图另带原图在结果画面里的位置）。
  *  其他来源的图没有「原图」可比，返回 null。 */
 export function canvasCompareSource(
   version: CanvasContentVersion | undefined,

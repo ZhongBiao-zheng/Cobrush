@@ -206,7 +206,6 @@ def test_image_size_and_canvas_rules_follow_the_template(client):
     assert normalize_image_size_params(key, "m1", params) == {
         "size_mode": "ratio", "ratio": "3:4", "resolution": "1K", "n": 2}
     assert canvas_runs._supports_canvas_image_generation(key, model)
-    assert canvas_runs._upscale_model_eligible(key, model)
 
     def image(order):
         return CanvasSnapshotInput(order=order, source="input_connection", node_id=f"n{order}",
@@ -223,7 +222,6 @@ def test_image_size_and_canvas_rules_follow_the_template(client):
     client.patch("/api/keys/vendor", json={"models": [
         {"id": "m1", "name": "M1", "protocol": "declarative", "declarative_id": other}]})
     key = keys.find_by_alias("vendor")
-    assert not canvas_runs._upscale_model_eligible(key, key.models[0])
     (data_root.config_dir() / "http-protocols" / f"{other}.json").write_text("{", encoding="utf-8")
     assert not canvas_runs._supports_canvas_image_generation(key, key.models[0])
 

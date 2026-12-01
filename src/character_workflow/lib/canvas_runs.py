@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import os
 import re
 import secrets
@@ -79,7 +78,6 @@ from character_workflow.lib.schemas import (
     CanvasSize,
     CanvasSnapshotInput,
     MJ_REFERENCE_ROLES,
-    CANVAS_UPSCALE_LONG_EDGES,
     CanvasTextNode,
     CanvasTextNodeData,
     CanvasTextRevision,
@@ -117,10 +115,8 @@ _REVERSE_PROMPT_PRESET_ID = "canvas.reverse_prompt"
 _REVERSE_PROMPT_PRESET_VERSION = 1
 _ANGLE_PROMPT_PRESET_ID = "canvas.angle_edit"
 _ANGLE_PROMPT_PRESET_VERSION = 1
-_UPSCALE_PROMPT_PRESET_ID = "canvas.upscale"
-_UPSCALE_PROMPT_PRESET_VERSION = 1
-# 只有 Nano Banana 有自动路线（quality 决定分辨率）；8K 超出 Gemini 上限，必须手选模型。
-_UPSCALE_AUTO_QUALITY: dict[str, str] = {"2K": "medium", "4K": "high"}
+_SMART_UPSCALE_PRESET_ID = "canvas.smart_upscale"
+_SMART_UPSCALE_PRESET_VERSION = 1
 # 提示词留空、只连了图片 / 视频 / 音频时发给模型的指令。
 _EMPTY_PROMPT_INSTRUCTION = "请根据参考素材进行创作。"
 _REVERSE_PROMPT = (
@@ -697,7 +693,10 @@ def _resolve_key_and_model(
         model = next((item for item in key.models if item.id == draft.model), None)
         if model is None:
             raise ValueError("所选模型不属于当前密钥")
-    kind = JobKind(model_modality(model, key))
+    modality = model_modality(model, key)
+    if modality == "tool":
+        raise ValueError("该模型只用于智能超清，不能用于生成")
+    kind = JobKind(modality)
     if kind.value != draft.mode:
         raise ValueError("所选模型与节点生成类型不匹配")
     return key, model, kind
@@ -2556,146 +2555,40 @@ def submit_angle_run(
         )
 
 
-def _nearest_ratio(width: int, height: int, ratios: list[str]) -> str:
-    """Pick the channel ratio closest to the source so the upscale keeps its composition."""
-    aspect = math.log(width / height)
+def _resolve_smart_upscale_key() -> tuple[KeySpec, ModelSpec]:
+    """智能超清用哪把 KEY：默认 Key 优先，第一把启用且带即梦智能超清模型的自定义供应商。"""
+    from character_workflow.lib.smart_upscale import is_smart_upscale_model
 
-    def distance(ratio: str) -> float:
-        ratio_width, ratio_height = ratio.split(":")
-        return abs(aspect - math.log(int(ratio_width) / int(ratio_height)))
-
-    return min((ratio for ratio in ratios if ":" in ratio), key=distance)
-
-
-def _upscale_model_eligible(key: KeySpec, model: ModelSpec) -> bool:
-    """AI高清可指定任何画布能运行、且吃参考图的图片模型；MJ 不收：无尺寸参数且固定出四宫格。"""
-    from character_workflow.lib.callers.openai_image import image_family, max_reference_images
-
-    if model.protocol == "declarative":
-        from character_workflow.lib.http_protocols import declared_for
-
-        declared = declared_for(model) or {}
-        return (_supports_canvas_image_generation(key, model)
-                and int(declared.get("reference_images") or 0) >= 1)
-    return (
-        _supports_canvas_image_generation(key, model)
-        and image_family(model.id) != "midjourney"
-        and max_reference_images(model.id) >= 1
-    )
-
-
-def _upscale_auto_candidate(key: KeySpec, model: ModelSpec) -> bool:
-    """未固定模型时只在 quality 可调的 Nano Banana 基础型号里挑（low=1K / medium=2K / high=4K）。"""
-    from character_workflow.lib.callers.openai_image import image_family, supports_image_quality
-
-    return (
-        _upscale_model_eligible(key, model)
-        and image_family(model.id) == "nano-banana"
-        and supports_image_quality(model.id)
-    )
-
-
-def _resolve_upscale_model(
-    target: str, *, width: int = 1024, height: int = 1024,
-    route_order: list[str] | None = None, consume: bool = False,
-) -> tuple[KeySpec, ModelSpec, str | None, str]:
-    """Key / model / quality / prompt for an AI 高清 run, following that tier's preference.
-
-    档位固定了模型就只用它，失效报 stale；没固定则自动挑：默认 Key 优先、同一 Key 内 Pro 优先。
-    """
-    from character_workflow.lib.callers.openai_image import normalized_model_id
-
-    try:
-        tier = read_canvas_ui_preferences().upscale.tiers[target]
-    except CanvasUiPreferencesError as error:
-        raise CanvasRunCommandError(
-            "canvas_ui_preferences_invalid",
-            "画布生成偏好文件损坏，请先在画布中重新保存生成偏好。",
-        ) from error
-    keys = _keys_default_first()
-    if tier.selection is not None:
-        preview = _selected_key_and_model(tier.selection, "image", params={
-            "n": 1, "quality": tier.quality, "resolution": target, "reference_images": ["source"],
-        })
-        params = {"n": 1, "quality": tier.quality, "resolution": target}
-        if preview is not None:
-            params.update(_upscale_size_params(*preview, target, width, height, tier.quality))
-        params["reference_images"] = ["source"]
-        selected = _selected_key_and_model(tier.selection, "image", params=params,
-                                          route_order=route_order, consume=consume)
-        if selected is not None and _upscale_model_eligible(*selected):
-            return *selected, tier.quality, tier.prompt
-        raise CanvasRunCommandError(
-            "canvas_upscale_model_stale",
-            f"已保存的 {target} 档 AI高清模型不再可用，请在生成偏好里重新选择。",
-        )
-    auto_quality = _UPSCALE_AUTO_QUALITY.get(target)
-    if auto_quality is None:
-        raise CanvasRunCommandError(
-            "canvas_upscale_model_missing",
-            f"{target} 档尚未配置 AI高清模型，请在生成偏好里选择。",
-        )
-    for key in keys:
-        candidates = [model for model in key.models if _upscale_auto_candidate(key, model)]
-        if candidates:
-            model = min(
-                candidates,
-                key=lambda item: 0 if "pro" in f"{normalized_model_id(item.id)} {item.name}".lower() else 1,
-            )
-            return key, model, tier.quality or auto_quality, tier.prompt
+    for key in _keys_default_first():
+        if not key.enabled or key.provider != "custom" or not key.access_key:
+            continue
+        model = next((item for item in key.models if is_smart_upscale_model(item.id)), None)
+        if model is not None:
+            return key, model
     raise CanvasRunCommandError(
-        "canvas_upscale_model_missing",
-        f"{target} 档尚未配置 AI高清模型：没有可自动选择的 Nano Banana 模型，请在生成偏好里设置。",
+        "canvas_smart_upscale_unconfigured",
+        "尚未接入即梦 AI，请先在设置里添加供应商。",
     )
 
 
-def _upscale_size_params(
-    key: KeySpec,
-    model: ModelSpec,
-    target: str,
-    width: int,
-    height: int,
-    quality: str | None,
-) -> dict[str, Any]:
-    """分辨率按模型族取：比例族（Nano Banana / OpenRouter）靠 quality 或分辨率档，像素族直接按档位长边等比算尺寸。"""
-    from character_workflow.lib.callers.openai_image import supports_image_quality
-    from character_workflow.lib.image_size_catalog import image_size_options, is_nano_image_size_model
-
-    key, model = size_channel(key, model)
-    options = image_size_options(key.provider, key.base_url, model.id)
-    params: dict[str, Any] = {"n": 1, "ratio": _nearest_ratio(width, height, options["ratios"])}
-    if quality and supports_image_quality(model.id):
-        params["quality"] = quality
-    if key.provider == "openrouter":
-        if target in options["resolutions"]:
-            params["resolution"] = target
-        return params
-    if is_nano_image_size_model(model.id):
-        return params
-    scale = CANVAS_UPSCALE_LONG_EDGES[target] / max(width, height)
-    params["size_mode"] = "custom"
-    params["size"] = f"{max(1, round(width * scale))}x{max(1, round(height * scale))}"
-    return params
-
-
-def _plan_upscale_unlocked(
+def _plan_smart_upscale_unlocked(
     project_id: str,
     current: CanvasDocument,
     surface_node_id: str,
     target: str,
-    *,
-    route_order: list[str] | None,
-    consume: bool,
-) -> tuple[CanvasImageNode, list[CanvasSnapshotInput], KeySpec, ModelSpec, str, JobParams]:
-    """AI高清的源图、模型、尺寸与参考图：提交（submit_upscale_run）与纯估价（estimate_upscale_cost）共用这一份。"""
-    long_edge = CANVAS_UPSCALE_LONG_EDGES.get(target)
+    detail: int,
+) -> tuple[CanvasImageNode, list[CanvasSnapshotInput], KeySpec, ModelSpec, JobParams]:
+    """智能超清的源图、KEY 与参数（提交前全部校验完，任何一项不合格都不建任务、不计费）。"""
+    from character_workflow.lib.smart_upscale import SMART_UPSCALE_LONG_EDGES, aspect_supported
+
+    long_edge = SMART_UPSCALE_LONG_EDGES.get(target)
     if long_edge is None:
-        raise CanvasRunCommandError("canvas_upscale_target_invalid", "放大只支持 2K / 4K / 8K。")
+        raise CanvasRunCommandError("canvas_upscale_target_invalid", "智能超清只支持 4K / 8K。")
     surface = next((node for node in current.nodes if node.id == surface_node_id), None)
     if not isinstance(surface, CanvasImageNode) or not surface.data.current_version_id:
         raise CanvasRunCommandError(
             "canvas_upscale_source_missing",
-            "请选择一个已有内容的图片节点再放大。",
+            "请选择一个已有内容的图片节点再超清。",
         )
     source = current.content_versions.get(surface.data.current_version_id)
     if not isinstance(source, CanvasMediaVersion) or source.kind != "image":
@@ -2720,40 +2613,17 @@ def _plan_upscale_unlocked(
     if max(width, height) >= long_edge:
         raise CanvasRunCommandError(
             "canvas_upscale_not_needed",
-            f"原图长边已达到 {max(width, height)}px，不需要放大到 {target}。",
+            f"原图长边已达到 {max(width, height)}px，不需要超清到 {target}。",
         )
-    key, model, quality, prompt = _resolve_upscale_model(
-        target, width=width, height=height, route_order=route_order, consume=consume,
-    )
-    try:
-        job_params = _normalized_image_preference_params(
-            key, model, _upscale_size_params(key, model, target, width, height, quality),
+    if not aspect_supported(width, height):
+        raise CanvasRunCommandError(
+            "canvas_upscale_ratio_unsupported",
+            "原图宽高比超出 1:3 – 3:1，智能超清不支持。",
         )
-    except ValueError as error:
-        raise CanvasRunCommandError("canvas_upscale_size_invalid", str(error)) from error
-    _validate_input_capabilities(model, JobKind.IMAGE, inputs, job_params)
-    job_params.reference_images = paths["image"]
-    return surface, inputs, key, model, prompt, job_params
-
-
-def estimate_upscale_cost(project_id: str, surface_node_id: str, target: str) -> float | None:
-    """AI高清一档的预计费用（与 /api/pricing/estimate 同口径）。
-
-    与提交走同一份 `_plan_upscale_unlocked`：源图算一张参考图、档位尺寸、模型与路由解析都一样；
-    不建任务、不计费，也不推进自动路由的轮转（consume=False）。拿不到价格返回 None；
-    项目或节点不存在抛 KeyError。
-    """
-    from character_workflow.lib.generation_pricing import estimate_submission
-
-    with file_lock(canvas_project_lock_path(project_id)):
-        current = _read_document_unlocked(project_id)
-        # 节点不存在是 404（契约）；节点在但不能放大（没内容、无需放大、没配模型）才是「这一档无价」。
-        if not any(node.id == surface_node_id for node in current.nodes):
-            raise KeyError(surface_node_id)
-        _, _, key, model, _, job_params = _plan_upscale_unlocked(
-            project_id, current, surface_node_id, target, route_order=None, consume=False,
-        )
-    return estimate_submission(key, model.id, "image", job_params.model_dump(mode="json", exclude_none=True))
+    key, model = _resolve_smart_upscale_key()
+    job_params = JobParams(n=1, resolution=target, smart_upscale_detail=detail,
+                           reference_images=paths["image"])
+    return surface, inputs, key, model, job_params
 
 
 def submit_upscale_run(
@@ -2761,39 +2631,24 @@ def submit_upscale_run(
     surface_node_id: str,
     expected_revision: int,
     target: str,
+    detail: int,
 ) -> tuple[Job, CanvasDocument]:
-    """Freeze one owned image into a fixed-prompt image Run at the tier's resolution."""
-    if target not in CANVAS_UPSCALE_LONG_EDGES:
-        raise CanvasRunCommandError("canvas_upscale_target_invalid", "放大只支持 2K / 4K / 8K。")
+    """Freeze one owned image into a 即梦智能超清 Run at the requested resolution."""
     with file_lock(canvas_project_lock_path(project_id)):
         recover_canvas_transactions_unlocked(project_id)
         current = _read_document_unlocked(project_id)
         if current.revision != expected_revision:
             raise RuntimeError(f"revision_conflict:{current.revision}")
-        route_order: list[str] = []
-        surface, inputs, key, model, prompt, job_params = _plan_upscale_unlocked(
-            project_id, current, surface_node_id, target, route_order=route_order, consume=True,
+        surface, inputs, key, model, job_params = _plan_smart_upscale_unlocked(
+            project_id, current, surface_node_id, target, detail,
         )
         normalized = job_params.model_dump(mode="json", exclude_none=True)
         normalized.pop("reference_images", None)
-        if route_order:
-            selection = read_canvas_ui_preferences().upscale.tiers[target].selection
-            job_params.route_id = selection.model
-            job_params.route_order = route_order
         normalized.update({
-            "preset_id": _UPSCALE_PROMPT_PRESET_ID,
-            "preset_version": _UPSCALE_PROMPT_PRESET_VERSION,
+            "preset_id": _SMART_UPSCALE_PRESET_ID,
+            "preset_version": _SMART_UPSCALE_PRESET_VERSION,
             "upscale_target": target,
         })
-        result_draft = CanvasGenerationDraft(
-            mode="image",
-            prompt=prompt,
-            input_policy="all_connected",
-            model=model.id,
-            alias=key.alias,
-            params=job_params.model_copy(update={"reference_images": None}),
-            updated_at=_now(),
-        )
         return _commit_frozen_run(
             project_id,
             current,
@@ -2802,14 +2657,16 @@ def submit_upscale_run(
             model,
             JobKind.IMAGE,
             mode="image",
-            final_prompt=prompt,
+            # 不发给厂商（智能超清不吃提示词），只让生成记录与历史里看得出这是哪一档超清。
+            final_prompt=f"智能超清 {target}",
             input_policy="all_connected",
             normalized=normalized,
             job_params=job_params,
             inputs=inputs,
             requested_count=1,
             result_title=f"{surface.title} {target}",
-            result_draft=result_draft,
+            # 结果节点不带生成草稿：智能超清的模型不能用来生成，再超清从工具栏发起。
+            result_draft=None,
             allow_surface_reuse=False,
             transaction_kind="upscale",
         )

@@ -107,6 +107,8 @@ def _routes(database: KeysDB) -> list[ModelRoute]:
             continue
         for model in key.models:
             modality = model_modality(model, key)
+            if modality == "tool":
+                continue
             members = grouped.setdefault((modality, route_id(model, key)), [])
             # 同一 KEY 下重复登记同一模型时只取第一条，组内一个 KEY 只出现一次。
             if any(member.alias == key.alias for member in members):

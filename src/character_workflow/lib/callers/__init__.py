@@ -34,6 +34,10 @@ def _provider_render(key: _keys.KeySpec, model: str = ""):
 
     Re-read via attribute so monkeypatch on provider `render` takes effect.
     """
+    from character_workflow.lib.smart_upscale import is_smart_upscale_model
+    if key.provider == "custom" and is_smart_upscale_model(model):
+        from .jimeng_upscale import render as smart_upscale
+        return smart_upscale
     if key.provider == "custom" and _is_declarative(key, model):
         from .declarative import render_image
         return render_image

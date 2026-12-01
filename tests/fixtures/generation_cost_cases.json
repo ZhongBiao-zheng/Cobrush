@@ -3071,5 +3071,27 @@
       "text_length": 20
     },
     "expected": null
+  },
+  {
+    "request": {
+      "kind": "image",
+      "n": 1,
+      "resolution": "8K",
+      "provider": "custom",
+      "base_url": "https://openapi.cv.volces.com",
+      "model_id": "jimeng_i2i_seed3_tilesr_cvtob"
+    },
+    "expected": 0.4
+  },
+  {
+    "request": {
+      "kind": "image",
+      "n": 1,
+      "resolution": "4K",
+      "provider": "custom",
+      "base_url": "https://relay.example.com",
+      "model_id": "jimeng_i2i_seed3_tilesr_cvtob"
+    },
+    "expected": null
   }
 ]

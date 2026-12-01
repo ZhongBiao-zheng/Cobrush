@@ -39,6 +39,7 @@ const PARAM_LABELS: Record<string, string> = {
   angle_pitch: '俯仰角度',
   angle_distance: '镜头距离',
   angle_wide: '广角',
+  smart_upscale_detail: '细节程度',
   bot_type: 'Midjourney 类型',
   mj_version: 'Midjourney 版本',
   mj_stylize: '风格化',

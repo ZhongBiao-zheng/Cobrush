@@ -523,6 +523,7 @@ def clone_job_for_retry(job_id: str) -> Job:
         "mj_submission_ids": None,
         "mj_submit_uncertain": None,
         "evolink_state": None,
+        "jimeng_state": None,
         "comfyui_resume": None,
         # 「自动」重试从组内顺序重新开始，不沿用上一单已经换掉的供应商。
         "route_tried": None,

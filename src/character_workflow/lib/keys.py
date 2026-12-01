@@ -291,8 +291,16 @@ def _migrate_legacy_providers(raw: object) -> None:
             row["provider"] = "custom"
 
 
-def model_modality(spec: ModelSpec, key: KeySpec) -> ModelModality:
-    """模型级标注优先；未标注时按 key 级 modalities 兜底（与前端 modelModality 同义）。"""
+def model_modality(spec: ModelSpec, key: KeySpec) -> ModelModality | Literal["tool"]:
+    """模型级标注优先；未标注时按 key 级 modalities 兜底（与前端 modelModality 同义）。
+
+    单项工具模型（即梦智能超清）返回 "tool"：只给对应工具用，不进生成模型列表与自动路由。
+    "tool" 只在这里算出来，不写进 keys.json，旧版读到的仍是 image。
+    """
+    from character_workflow.lib.smart_upscale import is_smart_upscale_model
+
+    if is_smart_upscale_model(spec.id):
+        return "tool"
     if spec.modality is not None:
         return spec.modality
     modalities = set(key.modalities)
