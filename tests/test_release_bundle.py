@@ -131,6 +131,9 @@ def versioned_bundle(tmp_path, monkeypatch):
         (payload / "app/scripts/bootstrap.py").touch()
         (payload / "VERSION").write_text(version, encoding="utf-8")
     old = root / "versions/5.129.0"
+    # 启动分派用例不测冷启动切换（见 tests/test_bundle_cold_update.py）：较高的下载版本标为已拉黑。
+    (root / "updates").mkdir()
+    (root / "updates/blocked.json").write_text('{"5.129.1": "test"}', encoding="utf-8")
     (root / "current").write_text("5.129.0\n", encoding="utf-8")
     (root / "last-good").write_text("5.129.0\n", encoding="utf-8")
     monkeypatch.setattr(boot, "PLUGIN_DIR", old / "app")

@@ -344,7 +344,13 @@ class BundleDownloader:
                     return self._state("blocked", version, reason=reason)
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 if destination.exists():
-                    shutil.rmtree(destination)
+                    # 冷启动会把 versions/ 里的目录当作已就绪的新版；先整体挪出再删，
+                    # 中途退出也不会留下删了一半、看起来完整的版本目录。
+                    aside = self.updates / f"{version}.old"
+                    if aside.exists():
+                        shutil.rmtree(aside)
+                    destination.replace(aside)
+                    shutil.rmtree(aside, ignore_errors=True)
                 staging.replace(destination)
                 with file_lock(self.updates / "blocked.lock"):
                     blocked = _read_json(self.updates / "blocked.json")

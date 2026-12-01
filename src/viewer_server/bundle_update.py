@@ -289,37 +289,117 @@ def apply_update(root: Path, runtime: Path, to: str, update_id: str) -> int:
             return 1
 
 
+COLD_UPDATE_RECORD = "updates/cold-update.json"
+
+
+def _read_blocked(root: Path) -> dict:
+    """黑名单不存在算空；存在却读不出时报错，不能当成「没有拉黑」去切一个坏版本。"""
+    path = root / "updates/blocked.json"
+    if not path.exists():
+        return {}
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise ValueError("黑名单 blocked.json 读不出") from exc
+    if not isinstance(value, dict):
+        raise ValueError("黑名单 blocked.json 格式不对")
+    return value
+
+
+def downloaded_version(root: Path, old: str) -> str | None:
+    """比 `old` 新、没被拉黑、目录完整的最新已下载版本。
+
+    下载器只在校验和启动探测都通过后才把版本目录移进 versions/，所以目录本身就是「已就绪」的
+    凭据；不看 state.json——下一版开始下载时它会被改成 downloading，下载中途退出就一直停在那里。
+    """
+    blocked = _read_blocked(root)
+    try:
+        names = [folder.name for folder in (root / "versions").iterdir()]
+    except OSError:
+        return None
+    best = None
+    for name in names:
+        if not VERSION.fullmatch(name) or name in blocked or version_key(name) <= version_key(old):
+            continue
+        try:
+            _payload(root, name)
+        except (OSError, ValueError):
+            continue
+        if best is None or version_key(name) > version_key(best):
+            best = name
+    return best
+
+
+def _record_cold(root: Path, result: str, old: str, to: str | None, reason: str = "") -> None:
+    """每次冷启动判定都落盘：没有新版、没切（原因）、切成功、切失败可以区分开。
+
+    记录写不进去（只读安装目录、输出流已关）不影响启动。"""
+    try:
+        atomic_write_json(root / COLD_UPDATE_RECORD, {
+            "checked_at": time.time(), "result": result, "from": old, "to": to, "reason": reason,
+        })
+    except OSError:
+        pass
+    if result in {"skipped", "failed"}:
+        try:
+            print(f"已下载的新版 {to or ''} 未切换：{reason}", file=sys.stderr)
+        except (OSError, ValueError):
+            pass
+
+
 def apply_downloaded(root: Path, runtime: Path) -> bool:
     """冷启动时把已下载好的新版切上去：没有在跑的服务，就没有要等的任务和要打断的人。
 
     走与应用内更新同一个事务（两段报到都通过才确认，否则回到原版本并拉黑该版本）。
-    返回 True 表示事务已经让某个版本的服务跑起来了。
+    返回 True 表示事务已经让某个版本的服务跑起来了。判定结果写在 updates/cold-update.json。
     """
     import uuid
 
-    state = read_json(root / "updates/state.json")
-    to, old = state.get("to"), _pointer(root, "last-good")
-    if state.get("status") != "ready" or not isinstance(to, str) or not VERSION.fullmatch(to):
-        return False
-    if not old or version_key(to) <= version_key(old) or pending_update(root):
+    old = _pointer(root, "last-good")
+    if not old:
+        _record_cold(root, "skipped", old, None, "last-good 无效")
         return False
     try:
-        _payload(root, to)
-    except (OSError, ValueError):
+        to = downloaded_version(root, old)
+    except ValueError as exc:
+        _record_cold(root, "skipped", old, None, str(exc))
+        return False
+    if to is None:
+        _record_cold(root, "none", old, None)
+        return False
+    if pending_update(root):
+        _record_cold(root, "skipped", old, to, "有未完成的更新事务")
         return False
     pid = read_pid(runtime)
-    if (pid is not None and _is_alive(pid)) or update_running(runtime):
+    if pid is not None and _is_alive(pid):
+        _record_cold(root, "skipped", old, to, f"服务进程 {pid} 仍在运行")
+        return False
+    if update_running(runtime):
+        _record_cold(root, "skipped", old, to, "另一个更新正在执行")
         return False
     update_id = uuid.uuid4().hex
-    atomic_write_json(root / "updates/pending.json", {
-        "update_id": update_id, "from": old, "to": to, "started_at": time.time(),
-        "from_instance": None, "service_mode": False,
-    }, durable=True)
-    apply_update(root, runtime, to, update_id)
-    if pending_update(root).get("update_id") == update_id:
-        # 没拿到执行锁，什么也没切；撤掉这条事务，交给正常启动。
-        (root / "updates/pending.json").unlink(missing_ok=True)
+    try:
+        atomic_write_json(root / "updates/pending.json", {
+            "update_id": update_id, "from": old, "to": to, "started_at": time.time(),
+            "from_instance": None, "service_mode": False,
+        }, durable=True)
+    except OSError as exc:
+        # 事务还没建立：照常启动已确认的版本。
+        _record_cold(root, "skipped", old, to, f"写不进更新事务：{exc}")
         return False
+    code = apply_update(root, runtime, to, update_id)
+    if pending_update(root).get("update_id") == update_id and _pointer(root, "last-good") == old:
+        # 没拿到执行锁，什么也没切；撤掉这条事务，交给正常启动。
+        # last-good 已是新版时事务已提交、只差收尾，pending 留给 recover_pending。
+        (root / "updates/pending.json").unlink(missing_ok=True)
+        _record_cold(root, "skipped", old, to, "没拿到更新执行锁")
+        return False
+    if code == 0:
+        _record_cold(root, "applied", old, to)
+    else:
+        result = read_json(runtime / "update-result.json")
+        reason = str(result.get("reason") or "") if result.get("update_id") == update_id else ""
+        _record_cold(root, "failed", old, to, reason or "新版未能启动，已回到原版本")
     return _server_alive(runtime, read_instance(runtime))
 
 
