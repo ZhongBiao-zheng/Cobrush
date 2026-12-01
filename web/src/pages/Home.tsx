@@ -129,8 +129,8 @@ export function Home() {
 
   return (
     <div className="relative isolate px-8 pb-12" aria-label="作品集首页">
-      {/* 波点铺满整页（含作品墙），垫在所有内容下面 */}
-      <HomeDottedBackground className="-z-10" />
+      {/* 波点垫在所有内容下面；看大图时停帧 */}
+      <HomeDottedBackground className="-z-10" paused={viewing !== null} />
 
       {/* ========== Studio 区域 ========== */}
       <section className="relative min-h-[520px] flex items-center justify-center">

@@ -39,9 +39,14 @@ const ALLOWLIST: AllowEntry[] = [
     reason: '品牌字标 "Cobrush" 固定 24px serif —— 唯一介于 base 与 display 之间的例外',
   },
   {
-    file: 'components/HomeDottedBackground.tsx',
-    pattern: 'ctx.fillStyle',
-    reason: 'canvas 逐点填充色由 rgb 数值动态拼成，无法走 class token —— 基础色已读 --foreground 跟随主题',
+    file: 'components/reactbits/DotGrid.tsx',
+    pattern: "baseColor = '#",
+    reason: 'React Bits 官方组件原样引入的默认值；首页调用时传主题色（.home-dot-grid-palette）',
+  },
+  {
+    file: 'components/reactbits/DotGrid.tsx',
+    pattern: "activeColor = '#",
+    reason: 'React Bits 官方组件原样引入的默认值；首页调用时传主题色（.home-dot-grid-palette）',
   },
   {
     file: 'components/ui/icons.tsx',

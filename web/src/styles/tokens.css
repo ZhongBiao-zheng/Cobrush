@@ -216,15 +216,14 @@
 }
 
 @layer utilities {
-  /* 首页波点底层：22px 网格、1px 半径、前景色 7%，铺满整页并跟内容一起滚动。
-     光标高斯光斑由 HomeDottedBackground.tsx 的 canvas 叠加，两者网格对齐（点心在 11 + 22k）。 */
-  .home-dots {
-    background-image: radial-gradient(
-      circle at 11px 11px,
-      color-mix(in srgb, var(--foreground) 7%, transparent) 1px,
-      transparent 1.5px
-    );
-    background-size: 22px 22px;
+  /* 首页波点（HomeDottedBackground → React Bits DotGrid）的两种颜色，JS 读出后转 hex 交给 WebGL。
+     DotGrid 再整体乘 0.55 不透明度：静止点约等于前景 7%，被光标推动的点混向主题主色。 */
+  .home-dot-grid-palette {
+    --home-dot-base: color-mix(in oklab, var(--foreground) 13%, var(--background));
+    --home-dot-active: color-mix(in oklab, var(--primary) 80%, var(--background));
+  }
+  :root.light .home-dot-grid-palette {
+    --home-dot-active: oklch(from var(--primary) 0.52 c h);
   }
 
   /* 隐藏滚动条但保留可滚动（窄屏 swipe 兜底）。导航横向容器专用：
