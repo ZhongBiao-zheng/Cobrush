@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import time
 from datetime import datetime, timezone
 from io import BytesIO
 
@@ -317,7 +318,7 @@ def test_8k_square_result_still_gets_a_thumbnail(tmp_path):
     assert thumbnail is not None and Image.open(thumbnail).size == (2048, 2048)
 
 
-def test_render_queues_while_jimeng_concurrency_is_full(jimeng, tmp_path, monkeypatch):
+def test_render_resubmits_when_another_device_holds_the_concurrency(jimeng, tmp_path, monkeypatch):
     monkeypatch.setattr(jimeng_upscale, "_THROTTLE_RETRY_INTERVAL", 0)
     calls: list[dict] = []
     monkeypatch.setattr(jimeng_upscale.requests, "post", _fake_post([
@@ -332,11 +333,11 @@ def test_render_queues_while_jimeng_concurrency_is_full(jimeng, tmp_path, monkey
     jimeng_upscale.render(model=SMART_UPSCALE_MODEL_ID, alias=SMART_UPSCALE_ALIAS, output_dir=tmp_path,
                           params=params, on_phase=phases.append)
 
-    assert phases[:2] == ["queued:1", "sent"]
+    assert phases[0] == "sent"
     assert [call["url"].split("Action=")[1].split("&")[0] for call in calls] == [
         "CVSync2AsyncSubmitTask", "CVSync2AsyncSubmitTask", "CVSync2AsyncGetResult"]
     assert params["jimeng_state"]["task_id"] == "T3"
-    assert jimeng_upscale._waiting == []
+    assert not jimeng_upscale._slot.locked()
 
 
 def test_stop_while_queued_does_not_resubmit(jimeng, tmp_path, monkeypatch):
@@ -352,3 +353,46 @@ def test_stop_while_queued_does_not_resubmit(jimeng, tmp_path, monkeypatch):
 
     assert len(calls) == 1
     assert params["jimeng_state"] == {}
+
+
+def test_second_job_waits_locally_without_calling_jimeng(jimeng, tmp_path, monkeypatch):
+    """即梦免费试用并发为 1：后来的任务在本机排队，轮到之前一个请求都不发。"""
+    import threading
+
+    first_polling = threading.Event()
+    release_first = threading.Event()
+    calls: list[dict] = []
+    done = {"status": "done", "binary_data_base64": [base64.b64encode(_png(10, 10)).decode()]}
+
+    def post(url, headers=None, data=None, **kwargs):
+        body = json.loads(data)
+        calls.append({"action": url.split("Action=")[1].split("&")[0], "task": body.get("task_id")})
+        if "task_id" not in body:
+            return _Response(200, {"code": 10000, "data": {"task_id": f"T{len(calls)}"}})
+        if body["task_id"] == "T1" and not release_first.is_set():
+            first_polling.set()
+            release_first.wait(5)
+        return _Response(200, {"code": 10000, "data": done})
+
+    monkeypatch.setattr(jimeng_upscale.requests, "post", post)
+    phases: list[str] = []
+    first = threading.Thread(target=lambda: jimeng_upscale.render(
+        model=SMART_UPSCALE_MODEL_ID, alias=SMART_UPSCALE_ALIAS, output_dir=tmp_path / "a",
+        params={"reference_images": [str(jimeng)], "resolution": "4K"}))
+    second = threading.Thread(target=lambda: jimeng_upscale.render(
+        model=SMART_UPSCALE_MODEL_ID, alias=SMART_UPSCALE_ALIAS, output_dir=tmp_path / "b",
+        params={"reference_images": [str(jimeng)], "resolution": "8K"}, on_phase=phases.append))
+    first.start()
+    assert first_polling.wait(5)
+    second.start()
+    deadline = time.monotonic() + 5
+    while "queued:1" not in phases and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+    assert phases == ["queued:1"]
+    assert [call["action"] for call in calls] == ["CVSync2AsyncSubmitTask", "CVSync2AsyncGetResult"]
+    release_first.set()
+    first.join(5)
+    second.join(5)
+    assert [call["action"] for call in calls].count("CVSync2AsyncSubmitTask") == 2
+    assert phases[-1] == "downloading" and not jimeng_upscale._slot.locked()

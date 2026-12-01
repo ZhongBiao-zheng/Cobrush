@@ -834,7 +834,7 @@ Service `cv`，签 `content-type;host;x-content-sha256;x-date`），`POST https:
 提交（`binary_data_base64` 一张原图、`resolution` 4k / 8k、`scale` = detail），再轮询 `Action=CVSync2AsyncGetResult`（`req_json` 显式
 `{"return_url": false}`，结果直接取 base64 PNG，省掉 CDN 下载）。原图是合规 JPEG / PNG（≤ 4.7MB、≤ 4096²、无 EXIF 旋转）时原样发，
 否则缩到 4096 内并转码。提交只发一次：发送前把 `params.jimeng_state.uncertain` 落盘，拿到 task_id 后改写；同一 Job 再跑时凭
-task_id 续查，`uncertain` 而无 task_id 时报「提交结果未确认」不重发。并发或 QPS 超限（50429 / 50430 / HTTP 429）时上游没受理、不计费：本机排队，`progress_phase = queued:N` 显示位次，每 5 秒重提，最长 15 分钟，停止即放弃。失败节点的「重试」按快照里的 `upscale_target` / `smart_upscale_detail` 重新提交，提交成功后收起这张失败结果（同 dismiss）。4xx 与业务错误码按接口文档翻成中文（审核未过、限流、
+task_id 续查，`uncertain` 而无 task_id 时报「提交结果未确认」不重发。本机同一时间只让一个智能超清任务提交与轮询（即梦免费试用并发为 1，付费账号多为 1–2）：其余任务在本机等，`progress_phase = queued:N` 显示位次，轮到前不发请求，停止即退出队列。别的设备占着并发时仍会被限流（50429 / 50430 / HTTP 429，上游没受理、不计费），每 5 秒重提，最长 15 分钟。失败节点的「重试」按快照里的 `upscale_target` / `smart_upscale_detail` 重新提交，提交成功后收起这张失败结果（同 dismiss）。4xx 与业务错误码按接口文档翻成中文（审核未过、限流、
 密钥无效），5xx 与断连按 `task_submission` 归为未确认。价格 0.4 元 / 张（4K / 8K 同价，只在官方入口计价，
 `generation_prices.json` 的 `JIMENG_SMART_UPSCALE_YUAN_PER_IMAGE`；Job 运行时由 `job_runner._freeze_estimated_cost` 直接按此价冻结）。
 `visual.volcengineapi.com` 在直连白名单里。不做：API Key（`openapi.cv.volces.com`）入口、局域网网关共享、水印与隐式标识参数（接口默认不加水印）。

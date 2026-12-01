@@ -13,7 +13,7 @@ Tuzi、OpenAI-HK 与 TokenDance 使用本机同步快照；Tuzi 和 OpenAI-HK �
 | TokenDance（全部模型） | 不入价格表，见下方「TokenDance 实时同步」 | 按其接口：元 / 张、元 / 百万输出 token、元 / 秒 |
 | 火山 Ark Seedream | `ARK_SEEDREAM_YUAN_PER_IMAGE` | 元 / 张；`[[像素上限, 单价], ...]` 按输出总像素分档（5.5：≤2.61M 0.13、≤4.63M 0.23；5.0 Pro：0.30 / 0.60；2026-11-13 Ark 价格页），参考图附加费不计入预计 |
 | 火山 Ark Seedance | `ARK_SEEDANCE_YUAN_PER_MILLION_TOKENS` | 元 / 百万输出 token |
-| 即梦 AI 智能超清 | `JIMENG_SMART_UPSCALE_YUAN_PER_IMAGE` | 元 / 张，0.4；4K / 8K 同价，按调用次数、成功才扣费（2026-12-01 [即梦计费说明](https://docs.volcengine.com/docs/jimeng-ai/jimeng-ai-image-generation-billing-instructions)）；只匹配 `visual.volcengineapi.com` 入口；账单实测待补 |
+| 即梦 AI 智能超清 | `JIMENG_SMART_UPSCALE_YUAN_PER_IMAGE` | 元 / 张，0.4；4K / 8K 同价，按调用次数、成功才扣费（2026-12-01 [即梦计费说明](https://docs.volcengine.com/docs/jimeng-ai/jimeng-ai-image-generation-billing-instructions)）；只匹配 `visual.volcengineapi.com` 入口；免费试用每个账号 200 次、并发 1（2026-12-01 飙哥账号所见），试用期内实际不扣费；账单实测待补 |
 | 阿里 DashScope HappyHorse | `HAPPYHORSE_1_0_YUAN_PER_SECOND`、`HAPPYHORSE_1_1_YUAN_PER_SECOND` | 元 / 秒 |
 
 ## TokenDance 实时同步：2026-10-25 起
