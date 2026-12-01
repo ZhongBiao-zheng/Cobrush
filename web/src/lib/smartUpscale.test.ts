@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Job } from '@/schema/jobs';
-import { parseSmartUpscaleChoice, smartUpscaleAspectSupported, smartUpscaleCost, smartUpscaleRetryChoice } from './smartUpscale';
+import { estimateGenerationCost } from './generationCost';
+import { parseSmartUpscaleChoice, smartUpscaleAspectSupported, SMART_UPSCALE_MODEL_ID, smartUpscaleRetryChoice } from './smartUpscale';
 
 describe('smart upscale', () => {
+  // 界面不显示价格，但价表仍按每张 0.4 元（与服务端 generation_pricing 一致）。
   it('prices one image from the shared price table', () => {
-    expect(smartUpscaleCost()).toBe(0.4);
+    expect(estimateGenerationCost({
+      provider: { provider: 'custom', baseUrl: 'https://visual.volcengineapi.com' },
+      model: { id: SMART_UPSCALE_MODEL_ID },
+      kind: 'image',
+      count: 1,
+    })).toBe(0.4);
   });
 
   it('accepts only 1:3 – 3:1 sources', () => {

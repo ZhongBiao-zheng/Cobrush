@@ -116,7 +116,7 @@ import { localComfyUrl, useComfyStatus } from '@/lib/useComfyStatus';
 import { formatGenerationCost } from '@/lib/generationCost';
 import { CANVAS_SAVE_ASSET_TEXT, CANVAS_SHARE_TEXT, IMAGE_TOOLBAR_INLINE_LIMIT, orderedCanvasImageTools } from '@/components/canvas/canvasImageToolbar';
 import { CanvasSmartUpscalePopover } from '@/components/canvas/CanvasSmartUpscalePopover';
-import { SMART_UPSCALE_TARGETS, smartUpscaleAspectSupported, smartUpscaleCost } from '@/lib/smartUpscale';
+import { SMART_UPSCALE_TARGETS, smartUpscaleAspectSupported } from '@/lib/smartUpscale';
 import { useJimengKeyStatus } from '@/lib/jimengKey';
 import { isUploadedImageMaterialNode } from '@/components/canvas/canvasNodePanelInteraction';
 import { providerForAlias, routeChannel, selectionImageCaps, storedAlias } from '@/lib/modelRoutes';
@@ -2359,7 +2359,7 @@ function ImageNodeToolbar({
         onSubmit={operation => { openToolPopover(null); context.splitImage(node, operation); }}
         onCustom={() => { openToolPopover(null); context.openMediaOperation(node, 'split'); }} /> : null}
       {toolPopover === 'upscale' && <CanvasSmartUpscalePopover sourceLongEdge={sourceLongEdge}
-        configured={jimengKey?.configured !== false} cost={smartUpscaleCost()}
+        configured={jimengKey?.configured !== false}
         onReturnFocus={returnPopoverFocus}
         onSubmit={(target, detail) => { openToolPopover(null); context.upscaleImage(node, target, detail); }}
         onConfigure={() => { openToolPopover(null); context.configureSmartUpscale?.(); }} />}

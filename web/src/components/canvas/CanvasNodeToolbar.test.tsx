@@ -1370,9 +1370,19 @@ it('opens the smart upscale popover and submits the chosen resolution and detail
   fireEvent.click(within(toolbar).getByRole('button', { name: '智能超清 图片' }));
   const popover = await screen.findByRole('dialog', { name: '智能超清' });
   fireEvent.click(within(popover).getByRole('radio', { name: '8K' }));
-  fireEvent.click(within(popover).getByRole('button', { name: '超清 · 0.4¥' }));
+  const detail = within(popover).getByRole('spinbutton', { name: '细节程度数值' });
+  fireEvent.change(detail, { target: { value: '120' } });
+  fireEvent.blur(detail);
+  expect(within(popover).getByRole('slider', { name: '细节程度' })).toHaveAttribute('aria-valuenow', '100');
+  fireEvent.change(detail, { target: { value: 'abc' } });
+  fireEvent.blur(detail);
+  expect(detail).toHaveValue('100');
+  fireEvent.change(detail, { target: { value: '35' } });
+  fireEvent.keyDown(detail, { key: 'Enter' });
+  expect(within(popover).queryByText(/¥/)).toBeNull();
+  fireEvent.click(within(popover).getByRole('button', { name: '超清' }));
 
-  expect(context.upscaleImage).toHaveBeenCalledWith(image, '8K', 50);
+  expect(context.upscaleImage).toHaveBeenCalledWith(image, '8K', 35);
 });
 
 it('only offers resolutions above the source and blocks unsupported aspect ratios', async () => {

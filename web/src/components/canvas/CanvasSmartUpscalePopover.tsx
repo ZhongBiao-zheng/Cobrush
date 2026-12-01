@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { NumberInput } from '@/components/ui/number-input';
 import { PopoverContent } from '@/components/ui/popover';
 import { Segmented, SegmentedItem } from '@/components/ui/segmented';
 import { Slider } from '@/components/ui/slider';
-import { formatGenerationCost } from '@/lib/generationCost';
 import {
   parseSmartUpscaleChoice,
   SMART_UPSCALE_PREF_KEY,
@@ -17,11 +17,10 @@ import type { CanvasUpscaleTarget } from '@/schema/canvas';
 // 本次运行里记住的上次选择：再打开浮层首帧就对，不等偏好读回来。偏好本身存在 ui-prefs。
 let remembered: SmartUpscaleChoice | null = null;
 
-/** 智能超清浮层：分辨率 + 细节程度 + 提交（计费）。没接入即梦时只给去配置的入口。 */
-export function CanvasSmartUpscalePopover({ sourceLongEdge, configured, cost, onSubmit, onConfigure, onReturnFocus }: {
+/** 智能超清浮层：分辨率 + 细节程度 + 提交（计费，但界面不显示价格）。没接入即梦时只给去配置的入口。 */
+export function CanvasSmartUpscalePopover({ sourceLongEdge, configured, onSubmit, onConfigure, onReturnFocus }: {
   sourceLongEdge: number;
   configured: boolean;
-  cost: number | null;
   onSubmit: (target: CanvasUpscaleTarget, detail: number) => void;
   onConfigure: () => void;
   onReturnFocus: () => void;
@@ -79,16 +78,15 @@ export function CanvasSmartUpscalePopover({ sourceLongEdge, configured, cost, on
       </Segmented>
       <div className="mt-4 flex items-center justify-between text-sm">
         <span>细节程度</span>
-        <span className="tabular-nums text-muted-foreground">{choice.detail}</span>
+        <NumberInput aria-label="细节程度数值" className="h-7 w-[4.5rem]" min={0} max={100} value={choice.detail}
+          onValueChange={detail => update({ detail })} />
       </div>
       <Slider className="mt-2.5" aria-label="细节程度" min={0} max={100} step={1} value={[choice.detail]}
         onValueChange={([value]) => update({ detail: value })} />
       <div aria-hidden="true" className="mt-1.5 flex justify-between text-xs text-muted-foreground">
         <span>贴近原图</span><span>补充细节</span>
       </div>
-      <Button className="mt-4 w-full tabular-nums" onClick={submit}>
-        {cost != null ? `超清 · ${formatGenerationCost(cost)}` : '超清'}
-      </Button>
+      <Button className="mt-4 w-full" onClick={submit}>超清</Button>
     </> : (
       <Button className="w-full" onClick={() => { returnFocus.current = false; onConfigure(); }}>配置即梦密钥</Button>
     )}
