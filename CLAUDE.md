@@ -59,7 +59,7 @@ export GAME_ATELIER_DATA_ROOT=/tmp/test-data-root
 | `.runtime/host-lifecycle.jsonl`（+ `.1.jsonl`、`.alive`） | 服务启动（lifespan）/ `server.py stop` / 更新执行器 / 常驻看护（无应答重启）追加启停；1 MiB 轮转留一份 | `gateway_stats` 汇总在线时长、异常结束与无应答重启 |
 | `.runtime/gateway/quarantine/` | `gateway_tasks` 把读不出的任务文件原样移入 | 排障；网关设置页显示数量 |
 | `.runtime/gateway-charges/<幂等键>.json` | 成员端：`job_runner` 记网关扣费、停止补发线程回写结算（`lib/gateway_charges.py`，先到先登记，48 小时清理） | 同一把网关幂等键的主机扣费只记一次：后到的任务读它，记 `gateway_charged_on` |
-| `.config/keys.json` | Skill / Web (`POST /api/keys`) | Skill 通过 `lib/keys.py` 读 |
+| `.config/keys.json` | Skill / Web (`POST /api/keys`；即梦智能超清的 AK/SK 走 `PUT /api/tool-keys/jimeng`，存 `jimeng` 字段) | Skill 通过 `lib/keys.py` 读 |
 | `.config/accent-themes.json` | Web (`PUT /api/accent-themes`) | Web 外观设置（主题色；localStorage 只缓存首帧镜像） |
 | `.config/ui-prefs.json` | Web (`PUT /api/ui-prefs/{key}`) | 公告、更新日志已读等界面记录（不放 localStorage：端口顺延会换 origin） |
 | `.config/provider-icons/<sha256>.png` | Web（`POST /api/provider-icons` 上传、`POST /api/provider-icons/fetch` 按网址获取；重新编码后的 128×128 PNG，按内容 sha256 命名；写 keys.json 时清理超过 1 小时未被引用的文件） | viewer-server（`GET /api/provider-icons/{sha}`，只走本地会话）；`KeySpec.icon` 的 `file:` 引用 |

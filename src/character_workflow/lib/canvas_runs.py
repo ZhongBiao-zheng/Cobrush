@@ -693,10 +693,7 @@ def _resolve_key_and_model(
         model = next((item for item in key.models if item.id == draft.model), None)
         if model is None:
             raise ValueError("所选模型不属于当前密钥")
-    modality = model_modality(model, key)
-    if modality == "tool":
-        raise ValueError("该模型只用于智能超清，不能用于生成")
-    kind = JobKind(modality)
+    kind = JobKind(model_modality(model, key))
     if kind.value != draft.mode:
         raise ValueError("所选模型与节点生成类型不匹配")
     return key, model, kind
@@ -2556,19 +2553,22 @@ def submit_angle_run(
 
 
 def _resolve_smart_upscale_key() -> tuple[KeySpec, ModelSpec]:
-    """智能超清用哪把 KEY：默认 Key 优先，第一把启用且带即梦智能超清模型的自定义供应商。"""
-    from character_workflow.lib.smart_upscale import is_smart_upscale_model
-
-    for key in _keys_default_first():
-        if not key.enabled or key.provider != "custom" or not key.access_key:
-            continue
-        model = next((item for item in key.models if is_smart_upscale_model(item.id)), None)
-        if model is not None:
-            return key, model
-    raise CanvasRunCommandError(
-        "canvas_smart_upscale_unconfigured",
-        "尚未接入即梦 AI，请先在设置里添加供应商。",
+    """智能超清的任务渠道：密钥是 keys.json 的 jimeng（不是供应商），这里只造一份不落盘的渠道描述，
+    让 Job 记下固定的 alias / provider / model；caller 运行时再读密钥。"""
+    from character_workflow.lib.keys import read_jimeng_credentials
+    from character_workflow.lib.smart_upscale import (
+        SMART_UPSCALE_ALIAS, SMART_UPSCALE_BASE_URL, SMART_UPSCALE_MODEL_ID,
     )
+
+    if read_jimeng_credentials() is None:
+        raise CanvasRunCommandError(
+            "canvas_smart_upscale_unconfigured",
+            "未配置即梦密钥，请先填写 Access Key ID 与 Secret Access Key。",
+        )
+    model = ModelSpec(name="智能超清", id=SMART_UPSCALE_MODEL_ID, modality="image", input_modalities=["image"])
+    key = KeySpec(alias=SMART_UPSCALE_ALIAS, provider="custom", base_url=SMART_UPSCALE_BASE_URL,
+                  models=[model], created_at=_now())
+    return key, model
 
 
 def _plan_smart_upscale_unlocked(

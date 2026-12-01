@@ -25,6 +25,7 @@ SOCKS_PROXY_MESSAGE = "当前对话连接不支持此 SOCKS 代理格式，请�
 DIRECT_HOST_SUFFIXES: tuple[str, ...] = (
     "openai-hk.com",
     "volces.com",
+    "volcengineapi.com",  # 火山视觉 OpenAPI（即梦智能超清，AK/SK 签名）。
     "tokendance.space",
     "aliyuncs.com",
     "addmao.com",

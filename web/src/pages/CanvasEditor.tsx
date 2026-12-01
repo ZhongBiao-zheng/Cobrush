@@ -125,6 +125,7 @@ import {
   CanvasGenerationPreferencesDialog,
   type CanvasGenerationPreferencesTab,
 } from '@/components/canvas/CanvasGenerationPreferencesDialog';
+import { JimengKeyDialog } from '@/components/JimengKeyDialog';
 import { ApiError } from '@/api/http';
 import { rebaseOwnerHistory } from './canvas/sharedOwnerHistory';
 import { useCollabRoom } from './canvas/useCollabRoom';
@@ -1763,7 +1764,8 @@ function CanvasEditorInner({
       });
     });
   }, [persistNow]);
-  const openProviderSettings = useCallback(() => leaveCanvas(() => setLocation('/settings/providers')), [leaveCanvas, setLocation]);
+  const [jimengKeyDialogOpen, setJimengKeyDialogOpen] = useState(false);
+  const configureSmartUpscale = useCallback(() => setJimengKeyDialogOpen(true), []);
 
   /** 一次编辑改变了有效锁范围（成员脱离 / 并入锁定分组或结果组）：这次编辑提交后立即单独落盘，
    *  不和之后依赖新锁范围的操作合成一次保存（服务端按落盘时的锁范围守卫）。之后的编辑在保存队列里排队。 */
@@ -5763,7 +5765,7 @@ function CanvasEditorInner({
       setError(message);
       const code = submitError instanceof ApiError ? submitError.code : null;
       setErrorAction(code === 'canvas_smart_upscale_unconfigured'
-        ? { message, label: '去配置', run: () => { setError(null); openProviderSettings(); } }
+        ? { message, label: '填写密钥', run: () => { setError(null); configureSmartUpscale(); } }
         : null);
     } finally {
       runSubmissionInFlight.current = false;
@@ -5779,7 +5781,7 @@ function CanvasEditorInner({
     applyLocalJob,
     flushSave,
     mergeSubmittedRunDocument,
-    openProviderSettings,
+    configureSmartUpscale,
     persistNow,
     projectId,
   ]);
@@ -6521,7 +6523,7 @@ function CanvasEditorInner({
     submitImageEdit,
     openAngle,
     upscaleImage,
-    openProviderSettings,
+    configureSmartUpscale,
     createCompareNode,
     compareInputsByNodeId,
     pluginInputsByNodeId,
@@ -6576,7 +6578,7 @@ function CanvasEditorInner({
     narrowViewport,
     openAngle,
     upscaleImage,
-    openProviderSettings,
+    configureSmartUpscale,
     createCompareNode,
     compareInputsByNodeId,
     pluginInputsByNodeId,
@@ -7655,6 +7657,8 @@ function CanvasEditorInner({
             <CanvasShortcutList />
           </DialogContent>
         </Dialog>
+
+        <JimengKeyDialog open={jimengKeyDialogOpen} onOpenChange={setJimengKeyDialogOpen} />
 
         <CanvasGenerationPreferencesDialog
           open={generationPreferencesOpen}

@@ -1338,6 +1338,49 @@ def delete_key_endpoint(alias: str) -> None:
     return None
 
 
+class JimengKeyUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+    access_key_id: str = Field(min_length=1, max_length=200)
+    secret_access_key: str = Field(min_length=1, max_length=400)
+
+    @field_validator("access_key_id", "secret_access_key")
+    @classmethod
+    def _strip(cls, value: str) -> str:
+        value = value.strip()
+        if not value or any(ch.isspace() for ch in value):
+            raise ValueError("密钥不能为空，也不能包含空格")
+        return value
+
+
+def _jimeng_key_status() -> dict:
+    """只回是否配置与 Access Key ID 的首尾几位；Secret 永不回传。"""
+    creds = keys.read_jimeng_credentials()
+    if creds is None:
+        return {"configured": False, "access_key_id_hint": None}
+    key_id = creds.access_key_id
+    hint = f"{key_id[:4]}…{key_id[-4:]}" if len(key_id) > 10 else "已填写"
+    return {"configured": True, "access_key_id_hint": hint}
+
+
+@router.get("/tool-keys/jimeng")
+def get_jimeng_key() -> dict:
+    """即梦 AI（火山视觉）的 AK/SK：只给画布「智能超清」用，不是供应商。"""
+    return _jimeng_key_status()
+
+
+@router.put("/tool-keys/jimeng")
+def put_jimeng_key(payload: JimengKeyUpdate) -> dict:
+    keys.set_jimeng_credentials(keys.JimengCredentials(
+        access_key_id=payload.access_key_id, secret_access_key=payload.secret_access_key))
+    return _jimeng_key_status()
+
+
+@router.delete("/tool-keys/jimeng")
+def delete_jimeng_key() -> dict:
+    keys.set_jimeng_credentials(None)
+    return _jimeng_key_status()
+
+
 @router.get("/keys/{alias}/reveal")
 def reveal_key_endpoint(alias: str) -> dict:
     """按需返回某个已存密钥的明文，供编辑表单的「显示密钥」用。

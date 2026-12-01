@@ -14,6 +14,7 @@ import {
   type CanvasNodeContextValue,
 } from './CanvasEditorViews';
 import { DEFAULT_CANVAS_UI_PREFERENCES } from './canvasImageToolbar';
+import { setJimengKeyStatus } from '@/lib/jimengKey';
 import type { CanvasNode } from '@/schema/canvas';
 import type { PluginPackageLock } from '@/schema/plugins';
 import { setPluginsSnapshot } from '@/plugin-host/registry';
@@ -1346,15 +1347,11 @@ it('revises the whole text when nothing is selected and refuses an empty request
   });
 });
 
-function smartUpscaleCase(width: number, height: number, overrides: Partial<CanvasNodeContextValue> = {}) {
+function smartUpscaleCase(width: number, height: number, configured = true) {
   const image = { ...nodes[1], data: { ...nodes[1].data, current_version_id: 'version-image' } } as CanvasNode;
+  setJimengKeyStatus({ configured, access_key_id_hint: configured ? 'AKLT…0001' : null });
   const context = nodeContext({
-    keys: [{
-      alias: '即梦', provider: 'custom', base_url: 'https://openapi.cv.volces.com', access_key: '', secret_key: null,
-      capabilities: [], created_at: '', notes: '',
-      models: [{ id: 'jimeng_i2i_seed3_tilesr_cvtob', name: '智能超清', modality: 'image' }],
-    }],
-    openProviderSettings: vi.fn(),
+    configureSmartUpscale: vi.fn(),
     resolveVersion: versionResolver({
       'version-image': {
         version_id: 'version-image', kind: 'image', created_at: '2026-12-01T00:00:00Z', sha256: 'c'.repeat(64),
@@ -1362,7 +1359,6 @@ function smartUpscaleCase(width: number, height: number, overrides: Partial<Canv
         mime_type: 'image/png', bytes: 42, width, height, duration_ms: null,
       },
     }),
-    ...overrides,
   });
   render(<CanvasNodeContext.Provider value={context}><NodeCard data={{ domain: image }} selected /></CanvasNodeContext.Provider>);
   return { image, context, toolbar: screen.getByRole('toolbar', { name: '图片 节点工具' }) };
@@ -1392,12 +1388,12 @@ it('disables smart upscale for sources outside 1:3 – 3:1', () => {
   expect(within(toolbar).getByRole('button', { name: '图片 比例需在 1:3 – 3:1 之间' })).toBeDisabled();
 });
 
-it('sends people to provider settings when 即梦 AI is not configured', async () => {
-  const { context, toolbar } = smartUpscaleCase(1200, 800, { keys: [] });
+it('opens the 即梦 key dialog when the key is not configured', async () => {
+  const { context, toolbar } = smartUpscaleCase(1200, 800, false);
   fireEvent.click(within(toolbar).getByRole('button', { name: '智能超清 图片' }));
   const popover = await screen.findByRole('dialog', { name: '智能超清' });
   expect(within(popover).queryByRole('slider')).not.toBeInTheDocument();
   fireEvent.click(within(popover).getByRole('button', { name: '配置即梦密钥' }));
-  expect(context.openProviderSettings).toHaveBeenCalled();
+  expect(context.configureSmartUpscale).toHaveBeenCalled();
   expect(context.upscaleImage).not.toHaveBeenCalled();
 });

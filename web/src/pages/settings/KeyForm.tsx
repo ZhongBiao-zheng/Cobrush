@@ -5,7 +5,7 @@ import { defaultIconUrl } from '@/api/providerIcons';
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent } from 'react';
 import { CheckIcon, CloseIcon, ErrorIcon, HelpIcon, HideIcon, LoadingIcon, ShowIcon } from '@/components/ui/icons';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { getChatGPTSubscription, type ChatGPTSubscriptionStatus, createKey, patchKey, storedModelModality, previewModels, revealKey, type KeyCreatePayload, type KeyModel, type ModelCategory, type ModelInputModality, type ModelModality, type ModelsPreview, type RemoteModel } from '@/api/keys';
+import { getChatGPTSubscription, type ChatGPTSubscriptionStatus, createKey, patchKey, modelModality, previewModels, revealKey, type KeyCreatePayload, type KeyModel, type ModelCategory, type ModelInputModality, type ModelModality, type ModelsPreview, type RemoteModel } from '@/api/keys';
 import { SwapIcon } from '@/components/ui/swap-icon';
 import { SwapLabel } from '@/components/ui/swap-label';
 import { Collapse } from '@/components/ui/collapse';
@@ -196,7 +196,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
   // 编辑态打开时已存在的行打 _locked，分类锁死为只读；新增行不带标记，仍可选分类。
   const [models, setModelRows] = useState<EditableModel[]>(() => withRowIds(
     initial?.models !== undefined
-      ? initial.models.map((m) => ({ ...m, modality: storedModelModality(m, initial), _locked: mode === 'edit' }))
+      ? initial.models.map((m) => ({ ...m, modality: modelModality(m, initial), _locked: mode === 'edit' }))
       : initialPreset.defaultModels,
   ));
   const setModels = (next: EditableModel[] | ((current: EditableModel[]) => EditableModel[])) =>
@@ -272,8 +272,6 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
   const isGateway = provider === GATEWAY_PROVIDER;
   const isComfy = provider === 'comfyui';
   const isSubscription = provider === 'chatgpt';
-  // 即梦 AI 只用于智能超清：模型固定、没有模型列表接口，不拉列表也不测连接。
-  const isToolPreset = activePresetId === 'jimeng';
   const [subscription, setSubscription] = useState<ChatGPTSubscriptionStatus | null>(null);
   const [subscriptionError, setSubscriptionError] = useState<string | null>(null);
   useEffect(() => {
@@ -355,7 +353,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
     return () => { listRun.current += 1; };
   }, [accessKey, baseUrl, activePresetId, textProtocol, catalogProtocolId]);
   // 自动校验只对填密钥的供应商做；ComfyUI、订阅、团队网关各有自己的连接方式。
-  const detectable = autoDetect && !isGateway && !isComfy && !isSubscription && !isToolPreset;
+  const detectable = autoDetect && !isGateway && !isComfy && !isSubscription;
   useEffect(() => {
     if (!detectable) return;
     const key = accessKey.trim();
@@ -546,7 +544,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
       // seedance/kling/…），丢了就得靠 caller 端启发式猜端点。
       .map((m): EditableModel => {
         const stored = editing ? initial?.models?.find(model => model.id === m.id) : undefined;
-        return stored ? { ...stored, _locked: true, modality: storedModelModality(stored, initial),
+        return stored ? { ...stored, _locked: true, modality: modelModality(stored, initial),
           protocol: preview.protocolId ? stored.protocol : m.protocol, input_modalities: stored.input_modalities ?? m.input_modalities }
           : { name: m.name, id: m.id, modality: resolvedModality(m),
             protocol: m.protocol, input_modalities: m.input_modalities, ...discoveredBinding(resolvedModality(m)) };
@@ -927,7 +925,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
             {!(compact && !isGateway && !isComfy) && <>
             <span className="pt-2 text-xs text-muted-foreground">{isComfy ? '工作流' : '模型'}</span>
             <div className="min-w-0 space-y-3">
-              {isComfy ? (editing ? <ComfyWorkflows alias={initial!.alias!} /> : <p className="py-2 text-sm text-muted-foreground">保存后导入工作流</p>) : isSubscription ? <p className="py-2 text-sm">GPT Image</p> : isToolPreset ? <p className="py-2 text-sm">智能超清</p> : isGateway ? <>
+              {isComfy ? (editing ? <ComfyWorkflows alias={initial!.alias!} /> : <p className="py-2 text-sm text-muted-foreground">保存后导入工作流</p>) : isSubscription ? <p className="py-2 text-sm">GPT Image</p> : isGateway ? <>
                 {/* 地址和密钥齐了自动连接；连过之后才留一个「重新同步」。 */}
                 {connecting && !gatewayInfo && !gatewayError && <p role="status" className="py-2 text-sm text-muted-foreground">连接中…</p>}
                 {(gatewayInfo || gatewayError) && <Button variant="ghost" size="sm" type="button" onClick={() => void connectGateway()} disabled={!baseUrl.trim() || connecting}><SwapLabel active={connecting} on="连接中…" off={gatewayModels.length ? '重新同步' : '重新连接'} /></Button>}
@@ -1195,7 +1193,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
               </>}
             </div>
             </>}
-            {!isGateway && !isSubscription && !isComfy && !isToolPreset && !compact && <>
+            {!isGateway && !isSubscription && !isComfy && !compact && <>
               <span className="pt-2 text-xs text-muted-foreground">连接</span>
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-3">

@@ -3078,7 +3078,7 @@
       "n": 1,
       "resolution": "8K",
       "provider": "custom",
-      "base_url": "https://openapi.cv.volces.com",
+      "base_url": "https://visual.volcengineapi.com",
       "model_id": "jimeng_i2i_seed3_tilesr_cvtob"
     },
     "expected": 0.4

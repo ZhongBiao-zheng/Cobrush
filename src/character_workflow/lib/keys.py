@@ -186,14 +186,29 @@ class OssConfig(BaseModel):
     endpoint: str  # 如 oss-cn-beijing.aliyuncs.com
 
 
+class JimengCredentials(BaseModel):
+    """即梦 AI（火山视觉）的 AK/SK：只给画布「智能超清」用，不是供应商，不参与模型选择。"""
+    access_key_id: str
+    secret_access_key: str
+
+
 class KeysDB(BaseModel):
     version: int = 1
     default_alias: str | None = None
     keys: list[KeySpec] = Field(default_factory=list)
     oss: OssConfig | None = None
+    jimeng: JimengCredentials | None = None
     # 模型路由组内的供应商顺序覆盖：{模态: {路由 id: [alias, ...]}}，只存调整过的组。
     model_order: dict[str, dict[str, list[str]]] = Field(default_factory=dict)
     route_mode: dict[str, dict[str, RouteMode]] = Field(default_factory=dict)
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_jimeng(self, handler):
+        # 没填即梦密钥时不写这个键：旧 keys.json 原样往返，不多出一行 null。
+        data = handler(self)
+        if data.get("jimeng") is None:
+            data.pop("jimeng", None)
+        return data
 
 
 class DuplicateAliasError(Exception):
@@ -291,16 +306,8 @@ def _migrate_legacy_providers(raw: object) -> None:
             row["provider"] = "custom"
 
 
-def model_modality(spec: ModelSpec, key: KeySpec) -> ModelModality | Literal["tool"]:
-    """模型级标注优先；未标注时按 key 级 modalities 兜底（与前端 modelModality 同义）。
-
-    单项工具模型（即梦智能超清）返回 "tool"：只给对应工具用，不进生成模型列表与自动路由。
-    "tool" 只在这里算出来，不写进 keys.json，旧版读到的仍是 image。
-    """
-    from character_workflow.lib.smart_upscale import is_smart_upscale_model
-
-    if is_smart_upscale_model(spec.id):
-        return "tool"
+def model_modality(spec: ModelSpec, key: KeySpec) -> ModelModality:
+    """模型级标注优先；未标注时按 key 级 modalities 兜底（与前端 modelModality 同义）。"""
     if spec.modality is not None:
         return spec.modality
     modalities = set(key.modalities)
@@ -556,3 +563,16 @@ def _mask(s: str | None) -> str | None:
     if len(s) <= 6:
         return "***"
     return f"{s[:3]}...{s[-3:]}"
+
+
+def read_jimeng_credentials() -> JimengCredentials | None:
+    creds = read_keys_db().jimeng
+    return creds if creds and creds.access_key_id and creds.secret_access_key else None
+
+
+def set_jimeng_credentials(creds: JimengCredentials | None) -> None:
+    """整份替换即梦密钥；None = 移除。供应商列表与其余配置原样保留。"""
+    with keys_lock():
+        db = read_keys_db()
+        db.jimeng = creds
+        write_keys_db(db)

@@ -34,10 +34,6 @@ def _provider_render(key: _keys.KeySpec, model: str = ""):
 
     Re-read via attribute so monkeypatch on provider `render` takes effect.
     """
-    from character_workflow.lib.smart_upscale import is_smart_upscale_model
-    if key.provider == "custom" and is_smart_upscale_model(model):
-        from .jimeng_upscale import render as smart_upscale
-        return smart_upscale
     if key.provider == "custom" and _is_declarative(key, model):
         from .declarative import render_image
         return render_image
@@ -93,6 +89,13 @@ def dispatch(
         NotImplementedError: provider stub not yet wired.
         ValueError / WrongProviderError: provider mismatch handled by render().
     """
+    from character_workflow.lib.smart_upscale import is_smart_upscale_model
+
+    if is_smart_upscale_model(model):
+        # 智能超清不走供应商 KEY：密钥是 keys.json 的 jimeng，任务记在固定名字下。
+        from .jimeng_upscale import render as smart_upscale
+
+        return smart_upscale(prompt=prompt, model=model, alias=alias, **kwargs)
     key = _keys.find_by_alias(alias)
     if key is None:
         raise NoSuchKeyError(alias)

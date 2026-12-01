@@ -27,8 +27,7 @@ def model_configuration(alias: str, model_id: str, kind: str):
     if key is None or model is None or not key.access_key:
         raise CanvasToolError("MODEL_UNAVAILABLE", "模型没有在本机配置，请先在设置中配置", 422)
     modalities = key.modalities or (["image"] if key.capabilities else [])
-    # 单项工具模型（即梦智能超清）不是生成模型：Agent 目录里不列，也不能拿来生成。
-    if keys.model_modality(model, key) == "tool" or (model.modality is not None and model.modality != kind) or (
+    if (model.modality is not None and model.modality != kind) or (
         model.modality is None and kind not in modalities
     ):
         raise CanvasToolError("MODEL_UNAVAILABLE", "当前模型不支持此生成类型", 422)

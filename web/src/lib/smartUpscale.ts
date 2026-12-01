@@ -1,12 +1,11 @@
-import type { KeyView } from '@/api/keys';
 import { estimateGenerationCost } from '@/lib/generationCost';
-import { isSmartUpscaleModel } from '@/lib/smartUpscaleModel';
+import { SMART_UPSCALE_MODEL_ID } from '@/lib/smartUpscaleModel';
 import type { CanvasUpscaleTarget } from '@/schema/canvas';
 
 export { isSmartUpscaleModel, SMART_UPSCALE_MODEL_ID } from '@/lib/smartUpscaleModel';
 
 /** 即梦智能超清 ↔ 服务端 `lib/smart_upscale.py`（入口、档位、输入比例）。 */
-export const SMART_UPSCALE_BASE_URL = 'https://openapi.cv.volces.com';
+export const SMART_UPSCALE_BASE_URL = 'https://visual.volcengineapi.com';
 export const SMART_UPSCALE_TARGETS: ReadonlyArray<{ id: CanvasUpscaleTarget; longEdge: number }> = [
   { id: '4K', longEdge: 4096 },
   { id: '8K', longEdge: 8192 },
@@ -25,24 +24,14 @@ export function smartUpscaleAspectSupported(width: number, height: number): bool
   return Math.min(width, height) > 0 && Math.max(width, height) <= 3 * Math.min(width, height);
 }
 
-/** 服务端同一规则：第一把启用、带智能超清模型的自定义供应商（默认 Key 由服务端排在前面）。 */
-export function smartUpscaleKey(keys: readonly KeyView[]) {
-  for (const key of keys) {
-    if (key.enabled === false || key.provider !== 'custom') continue;
-    const model = key.models.find(item => isSmartUpscaleModel(item.id));
-    if (model) return { key, model };
-  }
-  return null;
-}
-
-export function smartUpscaleCost(choice: ReturnType<typeof smartUpscaleKey>): number | null {
-  if (!choice) return null;
+/** 每张的价格（4K / 8K 同价），与服务端 generation_pricing 同一张价表。 */
+export function smartUpscaleCost(): number | null {
   return estimateGenerationCost({
-    provider: { provider: choice.key.provider, baseUrl: choice.key.base_url, billingGroup: choice.key.billing_group },
-    model: { id: choice.model.id, protocol: choice.model.protocol },
+    provider: { provider: 'custom', baseUrl: SMART_UPSCALE_BASE_URL },
+    model: { id: SMART_UPSCALE_MODEL_ID },
     kind: 'image',
     count: 1,
-  }) ?? choice.model.per_call_cny ?? null;
+  });
 }
 
 /** 读回的偏好不可信：档位或细节不合法就退回默认。 */

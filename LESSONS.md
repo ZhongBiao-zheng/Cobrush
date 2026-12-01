@@ -40,5 +40,5 @@
 ## 用派生值收窄能力时，搜一遍直接读原始字段的地方
 
 - 原因：给模型加计算模态 `tool`（不落盘）后，经过 `model_modality` 的入口都排除了它，但直接读存盘 `ModelSpec.modality` 的入口仍把它当图片生成模型。
-- 证据：2026-12-01 智能超清。`canvas_model_catalog.model_configuration` 直读 `model.modality`，Agent / MCP 模型目录会列出「智能超清」；补判据并加 `test_agent_model_catalog_does_not_offer_smart_upscale`（撤掉修复时该用例失败）。
+- 证据：2026-12-01 智能超清。`canvas_model_catalog.model_configuration` 直读 `model.modality`，Agent / MCP 模型目录会列出「智能超清」；补判据并加回归用例（撤掉修复时失败）。同日飙哥定即梦密钥是独立工具密钥、不进供应商，`tool` 模态与该用例随之删除，规则本身仍适用。
 - 出现：1

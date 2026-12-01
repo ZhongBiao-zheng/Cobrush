@@ -1,7 +1,8 @@
-"""即梦 AI 智能超清：提交任务 → 轮询结果（API Key 鉴权，`openapi.cv.volces.com`）。
+"""即梦 AI 智能超清：提交任务 → 轮询结果（火山视觉 OpenAPI，AK/SK 签名）。
 
 只做一件事：把 `params.reference_images[0]` 放大到 4K / 8K。分辨率取 `params.resolution`，
-细节程度取 `params.smart_upscale_detail`（0–100）。
+细节程度取 `params.smart_upscale_detail`（0–100）。密钥是 keys.json 的 `jimeng`（Access Key ID +
+Secret Access Key），不是供应商 KEY；签名算法见火山「公共参数 - 签名参数」（HMAC-SHA256，Region cn-north-1，Service cv）。
 
 计费只在出图成功时发生（官方计费说明），但提交仍只发一次：发送前把 `jimeng_state.uncertain` 落盘，
 拿到 task_id 后改写；同一个 Job 再跑时凭 task_id 续查，绝不重复提交。
@@ -10,11 +11,15 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
+import hmac
 import io
 import json
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import quote
 
 import requests
 
@@ -22,6 +27,7 @@ from character_workflow.lib import keys
 from character_workflow.lib.smart_upscale import (
     SMART_UPSCALE_BASE_URL,
     SMART_UPSCALE_DEFAULT_DETAIL,
+    SMART_UPSCALE_HOST,
     SMART_UPSCALE_MAX_INPUT_BYTES,
     SMART_UPSCALE_MAX_INPUT_EDGE,
     SMART_UPSCALE_MODEL_ID,
@@ -32,8 +38,12 @@ from character_workflow.lib.smart_upscale import (
 from . import task_submission
 from .image_output import write_image
 
-SUBMIT_PATH = "/api/common/v3/submit_task_v2"
-RESULT_PATH = "/api/common/v3/get_result_v2"
+SUBMIT_ACTION = "CVSync2AsyncSubmitTask"
+RESULT_ACTION = "CVSync2AsyncGetResult"
+_API_VERSION = "2022-08-31"
+_REGION = "cn-north-1"
+_SERVICE = "cv"
+_SIGNED_HEADERS = "content-type;host;x-content-sha256;x-date"
 _SUCCESS = 10000
 _POLL_INTERVAL = 3.0
 _MAX_POLLS = 300          # 约 15 分钟
@@ -78,12 +88,47 @@ def _payload_error(payload: dict[str, Any], status: int) -> str:
     return _code_message(payload.get("code"), payload.get("message"), status)
 
 
-def _api_root(key: keys.KeySpec) -> str:
-    return (key.base_url or SMART_UPSCALE_BASE_URL).strip().rstrip("/")
+def _credentials() -> keys.JimengCredentials:
+    creds = keys.read_jimeng_credentials()
+    if creds is None:
+        raise JimengError("未配置即梦密钥：请填写 Access Key ID 与 Secret Access Key")
+    return creds
 
 
-def _headers(key: keys.KeySpec) -> dict[str, str]:
-    return {"Authorization": f"Bearer {key.access_key}", "Content-Type": "application/json"}
+def signed_request(creds: keys.JimengCredentials, action: str, body: dict[str, Any], *,
+                   now: datetime | None = None) -> tuple[str, dict[str, str], bytes]:
+    """按火山签名 V4 给一次 POST 签名，返回 (url, headers, body 字节)；body 必须原样发送。"""
+    payload = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    x_date = (now or datetime.now(timezone.utc)).strftime("%Y%m%dT%H%M%SZ")
+    date = x_date[:8]
+    query = "&".join(f"{quote(name, safe='-_.~')}={quote(value, safe='-_.~')}"
+                     for name, value in sorted({"Action": action, "Version": _API_VERSION}.items()))
+    payload_hash = hashlib.sha256(payload).hexdigest()
+    canonical_headers = (f"content-type:application/json\nhost:{SMART_UPSCALE_HOST}\n"
+                         f"x-content-sha256:{payload_hash}\nx-date:{x_date}\n")
+    canonical_request = "\n".join(["POST", "/", query, canonical_headers, _SIGNED_HEADERS, payload_hash])
+    scope = f"{date}/{_REGION}/{_SERVICE}/request"
+    string_to_sign = "\n".join([
+        "HMAC-SHA256", x_date, scope, hashlib.sha256(canonical_request.encode("utf-8")).hexdigest(),
+    ])
+    signing_key = creds.secret_access_key.encode("utf-8")
+    for part in (date, _REGION, _SERVICE, "request"):
+        signing_key = hmac.new(signing_key, part.encode("utf-8"), hashlib.sha256).digest()
+    signature = hmac.new(signing_key, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+    headers = {
+        "Content-Type": "application/json",
+        "Host": SMART_UPSCALE_HOST,
+        "X-Date": x_date,
+        "X-Content-Sha256": payload_hash,
+        "Authorization": (f"HMAC-SHA256 Credential={creds.access_key_id}/{scope}, "
+                          f"SignedHeaders={_SIGNED_HEADERS}, Signature={signature}"),
+    }
+    return f"{SMART_UPSCALE_BASE_URL}/?{query}", headers, payload
+
+
+def _post(creds: keys.JimengCredentials, action: str, body: dict[str, Any]) -> requests.Response:
+    url, headers, payload = signed_request(creds, action, body)
+    return requests.post(url, headers=headers, data=payload, timeout=(10, 120), allow_redirects=False)
 
 
 def prepare_input(path: Path) -> bytes:
@@ -125,7 +170,7 @@ def _detail(params: dict[str, Any]) -> int:
     return value
 
 
-def _submit(key: keys.KeySpec, params: dict[str, Any], state: dict[str, Any],
+def _submit(creds: keys.JimengCredentials, params: dict[str, Any], state: dict[str, Any],
             save: Callable[[], None]) -> str:
     resolution = _RESOLUTIONS.get(str(params.get("resolution") or ""))
     if resolution is None:
@@ -143,34 +188,40 @@ def _submit(key: keys.KeySpec, params: dict[str, Any], state: dict[str, Any],
     state.update(uncertain=True)
     save()
     try:
-        submitted = task_submission.submit_task(
-            url=f"{_api_root(key)}{SUBMIT_PATH}", headers=_headers(key), body=body, attempt=1,
-            on_submission=None, rejected=JimengError, unconfirmed=JimengUnconfirmed,
-            reject_message=lambda payload, status: _payload_error(payload, status),
-            noun="智能超清", timeout=(10, 120), allow_redirects=False,
-        )
-    except JimengUnconfirmed:
-        raise
-    except JimengError:
-        # 4xx 或连接未建立：上游明确没受理，同一个 Job 之后可以重新提交。
-        state.clear()
-        save()
-        raise
-    payload = submitted.payload
+        response = _post(creds, SUBMIT_ACTION, body)
+    except requests.RequestException as error:
+        if task_submission.network_outcome(error) == "not_sent":
+            state.clear()
+            save()
+            raise task_submission.not_sent_error(JimengError)(
+                task_submission.NOT_SENT.format(noun="智能超清")) from error
+        raise JimengUnconfirmed(task_submission.NETWORK_UNCONFIRMED.format(noun="智能超清")) from error
+    status = response.status_code
+    if status >= 500:
+        raise JimengUnconfirmed(task_submission.STATUS_UNCONFIRMED.format(noun="智能超清", status=status))
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+    if not isinstance(payload, dict):
+        if response.ok:
+            raise JimengUnconfirmed(task_submission.UNPARSEABLE_UNCONFIRMED.format(noun="智能超清"))
+        payload = {}
     data = payload.get("data")
     task_id = str(data.get("task_id") or "") if isinstance(data, dict) else ""
-    if payload.get("code") == _SUCCESS and task_id:
+    if response.ok and payload.get("code") == _SUCCESS and task_id:
         state.update(task_id=task_id, uncertain=False)
         save()
         return task_id
-    if payload.get("code") not in (None, _SUCCESS):
+    if not response.ok or payload.get("code") not in (None, _SUCCESS):
+        # 4xx 或业务错误码：上游明确没受理，同一个 Job 之后可以重新提交。
         state.clear()
         save()
-        raise JimengError(_payload_error(payload, submitted.status))
-    raise submitted.unconfirmed("智能超清提交结果未确认：未返回任务 ID，请先核对火山引擎账单。")
+        raise JimengError(_payload_error(payload, status))
+    raise JimengUnconfirmed("智能超清提交结果未确认：未返回任务 ID，请先核对火山引擎账单。")
 
 
-def _poll(key: keys.KeySpec, task_id: str, state: dict[str, Any], save: Callable[[], None],
+def _poll(creds: keys.JimengCredentials, task_id: str, state: dict[str, Any], save: Callable[[], None],
           should_cancel: Callable[[], bool] | None) -> bytes:
     body = {
         "req_key": SMART_UPSCALE_MODEL_ID,
@@ -183,8 +234,7 @@ def _poll(key: keys.KeySpec, task_id: str, state: dict[str, Any], save: Callable
         if should_cancel and should_cancel():
             raise JimengError(f"已停止查询，即梦任务仍可能继续执行（task_id={task_id}）")
         try:
-            response = requests.post(f"{_api_root(key)}{RESULT_PATH}", headers=_headers(key),
-                                     json=body, timeout=(10, 120), allow_redirects=False)
+            response = _post(creds, RESULT_ACTION, body)
             payload = response.json()
             if not isinstance(payload, dict):
                 raise ValueError("not an object")
@@ -251,9 +301,8 @@ def render(
     params = params if params is not None else {}
     if not is_smart_upscale_model(model):
         raise JimengError("即梦 caller 只处理智能超清")
-    key = keys.find_by_alias(alias)
-    if key is None or not key.access_key:
-        raise JimengError("未找到即梦 AI 密钥，请在设置里检查供应商")
+    del alias  # 任务记在固定名字下，密钥来自 keys.json 的 jimeng
+    creds = _credentials()
     state = params.get("jimeng_state")
     if not isinstance(state, dict):
         state = {}
@@ -271,10 +320,10 @@ def render(
             raise JimengUnconfirmed("智能超清上次提交结果未确认，未自动重新提交。请先核对火山引擎账单。")
         if should_cancel and should_cancel():
             raise JimengError("已停止，尚未提交智能超清")
-        task_id = _submit(key, params, state, save)
+        task_id = _submit(creds, params, state, save)
     if on_phase:
         on_phase("sent")
-    content = _poll(key, task_id, state, save, should_cancel)
+    content = _poll(creds, task_id, state, save, should_cancel)
     if on_phase:
         on_phase("downloading")
     directory = Path(output_dir)

@@ -67,6 +67,9 @@ DELETE /api/canvas/projects/{project_id}/plugin-grants/{plugin_id}
 POST /api/keys
 PATCH /api/keys/{alias}
 DELETE /api/keys/{alias}
+GET /api/tool-keys/jimeng
+PUT /api/tool-keys/jimeng
+DELETE /api/tool-keys/jimeng
 GET /api/keys/{alias}/reveal
 POST /api/keys/models-preview
 GET /api/models

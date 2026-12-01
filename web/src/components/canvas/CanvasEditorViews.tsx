@@ -116,7 +116,8 @@ import { localComfyUrl, useComfyStatus } from '@/lib/useComfyStatus';
 import { formatGenerationCost } from '@/lib/generationCost';
 import { CANVAS_SAVE_ASSET_TEXT, CANVAS_SHARE_TEXT, IMAGE_TOOLBAR_INLINE_LIMIT, orderedCanvasImageTools } from '@/components/canvas/canvasImageToolbar';
 import { CanvasSmartUpscalePopover } from '@/components/canvas/CanvasSmartUpscalePopover';
-import { SMART_UPSCALE_TARGETS, smartUpscaleAspectSupported, smartUpscaleCost, smartUpscaleKey } from '@/lib/smartUpscale';
+import { SMART_UPSCALE_TARGETS, smartUpscaleAspectSupported, smartUpscaleCost } from '@/lib/smartUpscale';
+import { useJimengKeyStatus } from '@/lib/jimengKey';
 import { isUploadedImageMaterialNode } from '@/components/canvas/canvasNodePanelInteraction';
 import { providerForAlias, routeChannel, selectionImageCaps, storedAlias } from '@/lib/modelRoutes';
 import { VideoControls } from '@/components/studio/VideoControls';
@@ -326,8 +327,8 @@ export interface CanvasNodeContextValue {
   submitImageEdit?: (nodeId: string) => Promise<boolean>;
   openAngle: (node: CanvasContentNode) => void;
   upscaleImage: (node: CanvasContentNode, target: CanvasUpscaleTarget, detail: number) => void;
-  /** 离开画布去供应商设置（智能超清未接入即梦时用）。 */
-  openProviderSettings?: () => void;
+  /** 打开即梦密钥弹窗（智能超清还没配密钥时用）。 */
+  configureSmartUpscale?: () => void;
   createCompareNode?: (node: CanvasContentNode, source: CanvasCompareSource) => void;
   /** 图片工具栏里的插件动作：在图片旁建插件节点并连线。 */
   /** 插件在图片 / 视频工具栏「更多」里声明的动作：在素材右侧建插件节点并从素材连线。 */
@@ -2115,7 +2116,7 @@ function ImageNodeToolbar({
   const imageContent = content?.kind === 'image' ? content : undefined;
   const currentVersionId = imageContent?.version_id;
   const sourceLongEdge = Math.max(imageContent?.width ?? 0, imageContent?.height ?? 0);
-  const smartUpscale = useMemo(() => smartUpscaleKey(context.keys), [context.keys]);
+  const jimengKey = useJimengKeyStatus();
   // 本机不支持抠图时不列抠图，后面的工具顺延（默认顺延出裁剪）。
   const definitions = orderedCanvasImageTools(context.canvasUiPreferences.image_toolbar.tool_ids)
     .filter(definition => definition.id !== 'removeBackground' || context.mattingAvailable !== false);
@@ -2358,10 +2359,10 @@ function ImageNodeToolbar({
         onSubmit={operation => { openToolPopover(null); context.splitImage(node, operation); }}
         onCustom={() => { openToolPopover(null); context.openMediaOperation(node, 'split'); }} /> : null}
       {toolPopover === 'upscale' && <CanvasSmartUpscalePopover sourceLongEdge={sourceLongEdge}
-        configured={smartUpscale !== null} cost={smartUpscaleCost(smartUpscale)}
+        configured={jimengKey?.configured !== false} cost={smartUpscaleCost()}
         onReturnFocus={returnPopoverFocus}
         onSubmit={(target, detail) => { openToolPopover(null); context.upscaleImage(node, target, detail); }}
-        onConfigure={() => { openToolPopover(null); context.openProviderSettings?.(); }} />}
+        onConfigure={() => { openToolPopover(null); context.configureSmartUpscale?.(); }} />}
       <CanvasImageToolbarPreferencesDialog
         open={settingsOpen}
         value={context.canvasUiPreferences.image_toolbar}

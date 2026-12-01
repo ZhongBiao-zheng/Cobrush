@@ -1,14 +1,15 @@
-"""即梦智能超清：caller 的提交 / 续查 / 报错，画布提交与估价，以及工具模型不进生成列表。"""
+"""即梦智能超清：AK/SK 签名、caller 的提交 / 续查 / 报错、画布提交与估价、独立密钥接口。"""
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
+from datetime import datetime, timezone
 from io import BytesIO
 
 import pytest
 from PIL import Image
 
-from character_workflow.lib import model_routes
 from character_workflow.lib.callers import jimeng_upscale
 from character_workflow.lib.callers.jimeng_upscale import JimengError, JimengUnconfirmed
 from character_workflow.lib.canvas_projects import (
@@ -22,31 +23,24 @@ from character_workflow.lib.canvas_runs import (
     submit_upscale_run,
 )
 from character_workflow.lib.generation_pricing import estimate_cost_cny
-from character_workflow.lib.keys import KeySpec, KeysDB, ModelSpec, model_modality, write_keys_db
+from character_workflow.lib.keys import JimengCredentials, KeysDB, read_keys_db, set_jimeng_credentials, write_keys_db
 from character_workflow.lib.schemas import (
     CanvasImageNode,
     CanvasMediaDisplay,
     CanvasMediaNodeData,
     CanvasPoint,
 )
-from character_workflow.lib.smart_upscale import SMART_UPSCALE_BASE_URL, SMART_UPSCALE_MODEL_ID
+from character_workflow.lib.smart_upscale import SMART_UPSCALE_ALIAS, SMART_UPSCALE_BASE_URL, SMART_UPSCALE_MODEL_ID
+from tests.local_client import LocalTestClient as TestClient
+from viewer_server.server_app import build_app
+
+CREDS = JimengCredentials(access_key_id="AKLTtestaccesskey0001", secret_access_key="test-secret-not-real")
 
 
 def _png(width: int, height: int, mode: str = "RGB", fmt: str = "PNG") -> bytes:
     buffer = BytesIO()
     Image.new(mode, (width, height), "white").save(buffer, fmt)
     return buffer.getvalue()
-
-
-def _jimeng_key(**overrides) -> KeySpec:
-    values = dict(
-        alias="即梦", provider="custom", base_url=SMART_UPSCALE_BASE_URL, access_key="test-api-key",
-        models=[ModelSpec(name="智能超清", id=SMART_UPSCALE_MODEL_ID, modality="image",
-                          input_modalities=["image"])],
-        created_at="2026-12-01",
-    )
-    values.update(overrides)
-    return KeySpec(**values)
 
 
 class _Response:
@@ -61,15 +55,15 @@ class _Response:
 
 
 def _fake_post(responses: list[_Response], calls: list[dict]):
-    def post(url, headers=None, json=None, **kwargs):
-        calls.append({"url": url, "headers": headers, "json": json})
+    def post(url, headers=None, data=None, **kwargs):
+        calls.append({"url": url, "headers": headers, "json": json.loads(data), "data": data})
         return responses.pop(0)
     return post
 
 
 @pytest.fixture
 def jimeng(isolated_data_root, monkeypatch):
-    write_keys_db(KeysDB(default_alias="即梦", keys=[_jimeng_key()]))
+    set_jimeng_credentials(CREDS)
     monkeypatch.setattr(jimeng_upscale, "_POLL_INTERVAL", 0)
     source = isolated_data_root / "source.png"
     source.write_bytes(_png(400, 300))
@@ -88,18 +82,19 @@ def test_render_submits_once_then_polls_base64_result(jimeng, tmp_path, monkeypa
     params = {"reference_images": [str(jimeng)], "resolution": "8K", "smart_upscale_detail": 30}
     saves: list[dict] = []
 
-    paths = jimeng_upscale.render(model=SMART_UPSCALE_MODEL_ID, alias="即梦", output_dir=tmp_path,
+    paths = jimeng_upscale.render(model=SMART_UPSCALE_MODEL_ID, alias=SMART_UPSCALE_ALIAS, output_dir=tmp_path,
                                   params=params, on_params_changed=lambda: saves.append(
                                       json.loads(json.dumps(params["jimeng_state"]))))
 
     submit, *polls = calls
-    assert submit["url"] == "https://openapi.cv.volces.com/api/common/v3/submit_task_v2"
-    assert submit["headers"]["Authorization"] == "Bearer test-api-key"
+    assert submit["url"] == "https://visual.volcengineapi.com/?Action=CVSync2AsyncSubmitTask&Version=2022-08-31"
+    assert submit["headers"]["Authorization"].startswith("HMAC-SHA256 Credential=AKLTtestaccesskey0001/")
+    assert submit["headers"]["X-Content-Sha256"] == hashlib.sha256(submit["data"]).hexdigest()
     assert submit["json"]["req_key"] == SMART_UPSCALE_MODEL_ID
     assert submit["json"]["resolution"] == "8k"
     assert submit["json"]["scale"] == 30
     assert base64.b64decode(submit["json"]["binary_data_base64"][0]) == jimeng.read_bytes()
-    assert all(call["url"].endswith("/api/common/v3/get_result_v2") for call in polls)
+    assert all(call["url"].endswith("Action=CVSync2AsyncGetResult&Version=2022-08-31") for call in polls)
     assert json.loads(polls[0]["json"]["req_json"]) == {"return_url": False}
     # 发送前先落「未确认」，拿到任务号再改写：中途退出也不会再提交一次。
     assert saves[0] == {"uncertain": True}
@@ -118,7 +113,7 @@ def test_render_resumes_known_task_without_resubmitting(jimeng, tmp_path, monkey
     params = {"reference_images": [str(jimeng)], "resolution": "4K",
               "jimeng_state": {"task_id": "T9", "uncertain": False}}
 
-    jimeng_upscale.render(model=SMART_UPSCALE_MODEL_ID, alias="即梦", output_dir=tmp_path, params=params)
+    jimeng_upscale.render(model=SMART_UPSCALE_MODEL_ID, alias=SMART_UPSCALE_ALIAS, output_dir=tmp_path, params=params)
 
     assert [call["json"]["task_id"] for call in calls] == ["T9"]
 
@@ -128,7 +123,7 @@ def test_render_refuses_to_resubmit_unconfirmed_submission(jimeng, tmp_path, mon
     params = {"reference_images": [str(jimeng)], "resolution": "4K", "jimeng_state": {"uncertain": True}}
 
     with pytest.raises(JimengUnconfirmed):
-        jimeng_upscale.render(model=SMART_UPSCALE_MODEL_ID, alias="即梦", output_dir=tmp_path, params=params)
+        jimeng_upscale.render(model=SMART_UPSCALE_MODEL_ID, alias=SMART_UPSCALE_ALIAS, output_dir=tmp_path, params=params)
 
 
 def test_render_marks_output_review_failure_terminal(jimeng, tmp_path, monkeypatch):
@@ -139,7 +134,7 @@ def test_render_marks_output_review_failure_terminal(jimeng, tmp_path, monkeypat
     params = {"reference_images": [str(jimeng)], "resolution": "4K"}
 
     with pytest.raises(JimengError, match="结果未通过即梦审核"):
-        jimeng_upscale.render(model=SMART_UPSCALE_MODEL_ID, alias="即梦", output_dir=tmp_path, params=params)
+        jimeng_upscale.render(model=SMART_UPSCALE_MODEL_ID, alias=SMART_UPSCALE_ALIAS, output_dir=tmp_path, params=params)
 
     assert params["jimeng_state"]["terminal"] == "failed"
     assert "T2" in params["jimeng_state"]["error"]
@@ -153,7 +148,7 @@ def test_render_translates_gateway_auth_error_and_clears_state(jimeng, tmp_path,
     params = {"reference_images": [str(jimeng)], "resolution": "4K"}
 
     with pytest.raises(JimengError, match="即梦密钥无效，或账号没有开通智能超清") as raised:
-        jimeng_upscale.render(model=SMART_UPSCALE_MODEL_ID, alias="即梦", output_dir=tmp_path, params=params)
+        jimeng_upscale.render(model=SMART_UPSCALE_MODEL_ID, alias=SMART_UPSCALE_ALIAS, output_dir=tmp_path, params=params)
 
     assert not isinstance(raised.value, JimengUnconfirmed)
     assert params["jimeng_state"] == {}
@@ -164,7 +159,7 @@ def test_render_server_error_on_submit_is_unconfirmed(jimeng, tmp_path, monkeypa
     params = {"reference_images": [str(jimeng)], "resolution": "4K"}
 
     with pytest.raises(JimengUnconfirmed):
-        jimeng_upscale.render(model=SMART_UPSCALE_MODEL_ID, alias="即梦", output_dir=tmp_path, params=params)
+        jimeng_upscale.render(model=SMART_UPSCALE_MODEL_ID, alias=SMART_UPSCALE_ALIAS, output_dir=tmp_path, params=params)
 
     assert params["jimeng_state"] == {"uncertain": True}
 
@@ -187,18 +182,53 @@ def test_prepare_input_rejects_extreme_aspect(tmp_path):
         jimeng_upscale.prepare_input(source)
 
 
-def test_price_only_on_official_api_key_host():
+def test_signed_request_follows_volcengine_v4_layout():
+    body = {"req_key": SMART_UPSCALE_MODEL_ID, "task_id": "T1"}
+    now = datetime(2026, 12, 1, 8, 30, 5, tzinfo=timezone.utc)
+
+    url, headers, payload = jimeng_upscale.signed_request(CREDS, "CVSync2AsyncGetResult", body, now=now)
+    _, other, _ = jimeng_upscale.signed_request(
+        CREDS.model_copy(update={"secret_access_key": "another"}), "CVSync2AsyncGetResult", body, now=now)
+
+    assert url == "https://visual.volcengineapi.com/?Action=CVSync2AsyncGetResult&Version=2022-08-31"
+    assert json.loads(payload) == body
+    assert headers["X-Date"] == "20261201T083005Z"
+    assert headers["Host"] == "visual.volcengineapi.com"
+    assert headers["Authorization"].startswith(
+        "HMAC-SHA256 Credential=AKLTtestaccesskey0001/20261201/cn-north-1/cv/request, "
+        "SignedHeaders=content-type;host;x-content-sha256;x-date, Signature=")
+    assert headers["Authorization"] != other["Authorization"]
+    assert "test-secret-not-real" not in json.dumps(headers)
+
+
+def test_render_requires_jimeng_credentials(isolated_data_root, tmp_path):
+    with pytest.raises(JimengError, match="未配置即梦密钥"):
+        jimeng_upscale.render(model=SMART_UPSCALE_MODEL_ID, alias=SMART_UPSCALE_ALIAS, output_dir=tmp_path,
+                              params={"reference_images": ["x.png"], "resolution": "4K"})
+
+
+def test_price_only_on_official_host():
     common = {"kind": "image", "provider": "custom", "model_id": SMART_UPSCALE_MODEL_ID}
     assert estimate_cost_cny(base_url=SMART_UPSCALE_BASE_URL, **common) == 0.4
     assert estimate_cost_cny(base_url="https://relay.example.com", **common) is None
 
 
-def test_smart_upscale_model_is_a_tool_not_a_generation_model(isolated_data_root):
-    key = _jimeng_key()
-    write_keys_db(KeysDB(default_alias="即梦", keys=[key]))
+def test_jimeng_key_api_never_returns_the_secret(isolated_data_root):
+    client = TestClient(base_url="http://127.0.0.1", app=build_app(dist_dir=isolated_data_root / "dist"))
+    write_keys_db(KeysDB())
 
-    assert model_modality(key.models[0], key) == "tool"
-    assert all(route.members[0].model_id != SMART_UPSCALE_MODEL_ID for route in model_routes.list_routes())
+    assert client.get("/api/tool-keys/jimeng").json() == {"configured": False, "access_key_id_hint": None}
+    saved = client.put("/api/tool-keys/jimeng", json={
+        "access_key_id": " AKLTtestaccesskey0001 ", "secret_access_key": "test-secret-not-real"})
+    assert saved.status_code == 200
+    assert saved.json() == {"configured": True, "access_key_id_hint": "AKLT…0001"}
+    assert read_keys_db().jimeng == CREDS
+    assert read_keys_db().keys == []
+    for response in (client.get("/api/tool-keys/jimeng"), client.get("/api/keys")):
+        assert "test-secret-not-real" not in response.text
+    assert client.put("/api/tool-keys/jimeng", json={"access_key_id": "a b", "secret_access_key": "x"}).status_code == 422
+    assert client.delete("/api/tool-keys/jimeng").json()["configured"] is False
+    assert read_keys_db().jimeng is None
 
 
 def _project_with_image(width: int, height: int):
@@ -217,12 +247,12 @@ def _project_with_image(width: int, height: int):
 
 
 def test_canvas_submit_freezes_smart_upscale_run(isolated_data_root):
-    write_keys_db(KeysDB(default_alias="即梦", keys=[_jimeng_key()]))
+    set_jimeng_credentials(CREDS)
     project_id, document = _project_with_image(1200, 800)
 
     job, updated = submit_upscale_run(project_id, "source-image", document.revision, "8K", 30)
 
-    assert (job.alias, job.model) == ("即梦", SMART_UPSCALE_MODEL_ID)
+    assert (job.alias, job.model) == (SMART_UPSCALE_ALIAS, SMART_UPSCALE_MODEL_ID)
     assert job.prompt == "智能超清 8K"
     assert job.params.resolution == "8K"
     assert job.params.smart_upscale_detail == 30
@@ -241,8 +271,7 @@ def test_canvas_submit_freezes_smart_upscale_run(isolated_data_root):
     ((1200, 300), "4K", "canvas_upscale_ratio_unsupported"),
 ])
 def test_canvas_submit_rejects_before_billing(isolated_data_root, size, target, code):
-    keys = [] if code == "canvas_smart_upscale_unconfigured" else [_jimeng_key()]
-    write_keys_db(KeysDB(default_alias="即梦" if keys else None, keys=keys))
+    set_jimeng_credentials(None if code == "canvas_smart_upscale_unconfigured" else CREDS)
     project_id, document = _project_with_image(*size)
 
     with pytest.raises(CanvasRunCommandError) as raised:
@@ -251,9 +280,25 @@ def test_canvas_submit_rejects_before_billing(isolated_data_root, size, target, 
     assert raised.value.code == code
 
 
-def test_agent_model_catalog_does_not_offer_smart_upscale(isolated_data_root):
-    from character_workflow.lib.canvas_model_catalog import model_rows
+def test_dispatch_routes_by_model_without_a_provider_key(isolated_data_root, monkeypatch):
+    from character_workflow.lib.callers import dispatch
 
-    write_keys_db(KeysDB(default_alias="即梦", keys=[_jimeng_key()]))
+    seen = {}
+    monkeypatch.setattr(jimeng_upscale, "render", lambda **kwargs: seen.update(kwargs) or ["out.png"])
 
-    assert all(row.get("model") != SMART_UPSCALE_MODEL_ID for row in model_rows("image"))
+    assert dispatch(prompt="", model=SMART_UPSCALE_MODEL_ID, alias=SMART_UPSCALE_ALIAS, params={}) == ["out.png"]
+    assert seen["alias"] == SMART_UPSCALE_ALIAS
+
+
+def test_canvas_job_freezes_the_smart_upscale_price(isolated_data_root):
+    from character_workflow.lib import job_runner
+    from character_workflow.lib.jobs import read_job
+
+    set_jimeng_credentials(CREDS)
+    project_id, document = _project_with_image(1200, 800)
+    job, _ = submit_upscale_run(project_id, "source-image", document.revision, "4K", 50)
+    params = job.params.model_dump(exclude_none=True)
+
+    job_runner._freeze_estimated_cost(job, params)
+
+    assert read_job(job.job_id).params.estimated_cost_cny == 0.4

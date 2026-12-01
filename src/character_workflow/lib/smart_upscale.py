@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 SMART_UPSCALE_MODEL_ID = "jimeng_i2i_seed3_tilesr_cvtob"
-# API Key 鉴权的入口（火山「使用 API Key 调用说明」）；AK/SK 签名的 visual.volcengineapi.com 不用。
-SMART_UPSCALE_BASE_URL = "https://openapi.cv.volces.com"
-SMART_UPSCALE_HOST = "openapi.cv.volces.com"
+# 火山视觉 OpenAPI，AK/SK 签名（Region cn-north-1、Service cv）。密钥存在 keys.json 的 `jimeng`，不是供应商。
+SMART_UPSCALE_HOST = "visual.volcengineapi.com"
+SMART_UPSCALE_BASE_URL = f"https://{SMART_UPSCALE_HOST}"
+# 智能超清任务记在这个固定名字下（用量页、任务列表按它显示）；它不对应任何供应商 KEY。
+SMART_UPSCALE_ALIAS = "即梦智能超清"
 
 SMART_UPSCALE_TARGETS: tuple[str, ...] = ("4K", "8K")
 SMART_UPSCALE_LONG_EDGES: dict[str, int] = {"4K": 4096, "8K": 8192}
@@ -21,7 +23,7 @@ SMART_UPSCALE_MAX_ASPECT = 3
 
 
 def is_smart_upscale_model(model_id: str | None) -> bool:
-    """能力按模型判：这个模型只做智能超清，不进任何生成模型列表。"""
+    """智能超清任务按模型 id 路由到即梦 caller（不经过供应商 KEY）。"""
     return (model_id or "").strip().lower() == SMART_UPSCALE_MODEL_ID
 
 

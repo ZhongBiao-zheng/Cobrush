@@ -817,21 +817,27 @@ default Key、再按登记顺序选择首个支持至少一张参考图的图片
 `POST /canvas/projects/{id}/runs/upscale` 是「智能超清」（即梦 AI，req_key `jimeng_i2i_seed3_tilesr_cvtob`），只接受
 `surface_node_id / expected_revision / target(4K|8K) / detail(0–100，默认 50)`。提交前依次校验，任何一项不合格都不建任务：
 源图长边小于目标长边（4096 / 8192，否则 422 `canvas_upscale_not_needed`）；宽高比在 1:3 – 3:1 之间
-（否则 422 `canvas_upscale_ratio_unsupported`）；有一把启用、带密钥、模型清单含智能超清的自定义供应商（默认 Key 优先，
-否则 422 `canvas_smart_upscale_unconfigured`，前端给「去配置」跳供应商设置）。通过后把当前图片 Version 作为唯一
-Snapshot input 冻结为 n=1 的图片 Run：`params.resolution = target`、`params.smart_upscale_detail = detail`，
-`normalized_params` 记 `preset_id = canvas.smart_upscale` v1 与 `upscale_target`；结果是独立图片节点（不带生成草稿，
-这个模型不能用来生成）及一条实际输入连接。浏览器不能传 prompt、alias、model 或其他参数。
+（否则 422 `canvas_upscale_ratio_unsupported`）；已填即梦密钥（否则 422 `canvas_smart_upscale_unconfigured`，
+前端给「填写密钥」打开密钥弹窗）。通过后把当前图片 Version 作为唯一 Snapshot input 冻结为 n=1 的图片 Run：
+Job 记在固定名字 `alias = 即梦智能超清`、`provider = custom` 下（不对应任何供应商 KEY），`params.resolution = target`、
+`params.smart_upscale_detail = detail`，`normalized_params` 记 `preset_id = canvas.smart_upscale` v1 与 `upscale_target`；
+结果是独立图片节点（不带生成草稿）及一条实际输入连接。浏览器不能传 prompt、alias、model 或其他参数。
+
+即梦密钥是工具密钥、不是供应商：存在 `keys.json` 的 `jimeng: { access_key_id, secret_access_key }`，不进供应商列表与模型选择。
+`GET /api/tool-keys/jimeng` 回 `{ configured, access_key_id_hint }`（Access Key ID 首尾各 4 位，Secret 永不回传）；
+`PUT` 收 `{ access_key_id, secret_access_key }`（去首尾空格，不能为空或含空格，422），整份替换；`DELETE` 移除。
+设置 → 供应商页底部「工具密钥」与画布智能超清浮层共用一个填写弹窗。
 旧版 AI高清 Run（`preset_id = canvas.upscale`）照常读取、对比与显示。
 
-调用：`callers/jimeng_upscale.py`，API Key 鉴权（`Authorization: Bearer`），`POST https://openapi.cv.volces.com/api/common/v3/submit_task_v2`
-提交（`binary_data_base64` 一张原图、`resolution` 4k / 8k、`scale` = detail），再轮询 `get_result_v2`（`req_json` 显式
+调用：`callers/jimeng_upscale.py`（`dispatch` 按模型 id 直达，不查供应商 KEY），火山签名 V4（HMAC-SHA256，Region `cn-north-1`、
+Service `cv`，签 `content-type;host;x-content-sha256;x-date`），`POST https://visual.volcengineapi.com/?Action=CVSync2AsyncSubmitTask&Version=2022-08-31`
+提交（`binary_data_base64` 一张原图、`resolution` 4k / 8k、`scale` = detail），再轮询 `Action=CVSync2AsyncGetResult`（`req_json` 显式
 `{"return_url": false}`，结果直接取 base64 PNG，省掉 CDN 下载）。原图是合规 JPEG / PNG（≤ 4.7MB、≤ 4096²、无 EXIF 旋转）时原样发，
 否则缩到 4096 内并转码。提交只发一次：发送前把 `params.jimeng_state.uncertain` 落盘，拿到 task_id 后改写；同一 Job 再跑时凭
 task_id 续查，`uncertain` 而无 task_id 时报「提交结果未确认」不重发。4xx 与业务错误码按接口文档翻成中文（审核未过、限流、
 密钥无效），5xx 与断连按 `task_submission` 归为未确认。价格 0.4 元 / 张（4K / 8K 同价，只在官方入口计价，
-`generation_prices.json` 的 `JIMENG_SMART_UPSCALE_YUAN_PER_IMAGE`）。即梦模型的计算模态是 `tool`：不进任何生成模型列表与自动路由。
-不做：AK/SK 签名入口（`visual.volcengineapi.com`）、局域网网关共享、水印与隐式标识参数（接口默认不加水印）。
+`generation_prices.json` 的 `JIMENG_SMART_UPSCALE_YUAN_PER_IMAGE`；Job 运行时由 `job_runner._freeze_estimated_cost` 直接按此价冻结）。
+`visual.volcengineapi.com` 在直连白名单里。不做：API Key（`openapi.cv.volces.com`）入口、局域网网关共享、水印与隐式标识参数（接口默认不加水印）。
 
 `POST /canvas/projects/{id}/media-operations` 只接受当前图片节点和不可变源 Version ID，并以
 discriminated union 执行 `crop`、`split` 或本机模型 `remove_background`。服务端用 Pillow 校验真实格式、摘要、静态帧、

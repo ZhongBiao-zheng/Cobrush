@@ -563,7 +563,15 @@ def _freeze_estimated_cost(job: Job, params: dict[str, Any]) -> None:
     """提交方没冻结预计费用的任务（画布、Agent、自动路由）按实际渠道补一份，用量页才不会算成未计价。"""
     from character_workflow.lib.generation_pricing import estimate_cost_cny, with_manual_price
     from character_workflow.lib.keys import find_by_alias
+    from character_workflow.lib.smart_upscale import SMART_UPSCALE_BASE_URL, is_smart_upscale_model
 
+    if is_smart_upscale_model(job.model):
+        # 智能超清不对应供应商 KEY（密钥是 keys.json 的 jimeng）：按官方入口直接估价。
+        if params.get("estimated_cost_cny") is None:
+            params["estimated_cost_cny"] = estimate_cost_cny(
+                kind="image", provider="custom", base_url=SMART_UPSCALE_BASE_URL, model_id=job.model, n=1)
+            update_job_params(job.job_id, params)
+        return
     key = find_by_alias(job.alias or "")
     if key is None:
         return
