@@ -390,6 +390,7 @@ Midjourney 的 `mj_sref`、`mj_cref`、`mj_oref` 均为图片路径数组（每�
 目录内并为支持的图片扩展名。目录残留文件不自动成为作品，也不从目录名推断任务链接。
 部分成功任务保留成功产物；隐藏、收藏与评分规则继续生效，不依据图片颜色判定失败。
 每项带 `prompt`（来源任务的主体提示词，没有则为完整提示词，找不到任务为空串），首页大图的说明行显示它。
+默认返回全部可展示的图（先按喜欢、评分排序，同层随机）；可选 `limit` 截取前 N 张。首页一次取回全部，按滚动每次多挂 30 张，没有总数上限。
 
 Studio 作品总是混入。画布作品由 `/config` 的 `show_canvas_on_home` 控制（默认 true，关掉后不混入）（`source: "canvas"`，带 `canvas_project_id`，`character_id / project_id / asset_slot` 为 null）：
 只取画布上图片节点的**当前版本**且来源为生成任务（`origin.kind == "job_output"`）的图，

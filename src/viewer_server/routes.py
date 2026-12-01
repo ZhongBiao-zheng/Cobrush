@@ -1987,8 +1987,8 @@ def _gallery_prompt(job) -> str:
 
 
 @router.get("/gallery/recent")
-def gallery_recent(limit: int = Query(default=24, ge=1, le=100)) -> dict:
-    """Return random character images from portrait/promo/turnaround.
+def gallery_recent(limit: int | None = Query(default=None, ge=1)) -> dict:
+    """首页作品展示：返回全部可展示的图，不传 limit 不截断（首页前端按滚动分批渲染）。
 
     Studio 只混入已完成任务登记的图片产物。
     show_canvas_on_home（默认开）时混入画布上正在显示、没打码的生成图。
@@ -2079,7 +2079,7 @@ def gallery_recent(limit: int = Query(default=24, ge=1, le=100)) -> dict:
     # 先随机，作为「同喜欢状态 + 同分」层内的 tiebreak；再按 (喜欢, 评分) 降序稳定排序。
     random.shuffle(items)
     items.sort(key=lambda it: (it["path"] in favorites, it["rating"]), reverse=True)
-    return {"items": items[:limit]}
+    return {"items": items if limit is None else items[:limit]}
 
 
 

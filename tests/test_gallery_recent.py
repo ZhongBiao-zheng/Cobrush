@@ -1,4 +1,4 @@
-"""GET /api/gallery/recent: 从所有 character 的 portrait/promo/turnaround 中随机取 N 张."""
+"""GET /api/gallery/recent: 首页作品展示的全部图片（可选 limit 截取前 N 张）."""
 from __future__ import annotations
 
 import os

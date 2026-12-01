@@ -18,9 +18,10 @@ export interface GalleryItem {
   prompt?: string;
 }
 
-export async function fetchGalleryRecent(limit = 24): Promise<GalleryItem[]> {
+/** 首页作品展示的全部图片（已按喜欢、评分排好）；首页按滚动分批渲染。 */
+export async function fetchGalleryRecent(): Promise<GalleryItem[]> {
   const data = await requestJson<{ items?: GalleryItem[] }>(
-    `/api/gallery/recent?limit=${limit}`,
+    '/api/gallery/recent',
     '读取最近作品',
   );
   return Array.isArray(data.items) ? data.items : [];

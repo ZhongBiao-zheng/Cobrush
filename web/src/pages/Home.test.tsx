@@ -211,7 +211,7 @@ describe('Home', () => {
     globalThis.fetch = fetchMock as any;
     renderHome();
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith('/api/gallery/recent?limit=24');
+      expect(fetchMock).toHaveBeenCalledWith('/api/gallery/recent');
     });
   });
 

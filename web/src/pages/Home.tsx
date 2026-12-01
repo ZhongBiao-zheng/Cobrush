@@ -40,7 +40,7 @@ export function Home() {
 
   useEffect(() => {
     let cancel = false;
-    fetchGalleryRecent(24)
+    fetchGalleryRecent()
       .then((items) => !cancel && setState({ kind: 'success', items }))
       .catch(() => !cancel && setState({ kind: 'error' }));
     return () => {
@@ -49,22 +49,38 @@ export function Home() {
   }, [attempt]);
 
   const items = useMemo(() => (state.kind === 'success' ? state.items : []), [state]);
-  // 分列按「取到的那一批」定：撤下或放回一张只影响它所在的那一列，其余卡片不换列、不重挂。
-  const [layoutItems, setLayoutItems] = useState<GalleryItem[]>([]);
-  const covered = items.every(item => layoutItems.some(row => row.path === item.path));
-  const layoutBase = covered ? layoutItems : items;
-  useEffect(() => {
-    if (!covered) setLayoutItems(items);
-  }, [covered, items]);
+  // 一次取回全部，按滚动分批挂到墙上：滚到离底部不远时再接一批，没有总数上限。
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const shown = useMemo(() => items.slice(0, visibleCount), [items, visibleCount]);
+  const hasMore = visibleCount < items.length;
+  const showMore = useCallback(() => setVisibleCount(count => count + PAGE_SIZE), []);
+  // 图片比例（高 / 宽）：载入后记下，往下接新卡片时按真实高度挑最短的列。
+  const ratioRef = useRef(new Map<string, number>());
+  // 分到哪一列记一次就不再变：撤下、放回、往下接新卡片都不让已有卡片换列；只有列数变了才整体重排。
+  const layoutRef = useRef<{ count: number; columnOf: ReadonlyMap<string, number> }>({ count: 0, columnOf: new Map() });
   const columnOf = useMemo(() => {
-    const map = new Map<string, number>();
-    distributeColumns(layoutBase, colCount).forEach((col, ci) => col.forEach(item => map.set(item.path, ci)));
-    return map;
-  }, [layoutBase, colCount]);
+    const kept = layoutRef.current.count === colCount ? layoutRef.current.columnOf : new Map<string, number>();
+    const next = assignColumns(shown, colCount, kept, path => ratioRef.current.get(path));
+    layoutRef.current = { count: colCount, columnOf: next };
+    return next;
+  }, [shown, colCount]);
   const columns = useMemo(
-    () => Array.from({ length: colCount }, (_, ci) => items.filter(item => (columnOf.get(item.path) ?? 0) === ci)),
-    [items, columnOf, colCount],
+    () => Array.from({ length: colCount }, (_, ci) => shown.filter(item => columnOf.get(item.path) === ci)),
+    [shown, columnOf, colCount],
   );
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    if (!sentinel || !hasMore || typeof IntersectionObserver === 'undefined') return;
+    // 页面在内层滚动容器里滚：以它为 root，提前量才算在滚动方向上。
+    const observer = new IntersectionObserver(
+      entries => { if (entries.some(entry => entry.isIntersecting)) showMore(); },
+      { root: scrollParent(sentinel), rootMargin: `0px 0px ${LOAD_AHEAD_PX}px 0px` },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+    // 接上一批后重新观察：内容还没撑过提前量时会接着补。
+  }, [hasMore, shown.length, showMore]);
   // 撤下的卡片先在墙上收起，收完才从列表删掉；大图里立刻不再算它。
   const leavingRef = useRef<ReadonlySet<string>>(new Set());
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(leavingRef.current);
@@ -80,10 +96,17 @@ export function Home() {
   useEffect(() => { if (returning.size) setReturning(new Set()); }, [returning]);
   // 量过比例的卡片：跨断点换列重挂时直接按比例排，不先闪回方形占位。
   const measuredRef = useRef(new Set<string>());
-  const markMeasured = useCallback((path: string) => { measuredRef.current.add(path); }, []);
-  const viewerSource = useMemo(() => items.filter(item => !leaving.has(item.path)), [items, leaving]);
+  const markMeasured = useCallback((path: string, ratio?: number) => {
+    measuredRef.current.add(path);
+    if (ratio && Number.isFinite(ratio)) ratioRef.current.set(path, ratio);
+  }, []);
+  const viewerSource = useMemo(() => shown.filter(item => !leaving.has(item.path)), [shown, leaving]);
   const viewingIndex = viewingPath === null ? -1 : viewerSource.findIndex(item => item.path === viewingPath);
   const viewing = viewingIndex >= 0 ? viewerSource[viewingIndex] : null;
+  // 大图翻到墙上最后两张时接上下一批，大图里也能一直往后翻。
+  useEffect(() => {
+    if (viewingIndex >= 0 && hasMore && viewingIndex >= viewerSource.length - 2) showMore();
+  }, [viewingIndex, viewerSource.length, hasMore, showMore]);
   const viewerItems = useMemo(() => viewerSource.map(item => ({
     key: item.path, src: galleryImageSrc(item), caption: displaySubjectPrompt(item.prompt?.trim() ?? ''),
   })), [viewerSource]);
@@ -196,6 +219,7 @@ export function Home() {
           ))}
         </div>
       )}
+      {state.kind === 'success' && hasMore && <div ref={sentinelRef} aria-hidden className="h-px" />}
 
       {/* 点作品先看大图；「在画布打开 / 在创作台打开」再跳到画布节点或出图页。 */}
       {viewing && (
@@ -228,13 +252,16 @@ const GalleryCard = memo(function GalleryCard({ item, favorited, measured: alrea
   favorited: boolean;
   /** 之前量过（换列重挂）：直接按真实比例排。 */
   measured: boolean;
-  onMeasured: (path: string) => void;
+  onMeasured: (path: string, ratio?: number) => void;
   onToggleFavorite: (path: string) => void;
   onOpen: (path: string) => void;
   onHide: (item: GalleryItem) => void;
 }) {
   const [measured, setMeasured] = useState(alreadyMeasured);
-  const markMeasured = () => { setMeasured(true); onMeasured(item.path); };
+  const markMeasured = (image?: HTMLImageElement) => {
+    setMeasured(true);
+    onMeasured(item.path, image?.naturalWidth ? image.naturalHeight / image.naturalWidth : undefined);
+  };
   return (
     // 卡片容器本身非交互：导航链接与喜欢按钮作两个平级交互元素，
     // 不再用 <a> 套 <button>（非法嵌套交互），喜欢点击也无需 stopPropagation 兜底。
@@ -255,8 +282,8 @@ const GalleryCard = memo(function GalleryCard({ item, favorited, measured: alrea
           alt=""
           className="media-checker w-full block"
           loading="lazy"
-          onLoad={markMeasured}
-          onError={markMeasured}
+          onLoad={event => markMeasured(event.currentTarget)}
+          onError={() => markMeasured()}
         />
       </Button>
 
@@ -282,7 +309,48 @@ const GalleryCard = memo(function GalleryCard({ item, favorited, measured: alrea
   );
 });
 
-/** 轮转分列：item i → 第 i%n 列。读首行即 items[0..n-1]（排名前列），列内再竖向堆叠保留瀑布流。 */
+/** 每次往墙上多挂的张数；图片本身 loading=lazy，接近视口才请求。 */
+const PAGE_SIZE = 30;
+/** 离底部还有这么远就接下一批，往下翻时看不到断档。 */
+const LOAD_AHEAD_PX = 1600;
+/** 卡片间距折成列宽的比例，挑最短列时把间距算进去。 */
+const CARD_GAP_RATIO = 0.1;
+
+/** 最短列优先分列（Pinterest 式）：已分过的卡片留在原列，新卡片依次放进当前最矮的一列。
+ *  高度按列宽归一（高 / 宽），没载入的按方形估。首批全是方形估算，等价于轮转分列：
+ *  首横排从左到右就是排名前列。 */
+function assignColumns(
+  items: readonly GalleryItem[],
+  count: number,
+  kept: ReadonlyMap<string, number>,
+  ratioOf: (path: string) => number | undefined,
+): Map<string, number> {
+  const next = new Map(kept);
+  const heights = Array.from({ length: count }, () => 0);
+  const cardHeight = (path: string) => (ratioOf(path) ?? 1) + CARD_GAP_RATIO;
+  for (const item of items) {
+    const ci = next.get(item.path);
+    if (ci !== undefined) heights[ci] += cardHeight(item.path);
+  }
+  for (const item of items) {
+    if (next.has(item.path)) continue;
+    const ci = heights.indexOf(Math.min(...heights));
+    next.set(item.path, ci);
+    heights[ci] += cardHeight(item.path);
+  }
+  return next;
+}
+
+/** 最近的纵向滚动容器；找不到就用视口。 */
+function scrollParent(element: HTMLElement): HTMLElement | null {
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    const { overflowY } = getComputedStyle(node);
+    if (overflowY === 'auto' || overflowY === 'scroll') return node;
+  }
+  return null;
+}
+
+/** 轮转分列：item i → 第 i%n 列（骨架用）。 */
 function distributeColumns<T>(items: T[], n: number): T[][] {
   const cols: T[][] = Array.from({ length: n }, () => []);
   items.forEach((item, i) => cols[i % n].push(item));
