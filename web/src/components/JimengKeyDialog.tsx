@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { saveJimengKey } from '@/api/toolKeys';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useRetained, useRetainedSession } from '@/components/ui/retained';
@@ -23,10 +23,9 @@ export function JimengKeyDialog({ open, onOpenChange, onSaved }: {
   const session = useRetainedSession(open ? true : null);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-w-md" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>即梦密钥</DialogTitle>
-          <DialogDescription>只用于画布智能超清。</DialogDescription>
         </DialogHeader>
         <JimengKeyForm key={session?.session ?? 0} onSaved={() => { onOpenChange(false); onSaved?.(); }} />
       </DialogContent>

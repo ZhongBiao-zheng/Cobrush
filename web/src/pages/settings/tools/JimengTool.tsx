@@ -43,7 +43,7 @@ export function JimengTool() {
     <ConfirmDialog
       open={removing}
       title="移除即梦密钥？"
-      message="移除后画布无法使用智能超清，需重新填写才能恢复。"
+      message="移除后画布无法使用智能超清。"
       confirmText="移除"
       variant="destructive"
       onConfirm={() => void remove()}
