@@ -1,7 +1,9 @@
 """设置 → 存储：数据目录的磁盘占用，以及清理能按需重新生成的缓存。
 
-可清理的只有白名单（`CACHE_DIRS` 与各团队库的 `thumbs/`）：这几类缩略图读时先查文件是否存在、
-缺了就重新生成。`*-pending.webp` 是协作暂存原件的预览（collab_pending_media.py），删了不会重建，排除。
+可清理的只有白名单（`CACHE_DIRS` 与各团队库的 `thumbs/`）里的 `.webp`：这几类缩略图读时先查文件是否
+存在、缺了就重新生成，生成器只写 `.webp`。`*-pending.webp` 是协作暂存原件的预览（collab_pending_media.py），
+删了不会重建，排除。遍历不跟随链接或目录联接：每一层的真实路径都必须仍在数据目录下对应的位置，
+否则整棵跳过（缓存目录被换成指向别处的链接时，清理不会删到外面的文件）。
 服务运行中清理：只删文件、不删目录（并发生成在 mkdir 之后写临时文件），跳过最近 10 秒内写过的文件
 （正在生成的临时文件、刚交给响应还没打开的缩略图）。
 """
@@ -20,6 +22,7 @@ CACHE_DIRS = (
     (".runtime", "library-thumbnails"),
 )
 _TEAM_THUMBS = (".runtime", "team-libraries")  # <library_id>/thumbs/
+_CACHE_SUFFIX = ".webp"
 _KEEP_SUFFIX = "-pending.webp"
 _RECENT_SECONDS = 10
 
@@ -62,21 +65,41 @@ def _file_size(path: Path) -> int:
         return 0
 
 
-def _cache_dirs(root: Path) -> list[Path]:
-    dirs = [root.joinpath(*parts) for parts in CACHE_DIRS]
+def _real(path: Path) -> Path | None:
     try:
-        libraries = sorted(root.joinpath(*_TEAM_THUMBS).iterdir())
-    except OSError:
-        libraries = []
-    return dirs + [library / "thumbs" for library in libraries if library.is_dir()]
+        return path.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+
+
+def _cache_dirs(root: Path) -> list[Path]:
+    """白名单目录里真实存在、且没有经过任何链接的那些。"""
+    real_root = _real(root)
+    if real_root is None:
+        return []
+    candidates = [root.joinpath(*parts) for parts in CACHE_DIRS]
+    teams = root.joinpath(*_TEAM_THUMBS)
+    if _real(teams) == real_root.joinpath(*_TEAM_THUMBS):
+        try:
+            candidates += [library / "thumbs" for library in sorted(teams.iterdir())]
+        except OSError:
+            pass
+    return [path for path in candidates
+            if _real(path) == real_root / path.relative_to(root) and path.is_dir()]
 
 
 def _cache_files(root: Path):
     for base in _cache_dirs(root):
-        for current, _dirs, files in os.walk(base):
+        real_base = _real(base)
+        for current, dirs, files in os.walk(base):
+            here = Path(current)
+            # 不进链接、目录联接：真实路径必须还是 base 下面同样的相对位置。
+            dirs[:] = [name for name in dirs
+                       if _real(here / name) == real_base / (here / name).relative_to(base)]
             for name in files:
-                if not name.endswith(_KEEP_SUFFIX):
-                    yield Path(current) / name
+                path = here / name
+                if name.endswith(_CACHE_SUFFIX) and not name.endswith(_KEEP_SUFFIX) and not path.is_symlink():
+                    yield path
 
 
 def usage() -> dict:

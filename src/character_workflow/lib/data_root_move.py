@@ -520,16 +520,30 @@ def _copy(source: Path, target: Path, created: bool, on_switched: Callable[[], N
 
 def _start_fresh(source: Path, target: Path, created: bool,
                  on_switched: Callable[[], None]) -> None:
-    """空数据目录：建好 `.config/`（认作 Cobrush 目录，下次可直接切回）与 `.runtime/` 后切换。"""
+    """空数据目录：建好 `.config/`（认作 Cobrush 目录，下次可直接切回）与 `.runtime/` 后切换。
+
+    回滚只撤销这一次建的东西：新建的目标文件夹整个删掉；原本就有的空文件夹只删本次建的 `.config/` 与
+    `.runtime/`，判空之后才出现的文件（同步盘、其他程序）原样保留。"""
+    from character_workflow.lib import onboarding_metrics
+
+    made = [target / name for name in (".config", ".runtime") if not (target / name).exists()]
+
+    def discard() -> None:
+        if created:
+            shutil.rmtree(target, ignore_errors=True)
+            return
+        for path in made:
+            shutil.rmtree(path, ignore_errors=True)
+
     try:
-        for name in (".config", ".runtime"):
-            (target / name).mkdir(parents=True, exist_ok=True)
-    except Exception as error:  # noqa: BLE001 —— 建不出来（无权限、磁盘满）就报给界面
-        if target.exists():
-            _cleanup(target, created)
+        for path in (target / ".config", target / ".runtime"):
+            path.mkdir(parents=True, exist_ok=True)
+        # 有意换到空白目录：刷新后不弹全屏首启引导，回设置就能切回原目录。
+        onboarding_metrics.skip_guide(target)
+        _commit(source, target, "fresh", on_switched, discard=discard)
+    except Exception as error:  # noqa: BLE001 —— 建不出来、旧指针读不出：撤销本次写入再报给界面
+        discard()
         _fail(error, "无法在选中的文件夹里建立数据目录")
-        return
-    _commit(source, target, "fresh", on_switched, discard=lambda: _cleanup(target, created))
 
 
 def start(target_text: str, *, copy: bool = True, busy: Callable[[], int] = lambda: 0,

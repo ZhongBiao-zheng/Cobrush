@@ -94,7 +94,10 @@ def skip_guide(root: Path) -> None:
     with _lock:
         state = _read(root) or _empty()
         if not state.get("skipped_at"):
-            _write({**state, "skipped_at": _now()}, root)
+            now = _now()
+            _write({**state, "data_root_set_at": state.get("data_root_set_at") or now,
+                    "first_seen_at": state.get("first_seen_at") or _first_seen_at or now,
+                    "skipped_at": now}, root)
 
 
 def is_skipped(root: Path | None = None) -> bool:

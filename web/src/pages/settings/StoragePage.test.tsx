@@ -11,13 +11,24 @@ const usage = (cache = 3 * MB) => ({
   ],
 });
 
-function server(fail?: { status: number; detail: string }) {
+function server({ fail, kind = 'empty' }: { fail?: { status: number; detail: string }; kind?: string } = {}) {
+  let polls = 0;
   const network = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === '/api/storage') return new Response(JSON.stringify(usage()));
     if (url === '/api/storage/clear-cache') return new Response(JSON.stringify({ ...usage(0), freed_bytes: 3 * MB }));
-    if (url === '/api/data-root' && init?.method === 'POST') {
+    if (url === '/api/data-root/check') {
       if (fail) return new Response(JSON.stringify({ detail: fail.detail }), { status: fail.status });
-      return new Response(JSON.stringify({ data_root: '/Volumes/D/Cobrush', move: { phase: 'done', mode: 'fresh' } }));
+      return new Response(JSON.stringify({ kind, path: '/Volumes/D/Cobrush', current: '/Users/a/game-atelier' }));
+    }
+    if (url === '/api/data-root' && init?.method === 'POST') {
+      const copy = JSON.parse(String(init.body)).copy_data;
+      return new Response(JSON.stringify({ data_root: '/Users/a/game-atelier',
+        move: copy ? { phase: 'copying', mode: 'copy', copied_bytes: 0, total_bytes: 10 * MB } : { phase: 'done', mode: 'fresh' } }));
+    }
+    if (url === '/api/data-root') {
+      polls += 1;
+      return new Response(JSON.stringify({ data_root: '/Volumes/D/Cobrush', move: polls > 1
+        ? { phase: 'done', mode: 'copy' } : { phase: 'copying', mode: 'copy', copied_bytes: 5 * MB, total_bytes: 10 * MB } }));
     }
     throw new Error(`unexpected ${url}`);
   });
@@ -63,45 +74,83 @@ describe('设置 → 存储', () => {
     expect(await screen.findByText('/Users/a/game-atelier')).toBeInTheDocument();
     expect(await screen.findByText('/Users/a/Downloads')).toBeInTheDocument();
     expect(screen.getByText('/Users/a/game-atelier/canvases')).toBeInTheDocument();
-    expect(screen.getByText('上传的参考图').nextSibling).toHaveTextContent('8.0 MB');
+    expect(screen.getByText('参考图').nextSibling).toHaveTextContent('8.0 MB');
     expect(await screen.findByText('4.0 MB')).toBeInTheDocument();
   });
 
-  it('更换数据目录先确认，再不复制地切换并重新加载', async () => {
+  const body = (network: ReturnType<typeof server>) =>
+    JSON.parse(String(network.mock.calls.find(([url, init]) => url === '/api/data-root' && init?.method === 'POST')?.[1]?.body));
+
+  it('选到空文件夹：确认框给出两条路，默认从空白开始，不复制', async () => {
     const network = server();
     const shell = desktopShell();
     render(<StoragePage />);
     await screen.findByText('/Users/a/game-atelier');
-    fireEvent.click(screen.getByRole('button', { name: '更换' }));
+    fireEvent.click(screen.getByRole('button', { name: '切换' }));
     const dialog = await screen.findByRole('alertdialog');
     expect(shell.chooseFolder).toHaveBeenCalled();
     expect(within(dialog).getByText('/Volumes/D/Cobrush')).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole('button', { name: '切换' }));
+    expect(within(dialog).getByText('/Users/a/game-atelier')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: '复制当前数据过去' })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: '从空白开始' }));
     await waitFor(() => expect(storageNavigation.reload).toHaveBeenCalledOnce());
-    const call = network.mock.calls.find(([url]) => url === '/api/data-root');
-    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ path: '/Volumes/D/Cobrush', copy_data: false });
+    expect(body(network)).toEqual({ path: '/Volumes/D/Cobrush', copy_data: false });
   });
 
-  it('更换被拒时就地显示原因、不重新加载', async () => {
-    server({ status: 409, detail: '有 2 个生成正在进行，完成后再更换数据目录' });
+  it('复制当前数据过去：显示进度，完成后重新加载', async () => {
+    const network = server();
     desktopShell();
     render(<StoragePage />);
     await screen.findByText('/Users/a/game-atelier');
-    fireEvent.click(screen.getByRole('button', { name: '更换' }));
-    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '切换' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('有 2 个生成正在进行');
+    fireEvent.click(screen.getByRole('button', { name: '切换' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '复制当前数据过去' }));
+    expect(await screen.findByText(/迁移中/)).toBeInTheDocument();
+    await waitFor(() => expect(storageNavigation.reload).toHaveBeenCalledOnce(), { timeout: 3000 });
+    expect(body(network)).toEqual({ path: '/Volumes/D/Cobrush', copy_data: true });
+  });
+
+  it('选到已有 Cobrush 数据的文件夹：只有切换，没有复制', async () => {
+    server({ kind: 'existing' });
+    desktopShell();
+    render(<StoragePage />);
+    await screen.findByText('/Users/a/game-atelier');
+    fireEvent.click(screen.getByRole('button', { name: '切换' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).queryByRole('button', { name: '复制当前数据过去' })).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: '切换' }));
+    await waitFor(() => expect(storageNavigation.reload).toHaveBeenCalledOnce());
+  });
+
+  it('不能用的文件夹：在数据目录那一行显示原因，不弹确认框', async () => {
+    server({ fail: { status: 409, detail: '这个文件夹不是空的，请在里面新建一个子文件夹再选' } });
+    desktopShell();
+    render(<StoragePage />);
+    await screen.findByText('/Users/a/game-atelier');
+    fireEvent.click(screen.getByRole('button', { name: '切换' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('这个文件夹不是空的');
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     expect(storageNavigation.reload).not.toHaveBeenCalled();
   });
 
-  it('清理缓存确认后同时清服务端与客户端', async () => {
+  it('清理缓存直接执行，同时清服务端与客户端', async () => {
     server();
     const shell = desktopShell();
     render(<StoragePage />);
     await screen.findByText('4.0 MB');
     fireEvent.click(screen.getByRole('button', { name: '清理' }));
-    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '清理' }));
     await waitFor(() => expect(shell.clearCache).toHaveBeenCalledOnce());
     await waitFor(() => expect(screen.getByRole('button', { name: '清理' })).toBeDisabled());
+  });
+
+  it('打开按钮只告诉外壳种类', async () => {
+    server();
+    const shell = desktopShell();
+    render(<StoragePage />);
+    await screen.findByText('/Users/a/Downloads');
+    const [data, downloads] = screen.getAllByRole('button', { name: '打开' });
+    fireEvent.click(data);
+    fireEvent.click(downloads);
+    expect(shell.revealFolder.mock.calls).toEqual([['data'], ['downloads']]);
   });
 
   it('改下载目录用外壳的选择框，改过后可恢复默认', async () => {

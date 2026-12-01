@@ -908,6 +908,28 @@ def data_root_state() -> dict:
     return {"data_root": str(data_root.resolve_data_root()), "move": data_root_move.snapshot()}
 
 
+@router.post("/data-root/check")
+def check_data_root(payload: _DataRootPayload) -> dict:
+    """设置 → 存储：选好文件夹后先看它属于哪种情况，确认框据此给选项（只读，不改任何东西）。
+
+    kind：same 就是当前目录；existing 已有 Cobrush 数据（直接切换）；empty 不存在或是空文件夹
+    （从空白开始，或复制当前数据过去）。不能用的文件夹 409，detail 是给用户看的原因。"""
+    from character_workflow.lib import data_root_move
+
+    if not payload.path.strip():
+        raise HTTPException(422, detail="请选择一个文件夹")
+    current = data_root.resolve_data_root().resolve()
+    target = Path(payload.path).expanduser().resolve()
+    try:
+        mode = data_root_move.classify(target, current)
+    except data_root_move.MoveRejected as error:
+        raise HTTPException(409, detail=str(error)) from error
+    except OSError as error:
+        raise HTTPException(409, detail={"message": "无法读取选中的文件夹", "raw": str(error)}) from error
+    kind = {"same": "same", "switch": "existing", "copy": "empty"}[mode]
+    return {"kind": kind, "path": str(target), "current": str(current)}
+
+
 @router.post("/data-root")
 def change_data_root(payload: _DataRootPayload) -> dict:
     """更换数据目录：空目标复制并切换、已有 Atelier 数据直接切换、其他非空目录拒绝（规格 D1）。
@@ -948,10 +970,6 @@ def change_data_root(payload: _DataRootPayload) -> dict:
         raise HTTPException(409, detail=str(error)) from error
     except OSError as error:
         raise HTTPException(409, detail={"message": "无法读取选中的文件夹", "raw": str(error)}) from error
-    if move.get("mode") == "fresh" and move.get("phase") == "done":
-        from character_workflow.lib import onboarding_metrics
-
-        onboarding_metrics.skip_guide(data_root.resolve_data_root())
     return {"data_root": str(data_root.resolve_data_root()), "move": move}
 
 

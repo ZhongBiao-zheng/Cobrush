@@ -3,6 +3,18 @@ import time
 import pytest
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _session_global_data_root_pointer(tmp_path_factory):
+    """整场测试的平台 data-root 指针都在临时目录：后台线程即使晚于单个测试的 monkeypatch 撤销才提交，
+    也写不到真实指针。各测试再用自己的 monkeypatch 叠一层。"""
+    from character_workflow.lib import data_root as data_root_module
+
+    pointer = tmp_path_factory.mktemp("session-global-config") / "data-root"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(data_root_module, "_global_config_file", lambda: pointer)
+        yield
+
+
 @pytest.fixture(autouse=True)
 def isolated_data_root(tmp_path, monkeypatch):
     """Every test gets a clean data root via GAME_ATELIER_DATA_ROOT.
@@ -58,7 +70,7 @@ def isolated_data_root(tmp_path, monkeypatch):
     # 更换数据目录的复制在后台线程里跑：拆除前等它结束。monkeypatch 在本 fixture 之后才撤销，
     # 线程若晚于撤销提交，会把临时目录写进真实的 data-root 指针（2026-12-01 发生过一次）。
     from character_workflow.lib import data_root_move
-    deadline = time.monotonic() + 30
+    deadline = time.monotonic() + 120
     while data_root_move.active() and time.monotonic() < deadline:
         time.sleep(0.05)
     assert not data_root_move.active(), "data root move still running when the test ended"

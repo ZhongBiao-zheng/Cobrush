@@ -29,6 +29,7 @@ POST /api/onboarding/data-root
 POST /api/folder-picker
 GET /api/data-root
 POST /api/data-root
+POST /api/data-root/check
 GET /api/storage
 POST /api/storage/clear-cache
 GET /api/ui-prefs
@@ -341,7 +342,7 @@ LOCAL_MANAGEMENT = frozenset({
     "/api/http-protocols", "/api/http-protocols/validate", "/api/http-protocols/{identifier}",
     "/api/http-protocols/assist/models", "/api/http-protocols/assist",
     "/api/keys/models-preview", "/api/models/order", "/api/models/mode", "/api/folder-picker", "/api/onboarding/status", "/api/onboarding/data-root",
-    "/api/data-root", "/api/storage", "/api/storage/clear-cache", "/api/onboarding/events", "/api/onboarding/metrics",
+    "/api/data-root", "/api/data-root/check", "/api/storage", "/api/storage/clear-cache", "/api/onboarding/events", "/api/onboarding/metrics",
     # 引导里的 Key 探针会把密钥发给固定的厂商地址，只给本机页面。
     "/api/onboarding/key-probe",
     # 局域网共享：开关会让本机对局域网开端口，密钥与用量也只给本机页面（ADR-0025）。
@@ -370,6 +371,7 @@ _MANAGEMENT_READ_EXEMPT = frozenset({("GET", "/api/keys"), ("GET", "/api/team-li
 # 用 POST 只因为 id 列表放不进查询串；它只读，不需要编辑租约。
 _READ_POSTS = frozenset({
     ("POST", "/api/creation-assets/staleness"),
+    ("POST", "/api/data-root/check"),
     ("POST", "/api/canvas/projects/{project_id}/media/archive"),
 })
 MEDIA_ROUTES = frozenset({

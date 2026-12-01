@@ -53,6 +53,15 @@ export function changeDataRoot(path: string, { copyData = true }: { copyData?: b
   });
 }
 
+/** 选好文件夹后预检（只读）：same 当前目录 / existing 已有 Cobrush 数据 / empty 空文件夹；不能用时抛出原因。 */
+export function checkDataRoot(path: string): Promise<{ kind: 'same' | 'existing' | 'empty'; path: string; current: string }> {
+  return requestJson('/api/data-root/check', '检查文件夹', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path }),
+  });
+}
+
 /** 首启确认存放位置：留在原处直接完成；换到别处时与 changeDataRoot 一样在后台迁移。 */
 export function confirmDataRoot(path: string): Promise<DataRootState> {
   return requestJson<DataRootState>('/api/onboarding/data-root', '保存存放位置', {

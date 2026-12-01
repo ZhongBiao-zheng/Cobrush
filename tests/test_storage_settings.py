@@ -126,3 +126,57 @@ def test_clear_cache_waits_for_a_data_root_change(client, isolated_data_root, mo
     resp = client.post("/api/storage/clear-cache")
     assert resp.status_code == 503
     assert files["thumb"].exists()
+
+
+def test_check_tells_the_page_which_choices_a_folder_allows(client, isolated_data_root, tmp_path):
+    existing = tmp_path / "other-root"
+    (existing / "canvases").mkdir(parents=True)
+    busy = tmp_path / "photos"
+    _write(busy / "a.jpg")
+    check = lambda path: client.post("/api/data-root/check", json={"path": str(path)})
+    assert check(tmp_path / "new" / "Cobrush").json()["kind"] == "empty"
+    assert check(existing).json()["kind"] == "existing"
+    assert check(isolated_data_root).json()["kind"] == "same"
+    refused = check(busy)
+    assert refused.status_code == 409 and "不是空的" in refused.json()["detail"]
+    assert not (tmp_path / "new").exists()  # 预检不建目录
+
+
+def test_clear_cache_never_follows_links_out_of_the_data_root(client, isolated_data_root, tmp_path):
+    outside = tmp_path / "artwork"
+    keep = _write(outside / "final-256.webp", b"k" * 10)
+    old = time.time() - 60
+    os.utime(keep, (old, old))
+    thumbs = isolated_data_root / ".runtime" / "history-thumbnails"
+    thumbs.parent.mkdir(parents=True, exist_ok=True)
+    thumbs.symlink_to(outside, target_is_directory=True)  # 缓存目录本身被换成链接
+    canvas = isolated_data_root / ".runtime" / "canvas-thumbnails" / "c"
+    canvas.mkdir(parents=True)
+    (canvas / "linked").symlink_to(outside, target_is_directory=True)  # 子目录是链接
+    assert client.post("/api/storage/clear-cache").json()["freed_bytes"] == 0
+    assert keep.exists()
+
+
+def test_clear_cache_only_takes_thumbnail_files(client, isolated_data_root):
+    other = _write(isolated_data_root / ".runtime" / "canvas-thumbnails" / "c" / "download.png", b"d" * 8)
+    old = time.time() - 60
+    os.utime(other, (old, old))
+    assert client.post("/api/storage/clear-cache").json()["freed_bytes"] == 0
+    assert other.exists()
+
+
+def test_fresh_switch_failure_keeps_files_that_appeared_in_the_target(client, isolated_data_root, tmp_path, monkeypatch):
+    target = tmp_path / "empty"
+    target.mkdir()
+
+    def broken_watchers():
+        (target / "synced.txt").write_text("from another app", encoding="utf-8")
+        raise OSError("watcher failed")
+
+    monkeypatch.setattr("viewer_server.watcher.restart_watchers", broken_watchers)
+    resp = client.post("/api/data-root", json={"path": str(target), "copy_data": False})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["move"]["phase"] == "failed"
+    assert (target / "synced.txt").exists()
+    assert not (target / ".config").exists() and not (target / ".runtime").exists()
+    assert data_root.resolve_data_root() == isolated_data_root.resolve()

@@ -426,7 +426,8 @@ function watchdog() {
         navigate(serverUrl(server), server);
       } else if (runtime?.updateInProgress(dataRoot)) {
         failures = 0;
-      } else if (await dataRootMoved(runtime, dataRoot)) {
+      } else if (await followDataRoot(runtime, dataRoot, shown)) {
+        // 下一轮按新目录照常处理：服务换了实例就跟过去，正在更新就等。
         failures = 0;
       } else {
         failures += 1;
@@ -452,12 +453,18 @@ function watchdog() {
 }
 
 /**
- * 设置 → 存储换了数据目录：服务把运行记录交接到新目录，旧目录那份只在同一个服务活着时有效。服务重启后
- * （应用内更新等）旧记录失效，这里按启动器重新解析数据目录，改看新目录，不当作服务停止。
+ * 设置 → 存储换了数据目录：服务把运行记录（含 shell-owned）交接到新目录，旧目录那份只在同一个服务活着时
+ * 有效。服务在新目录重启后（应用内更新等）旧记录失效：按启动器重新解析数据目录，只在新目录的 shell-owned
+ * 记着本外壳正在显示的实例（交接证据）时才改看新目录；外部改了指针、或那是别人的服务，都不跟。
  */
-async function dataRootMoved(runtime, dataRoot) {
-  const current = runtime && await runtime.dataRoot().catch(() => null);
+async function followDataRoot(runtime, dataRoot, shown) {
+  if (!runtime || !shown) return false;
+  const current = await runtime.dataRoot().catch(() => null);
   if (!current || path.resolve(current) === path.resolve(dataRoot)) return false;
+  if (!rt.isOwned(current, shown)) {
+    log(`data root changed ${dataRoot} -> ${current} without a hand-over; not following`);
+    return false;
+  }
   log(`data root changed ${dataRoot} -> ${current}`);
   state.dataRoot = current;
   return true;
@@ -471,9 +478,17 @@ async function quit() {
   // A download or unpack still running would keep the process alive after exit.
   state.download?.controller.abort();
   state.unpack?.abort();
-  const { runtime, dataRoot } = state;
+  const { runtime, shown } = state;
+  let { dataRoot } = state;
   if (runtime && dataRoot) {
-    const server = await rt.verifiedServer(dataRoot);
+    let server = await rt.verifiedServer(dataRoot);
+    // 换过数据目录、服务已在新目录重启而看门狗还没跟上：先跟过去，否则会漏停服务。
+    if (!server && await followDataRoot(runtime, dataRoot, shown)) {
+      dataRoot = state.dataRoot;
+      server = await rt.verifiedServer(dataRoot);
+    }
+    // 服务换了实例（更新重启）但还是本外壳的：所有权跟着走，与看门狗的「server moved」一致。
+    if (server && shown && !rt.sameServer(server, shown) && rt.isOwned(dataRoot, shown)) rt.markOwned(dataRoot, server);
     if (server && rt.isOwned(dataRoot, server)) {
       const work = await rt.activeWork(dataRoot, server);
       const ask = work !== 0 && !SMOKE && !state.systemEnding;
@@ -814,13 +829,13 @@ async function clearShellCache() {
   return before;
 }
 
-/** 只打开下载目录或 Cobrush 数据目录（有 .config 或 canvases）：页面不能借它打开任意路径或启动程序。 */
-async function revealFolder(dir) {
-  if (!dir || !path.isAbsolute(dir) || !usableFolder(dir)) return false;
-  const resolved = path.resolve(dir);
-  const isDataRoot = ['.config', 'canvases'].some((name) => usableFolder(path.join(resolved, name)));
-  if (resolved !== path.resolve(downloadTarget(profile, systemDownloads()).dir) && !isDataRoot) return false;
-  const error = await shell.openPath(resolved);
+/** 只打开数据目录（按启动器解析的当前目录）或下载目录；页面只给种类，不给路径。 */
+async function revealFolder(kind) {
+  let dir = null;
+  if (kind === 'downloads') dir = downloadTarget(profile, systemDownloads()).dir;
+  else if (kind === 'data') dir = await state.runtime?.dataRoot().catch(() => null);
+  if (!dir || !usableFolder(dir)) return false;
+  const error = await shell.openPath(dir);
   if (error) log(`open folder failed: ${error}`);
   return !error;
 }
