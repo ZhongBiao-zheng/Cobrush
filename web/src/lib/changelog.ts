@@ -32,6 +32,12 @@ export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = {
 
 /** 新版在前，最新日志必须覆盖插件当前版本。 */
 export const CHANGELOG: ChangelogEntry[] = [
+  { version: '5.149.0', date: '2026-12-02', headline: '客户端有了存储设置，外部工具单独成页，更新不再卡在旧版本', changes: [
+    { kind: 'feat', text: '客户端新增「设置 → 存储」：查看和切换数据目录（可以把当前数据复制过去）、更改下载目录、查看占用并清理缓存。' },
+    { kind: 'feat', text: '设置新增「外部工具」页，即梦智能超清的密钥移到这里（设置 → 外部工具）。' },
+    { kind: 'feat', text: '智能超清的细节程度可以直接输入数值，按钮上不再显示价格。' },
+    { kind: 'fix', text: '客户端打开时会换上已下载好的新版，不再一直停在旧版本。' },
+  ] },
   { version: '5.148.0', date: '2026-12-01', headline: '画布的 AI高清换成智能超清，首页作品能一直往下翻', changes: [
     { kind: 'feat', text: '画布图片的「AI高清」换成即梦「智能超清」：可选 4K、8K 和细节程度，每张 0.4 元；在设置底部「工具密钥」填好即梦密钥就能用，排队时会自动等待。' },
     { kind: 'feat', text: '首页作品展示不再只有 24 张，往下滚会一直接着加载，新作品放进最短的一列。' },
