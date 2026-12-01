@@ -39,6 +39,9 @@ def capabilities(provider: str, base_url: str, model: str, protocol: str | None)
         if name.startswith(("gpt-", "o1", "o3", "o4", "chatgpt-")):
             # o 系列推理模型对并行调用有按型号的限制，只给 gpt- 系列开。
             return Capabilities("prompt_cache_key", name.startswith("gpt-"))
+    if host == "tokendance.space" and protocol != OPENAI_RESPONSES and model.startswith("seed-"):
+        # 上游只有隐式缓存，按请求落到的实例命中；带上会话键后同一会话的命中才稳定（实测见 api-contract）。
+        return Capabilities("prompt_cache_key")
     return Capabilities()
 
 

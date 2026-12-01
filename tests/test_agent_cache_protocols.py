@@ -19,6 +19,8 @@ MARK = {"type": "ephemeral"}
     ("openrouter.ai", "anthropic/claude-sonnet-4", "openai-chat", "cache_control", True),
     ("openrouter.ai", "google/gemini-2.5-pro", "openai-chat", "cache_control", True),
     ("openrouter.ai", "unknown/model", "openai-chat", None, False),
+    ("tokendance.space", "seed-2.0-lite", "openai-chat", "prompt_cache_key", False),
+    ("tokendance.space", "gpt-4.1", "openai-chat", None, False),
     ("api.anthropic.com", "claude-sonnet-4", "anthropic-messages", "cache_control", True),
     ("api.anthropic.com", "claude-sonnet-4", "openai-chat", None, False),
     ("other.invalid", "claude-sonnet-4", "anthropic-messages", None, False),
