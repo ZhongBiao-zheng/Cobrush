@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import type { Job } from '@/schema/jobs';
 import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, motionAvailable, prefersReducedMotion, type AnimationPlaybackControls } from '@/lib/motion';
 import { cn } from '@/lib/utils';
-import { DotFlow } from '@/components/ui/dot-flow';
+import { DotFlow, hideForDotFlowReveal, revealFromDotFlow } from '@/components/ui/dot-flow';
 
 
 
@@ -127,25 +127,40 @@ export function stageLabel(phase: Job['progress_phase'] | undefined, isVideo: bo
   return '生成中…';
 }
 
-/** 完成交接层：结果卡在占位的同一个比例框里挂上，先垫着占位的流动波点与冲满的细条，
- *  结果解码后在它上面淡入（200ms），淡入播完再卸掉这一层，全程不露空白。 */
+/** 完成交接层：结果卡在占位的同一个比例框里挂上，先垫着占位的流动波点与冲满的细条；
+ *  结果解码后从波点亮斑的位置圆形揭开（slow，边缘柔和，revealFromDotFlow），揭完再卸掉这一层，全程不露空白。
+ *  结果元素是同一个 figure 里的兄弟节点（img / video）：挂上时先藏好，解码好了接着揭。减弱动态效果时只有结果自己的淡入。 */
 export function CompletionUnderlay({ revealed, startedAt, expectedMs, progressKey, seedKey }: {
   revealed: boolean;
   startedAt: number;
   expectedMs: number;
   progressKey?: string;
-  /** 与占位格的 DotFlow 同一个 key：交接时波点接着流，不跳到别的位置。 */
+  /** 与占位格的 DotFlow 同一个 key：交接时波点接着流，揭开也从同一个亮斑开始。 */
   seedKey?: string;
 }) {
+  const ref = useRef<HTMLDivElement>(null);
   const [gone, setGone] = useState(false);
+  const media = () => ref.current?.parentElement?.querySelector<HTMLElement>(':scope > img, :scope > video') ?? null;
+  useLayoutEffect(() => {
+    hideForDotFlowReveal(media());
+  }, []);
   useEffect(() => {
     if (!revealed) return;
-    const timer = setTimeout(() => setGone(true), MOTION_DURATION.base * 1000);
-    return () => clearTimeout(timer);
-  }, [revealed]);
+    let finished = false;
+    const stop = revealFromDotFlow(media(), seedKey, 'in', () => {
+      finished = true;
+      setGone(true);
+    });
+    // 兜底：动画被打断或没跑起来也按时卸掉这一层
+    const timer = setTimeout(() => setGone(true), MOTION_DURATION.slow * 1000 + 100);
+    return () => {
+      clearTimeout(timer);
+      if (!finished) stop();
+    };
+  }, [revealed, seedKey]);
   if (gone) return null;
   return (
-    <div aria-hidden data-testid="completion-underlay" className="absolute inset-0 flex items-center justify-center bg-card/40">
+    <div ref={ref} aria-hidden data-testid="completion-underlay" className="absolute inset-0 flex items-center justify-center bg-background">
       <DotFlow seedKey={seedKey} />
       <ProgressLine startedAt={startedAt} expectedMs={expectedMs} progressKey={progressKey} complete />
     </div>
