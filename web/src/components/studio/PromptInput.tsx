@@ -61,6 +61,7 @@ import { MentionTabs, SubjectFeedback, subjectChip, subjectToken, useSubjects, w
 import { itemThumb } from '@/api/library';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
+import { announcePromptSubmitted } from '@/lib/promptEvents';
 
 interface Props {
   onSubmit: (prompt: string, promptTemplate?: string) => void | Promise<void>;
@@ -782,7 +783,9 @@ export function PromptInput({
 
   const submit = useCallback(() => {
     if (isAgent) {
-      if (canSubmit) void onSubmit(serializeMentions(text.trim()));
+      if (!canSubmit) return;
+      announcePromptSubmitted(editorRef.current);
+      void onSubmit(serializeMentions(text.trim()));
       return;
     }
     if (workflowReferenceProblem) return;
@@ -794,6 +797,7 @@ export function PromptInput({
     const template = noWorkflowPrompt ? '' : serializeMentions(text).trim();
     const trimmed = resolvePromptVariables(template).trim();
     if ((!trimmed && !noWorkflowPrompt) || disabled || !provider || !selectedModel || lastFrameOnlyBlocked || (!isVideo && imageSizeError(sizeParams, selectedModel?.id))) return;
+    announcePromptSubmitted(editorRef.current);
     if (promptVariableParts(template).some(part => part.kind === 'variable')) onSubmit(trimmed, template);
     else onSubmit(trimmed);
   }, [isAgent, canSubmit, text, disabled, provider, selectedModel, onSubmit, lastFrameOnlyBlocked, isVideo, sizeParams, noWorkflowPrompt, workflowReferenceProblem]);

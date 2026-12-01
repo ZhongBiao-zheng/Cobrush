@@ -449,6 +449,8 @@ export function StudioCompact() {
       : '描述你想生成的图片';
   // 切模式换标题：文案换态，新标题 150ms 淡入，不硬切（减弱动态效果时同样是这 150ms）。
   const headingRef = useRef<HTMLSpanElement>(null);
+  /** 小球看着的输入区：在这里打字它会转头倾听，提交时笑一下 */
+  const composerAreaRef = useRef<HTMLDivElement>(null);
   useAnimateOnChange(heroHeading, () => {
     const element = headingRef.current;
     if (!element) return;
@@ -456,9 +458,9 @@ export function StudioCompact() {
   }, { keepWhenReduced: true });
 
   return (
-    <div className="py-8" aria-label="生图沙箱">
+    <div ref={composerAreaRef} className="py-8" aria-label="生图沙箱">
       <h1 className="flex items-start gap-3 font-display text-display leading-tight mb-6 sm:mb-8 max-w-[780px] mx-auto">
-        <HomeMascot />
+        <HomeMascot watchRef={composerAreaRef} />
         <span ref={headingRef}>{heroHeading}</span>
       </h1>
       <StudioComposer state={composer}

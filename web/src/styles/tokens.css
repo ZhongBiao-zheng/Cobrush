@@ -270,6 +270,22 @@
     display: block;
     width: 0.15em;
     height: 0.28em;
+    transition: translate var(--motion-base) var(--ease-atelier-out), rotate var(--motion-base) var(--ease-atelier-out);
+  }
+  /* 倾听（打字时）：照 zongzhu-bot 的 Listening——眼宽 82/76、高度在 134–146/150 之间两眼交替起伏（0.9Hz）、
+     向内歪 4°、上抬 4/150。 */
+  .home-mascot[data-listening] .home-mascot-eye {
+    translate: 0 -0.008em;
+    animation: home-mascot-listen 0.55s ease-in-out infinite alternate;
+  }
+  .home-mascot[data-listening] .home-mascot-eye[data-side='left'] { rotate: -4deg; }
+  .home-mascot[data-listening] .home-mascot-eye[data-side='right'] { rotate: 4deg; animation-delay: -0.55s; }
+  @keyframes home-mascot-listen {
+    from { scale: 1.08 0.89; }
+    to { scale: 1.08 0.97; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .home-mascot[data-listening] .home-mascot-eye { animation: none; scale: 1.08 0.93; }
   }
   .home-mascot-eye-open {
     position: absolute;
