@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 import type { AppIcon } from '@/components/ui/icons';
 
-/** 工具页的一行：图标、名称、状态摘要，右侧操作。凭证和工具自己的参数一起放进「配置」打开的弹窗，行内只放摘要与报错。 */
+/** 外部工具页的一行：图标、名称、状态摘要，右侧操作。凭证和工具自己的参数一起放进「配置」打开的弹窗，行内只放摘要与报错。 */
 export function ToolRow({ icon: Icon, name, status, actions, children }: {
   icon: AppIcon;
   name: string;

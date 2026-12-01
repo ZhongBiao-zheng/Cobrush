@@ -39,7 +39,7 @@ export const CONSOLE_NAV: {
   ] },
   { group: '扩展', items: [
     { path: '/settings/agent', label: 'Agent 连接', page: AgentPage, icon: AgentIcon },
-    { path: '/settings/tools', label: '工具', page: ToolsPage, icon: ToolIcon },
+    { path: '/settings/tools', label: '外部工具', page: ToolsPage, icon: ToolIcon },
     { path: '/settings/plugins', label: '插件', page: PluginsPage, icon: PluginIcon },
   ] },
   // 顶栏齿轮叫「设置」，这里叫「通用」并换图标，避免进来后看到两个同名同图标的入口。
