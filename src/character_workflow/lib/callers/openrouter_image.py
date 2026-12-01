@@ -26,7 +26,12 @@ from character_workflow.lib import net_env
 from character_workflow.lib.callers.openrouter_usage import cost_usd
 from character_workflow.lib.callers.image_output import write_image
 
-from .openai_image import OpenAIImageError, _post_json, normalize_image_pixel_size
+from .openai_image import (
+    OpenAIImageError,
+    _post_json,
+    normalize_image_pixel_size,
+    single_image_per_request,
+)
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 
@@ -72,7 +77,8 @@ def render(
         if on_cost_usd is not None:
             on_cost_usd(total_cost_usd)
 
-    data = _post_json(url, key.access_key, _payload(requested), timeout=timeout)
+    first_batch = 1 if single_image_per_request(model) else requested
+    data = _post_json(url, key.access_key, _payload(first_batch), timeout=timeout)
     record_cost(data)
     paths = _write_outputs(data, out_dir)
     # 部分模型忽略 n 只回 1 张，循环补足（与 openai_image 同策略）。

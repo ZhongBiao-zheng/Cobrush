@@ -87,6 +87,9 @@
 - `POST {base}/images/generations`，Bearer `ark-…` key，同步返回。
 - 发送：`size`（WxH 像素）、`watermark: false`、`output_format: "png"`、n>1 时 `sequential_image_generation: auto`；**不发 quality**（发了可能被拒）。
 - 图生图 `image` 字段：URL 或 base64 data-url，单张 str、多张 list，上限 10。
+- Seedream 5.5 每次请求只出 1 张：收到 n>1 报 400「supports n=1 only」，也不支持组图。
+  所有渠道（火山、Tuzi、词元跳动、OpenRouter）都只发 n=1，多张由补足循环逐张请求
+  （`openai_image.single_image_per_request`），提交条数等于张数。
 
 ### OpenAI-HK 聚合（provider=custom，base 含 `openai-hk.com`）
 

@@ -78,6 +78,17 @@ def _supports_sequential(model: str) -> bool:
     return not any(bad in m for bad in _NO_SEQUENTIAL_MODELS)
 
 
+# 每次请求只能出一张图的模型：Seedream 5.5 收到 n>1 直接 400「supports n=1 only」，官方参数表
+# 也没有 n 与组图。多张靠逐次 n=1 请求补足，提交条数仍等于「张数」，与估价一致。
+# 模型属性，火山直连 / Tuzi / 词元跳动 / OpenRouter 一视同仁。
+_SINGLE_IMAGE_PER_REQUEST_MODELS = ("seedream-5-5",)
+
+
+def single_image_per_request(model: str) -> bool:
+    m = normalized_model_id(model)
+    return any(family in m for family in _SINGLE_IMAGE_PER_REQUEST_MODELS)
+
+
 def render(
     *,
     prompt: str,
@@ -413,7 +424,8 @@ def render(
             seedream_png=not _is_tuzi_gateway(base_url),
         )
 
-    data = _post_image_json(generations_url, _gen_payload(requested))
+    first_batch = 1 if single_image_per_request(model) else requested
+    data = _post_image_json(generations_url, _gen_payload(first_batch))
     paths = _write_outputs(data, out_dir)
     # 补足循环无条件开：终止条件本来就是「已拿到几张」，一次回够就不会进来。旧版按
     # provider/族开关，standard 族聚合商（Tuzi 等）忽略 n 只回 1 张时会静默少图。
