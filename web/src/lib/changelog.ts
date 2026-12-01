@@ -32,6 +32,12 @@ export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = {
 
 /** 新版在前，最新日志必须覆盖插件当前版本。 */
 export const CHANGELOG: ChangelogEntry[] = [
+  { version: '5.147.0', date: '2026-12-01', headline: '首页多了个会看你的小球，背景波点跟着鼠标动，Seedream 5.5 能一次出多张', changes: [
+    { kind: 'feat', text: '首页标题前多了一个小球：眼睛跟着鼠标转，打字时盯着输入框，发送或点它会笑。' },
+    { kind: 'feat', text: '首页背景的波点平时隐身，鼠标划过时被推开、回弹，颜色跟着主题色变。' },
+    { kind: 'feat', text: '大图、Agent 回复、创作台和画布的动画统一了节奏，进行中再操作能直接接上；开启「减弱动态效果」时只保留淡入淡出。' },
+    { kind: 'fix', text: 'Seedream 5.5 设置每批多张时不再报错，按张数逐张生成。' },
+  ] },
   { version: '5.146.0', date: '2026-11-30', headline: '更新不用手点，作品大图能横着翻，生成中有了流动波点', changes: [
     { kind: 'feat', text: '已下载好的新版在下次打开时自动换上；新版启动不起来会自动回到原来的版本。' },
     { kind: 'feat', text: '首页作品点开原位放大，左右滑动翻看，支持拖拽、缩放，下方显示提示词；关闭时缩回墙上原位。' },
