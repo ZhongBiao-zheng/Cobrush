@@ -24,6 +24,7 @@ const CATEGORY_LABEL: Record<StorageCategoryId, string> = {
   other: '其他',
 };
 const MOVE_POLL_MS = 500;
+const PROJECT_SAVE_HINT = '实时自动保存，无需手动';
 
 export function formatBytes(bytes: number): string {
   if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
@@ -164,7 +165,7 @@ function StorageSettings({ shell }: { shell: ShellStorage }) {
     }
   }
 
-  const reveal = (kind: 'data' | 'downloads') => { void shell.revealFolder(kind); };
+  const reveal = (kind: 'data' | 'downloads' | 'projects') => { void shell.revealFolder(kind); };
 
   return <div className="w-full max-w-[880px] space-y-6">
     <Section id="storage-places" title="位置">
@@ -182,7 +183,9 @@ function StorageSettings({ shell }: { shell: ShellStorage }) {
           disabled={busy !== null} onClick={() => void changeDownloadDir(true)}>恢复默认</Button>}
         <Button variant="outline" size="sm" type="button" disabled={!local || busy !== null} onClick={() => void changeDownloadDir(false)}>更改</Button>
       </Row>
-      <Row title="项目保存" description="自动保存" value={root ? `${root.replace(/[\\/]+$/, '')}/canvases` : '加载中…'} />
+      <Row title="项目保存" description={PROJECT_SAVE_HINT}>
+        <Button variant="ghost" size="sm" type="button" disabled={!root} onClick={() => reveal('projects')}>打开</Button>
+      </Row>
     </Section>
 
     <Section id="storage-usage" title="占用">
@@ -191,14 +194,16 @@ function StorageSettings({ shell }: { shell: ShellStorage }) {
         {usage?.free_bytes != null && <p className="text-xs tabular-nums text-muted-foreground">磁盘可用 {formatBytes(usage.free_bytes)}</p>}
       </div>
       {usage && <ul className="space-y-2 px-4.5 py-3.5">
-        {usage.categories.filter((item) => item.id !== 'cache').map((item) => <li key={item.id}
+        {/* 大的在前；空的分类不列。 */}
+        {usage.categories.filter((item) => item.id !== 'cache' && item.bytes > 0)
+          .sort((a, b) => b.bytes - a.bytes).map((item) => <li key={item.id}
           className="flex items-center justify-between gap-3 text-sm">
           <span className="text-muted-foreground">{CATEGORY_LABEL[item.id]}</span>
           <span className="tabular-nums">{formatBytes(item.bytes)}</span>
         </li>)}
       </ul>}
-      <Row title="缓存" value={usage && local ? formatBytes(cacheBytes) : '…'} error={errorOf('cache')}
-        description="缩略图等临时文件，用到时重新生成。">
+      <Row title="缓存" error={errorOf('cache')} description="缩略图等临时文件，用到时重新生成。">
+        <span className="text-sm tabular-nums">{usage && local ? formatBytes(cacheBytes) : '…'}</span>
         <Button variant="outline" size="sm" type="button" disabled={!usage || !local || busy !== null || cacheBytes === 0}
           onClick={() => void clearCache()}>
           <SwapLabel active={busy === 'cache'} on="清理中…" off="清理" />

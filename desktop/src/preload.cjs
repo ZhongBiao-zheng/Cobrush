@@ -33,7 +33,7 @@ if (protocol === 'http:' && hostname === '127.0.0.1') {
     chooseDownloadDir: () => ipcRenderer.invoke('atelier:choose-download-dir'),
     resetDownloadDir: () => ipcRenderer.invoke('atelier:reset-download-dir'),
     clearCache: () => ipcRenderer.invoke('atelier:clear-cache'),
-    revealFolder: (kind) => ipcRenderer.invoke('atelier:reveal-folder', kind === 'data' ? 'data' : 'downloads'),
+    revealFolder: (kind) => ipcRenderer.invoke('atelier:reveal-folder', ['data', 'projects'].includes(kind) ? kind : 'downloads'),
   });
 } else if (protocol === 'file:' && pathname.endsWith('/ui/index.html')) {
   contextBridge.exposeInMainWorld('atelierLoading', {

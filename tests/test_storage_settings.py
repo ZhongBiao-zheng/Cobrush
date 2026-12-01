@@ -133,7 +133,10 @@ def test_check_tells_the_page_which_choices_a_folder_allows(client, isolated_dat
     (existing / "canvases").mkdir(parents=True)
     busy = tmp_path / "photos"
     _write(busy / "a.jpg")
-    check = lambda path: client.post("/api/data-root/check", json={"path": str(path)})
+
+    def check(path):
+        return client.post("/api/data-root/check", json={"path": str(path)})
+
     assert check(tmp_path / "new" / "Cobrush").json()["kind"] == "empty"
     assert check(existing).json()["kind"] == "existing"
     assert check(isolated_data_root).json()["kind"] == "same"

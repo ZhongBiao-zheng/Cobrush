@@ -113,11 +113,11 @@ export function PreferencesPage() {
 
   return <div className="w-full max-w-[880px] space-y-6">
     <AppearanceSection />
-    <section id="storage" aria-labelledby="storage-title" className="scroll-mt-6 space-y-2">
+    {/* 桌面客户端在「设置 → 存储」里管数据目录；浏览器与旧外壳仍在这里换。 */}
+    {!desktopStorage && <section id="storage" aria-labelledby="storage-title" className="scroll-mt-6 space-y-2">
       <h2 id="storage-title" className="px-1 text-xs font-normal text-muted-foreground">存储</h2>
       <div className="divide-y divide-border rounded-xl border border-border bg-card">
-        {/* 桌面客户端在「设置 → 存储」里管数据目录；浏览器与旧外壳仍在这里换。 */}
-        {!desktopStorage && <div className="flex flex-wrap items-center justify-between gap-3 px-4.5 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4.5 py-3.5">
           <span className="text-sm">数据目录</span>
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">
             <span aria-label="数据目录" className="min-w-0 break-all font-mono text-sm text-muted-foreground">
@@ -131,14 +131,6 @@ export function PreferencesPage() {
               <FolderOpenIcon size="sm" aria-hidden /><SwapLabel active={choosing} on="选择中…" off="更换文件夹" />
             </Button>
           </div>
-        </div>}
-        <div className="flex items-center justify-between gap-3 px-4.5 py-3.5">
-          <span className="text-sm">首页展示画布出图</span>
-          <Switch checked={showCanvasOnHome} aria-label="首页展示画布出图" disabled={togglingStudio} onCheckedChange={() => void toggleShowStudioOnHome()} />
-        </div>
-        <div className="flex items-center justify-between gap-3 px-4.5 py-3.5">
-          <span className="text-sm">故障排查</span>
-          <DiagnosticsExport />
         </div>
       </div>
       {/* 报错展开出现，不把下面的分组一下顶开。 */}
@@ -151,8 +143,29 @@ export function PreferencesPage() {
           </Button>}
         </div>
       </Collapse>
+    </section>}
+    <section id="home" aria-labelledby="home-title" className="scroll-mt-6 space-y-2">
+      <h2 id="home-title" className="px-1 text-xs font-normal text-muted-foreground">首页</h2>
+      <div className="rounded-xl border border-border bg-card">
+        <div className="flex items-center justify-between gap-3 px-4.5 py-3.5">
+          <div className="space-y-1">
+            <p className="text-sm">画布出图</p>
+            <p className="text-xs text-muted-foreground">在首页作品墙展示</p>
+          </div>
+          <Switch checked={showCanvasOnHome} aria-label="首页展示画布出图" disabled={togglingStudio} onCheckedChange={() => void toggleShowStudioOnHome()} />
+        </div>
+      </div>
     </section>
     <ProfileSection />
     <UpdateSettings />
+    <section id="troubleshooting" aria-labelledby="troubleshooting-title" className="scroll-mt-6 space-y-2">
+      <h2 id="troubleshooting-title" className="px-1 text-xs font-normal text-muted-foreground">故障排查</h2>
+      <div className="rounded-xl border border-border bg-card">
+        <div className="flex items-center justify-between gap-3 px-4.5 py-3.5">
+          <span className="text-sm">诊断日志</span>
+          <DiagnosticsExport label="导出" />
+        </div>
+      </div>
+    </section>
   </div>;
 }

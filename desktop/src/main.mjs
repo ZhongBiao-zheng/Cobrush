@@ -829,11 +829,15 @@ async function clearShellCache() {
   return before;
 }
 
-/** 只打开数据目录（按启动器解析的当前目录）或下载目录；页面只给种类，不给路径。 */
+/** 只打开数据目录、项目目录（按启动器解析的当前数据目录）或下载目录；页面只给种类，不给路径。 */
 async function revealFolder(kind) {
   let dir = null;
-  if (kind === 'downloads') dir = downloadTarget(profile, systemDownloads()).dir;
-  else if (kind === 'data') dir = await state.runtime?.dataRoot().catch(() => null);
+  if (kind === 'downloads') {
+    dir = downloadTarget(profile, systemDownloads()).dir;
+  } else if (kind === 'data' || kind === 'projects') {
+    const root = await state.runtime?.dataRoot().catch(() => null);
+    dir = root && (kind === 'data' ? root : path.join(root, 'canvases'));
+  }
   if (!dir || !usableFolder(dir)) return false;
   const error = await shell.openPath(dir);
   if (error) log(`open folder failed: ${error}`);

@@ -30,8 +30,8 @@ export interface ShellStorage {
   resetDownloadDir: () => Promise<ShellStorageInfo>;
   /** 清网页缓存、着色器、Service Worker 与 Cache Storage，返回清掉的字节数。 */
   clearCache: () => Promise<number>;
-  /** 在访达 / 资源管理器里打开数据目录或下载目录（路径由外壳自己解析）。 */
-  revealFolder: (kind: 'data' | 'downloads') => Promise<boolean>;
+  /** 在访达 / 资源管理器里打开数据目录、项目目录（数据目录下的 canvases）或下载目录；路径由外壳自己解析。 */
+  revealFolder: (kind: 'data' | 'projects' | 'downloads') => Promise<boolean>;
 }
 
 type ShellBridge = {

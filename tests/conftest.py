@@ -2,6 +2,9 @@ import time
 
 import pytest
 
+_MONOTONIC = time.monotonic
+_SLEEP = time.sleep
+
 
 @pytest.fixture(autouse=True, scope="session")
 def _session_global_data_root_pointer(tmp_path_factory):
@@ -70,10 +73,12 @@ def isolated_data_root(tmp_path, monkeypatch):
     # 更换数据目录的复制在后台线程里跑：拆除前等它结束。monkeypatch 在本 fixture 之后才撤销，
     # 线程若晚于撤销提交，会把临时目录写进真实的 data-root 指针（2026-12-01 发生过一次）。
     from character_workflow.lib import data_root_move
-    deadline = time.monotonic() + 120
-    while data_root_move.active() and time.monotonic() < deadline:
-        time.sleep(0.05)
-    assert not data_root_move.active(), "data root move still running when the test ended"
+    if data_root_move.active():
+        # 测试可能把 time.monotonic / sleep 换成假时钟：用导入时留下的原函数。
+        deadline = _MONOTONIC() + 120
+        while data_root_move.active() and _MONOTONIC() < deadline:
+            _SLEEP(0.05)
+        assert not data_root_move.active(), "data root move still running when the test ended"
     for module in (announcement_feed, openai_hk_prices, tokendance_prices, tuzi_prices):
         thread = module.stop_background_sync()
         if thread is not None:

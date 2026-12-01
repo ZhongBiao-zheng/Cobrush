@@ -94,7 +94,7 @@ describe('SettingsPage', () => {
     const path = await screen.findByLabelText('数据目录');
     await waitFor(() => expect(path).toHaveTextContent('/Users/me/game-atelier'));
     const rootSection = within(path.closest('section') as HTMLElement);
-    const download = screen.getByRole('link', { name: '导出诊断日志' });
+    const download = screen.getByRole('link', { name: '导出' });
     expect(download).toHaveAttribute('href', '/api/diagnostics/export');
     expect(download).toHaveAttribute('download');
 
@@ -147,4 +147,22 @@ describe('SettingsPage', () => {
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'));
   });
+});
+
+
+it('桌面客户端里「通用」不再出现「存储」小节，首页与故障排查各自成节', async () => {
+  document.documentElement.dataset.shell = 'macos';
+  const call = vi.fn();
+  Object.assign(window, { atelierShell: { setTheme: call, storage: call, chooseFolder: call, chooseDownloadDir: call,
+    resetDownloadDir: call, clearCache: call, revealFolder: call } });
+  try {
+    render(<SettingsPage />);
+    expect(await screen.findByRole('heading', { name: '首页' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '故障排查' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: '存储' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('数据目录')).not.toBeInTheDocument();
+  } finally {
+    delete document.documentElement.dataset.shell;
+    delete (window as { atelierShell?: unknown }).atelierShell;
+  }
 });

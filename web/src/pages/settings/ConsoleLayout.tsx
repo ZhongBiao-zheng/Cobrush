@@ -80,16 +80,19 @@ function LocalGatewayStatus() {
   </Link></Hint>;
 }
 
-const PREFERENCE_SECTIONS = [['appearance', '外观'], ['storage', '存储'], ['profile', '个人'], ['updates', '更新']] as const;
+const PREFERENCE_SECTIONS = [
+  ['appearance', '外观'], ['storage', '存储'], ['home', '首页'], ['profile', '个人'], ['updates', '更新'], ['troubleshooting', '故障排查'],
+] as const;
 function PreferenceLinks() {
   const [hash, setHash] = useState(() => window.location.hash);
-  // 「版本更新」只在安装包版本出现：页面里有这一节才给锚点。
+  // 「版本更新」只在安装包版本出现，「存储」只在浏览器与旧外壳里出现（客户端有独立的存储页）：页面里有这一节才给锚点。
   const [sections, setSections] = useState<readonly (typeof PREFERENCE_SECTIONS)[number][]>(
-    () => PREFERENCE_SECTIONS.filter(([id]) => id !== 'updates'));
+    () => PREFERENCE_SECTIONS.filter(([id]) => id !== 'updates' && (id !== 'storage' || shellStorage() === null)));
   useEffect(() => {
     const update = () => setHash(window.location.hash);
     window.addEventListener('hashchange', update);
-    if (document.getElementById('updates')) setSections(PREFERENCE_SECTIONS);
+    setSections(PREFERENCE_SECTIONS.filter(([id]) => id !== 'updates' || document.getElementById('updates'))
+      .filter(([id]) => id !== 'storage' || shellStorage() === null));
     return () => window.removeEventListener('hashchange', update);
   }, []);
   const selected = sections.some(([id]) => hash === `#${id}`) ? hash : '#appearance';

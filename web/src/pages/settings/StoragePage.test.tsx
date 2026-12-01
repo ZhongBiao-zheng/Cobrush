@@ -73,8 +73,9 @@ describe('设置 → 存储', () => {
     render(<StoragePage />);
     expect(await screen.findByText('/Users/a/game-atelier')).toBeInTheDocument();
     expect(await screen.findByText('/Users/a/Downloads')).toBeInTheDocument();
-    expect(screen.getByText('/Users/a/game-atelier/canvases')).toBeInTheDocument();
-    expect(screen.getByText('参考图').nextSibling).toHaveTextContent('8.0 MB');
+    expect(screen.getByText('实时自动保存，无需手动')).toBeInTheDocument();
+    // 大的在前、空的分类不列。
+    expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['画布项目12.0 MB', '参考图8.0 MB']);
     expect(await screen.findByText('4.0 MB')).toBeInTheDocument();
   });
 
@@ -147,10 +148,8 @@ describe('设置 → 存储', () => {
     const shell = desktopShell();
     render(<StoragePage />);
     await screen.findByText('/Users/a/Downloads');
-    const [data, downloads] = screen.getAllByRole('button', { name: '打开' });
-    fireEvent.click(data);
-    fireEvent.click(downloads);
-    expect(shell.revealFolder.mock.calls).toEqual([['data'], ['downloads']]);
+    for (const button of screen.getAllByRole('button', { name: '打开' })) fireEvent.click(button);
+    expect(shell.revealFolder.mock.calls).toEqual([['data'], ['downloads'], ['projects']]);
   });
 
   it('改下载目录用外壳的选择框，改过后可恢复默认', async () => {
