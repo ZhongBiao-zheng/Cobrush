@@ -217,13 +217,66 @@
 
 @layer utilities {
   /* 首页波点（HomeDottedBackground → React Bits DotGrid）：底色与染色源，JS 读出后照 reactbits.dev 首页的
-     dotTint 算出激活色。静止点 = 页面底色（看不见），被光标推动的点从底色混向主色一小段亮度。 */
+     dotTint 算出激活色。静止点 = 页面底色（看不见），被光标推动的点从底色混向前景色一小段亮度（官网默认是中性灰）。 */
   .home-dot-grid-palette {
     --home-dot-base: var(--background);
-    --home-dot-wave: var(--primary);
+    --home-dot-wave: var(--foreground);
   }
-  :root.light .home-dot-grid-palette {
-    --home-dot-wave: oklch(from var(--primary) 0.52 c h);
+  /* 首页波点空闲光斑（HomeDotGhost，移植自 reactbits.dev 首页 HeroFrame.css 的 .lh-ghost）：
+     停下时 1.6s 淡入到 --ghost-strength，动起来 0.7s 淡出；光斑边缘十段柔和衰减。
+     这两个时长是对标官网的例外，不走 motion 三档。 */
+  .home-dot-ghost {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 700ms var(--ease-atelier-out);
+  }
+  .home-dot-ghost[data-on] {
+    opacity: var(--ghost-strength);
+    transition-duration: 1600ms;
+  }
+  .home-dot-ghost-spot {
+    --ghost-mask: radial-gradient(
+      circle var(--ghost-radius) at 50% 50%,
+      #000 0,
+      rgb(0 0 0 / 0.991) 10%,
+      rgb(0 0 0 / 0.942) 20%,
+      rgb(0 0 0 / 0.837) 30%,
+      rgb(0 0 0 / 0.683) 40%,
+      rgb(0 0 0 / 0.5) 50%,
+      rgb(0 0 0 / 0.317) 60%,
+      rgb(0 0 0 / 0.163) 70%,
+      rgb(0 0 0 / 0.058) 80%,
+      rgb(0 0 0 / 0.009) 90%,
+      transparent 100%
+    );
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: calc(var(--ghost-radius) * 2);
+    height: calc(var(--ghost-radius) * 2);
+    overflow: hidden;
+    will-change: transform;
+    -webkit-mask-image: var(--ghost-mask);
+    mask-image: var(--ghost-mask);
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+  }
+  .home-dot-ghost-dots {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: calc(var(--ghost-radius) * 2 + var(--ghost-cell) * 2);
+    height: calc(var(--ghost-radius) * 2 + var(--ghost-cell) * 2);
+    background-image: radial-gradient(
+      circle,
+      var(--ghost-color) var(--ghost-dot),
+      transparent calc(var(--ghost-dot) + 0.7px)
+    );
+    background-size: var(--ghost-cell) var(--ghost-cell);
+    will-change: transform;
   }
 
   /* 隐藏滚动条但保留可滚动（窄屏 swipe 兜底）。导航横向容器专用：

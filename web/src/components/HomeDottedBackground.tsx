@@ -1,23 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
 import DotGrid from '@/components/reactbits/DotGrid';
+import { HomeDotGhost } from '@/components/HomeDotGhost';
 
 /**
  * 首页波点背景：React Bits 官方 DotGrid（WebGL2），用法照 reactbits.dev 首页 Hero
  * （src/components/landingnew/Hero/Hero.jsx）：
  *   - 静止的点就是页面底色，平时看不见；鼠标一动，光标附近的点被推开、拉成短条、按弹簧回弹，
- *     染上一点主题色显出来；点击一下扩散一圈。鼠标停下 2.6s（IDLE_MS）后关掉跟随，点回到看不见。
- *   - 激活色用官网的 dotTint：从底色混向主色，只走固定的一小段亮度（深色 54、浅色 48，0–255）。
+ *     以淡淡的中性灰显出来；点击一下扩散一圈。鼠标停下 2.6s（IDLE_MS）后关掉跟随，点回到看不见。
+ *   - 激活色用官网的 dotTint：从底色混向前景色，只走固定的一小段亮度（深色 54、浅色 48，0–255）。
+ *   - 鼠标停着时（含刚打开页面）另有一块大而柔的光斑（HomeDotGhost，移植官网 GhostReveal）淡淡透出点阵、
+ *     慢慢游走；鼠标一动光斑淡出，交给 DotGrid 跟手。
  *   - 只在可悬停的精细指针设备上挂（官网同样）；触屏不显示。
- *   官网空闲时还有一束自己游走的光（GhostReveal），这里不要：平时看不见、鼠标动才出现。
  *
  * - 只铺一屏：外层随页面铺满（overflow-clip，不另起滚动容器），里面一层 sticky 贴住滚动区顶部。
  *   DotGrid 每个点都在 CPU 上逐帧积分，铺满长页会到上万个点；一屏约两千个，停下后自己停帧。
  * - 颜色读主题：`.home-dot-grid-palette` 给出底色与染色源，读出转 hex；换主题或主题色时重读。
- * - 看大图时停帧。减弱动态效果由 DotGrid 自己处理（不位移、不拉伸、不扩散）。
+ * - 看大图时停帧、光斑收起。减弱动态效果：DotGrid 自己不位移、不拉伸、不扩散；游走光斑不显示。
  */
 
 /** reactbits.dev 首页 Hero 的取值 */
-const DOT = { size: 2.6, gap: 22, radius: 360 };
+const DOT = { size: 2.6, gap: 22, radius: 360, strength: 0.264 };
 const IDLE_MS = 2600;
 
 interface DotColors {
@@ -75,14 +77,16 @@ function useDotColors(): DotColors | null {
   return colors;
 }
 
-/** 官网的空闲判定：鼠标动一下就醒，停满 IDLE_MS 才睡；只在状态翻转时触发渲染。 */
-function useIdle(): boolean {
+/** 官网的空闲判定：鼠标动一下就醒，停满 IDLE_MS 才睡；只在状态翻转时触发渲染。同时记下光标最后的位置。 */
+function useIdle() {
   const [idle, setIdle] = useState(true);
   const idleRef = useRef(true);
+  const pointerRef = useRef<{ x: number; y: number } | null>(null);
   useEffect(() => {
     let timer = 0;
     const move = (event: PointerEvent) => {
       if (event.pointerType === 'touch') return;
+      pointerRef.current = { x: event.clientX, y: event.clientY };
       if (idleRef.current) {
         idleRef.current = false;
         setIdle(false);
@@ -99,13 +103,14 @@ function useIdle(): boolean {
       window.removeEventListener('pointermove', move);
     };
   }, []);
-  return idle;
+  return { idle, pointerRef };
 }
 
 export function HomeDottedBackground({ className, paused = false }: { className?: string; paused?: boolean }) {
   const colors = useDotColors();
-  const idle = useIdle();
+  const { idle, pointerRef } = useIdle();
   const [hover] = useState(() => window.matchMedia?.('(hover: hover) and (pointer: fine)').matches ?? false);
+  const [reduced] = useState(() => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
 
   return (
     <div
@@ -134,6 +139,9 @@ export function HomeDottedBackground({ className, paused = false }: { className?
             mouseInteraction={!idle}
             paused={paused}
           />
+        )}
+        {colors && hover && (
+          <HomeDotGhost active={idle && !paused && !reduced} start={pointerRef} color={colors.active} dot={DOT} />
         )}
       </div>
     </div>
