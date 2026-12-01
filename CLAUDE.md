@@ -148,6 +148,7 @@ uv run python src/viewer_server/server.py open-browser
 
 ## 验证与完成
 
+- 改代码前读 `LESSONS.md` 和 `docs/standards.md`（LESSONS 里出现 3 次的教训晋升到 standards）。
 - `make test`、单个 pytest 文件、`cd web && pnpm test`、`uv run ruff check src scripts tests`、`cd web && pnpm lint` 可以直接跑、修、重跑，不必逐步请示；pytest 由 autouse fixture 隔离 data root，不碰 `~/game-atelier`。
 - `make verify` 会重建入库的 `web/dist/`，跑之前先 stage 自己的改动，方便区分产物变化。
 - 完成标准：相关测试通过，`make verify` 通过，UI 改动在真实页面验证过，已提交并推送到 `main`；ADR-0029 的首次过渡尚未获准时，提交推送 `dev`。
