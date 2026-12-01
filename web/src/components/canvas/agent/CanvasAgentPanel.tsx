@@ -516,8 +516,8 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
         </Popover>
         {/* 用量常驻占位：第一次请求后数字出现时标题不被挤得一跳。 */}
         {usageLabel ? (
-          <Hint label={usageLabel.detail}>
-            <span aria-label={`本对话用量：${usageLabel.text}`} className="min-w-24 shrink-0 px-1 text-right text-xs tabular-nums text-muted-foreground">{usageLabel.text}</span>
+          <Hint label={<span className="whitespace-pre-line">{usageLabel.detail}</span>}>
+            <span aria-label={`本轮用量：${usageLabel.text}`} className="min-w-24 shrink-0 px-1 text-right text-xs tabular-nums text-muted-foreground">{usageLabel.text}</span>
           </Hint>
         ) : session && <span aria-hidden="true" className="min-w-24 shrink-0" />}
         {/* 运行中也能开新对话：旧对话留在后台继续跑，列表里有运行中圆点。 */}

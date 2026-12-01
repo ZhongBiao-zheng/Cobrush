@@ -257,11 +257,28 @@ def _cache_reported(row: dict) -> bool:
                 or _number(row.get("cache_write_tokens")))
 
 
-def session_totals(project_id: str | None, session_id: str, since: datetime) -> dict:
+def session_totals(project_id: str | None, session_id: str, since: datetime,
+                   turn_since: datetime | None = None) -> dict:
     """一个会话的累计用量。cost_cny 合计有价格的请求与主机结算行；unpriced 是没有价格的请求数
-    （经网关的请求也算在这里：它们的金额只在主机结算行上）。"""
+    （经网关的请求也算在这里：它们的金额只在主机结算行上）。给了 turn_since（最后一条用户消息的时间）
+    时多带一项 turn：从那一刻起的同口径合计，即本轮用量。"""
     found = [row for row in read_rows(since)
              if _in_workspace(row, project_id) and row.get("session_id") == session_id]
+    totals = _totals(found)
+    if turn_since is not None:
+        totals["turn"] = _totals([row for row in found if datetime.fromisoformat(row["time"]) >= turn_since])
+    return totals
+
+
+def last_user_turn(messages) -> datetime | None:
+    """本轮的起点：最后一条用户消息的时间；还没有用户消息时为 None。"""
+    for message in reversed(messages):
+        if message.role == "user":
+            return datetime.fromisoformat(message.created_at)
+    return None
+
+
+def _totals(found: list[dict]) -> dict:
     rows = [row for row in found if row.get("kind") != HOST_SETTLEMENT]
     priced = [row["cost_cny"] for row in found if isinstance(row.get("cost_cny"), (int, float))]
     sources = {row.get("source") for row in found}

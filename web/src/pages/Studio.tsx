@@ -1475,7 +1475,7 @@ function StudioFull() {
         className={`scroll-fade-t flex h-full flex-col-reverse overflow-y-auto [scrollbar-gutter:stable_both-edges] pt-20 pb-64 transition-opacity ${switchingSession ? 'opacity-60' : ''}`}
       >
         {usage && visibleRounds.length > 0 && <div className="mx-auto w-full max-w-[1024px] pt-4">
-          <Hint label={usage.detail}><span className="text-xs text-muted-foreground">{usage.text}</span></Hint>
+          <Hint label={<span className="whitespace-pre-line">{usage.detail}</span>}><span className="text-xs text-muted-foreground">{usage.text}</span></Hint>
         </div>}
         {!timeline.length
           ? <p className="my-auto text-center font-display text-display italic text-foreground/70">今天想一起创作什么？</p>

@@ -70,6 +70,23 @@ def test_cacheable_ceiling_counts_only_rows_that_measured_it(isolated_data_root,
     assert (totals["cacheable_tokens"], totals["cacheable_input_tokens"]) == (3_000, 4_000)
 
 
+def test_turn_totals_count_only_requests_since_the_last_user_message(isolated_data_root, priced_text):
+    from types import SimpleNamespace
+    now = datetime.now(timezone.utc)
+    _record(PRICED, tokens=(9_000, 100), at=now - timedelta(hours=2))
+    _record(PRICED, tokens=(1_000, 10), cached=400, at=now)
+    messages = [SimpleNamespace(role="user", created_at=(now - timedelta(hours=3)).isoformat()),
+                SimpleNamespace(role="assistant", created_at=(now - timedelta(hours=2)).isoformat()),
+                SimpleNamespace(role="user", created_at=(now - timedelta(minutes=1)).isoformat()),
+                SimpleNamespace(role="tool", created_at=now.isoformat())]
+    totals = agent_usage.session_totals("canvas-aaaaaaaa", "session-aaaaaaaa", now - timedelta(hours=4),
+                                        agent_usage.last_user_turn(messages))
+    assert (totals["requests"], totals["input_tokens"]) == (2, 10_000)
+    turn = totals["turn"]
+    assert (turn["requests"], turn["input_tokens"], turn["output_tokens"], turn["cached_tokens"]) == (1, 1_000, 10, 400)
+    assert "turn" not in turn and agent_usage.last_user_turn([]) is None
+
+
 def test_gateway_requests_are_settled_by_the_host(isolated_data_root, priced_text):
     row = _record(GATEWAY)
     assert row["cost_cny"] is None and row["source"] == "lan" and row["cost_source"] == "host"

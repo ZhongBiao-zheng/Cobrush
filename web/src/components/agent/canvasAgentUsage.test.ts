@@ -37,6 +37,18 @@ describe('agentUsageLabel', () => {
       .toBe('输入 1.2万 · 输出 400 · 缓存命中 25% · 可命中 90%');
   });
 
+  it('shows this turn and keeps the conversation total in the detail', () => {
+    const turn = { requests: 1, input_tokens: 2_000, output_tokens: 100, cost_cny: 0.01, unpriced: 0, source: 'local' as const,
+      cache_reported_requests: 1, cache_reported_input_tokens: 2_000, cached_tokens: 1_000 };
+    expect(agentUsageLabel(usage({ turn }))).toEqual({
+      text: '2100 token · 0.01¥',
+      detail: '本轮 输入 2000 · 输出 100 · 缓存命中 50%\n对话累计 1.2万 token · 0.36¥ · 缓存：接口未回报',
+    });
+    expect(agentUsageLabel(usage({ turn: { ...turn, requests: 0 } }))).toEqual({
+      text: '0 token', detail: '对话累计 1.2万 token · 0.36¥ · 缓存：接口未回报',
+    });
+  });
+
   it('formats token counts', () => {
     expect(formatTokens(9_999)).toBe('9999');
     expect(formatTokens(247_000)).toBe('24.7万');

@@ -596,6 +596,8 @@ export interface CanvasAgentSessionUsage {
   /** 与同一会话上一次请求开头相同的 token（可命中上限），以及记了这一项的请求的输入 token。 */
   cacheable_tokens?: number;
   cacheable_input_tokens?: number;
+  /** 本轮用量：最后一条用户消息之后的同口径合计。 */
+  turn?: Omit<CanvasAgentSessionUsage, 'turn'>;
 }
 
 /** Agent 发起的生成本轮累计估价超过 confirm_above_cny 时，Auto 下也先确认（服务端 canvas_agent_cost）。 */

@@ -161,7 +161,8 @@ def _session_usage(project_id: str, session_id: str) -> dict:
     threading.Thread(target=_settle_quietly, args=(project_id, session_id),
                      name="agent-host-settlement", daemon=True).start()
     return agent_usage.session_totals(project_id, session_id,
-                                      datetime.fromisoformat(session.created_at))
+                                      datetime.fromisoformat(session.created_at),
+                                      agent_usage.last_user_turn(session.messages))
 
 
 def _settle_quietly(project_id: str, session_id: str) -> None:
