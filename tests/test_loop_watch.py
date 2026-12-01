@@ -307,6 +307,7 @@ def test_while_loops_do_not_sleep_in_background_workers():
         ("character_workflow/lib/callers/atelier_gateway.py", "_poll"),  # one gateway task
         ("character_workflow/lib/callers/video_poll.py", "poll_responses"),  # one video task
         ("character_workflow/lib/callers/comfyui.py", "render"),  # one workflow with a deadline
+        ("character_workflow/lib/callers/jimeng_upscale.py", "_submit_when_free"),  # one throttled submission, 15 min deadline
     }
     root = Path(__file__).resolve().parents[1] / "src"
     unexpected = []

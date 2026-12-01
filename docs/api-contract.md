@@ -470,7 +470,7 @@ Canvas 媒体只按项目内不可变 `version_id` 读取，不接受裸路径�
 
 - `GET /api/canvas/projects/{project_id}/versions/{version_id}/media`：同源内联预览，固定安全 MIME、
   `nosniff`，不可变私有缓存。可选 `?w=` 是**这张图会被显示成多宽**（已含设备像素比），不是想要的位图
-  尺寸：服务端向上取到固定档位 256 / 512 / 1024 后返回缓存的 WebP 缩略图，`image/webp`。原图本身更小、
+  尺寸：服务端向上取到固定档位 256 / 512 / 1024 / 2048 后返回缓存的 WebP 缩略图，`image/webp`。原图本身更小、
   是动图、非图片、或 `w` 超过最大档位时照发原图——缩略图纯属优化，不改变可见内容，也没有失败态。
   缓存落在 `.runtime/canvas-thumbnails/<project_id>/`，不进项目目录（导出包会按 `content_versions`
   逐一核对项目目录里的文件）；缓存键是不可变的 `version_id` 加档位，因此永不失效。
@@ -834,14 +834,14 @@ Service `cv`，签 `content-type;host;x-content-sha256;x-date`），`POST https:
 提交（`binary_data_base64` 一张原图、`resolution` 4k / 8k、`scale` = detail），再轮询 `Action=CVSync2AsyncGetResult`（`req_json` 显式
 `{"return_url": false}`，结果直接取 base64 PNG，省掉 CDN 下载）。原图是合规 JPEG / PNG（≤ 4.7MB、≤ 4096²、无 EXIF 旋转）时原样发，
 否则缩到 4096 内并转码。提交只发一次：发送前把 `params.jimeng_state.uncertain` 落盘，拿到 task_id 后改写；同一 Job 再跑时凭
-task_id 续查，`uncertain` 而无 task_id 时报「提交结果未确认」不重发。4xx 与业务错误码按接口文档翻成中文（审核未过、限流、
+task_id 续查，`uncertain` 而无 task_id 时报「提交结果未确认」不重发。并发或 QPS 超限（50429 / 50430 / HTTP 429）时上游没受理、不计费：本机排队，`progress_phase = queued:N` 显示位次，每 5 秒重提，最长 15 分钟，停止即放弃。失败节点的「重试」按快照里的 `upscale_target` / `smart_upscale_detail` 重新提交，提交成功后收起这张失败结果（同 dismiss）。4xx 与业务错误码按接口文档翻成中文（审核未过、限流、
 密钥无效），5xx 与断连按 `task_submission` 归为未确认。价格 0.4 元 / 张（4K / 8K 同价，只在官方入口计价，
 `generation_prices.json` 的 `JIMENG_SMART_UPSCALE_YUAN_PER_IMAGE`；Job 运行时由 `job_runner._freeze_estimated_cost` 直接按此价冻结）。
 `visual.volcengineapi.com` 在直连白名单里。不做：API Key（`openapi.cv.volces.com`）入口、局域网网关共享、水印与隐式标识参数（接口默认不加水印）。
 
 `POST /canvas/projects/{id}/media-operations` 只接受当前图片节点和不可变源 Version ID，并以
 discriminated union 执行 `crop`、`split` 或本机模型 `remove_background`。服务端用 Pillow 校验真实格式、摘要、静态帧、
-EXIF 方向与 64MP 上限，统一输出剥离元数据的 RGB/RGBA PNG；切图限制 2–12 行列且每块最短边至少 16px。旧文档里的 `upscale` origin 记录仍可读取，但浏览器不再能发起本地重采样放大。`remove_background`
+EXIF 方向与 8192² 像素上限（智能超清 8K 结果可继续编辑；缩略图同一上限），统一输出剥离元数据的 RGB/RGBA PNG；切图限制 2–12 行列且每块最短边至少 16px。旧文档里的 `upscale` origin 记录仍可读取，但浏览器不再能发起本地重采样放大。`remove_background`
 无参数：固定用 BiRefNet-general-lite（MIT，onnxruntime CPU/CUDA/DirectML 按可用挑）在本机推理，源图透明度与
 预测掩码相乘后输出 RGBA PNG，origin 记录 `model` id；模型文件由 `GET/POST /canvas/matting-model` 查询与
 下载到 `<data_root>/.config/models/`（sha256 校验），未下载时操作返回 422 `canvas_matting_model_missing`；

@@ -50,7 +50,8 @@ _MediaOperation = (
 )
 
 _GLOBAL_OPERATION_GATE = BoundedSemaphore(2)
-_MAX_PIXELS = 64_000_000
+# 8192²：智能超清 8K 正方形结果（约 6710 万像素）也要能缩略显示、裁剪与标注。
+_MAX_PIXELS = 8192 * 8192
 _MAX_UNCOMPRESSED_BYTES = 512 * 1024 * 1024
 _MAX_OUTPUT_BYTES = 256 * 1024 * 1024
 _OPERATION_TIMEOUT_SECONDS = 60.0
@@ -246,7 +247,7 @@ def _decode_source(path: Path, version: CanvasMediaVersion) -> Image.Image:
                 if width * height > _MAX_PIXELS:
                     raise CanvasMediaOperationError(
                         "canvas_media_too_large",
-                        f"图片为 {width} × {height}，超过 6400 万像素上限。",
+                        f"图片为 {width} × {height}，超过 6710 万像素上限。",
                     )
                 opened.load()
                 oriented = ImageOps.exif_transpose(opened)
@@ -254,7 +255,7 @@ def _decode_source(path: Path, version: CanvasMediaVersion) -> Image.Image:
                 if width * height > _MAX_PIXELS:
                     raise CanvasMediaOperationError(
                         "canvas_media_too_large",
-                        f"图片为 {width} × {height}，超过 6400 万像素上限。",
+                        f"图片为 {width} × {height}，超过 6710 万像素上限。",
                     )
                 has_alpha = "A" in oriented.getbands() or "transparency" in opened.info
                 return oriented.convert("RGBA" if has_alpha else "RGB")
@@ -276,7 +277,7 @@ def _validate_output_size(width: int, height: int) -> None:
     if width <= 0 or height <= 0 or width * height > _MAX_PIXELS:
         raise CanvasMediaOperationError(
             "canvas_media_output_too_large",
-            "处理结果超过 6400 万像素上限。",
+            "处理结果超过 6710 万像素上限。",
         )
 
 

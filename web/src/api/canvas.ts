@@ -380,7 +380,7 @@ export async function replaceCanvasNodeMedia(
  *  两边都取档是有原因的：服务端取档是为了不让调用方无限往磁盘写派生文件；客户端取档是为了
  *  让 URL 只有这几个取值——否则拖动节点边框时每一帧都是一个新 URL，浏览器会把同一张图重新
  *  拉几十遍。真值在服务端，这份副本漂了也只是档位选大一档，不会改变看到的内容。 */
-const CANVAS_THUMBNAIL_WIDTHS = [256, 512, 1024];
+const CANVAS_THUMBNAIL_WIDTHS = [256, 512, 1024, 2048];
 
 /** 把「这张图会显示成多宽」换算成要向服务端申请的位图宽度；超过最大档位返回 null＝要原图。 */
 export function canvasThumbnailWidth(displayWidth: number): number | null {

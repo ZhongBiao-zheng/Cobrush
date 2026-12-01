@@ -126,6 +126,7 @@ import {
   type CanvasGenerationPreferencesTab,
 } from '@/components/canvas/CanvasGenerationPreferencesDialog';
 import { JimengKeyDialog } from '@/components/JimengKeyDialog';
+import { smartUpscaleRetryChoice } from '@/lib/smartUpscale';
 import { ApiError } from '@/api/http';
 import { rebaseOwnerHistory } from './canvas/sharedOwnerHistory';
 import { useCollabRoom } from './canvas/useCollabRoom';
@@ -5737,16 +5738,16 @@ function CanvasEditorInner({
     target: CanvasUpscaleTarget,
     detail: number,
     stillWanted: () => boolean,
-  ) => {
-    if (runSubmissionInFlight.current) return;
+  ): Promise<boolean> => {
+    if (runSubmissionInFlight.current) return false;
     setPreview(null);
     setSubmittingNodeIds(current => new Set(current).add(node.id));
     try {
       if (!await persistNow()) {
         setError('自动保存失败，智能超清尚未提交。请检查服务后重试。');
-        return;
+        return false;
       }
-      if (!stillWanted()) return;
+      if (!stillWanted()) return false;
       const dirtyAtSubmission = dirtyVersion.current;
       runSubmissionInFlight.current = true;
       const run = await submitCanvasUpscaleRun(projectId, {
@@ -5760,6 +5761,7 @@ function CanvasEditorInner({
       const resultId = run.job.canvas_run?.result_node_id;
       if (resultId) setSelectedNodeIds(new Set([resultId]));
       announceToolNotice(`已提交“${node.title}”的 ${target} 智能超清`);
+      return true;
     } catch (submitError) {
       const message = (submitError as Error).message;
       setError(message);
@@ -5767,6 +5769,7 @@ function CanvasEditorInner({
       setErrorAction(code === 'canvas_smart_upscale_unconfigured'
         ? { message, label: '填写密钥', run: () => { setError(null); configureSmartUpscale(); } }
         : null);
+      return false;
     } finally {
       runSubmissionInFlight.current = false;
       setSubmittingNodeIds(current => {
@@ -5785,10 +5788,10 @@ function CanvasEditorInner({
     persistNow,
     projectId,
   ]);
-  const upscaleImage = useCallback((node: CanvasContentNode, target: CanvasUpscaleTarget, detail: number): Promise<void> => queueSubmission(
+  const upscaleImage = useCallback((node: CanvasContentNode, target: CanvasUpscaleTarget, detail: number): Promise<boolean> => queueSubmission(
     node.id,
     stillWanted => upscaleImageNow(node, target, detail, stillWanted),
-    undefined,
+    false,
     `upscale:${node.id}:${target}`,
   ), [queueSubmission, upscaleImageNow]);
 
@@ -6419,6 +6422,15 @@ function CanvasEditorInner({
     const surfaceId = job.canvas_run?.snapshot.surface_node_id;
     const surface = surfaceId ? latestDocument.current?.nodes.find(node => node.id === surfaceId) : undefined;
     if (!surface) return;
+    const smartUpscaleRetry = action.kind === 'retry' ? smartUpscaleRetryChoice(job) : null;
+    const failedCandidate = job.canvas_run?.candidates[0];
+    if (smartUpscaleRetry && surface.type === 'image') {
+      // 智能超清的结果节点没有生成草稿：按原档位与细节重提，提交成功后收起这一张失败结果。
+      void upscaleImage(surface, smartUpscaleRetry.target, smartUpscaleRetry.detail).then(submitted => {
+        if (submitted && failedCandidate) void dismissCandidate(job.canvas_run!.run_id, failedCandidate.candidate_id);
+      });
+      return;
+    }
     const presetTask = Boolean(job.canvas_run?.snapshot.normalized_params.preset_id);
     if (action.kind === 'retry' && !presetTask && generationDraftForNode(surface)) {
       void submitRun(surface.id);
@@ -6426,7 +6438,7 @@ function CanvasEditorInner({
     }
     selectOnlyNode(surface.id);
     locateNode(surface.id);
-  }, [keys, leaveCanvas, locateNode, selectOnlyNode, setLocation, submitRun]);
+  }, [dismissCandidate, keys, leaveCanvas, locateNode, selectOnlyNode, setLocation, submitRun, upscaleImage]);
 
   const contextValue = useMemo<CanvasNodeContextValue>(() => ({
     saveGroupTemplate: setTemplateGroup,

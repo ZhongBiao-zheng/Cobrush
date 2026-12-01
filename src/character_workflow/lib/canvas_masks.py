@@ -16,7 +16,8 @@ from character_workflow.lib.schemas import CanvasMediaVersion
 
 
 _MAX_MASK_BYTES = 25 * 1024 * 1024
-_MAX_PIXELS = 64_000_000
+# 8192²：智能超清 8K 正方形结果（约 6710 万像素）也要能缩略显示、裁剪与标注。
+_MAX_PIXELS = 8192 * 8192
 
 
 class CanvasMaskError(ValueError):
@@ -107,7 +108,7 @@ def _source_display_size(path: Path, version: CanvasMediaVersion) -> tuple[int, 
     except (Image.DecompressionBombError, Image.DecompressionBombWarning) as error:
         raise CanvasMaskError(
             "canvas_mask_source_too_large",
-            "源图片解码规模超过 6400 万像素上限。",
+            "源图片解码规模超过 6710 万像素上限。",
         ) from error
     except (OSError, UnidentifiedImageError, ValueError) as error:
         raise CanvasMaskError(
@@ -117,7 +118,7 @@ def _source_display_size(path: Path, version: CanvasMediaVersion) -> tuple[int, 
     if width <= 0 or height <= 0 or width * height > _MAX_PIXELS:
         raise CanvasMaskError(
             "canvas_mask_source_too_large",
-            "源图片超过 6400 万像素上限。",
+            "源图片超过 6710 万像素上限。",
         )
     if version.width is not None and version.height is not None:
         if (width, height) != (version.width, version.height):
@@ -142,7 +143,7 @@ def _decode_mask(body: bytes) -> Image.Image:
                 if width <= 0 or height <= 0 or width * height > _MAX_PIXELS:
                     raise CanvasMaskError(
                         "canvas_mask_invalid",
-                        "蒙版尺寸无效或超过 6400 万像素上限。",
+                        "蒙版尺寸无效或超过 6710 万像素上限。",
                     )
                 opened.load()
                 if "A" in opened.getbands() or "transparency" in opened.info:

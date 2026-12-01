@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { parseSmartUpscaleChoice, smartUpscaleAspectSupported, smartUpscaleCost } from './smartUpscale';
+import type { Job } from '@/schema/jobs';
+import { parseSmartUpscaleChoice, smartUpscaleAspectSupported, smartUpscaleCost, smartUpscaleRetryChoice } from './smartUpscale';
 
 describe('smart upscale', () => {
   it('prices one image from the shared price table', () => {
@@ -15,5 +16,12 @@ describe('smart upscale', () => {
   it('falls back to defaults for an untrusted saved choice', () => {
     expect(parseSmartUpscaleChoice({ target: '8K', detail: 80 })).toEqual({ target: '8K', detail: 80 });
     expect(parseSmartUpscaleChoice({ target: '2K', detail: 101 })).toEqual({ target: '4K', detail: 50 });
+  });
+
+  it('retries a failed run with its frozen resolution and detail', () => {
+    const job = (params: Record<string, unknown>) => ({ canvas_run: { snapshot: { normalized_params: params } } }) as unknown as Job;
+    expect(smartUpscaleRetryChoice(job({ preset_id: 'canvas.smart_upscale', upscale_target: '8K', smart_upscale_detail: 30 })))
+      .toEqual({ target: '8K', detail: 30 });
+    expect(smartUpscaleRetryChoice(job({ preset_id: 'canvas.upscale', upscale_target: '4K' }))).toBeNull();
   });
 });

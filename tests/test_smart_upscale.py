@@ -302,3 +302,53 @@ def test_canvas_job_freezes_the_smart_upscale_price(isolated_data_root):
     job_runner._freeze_estimated_cost(job, params)
 
     assert read_job(job.job_id).params.estimated_cost_cny == 0.4
+
+
+def test_8k_square_result_still_gets_a_thumbnail(tmp_path):
+    """8192² 超过旧的 6400 万像素上限时会退回发 14MB 原图，画布同屏有 8K 结果就卡。"""
+    from character_workflow.lib.canvas_thumbnails import cached_image_thumbnail, snap_thumbnail_width
+
+    source = tmp_path / "8k.png"
+    Image.new("RGB", (8192, 8192), "white").save(source, "PNG")
+
+    thumbnail = cached_image_thumbnail(tmp_path / "thumb.webp", source, 2048)
+
+    assert snap_thumbnail_width(1500) == 2048
+    assert thumbnail is not None and Image.open(thumbnail).size == (2048, 2048)
+
+
+def test_render_queues_while_jimeng_concurrency_is_full(jimeng, tmp_path, monkeypatch):
+    monkeypatch.setattr(jimeng_upscale, "_THROTTLE_RETRY_INTERVAL", 0)
+    calls: list[dict] = []
+    monkeypatch.setattr(jimeng_upscale.requests, "post", _fake_post([
+        _Response(429, {"code": 50430, "data": None, "message": "Request Has Reached API Concurrent Limit"}),
+        _Response(200, {"code": 10000, "data": {"task_id": "T3"}}),
+        _Response(200, {"code": 10000, "data": {
+            "status": "done", "binary_data_base64": [base64.b64encode(_png(10, 10)).decode()]}}),
+    ], calls))
+    phases: list[str] = []
+    params = {"reference_images": [str(jimeng)], "resolution": "4K"}
+
+    jimeng_upscale.render(model=SMART_UPSCALE_MODEL_ID, alias=SMART_UPSCALE_ALIAS, output_dir=tmp_path,
+                          params=params, on_phase=phases.append)
+
+    assert phases[:2] == ["queued:1", "sent"]
+    assert [call["url"].split("Action=")[1].split("&")[0] for call in calls] == [
+        "CVSync2AsyncSubmitTask", "CVSync2AsyncSubmitTask", "CVSync2AsyncGetResult"]
+    assert params["jimeng_state"]["task_id"] == "T3"
+    assert jimeng_upscale._waiting == []
+
+
+def test_stop_while_queued_does_not_resubmit(jimeng, tmp_path, monkeypatch):
+    calls: list[dict] = []
+    monkeypatch.setattr(jimeng_upscale.requests, "post", _fake_post([
+        _Response(429, {"code": 50430, "data": None, "message": "busy"}),
+    ], calls))
+    params = {"reference_images": [str(jimeng)], "resolution": "4K"}
+
+    with pytest.raises(JimengError, match="已停止"):
+        jimeng_upscale.render(model=SMART_UPSCALE_MODEL_ID, alias=SMART_UPSCALE_ALIAS, output_dir=tmp_path,
+                              params=params, should_cancel=lambda: len(calls) >= 1)
+
+    assert len(calls) == 1
+    assert params["jimeng_state"] == {}

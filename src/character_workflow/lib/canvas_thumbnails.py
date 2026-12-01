@@ -24,8 +24,10 @@ from character_workflow.lib.schemas import CanvasMediaVersion
 
 # 固定档位。开放任意宽度等于让调用方无限制地往磁盘上写派生文件，
 # 而且每多一个宽度就多一份解码开销——请求的宽度一律向上取到最近的档位。
-CANVAS_THUMBNAIL_WIDTHS = (256, 512, 1024)
-_MAX_PIXELS = 64_000_000
+# 2048：放大看 4K / 8K 结果时也先发缩略图，只有放大到超过 2048 设备像素才发原图（8K 原图解码约 268MB）。
+CANVAS_THUMBNAIL_WIDTHS = (256, 512, 1024, 2048)
+# 8192²：智能超清 8K 正方形结果（约 6710 万像素）也要能缩略显示、裁剪与标注。
+_MAX_PIXELS = 8192 * 8192
 _THUMBNAIL_QUALITY = 82
 _SAFE_ID = re.compile(r"[^a-zA-Z0-9._-]+")
 

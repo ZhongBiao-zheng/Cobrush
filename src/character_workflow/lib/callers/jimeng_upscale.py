@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import io
 import json
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -48,6 +49,11 @@ _SUCCESS = 10000
 _POLL_INTERVAL = 3.0
 _MAX_POLLS = 300          # 约 15 分钟
 _POLL_ERROR_LIMIT = 5
+# 并发 / QPS 超限时在本机排队重提：被限流的提交上游没受理、不计费（接口文档标「可重试」）。
+_THROTTLE_RETRY_INTERVAL = 5.0
+_THROTTLE_MAX_WAIT = 15 * 60
+_waiting_lock = threading.Lock()
+_waiting: list[object] = []
 _RESOLUTIONS = {"4K": "4k", "8K": "8k"}
 
 # 业务错误码 → 中文；其余带厂商原文。码表见接口文档「业务错误码」。
@@ -59,6 +65,10 @@ _AUTH_FAILED = {50400}
 
 class JimengError(RuntimeError):
     """明确的拒绝、厂商声明的失败，或本地输入不合规。"""
+
+
+class JimengThrottled(JimengError):
+    """并发或 QPS 超限：上游明确没受理，可以过一会儿重提。"""
 
 
 class JimengUnconfirmed(JimengError, task_submission.SubmissionUnconfirmed):
@@ -217,7 +227,8 @@ def _submit(creds: keys.JimengCredentials, params: dict[str, Any], state: dict[s
         # 4xx 或业务错误码：上游明确没受理，同一个 Job 之后可以重新提交。
         state.clear()
         save()
-        raise JimengError(_payload_error(payload, status))
+        throttled = payload.get("code") in _THROTTLED or status == 429
+        raise (JimengThrottled if throttled else JimengError)(_payload_error(payload, status))
     raise JimengUnconfirmed("智能超清提交结果未确认：未返回任务 ID，请先核对火山引擎账单。")
 
 
@@ -289,6 +300,37 @@ def _result_image(data: dict[str, Any], task_id: str) -> bytes:
     raise JimengError(f"即梦任务已完成但没有返回图片（task_id={task_id}）")
 
 
+def _submit_when_free(creds: keys.JimengCredentials, params: dict[str, Any], state: dict[str, Any],
+                      save: Callable[[], None], should_cancel: Callable[[], bool] | None,
+                      on_phase: Callable[[str], None] | None) -> str:
+    """并发已满时排队：登记到本机等待列表报位次，每隔几秒重提，直到受理、被停止或等太久。"""
+    ticket = object()
+    deadline = time.monotonic() + _THROTTLE_MAX_WAIT
+    try:
+        while True:
+            try:
+                return _submit(creds, params, state, save)
+            except JimengThrottled:
+                if time.monotonic() >= deadline:
+                    raise JimengError("即梦并发已满，排队超过 15 分钟仍未轮到，请稍后重试") from None
+            with _waiting_lock:
+                if ticket not in _waiting:
+                    _waiting.append(ticket)
+                position = _waiting.index(ticket) + 1
+            if on_phase:
+                on_phase(f"queued:{position}")
+            waited = 0.0
+            while waited < _THROTTLE_RETRY_INTERVAL:
+                if should_cancel and should_cancel():
+                    raise JimengError("已停止，尚未提交智能超清")
+                time.sleep(min(0.5, _THROTTLE_RETRY_INTERVAL))
+                waited += 0.5
+    finally:
+        with _waiting_lock:
+            if ticket in _waiting:
+                _waiting.remove(ticket)
+
+
 def render(
     *, prompt: str = "", model: str, alias: str, output_dir: Path | str,
     params: dict[str, Any] | None = None,
@@ -320,7 +362,7 @@ def render(
             raise JimengUnconfirmed("智能超清上次提交结果未确认，未自动重新提交。请先核对火山引擎账单。")
         if should_cancel and should_cancel():
             raise JimengError("已停止，尚未提交智能超清")
-        task_id = _submit(creds, params, state, save)
+        task_id = _submit_when_free(creds, params, state, save, should_cancel, on_phase)
     if on_phase:
         on_phase("sent")
     content = _poll(creds, task_id, state, save, should_cancel)

@@ -83,7 +83,8 @@ describe('canvasMediaUrl', () => {
   });
 
   it('falls back to the original above the top tier', () => {
-    expect(canvasMediaUrl('canvas-1', 'v-1', 2000)).toBe(BASE);
+    expect(canvasMediaUrl('canvas-1', 'v-1', 2000)).toBe(`${BASE}?w=2048`);
+    expect(canvasMediaUrl('canvas-1', 'v-1', 2100)).toBe(BASE);
   });
 
   it('keeps one URL across a whole range of widths so resizing does not refetch', () => {

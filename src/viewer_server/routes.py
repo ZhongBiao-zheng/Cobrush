@@ -3392,7 +3392,7 @@ def get_canvas_media(
 ) -> FileResponse:
     """w 是「这张图会被显示成多宽」，不是「请给我这个尺寸」。
 
-    服务端向上取到固定档位（256 / 512 / 1024）后发缩略图；原图本来就更小、
+    服务端向上取到固定档位（256 / 512 / 1024 / 2048）后发缩略图；原图本来就更小、
     是动图、或者要的比最大档位还宽时照发原图。缩略图纯属优化，不改变可见内容。
     """
     return _canvas_media_file_response(project_id, version_id, download=False, display_width=w)

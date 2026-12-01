@@ -1,6 +1,7 @@
 import { estimateGenerationCost } from '@/lib/generationCost';
 import { SMART_UPSCALE_MODEL_ID } from '@/lib/smartUpscaleModel';
 import type { CanvasUpscaleTarget } from '@/schema/canvas';
+import type { Job } from '@/schema/jobs';
 
 export { isSmartUpscaleModel, SMART_UPSCALE_MODEL_ID } from '@/lib/smartUpscaleModel';
 
@@ -42,4 +43,13 @@ export function parseSmartUpscaleChoice(value: unknown): SmartUpscaleChoice {
     ? raw.detail
     : SMART_UPSCALE_DEFAULT_DETAIL;
   return { target, detail };
+}
+
+/** 失败的智能超清任务按原档位与细节重提（快照里记着）；不是智能超清任务返回 null。 */
+export function smartUpscaleRetryChoice(job: Job): SmartUpscaleChoice | null {
+  const params = job.canvas_run?.snapshot.normalized_params;
+  if (params?.preset_id !== 'canvas.smart_upscale') return null;
+  const target = params.upscale_target;
+  if (!SMART_UPSCALE_TARGETS.some(item => item.id === target)) return null;
+  return parseSmartUpscaleChoice({ target, detail: params.smart_upscale_detail });
 }
