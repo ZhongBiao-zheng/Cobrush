@@ -8,7 +8,7 @@ const TOOLS: { id: string; Tool: ComponentType }[] = [
 ];
 
 export function ToolsPage() {
-  return <ul aria-label="外部工具" className="divide-y divide-border rounded-xl border border-border bg-card p-5">
+  return <ul aria-label="外部工具" className="w-full max-w-[880px] divide-y divide-border rounded-xl border border-border bg-card p-5">
     {TOOLS.map(({ id, Tool }) => <Tool key={id} />)}
   </ul>;
 }

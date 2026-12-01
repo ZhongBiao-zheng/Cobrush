@@ -10,6 +10,8 @@ interface NumberInputProps {
   min: number;
   max: number;
   step?: number;
+  /** 右侧上下箭头；旁边已有滑杆时关掉（方向键仍可增减）。默认显示。 */
+  stepper?: boolean;
   /** 数字后的单位（如 s）。 */
   unit?: string;
   onValueChange: (value: number) => void;
@@ -25,7 +27,7 @@ function clampToStep(value: number, min: number, max: number, step: number) {
 const STEP_BUTTON = 'flex h-4 w-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40';
 
 /** 步进数字输入：右侧上下箭头与方向键按 step 增减；手输在回车或失焦时夹到 [min, max]，非数字还原。 */
-export function NumberInput({ value, min, max, step = 1, unit, onValueChange, className, 'aria-label': ariaLabel }: NumberInputProps) {
+export function NumberInput({ value, min, max, step = 1, stepper = true, unit, onValueChange, className, 'aria-label': ariaLabel }: NumberInputProps) {
   const [draft, setDraft] = React.useState<string | null>(null);
 
   const commit = (next: number) => {
@@ -63,7 +65,7 @@ export function NumberInput({ value, min, max, step = 1, unit, onValueChange, cl
       />
       <InputGroupAddon align="inline-end" className="gap-1.5 pl-0 pr-1">
         {unit && <span className="ml-1 text-sm text-foreground">{unit}</span>}
-        <div className="flex flex-col">
+        {stepper && <div className="flex flex-col">
           <Button variant="bare" type="button" tabIndex={-1} aria-label="增加" disabled={value >= max}
             onClick={() => commit(value + step)} className={STEP_BUTTON}>
             <ChevronUpIcon size="sm" aria-hidden />
@@ -72,7 +74,7 @@ export function NumberInput({ value, min, max, step = 1, unit, onValueChange, cl
             onClick={() => commit(value - step)} className={STEP_BUTTON}>
             <ChevronDownIcon size="sm" aria-hidden />
           </Button>
-        </div>
+        </div>}
       </InputGroupAddon>
     </InputGroup>
   );

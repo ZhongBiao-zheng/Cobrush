@@ -78,7 +78,7 @@ export function CanvasSmartUpscalePopover({ sourceLongEdge, configured, onSubmit
       </Segmented>
       <div className="mt-4 flex items-center justify-between text-sm">
         <span>细节程度</span>
-        <NumberInput aria-label="细节程度数值" className="h-7 w-18" min={0} max={100} value={choice.detail}
+        <NumberInput aria-label="细节程度数值" className="h-7 w-14" stepper={false} min={0} max={100} value={choice.detail}
           onValueChange={detail => update({ detail })} />
       </div>
       <Slider className="mt-2.5" aria-label="细节程度" min={0} max={100} step={1} value={[choice.detail]}

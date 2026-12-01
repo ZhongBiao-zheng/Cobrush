@@ -30,7 +30,7 @@ export function JimengTool() {
     }
   }
 
-  return <ToolRow icon={UpscaleIcon} name="即梦智能超清"
+  return <ToolRow icon={UpscaleIcon} name="即梦智能超清" description="放大画布图片到 4K / 8K（图片工具条）"
     status={status === null ? '…' : configured ? <span className="font-mono">{status.access_key_id_hint}</span> : '未配置'}
     actions={<>
       {configured && <Button variant="ghost" size="sm" type="button" onClick={() => setRemoving(true)}>移除</Button>}

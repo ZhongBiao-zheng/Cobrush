@@ -26,6 +26,8 @@ export function JimengKeyDialog({ open, onOpenChange, onSaved }: {
       <DialogContent className="max-w-md" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>即梦密钥</DialogTitle>
+          {/* 链接对应两个字段（同一对 AK/SK），放标题下而不是某个字段旁。 */}
+          <a href={KEY_CONSOLE_URL} target="_blank" rel="noreferrer" className="w-fit text-xs text-primary">获取密钥 ↗</a>
         </DialogHeader>
         <JimengKeyForm key={session?.session ?? 0} onSaved={() => { onOpenChange(false); onSaved?.(); }} />
       </DialogContent>
@@ -63,10 +65,7 @@ function JimengKeyForm({ onSaved }: { onSaved: () => void }) {
           onChange={event => setAccessKeyId(event.target.value)} />
       </div>
       <div className="grid gap-2">
-        <div className="flex items-center justify-between gap-2">
-          <Label htmlFor="jimeng-secret-access-key">Secret Access Key</Label>
-          <a href={KEY_CONSOLE_URL} target="_blank" rel="noreferrer" className="text-xs text-primary">获取密钥 ↗</a>
-        </div>
+        <Label htmlFor="jimeng-secret-access-key">Secret Access Key</Label>
         <SecretInput id="jimeng-secret-access-key" className="font-mono" value={secret} maxLength={400}
           onChange={event => setSecret(event.target.value)} />
       </div>
