@@ -32,6 +32,12 @@ export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = {
 
 /** 新版在前，最新日志必须覆盖插件当前版本。 */
 export const CHANGELOG: ChangelogEntry[] = [
+  { version: '5.148.0', date: '2026-12-01', headline: '画布的 AI高清换成智能超清，首页作品能一直往下翻', changes: [
+    { kind: 'feat', text: '画布图片的「AI高清」换成即梦「智能超清」：可选 4K、8K 和细节程度，每张 0.4 元；在设置底部「工具密钥」填好即梦密钥就能用，排队时会自动等待。' },
+    { kind: 'feat', text: '首页作品展示不再只有 24 张，往下滚会一直接着加载，新作品放进最短的一列。' },
+    { kind: 'feat', text: '生成中的占位换成跟着主题色的柔和波点，没有卡片底色；出图时从亮处揭开。' },
+    { kind: 'feat', text: 'Agent 面板的用量改为显示本轮花费和缓存命中率，悬停能看本轮明细和整段对话累计。' },
+  ] },
   { version: '5.147.0', date: '2026-12-01', headline: '首页多了个会看你的小球，背景波点跟着鼠标动，Seedream 5.5 能一次出多张', changes: [
     { kind: 'feat', text: '首页标题前多了一个小球：眼睛跟着鼠标转，打字时盯着输入框，发送或点它会笑。' },
     { kind: 'feat', text: '首页背景的波点平时隐身，鼠标划过时被推开、回弹，颜色跟着主题色变。' },
