@@ -224,6 +224,66 @@
     --home-dot-base: var(--background);
     --home-dot-wave: oklch(from var(--primary) 0.75 min(c, 0.17) h);
   }
+  /* 首页标题前的小球（HomeMascot）：白色球体，左上受光、右下暗部，暗部边缘带一点主题色反光；
+     两只深色竖椭圆眼睛，点球时换成 ^ ^。尺寸全按 em，跟标题字号走。
+     只用内阴影画球体明暗（形体，不是浮层投影）；浅色主题加一圈发丝边，免得白球融进浅底。 */
+  .home-mascot {
+    --mascot-ink: oklch(0.2 0.01 270);
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 1.15em;
+    height: 1.15em;
+    /* 标题折行时贴第一行：leading-tight 行高 1.25em，球 1.15em，下移 0.05em 居中于首行 */
+    margin-top: 0.05em;
+    border-radius: 9999px;
+    background: radial-gradient(circle at 34% 28%, oklch(1 0 0) 0, oklch(0.97 0 0) 32%, oklch(0.88 0 0) 72%, oklch(0.8 0 0) 100%);
+    box-shadow: inset -0.07em -0.09em 0.16em color-mix(in oklab, var(--primary) 28%, oklch(0.6 0 0 / 0.45));
+    cursor: default;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  :root.light .home-mascot {
+    box-shadow:
+      inset -0.07em -0.09em 0.16em color-mix(in oklab, var(--primary) 28%, oklch(0.6 0 0 / 0.45)),
+      inset 0 0 0 1px oklch(0 0 0 / 0.08);
+  }
+  .home-mascot-eyes {
+    display: flex;
+    gap: 0.13em;
+    margin-top: -0.04em;
+    pointer-events: none;
+  }
+  .home-mascot-eye {
+    position: relative;
+    display: block;
+    width: 0.15em;
+    height: 0.27em;
+  }
+  .home-mascot-eye-open,
+  .home-mascot-eye-happy {
+    position: absolute;
+    inset: 0;
+    transition: opacity var(--motion-fast) var(--ease-atelier-subtle);
+  }
+  .home-mascot-eye-open {
+    border-radius: 9999px;
+    background: var(--mascot-ink);
+  }
+  .home-mascot-eye-happy {
+    inset: 0.06em -0.03em auto;
+    height: 0.13em;
+    border: 0.05em solid var(--mascot-ink);
+    border-bottom: 0;
+    border-radius: 0.2em 0.2em 0 0;
+    opacity: 0;
+  }
+  .home-mascot-eye[data-happy] .home-mascot-eye-open { opacity: 0; }
+  .home-mascot-eye[data-happy] .home-mascot-eye-happy { opacity: 1; }
+
   /* 首页波点空闲光斑（HomeDotGhost，移植自 reactbits.dev 首页 HeroFrame.css 的 .lh-ghost）：
      停下时 1.6s 淡入到 --ghost-strength，动起来 0.7s 淡出；光斑边缘十段柔和衰减。
      这两个时长是对标官网的例外，不走 motion 三档。 */

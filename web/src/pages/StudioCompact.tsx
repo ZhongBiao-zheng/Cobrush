@@ -29,6 +29,7 @@ import {
 } from './studioDraft';
 import { convergeModelSelection, modelsForKind } from './studioModelSelection';
 import { KEYS_CHANGED_EVENT } from '@/lib/announcements';
+import { HomeMascot } from '@/components/HomeMascot';
 
 const SELECTION_STORAGE_KEY = 'studio:selection';
 const COMPACT_NOTICE_MS = 2400;
@@ -447,7 +448,7 @@ export function StudioCompact() {
       ? '描述你想生成的镜头'
       : '描述你想生成的图片';
   // 切模式换标题：文案换态，新标题 150ms 淡入，不硬切（减弱动态效果时同样是这 150ms）。
-  const headingRef = useRef<HTMLHeadingElement>(null);
+  const headingRef = useRef<HTMLSpanElement>(null);
   useAnimateOnChange(heroHeading, () => {
     const element = headingRef.current;
     if (!element) return;
@@ -456,8 +457,9 @@ export function StudioCompact() {
 
   return (
     <div className="py-8" aria-label="生图沙箱">
-      <h1 ref={headingRef} className="font-display text-display leading-tight mb-6 sm:mb-8 max-w-[780px] mx-auto">
-        {heroHeading}
+      <h1 className="flex items-start gap-3 font-display text-display leading-tight mb-6 sm:mb-8 max-w-[780px] mx-auto">
+        <HomeMascot />
+        <span ref={headingRef}>{heroHeading}</span>
       </h1>
       <StudioComposer state={composer}
         onSubmit={(prompt, template) => onSubmit(prompt, undefined, template)}
