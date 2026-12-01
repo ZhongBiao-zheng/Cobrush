@@ -1,5 +1,6 @@
 """Deterministic estimates and request-only compaction of completed user turns."""
 import base64
+import hashlib
 import io
 import json
 import re
@@ -88,6 +89,26 @@ def estimate_input(instructions, tools, items, *, protocol=None, model="", uncac
         messages.append(item)
     # A small per-message allowance for provider role and tool framing.
     return text_tokens(compact_json([instructions, tools, messages])) + images + 4 * (len(messages) + 1)
+
+
+def request_segments(instructions, tools, items, *, protocol=None, model="", uncached_calls=None):
+    """按发送顺序分段：系统提示与工具定义一段，之后每条消息一段。每段是 (内容摘要, 估算 token)。"""
+    head = compact_json([instructions, tools])
+    segments = [(hashlib.sha256(head.encode()).digest(), text_tokens(head))]
+    for item in projected_metadata(items, protocol, model, uncached_calls):
+        segments.append((hashlib.sha256(compact_json(item).encode()).digest(), estimate_input("", [], [item])))
+    return segments
+
+
+def shared_prefix_ratio(previous, current) -> float:
+    """本次请求开头与上一次逐段相同的部分占本次估算 token 的比例：厂商前缀缓存最多能命中这么多。"""
+    total = sum(tokens for _, tokens in current)
+    shared = 0
+    for (before, _), (digest, tokens) in zip(previous or (), current):
+        if before != digest:
+            break
+        shared += tokens
+    return shared / total if total else 0.0
 
 
 @dataclass

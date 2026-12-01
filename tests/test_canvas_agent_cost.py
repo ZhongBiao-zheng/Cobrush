@@ -56,7 +56,18 @@ def test_each_request_is_priced_on_its_own(isolated_data_root, priced_text):
                                         datetime.now(timezone.utc) - timedelta(hours=1))
     assert totals == {"requests": 2, "input_tokens": 3_000_000, "output_tokens": 500_000,
                       "cached_tokens": 1_000_000, "cache_write_tokens": 0, "cache_reported_requests": 2,
-                      "cache_reported_input_tokens": 3_000_000, "cost_cny": 3.0, "unpriced": 0, "source": "local"}
+                      "cache_reported_input_tokens": 3_000_000, "cacheable_tokens": 0, "cacheable_input_tokens": 0,
+                      "cost_cny": 3.0, "unpriced": 0, "source": "local"}
+
+
+def test_cacheable_ceiling_counts_only_rows_that_measured_it(isolated_data_root, priced_text):
+    _record(PRICED, tokens=(1_000, 0), cached=200)  # 旧行：没有 cacheable_tokens
+    agent_usage.record_request(project_id="canvas-aaaaaaaa", session_id="session-aaaaaaaa", key=PRICED,
+                               alias=PRICED.alias, model="m", input_tokens=4_000, output_tokens=0,
+                               cached_tokens=1_000, cacheable_tokens=3_000)
+    totals = agent_usage.session_totals("canvas-aaaaaaaa", "session-aaaaaaaa",
+                                        datetime.now(timezone.utc) - timedelta(hours=1))
+    assert (totals["cacheable_tokens"], totals["cacheable_input_tokens"]) == (3_000, 4_000)
 
 
 def test_gateway_requests_are_settled_by_the_host(isolated_data_root, priced_text):

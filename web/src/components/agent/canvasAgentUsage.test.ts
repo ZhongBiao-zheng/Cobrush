@@ -30,6 +30,13 @@ describe('agentUsageLabel', () => {
     });
   });
 
+  it('shows the hit rate next to the ceiling the requests allowed', () => {
+    const cached = { cache_reported_requests: 3, cache_reported_input_tokens: 12_000, cached_tokens: 3_000 };
+    expect(agentUsageLabel(usage(cached))?.detail).toBe('输入 1.2万 · 输出 400 · 缓存命中 25%');
+    expect(agentUsageLabel(usage({ ...cached, cacheable_tokens: 9_000, cacheable_input_tokens: 10_000 }))?.detail)
+      .toBe('输入 1.2万 · 输出 400 · 缓存命中 25% · 可命中 90%');
+  });
+
   it('formats token counts', () => {
     expect(formatTokens(9_999)).toBe('9999');
     expect(formatTokens(247_000)).toBe('24.7万');

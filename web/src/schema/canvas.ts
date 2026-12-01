@@ -616,6 +616,9 @@ export interface CanvasAgentSessionUsage {
   /** 上游用量带了缓存字段的请求数，以及这些请求的输入 token（命中率只按它们算）。 */
   cache_reported_requests?: number;
   cache_reported_input_tokens?: number;
+  /** 与同一会话上一次请求开头相同的 token（可命中上限），以及记了这一项的请求的输入 token。 */
+  cacheable_tokens?: number;
+  cacheable_input_tokens?: number;
 }
 
 /** Agent 发起的生成本轮累计估价超过 confirm_above_cny 时，Auto 下也先确认（服务端 canvas_agent_cost）。 */

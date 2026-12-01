@@ -1913,6 +1913,23 @@ class DeltaBuffer:
         self.last = time.monotonic()
 
 
+# 每个会话上一次请求的分段摘要，用来记「可命中上限」（cacheable_tokens）。只在本进程内：
+# 服务重启后的第一次请求按 0 记。prepare 在线程里跑，读写持锁。
+_PREFIX_SESSIONS = 64
+_last_segments: OrderedDict = OrderedDict()
+_cacheable_ratio: dict = {}
+_prefix_lock = threading.Lock()
+
+
+def _note_request(key, segments) -> None:
+    with _prefix_lock:
+        _cacheable_ratio[key] = budget.shared_prefix_ratio(_last_segments.pop(key, None), segments)
+        _last_segments[key] = segments
+        while len(_last_segments) > _PREFIX_SESSIONS:
+            stale, _ = _last_segments.popitem(last=False)
+            _cacheable_ratio.pop(stale, None)
+
+
 def _run_config(workspace, media=None, replay_budget=None, save_budget=None, turn_attachments=()):
     """Shape each request while keeping canonical history and same-turn media decisions intact."""
     from agents import RunConfig
@@ -1993,6 +2010,8 @@ def _run_config(workspace, media=None, replay_budget=None, save_budget=None, tur
             if save_budget:
                 save_budget(asdict(candidate))
             state = candidate
+        _note_request((getattr(workspace, "project_id", None), getattr(workspace, "session_id", "")),
+                      budget.request_segments(instructions, definitions, result, **target))
         return result
 
     async def attach(data) -> ModelInputData:
@@ -2093,15 +2112,19 @@ def usage_hooks(observe_response=None, responses=None):
 
 def record_usage(turn: TurnContext, usage: Any, cache_reported: bool | None = None) -> None:
     details = getattr(usage, "input_tokens_details", None)
+    input_tokens = int(getattr(usage, "input_tokens", 0) or 0)
+    with _prefix_lock:
+        ratio = _cacheable_ratio.pop((turn.project_id, turn.session_id), None)
     try:
         agent_usage.record_request(
             project_id=turn.project_id, session_id=turn.session_id,
             key=keys.find_by_alias(turn.model_alias), alias=turn.model_alias, model=turn.model,
-            input_tokens=int(getattr(usage, "input_tokens", 0) or 0),
+            input_tokens=input_tokens,
             output_tokens=int(getattr(usage, "output_tokens", 0) or 0),
             cached_tokens=int(getattr(details, "cached_tokens", 0) or 0),
             cache_write_tokens=int(getattr(details, "cache_write_tokens", 0) or 0),
             cache_reported=cache_reported if cache_reported is not None else details is not None,
+            cacheable_tokens=None if ratio is None else round(ratio * input_tokens),
         )
     except Exception:  # noqa: BLE001 — 记账失败不能打断对话；日志里留原因
         logger.warning("canvas agent usage not recorded", exc_info=True)

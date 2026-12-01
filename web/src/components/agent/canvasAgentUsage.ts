@@ -27,5 +27,12 @@ function cacheLabel(usage: CanvasAgentSessionUsage): string {
   const input = usage.cache_reported_input_tokens ?? 0;
   const rate = input > 0 ? Math.min(Math.round(((usage.cached_tokens ?? 0) / input) * 100), 100) : 0;
   const missing = usage.requests - reported;
-  return `缓存命中 ${rate}%${missing > 0 ? `（${missing} 次未回报）` : ''}`;
+  return `缓存命中 ${rate}%${ceilingLabel(usage)}${missing > 0 ? `（${missing} 次未回报）` : ''}`;
+}
+
+/** 可命中 = 与上一次请求开头相同的部分 / 输入：这是请求结构允许的上限，命中率差在厂商侧或间隔过长。 */
+function ceilingLabel(usage: CanvasAgentSessionUsage): string {
+  const input = usage.cacheable_input_tokens ?? 0;
+  if (input <= 0) return '';
+  return ` · 可命中 ${Math.min(Math.round(((usage.cacheable_tokens ?? 0) / input) * 100), 100)}%`;
 }

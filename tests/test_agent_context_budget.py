@@ -227,3 +227,42 @@ def test_skill_reselection_checks_total_resident_budget_and_replaced_body(monkey
     assert not budget.selected_body_resident(history, "first", body, 0)
     assert budget.selected_body_resident(history, "second", body, 1)
     assert not budget.selected_body_resident(history, "second", body + "更新", 1)
+
+
+async def test_requests_within_one_turn_extend_the_previous_request_byte_for_byte():
+    """同一轮内相邻两次请求：前一次发出的消息序列是后一次的字节前缀，厂商的前缀缓存才能命中。"""
+    from agents.models.chatcmpl_converter import Converter
+
+    from character_workflow.lib import canvas_agent_vision as vision
+    from tests.test_agent_context import history_with_models
+
+    def preview(ref):
+        return "data:image/png;base64," + ("A" * 64 + ref.encode().hex())
+
+    earlier = history_with_models(10)  # 早期轮次会被折叠、早期参考图换成引用
+    turn = [{"role": "user", "content": [{"type": "input_text", "text": "再出一张"},
+                                         {"type": "input_image", "image_url": MEDIA_SCHEME + "upload:now"}]},
+            *_tool("run_generation", {"node_id": "n1"}, {"status": "done", vision.ATTACH_KEY: ["v1"]}, "t1"),
+            *_tool("list_models", {}, {"models": [{"model": f"m{i}", "note": "说明" * 80} for i in range(6)]}, "t2"),
+            *_tool("read_media", {"media_ref": "v1"}, {vision.ATTACH_KEY: ["v1"]}, "t3")]
+    ws = SimpleNamespace(media=preview, missing_image="missing")
+    config = runtime._run_config(ws, vision.TurnMedia())
+    sent = []
+    for cut in (1, 3, 5, 7):  # 每批工具结果之后都有一次模型请求
+        data = SimpleNamespace(model_data=SimpleNamespace(input=[*earlier, *turn[:cut]], instructions="系统"))
+        shaped = await config.call_model_input_filter(data)
+        messages = Converter.items_to_messages(shaped.input)
+        sent.append(json.dumps(messages, ensure_ascii=False, separators=(",", ":")).encode())
+    assert any(b"data:image/png" in body for body in sent[1:])
+    for previous, current in zip(sent, sent[1:]):
+        assert current.startswith(previous[:-1]), "同一轮内改写了已发出的前缀"
+    # 可命中上限按同样的逐段比较记下：最后一步除新追加的结果外都与上一步相同。
+    assert 0.5 < runtime._cacheable_ratio[(None, "")] < 1
+
+
+def test_shared_prefix_ratio_stops_at_the_first_changed_segment():
+    previous = budget.request_segments("系统", [], [_user("a"), _user("b")])
+    current = budget.request_segments("系统", [], [_user("a"), _user("改"), _user("c")])
+    head, first = current[0][1], current[1][1]
+    assert budget.shared_prefix_ratio(previous, current) == (head + first) / sum(t for _, t in current)
+    assert budget.shared_prefix_ratio(None, current) == 0
