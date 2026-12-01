@@ -224,21 +224,24 @@
     --home-dot-base: var(--background);
     --home-dot-wave: oklch(from var(--primary) 0.75 min(c, 0.17) h);
   }
-  /* 首页标题前的小球（HomeMascot）：白色球体，左上受光、右下暗部，暗部边缘带一点主题色反光；
-     两只深色竖椭圆眼睛，点球时换成 ^ ^。尺寸全按 em，跟标题字号走。
+  /* 首页标题前的小球（HomeMascot）：白色球体，左上受光、右下暗部，暗部边缘带一点主题色反光。
+     脸（两只眼睛）是贴在球面上的一张平面：球心为原点 rotateY/rotateX 后 translateZ 半径（0.575em），
+     球给 perspective、按圆裁切，转到边上的眼睛自然被压扁、出界的部分被球边挡住。
+     眼睛比例取 Grok Bot 形象：宽 0.15em、高 0.28em、间距 0.12em；笑眼是同色粗圆头 ∩，
+     几何照 zongzhu-bot：弧直径 1.37 个眼宽、线宽为弧直径的 22%、弧心比眼心低 0.22 个弧径、各向外歪 6°。
      只用内阴影画球体明暗（形体，不是浮层投影）；浅色主题加一圈发丝边，免得白球融进浅底。 */
   .home-mascot {
     --mascot-ink: oklch(0.2 0.01 270);
     position: relative;
-    display: inline-flex;
+    display: inline-block;
     flex: none;
-    align-items: center;
-    justify-content: center;
     width: 1.15em;
     height: 1.15em;
     /* 标题折行时贴第一行：leading-tight 行高 1.25em，球 1.15em，下移 0.05em 居中于首行 */
     margin-top: 0.05em;
+    overflow: hidden;
     border-radius: 9999px;
+    perspective: 12em;
     background: radial-gradient(circle at 34% 28%, oklch(1 0 0) 0, oklch(0.97 0 0) 32%, oklch(0.88 0 0) 72%, oklch(0.8 0 0) 100%);
     box-shadow: inset -0.07em -0.09em 0.16em color-mix(in oklab, var(--primary) 28%, oklch(0.6 0 0 / 0.45));
     cursor: default;
@@ -251,36 +254,46 @@
       inset -0.07em -0.09em 0.16em color-mix(in oklab, var(--primary) 28%, oklch(0.6 0 0 / 0.45)),
       inset 0 0 0 1px oklch(0 0 0 / 0.08);
   }
-  .home-mascot-eyes {
+  .home-mascot-face {
+    position: absolute;
+    inset: 0;
     display: flex;
-    gap: 0.13em;
-    margin-top: -0.04em;
+    align-items: center;
+    justify-content: center;
+    gap: 0.12em;
+    transform-origin: 50% 50%;
+    backface-visibility: hidden;
     pointer-events: none;
   }
   .home-mascot-eye {
     position: relative;
     display: block;
     width: 0.15em;
-    height: 0.27em;
-  }
-  .home-mascot-eye-open,
-  .home-mascot-eye-happy {
-    position: absolute;
-    inset: 0;
-    transition: opacity var(--motion-fast) var(--ease-atelier-subtle);
+    height: 0.28em;
   }
   .home-mascot-eye-open {
+    position: absolute;
+    inset: 0;
     border-radius: 9999px;
     background: var(--mascot-ink);
+    transition: opacity var(--motion-fast) var(--ease-atelier-subtle);
   }
   .home-mascot-eye-happy {
-    inset: 0.06em -0.03em auto;
-    height: 0.13em;
-    border: 0.05em solid var(--mascot-ink);
-    border-bottom: 0;
-    border-radius: 0.2em 0.2em 0 0;
+    position: absolute;
+    top: 0.044em;
+    left: -0.065em;
+    width: 0.28em;
+    height: 0.168em;
+    overflow: visible;
+    fill: none;
+    stroke: var(--mascot-ink);
+    stroke-width: 16;
+    stroke-linecap: round;
     opacity: 0;
+    transition: opacity var(--motion-fast) var(--ease-atelier-subtle);
   }
+  .home-mascot-eye[data-side='left'] .home-mascot-eye-happy { rotate: -6deg; }
+  .home-mascot-eye[data-side='right'] .home-mascot-eye-happy { rotate: 6deg; }
   .home-mascot-eye[data-happy] .home-mascot-eye-open { opacity: 0; }
   .home-mascot-eye[data-happy] .home-mascot-eye-happy { opacity: 1; }
 
