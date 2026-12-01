@@ -2,18 +2,18 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { JimengKeyDialog } from './JimengKeyDialog';
-import { ToolKeysSection } from '@/pages/settings/ToolKeysSection';
+import { ToolsPage } from '@/pages/settings/ToolsPage';
 import { setJimengKeyStatus } from '@/lib/jimengKey';
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('saves trimmed 即梦 AK/SK and shares the new status with the settings row', async () => {
+it('saves trimmed 即梦 AK/SK and shares the new status with the tools page row', async () => {
   setJimengKeyStatus({ configured: false, access_key_id_hint: null });
   const fetchMock = vi.fn(async () => new Response(
     JSON.stringify({ configured: true, access_key_id_hint: 'AKLT…0001' }), { status: 200 }));
   vi.stubGlobal('fetch', fetchMock);
   const onOpenChange = vi.fn();
-  render(<><ToolKeysSection /><JimengKeyDialog open onOpenChange={onOpenChange} /></>);
+  render(<><ToolsPage /><JimengKeyDialog open onOpenChange={onOpenChange} /></>);
   expect(screen.getByText('未配置')).toBeInTheDocument();
 
   fireEvent.change(screen.getByLabelText('Access Key ID'), { target: { value: ' AKLTtestaccesskey0001 ' } });

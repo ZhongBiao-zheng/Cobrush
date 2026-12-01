@@ -827,7 +827,7 @@ Job 记在固定名字 `alias = 即梦智能超清`、`provider = custom` 下（
 即梦密钥是工具密钥、不是供应商：存在 `keys.json` 的 `jimeng: { access_key_id, secret_access_key }`，不进供应商列表与模型选择。
 `GET /api/tool-keys/jimeng` 回 `{ configured, access_key_id_hint }`（Access Key ID 首尾各 4 位，Secret 永不回传）；
 `PUT` 收 `{ access_key_id, secret_access_key }`（去首尾空格，不能为空或含空格，422），整份替换；`DELETE` 移除。
-设置 → 供应商页底部「工具密钥」与画布智能超清浮层共用一个填写弹窗。
+设置 → 工具（`/settings/tools`，只做一件事的外部服务，每个一行）的「即梦智能超清」与画布智能超清浮层共用一个填写弹窗。
 旧版 AI高清 Run（`preset_id = canvas.upscale`）照常读取、对比与显示。
 
 调用：`callers/jimeng_upscale.py`（`dispatch` 按模型 id 直达，不查供应商 KEY），火山签名 V4（HMAC-SHA256，Region `cn-north-1`、

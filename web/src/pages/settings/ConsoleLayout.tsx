@@ -1,6 +1,6 @@
 import { useEffect, useState, type ComponentType } from 'react';
 import { Link, Redirect, useLocation } from 'wouter';
-import { AgentIcon, BackIcon, DeleteIcon, HelpIcon, KeyIcon, LibraryIcon, ParamsIcon, PluginIcon, RouteIcon, ServerIcon, ShareIcon, UsageIcon, type AppIcon } from '@/components/ui/icons';
+import { AgentIcon, BackIcon, DeleteIcon, HelpIcon, KeyIcon, LibraryIcon, ParamsIcon, PluginIcon, RouteIcon, ServerIcon, ShareIcon, ToolIcon, UsageIcon, type AppIcon } from '@/components/ui/icons';
 import { listKeys, type KeyView } from '@/api/keys';
 import { fetchGateway, fetchGatewayProviderMe, type GatewayState } from '@/api/gateway';
 import { subscribeGatewayEvents } from '@/api/gatewayEvents';
@@ -14,6 +14,7 @@ import { UsagePage } from './usage/UsagePage';
 import { LibrariesPage } from './LibrariesPage';
 import { AgentPage } from './AgentPage';
 import { PluginsPage } from './PluginsPage';
+import { ToolsPage } from './ToolsPage';
 import { PreferencesPage } from './PreferencesPage';
 import { TrashPage } from './TrashPage';
 import { Hint } from '@/components/ui/tooltip';
@@ -38,6 +39,7 @@ export const CONSOLE_NAV: {
   ] },
   { group: '扩展', items: [
     { path: '/settings/agent', label: 'Agent 连接', page: AgentPage, icon: AgentIcon },
+    { path: '/settings/tools', label: '工具', page: ToolsPage, icon: ToolIcon },
     { path: '/settings/plugins', label: '插件', page: PluginsPage, icon: PluginIcon },
   ] },
   // 顶栏齿轮叫「设置」，这里叫「通用」并换图标，避免进来后看到两个同名同图标的入口。

@@ -22,6 +22,7 @@ vi.mock('./usage/UsagePage', () => ({ UsagePage: () => <p>usage-content</p> }));
 vi.mock('./LibrariesPage', () => ({ LibrariesPage: () => <p>libraries-content</p> }));
 vi.mock('./AgentPage', () => ({ AgentPage: () => <p>agent-content</p> }));
 vi.mock('./PreferencesPage', () => ({ PreferencesPage: () => <p>preferences-content</p> }));
+vi.mock('./ToolsPage', () => ({ ToolsPage: () => <p>tools-content</p> }));
 vi.mock('./PluginsPage', () => ({ PluginsPage: () => <p>plugins-content</p> }));
 vi.mock('./TrashPage', () => ({ TrashPage: () => <p>trash-content</p> }));
 
