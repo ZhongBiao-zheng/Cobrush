@@ -11,6 +11,7 @@ import { DiagnosticsExport } from './DiagnosticsExport';
 import { SwapLabel } from '@/components/ui/swap-label';
 import { Switch } from '@/components/ui/switch';
 import { UpdateSettings } from '@/components/UpdateControl';
+import { shellStorage } from '@/lib/desktopShell';
 
 import { AppearanceSection } from './appearance/AppearanceSection';
 import { Button } from '@/components/ui/button';
@@ -23,6 +24,7 @@ const moving = (move: DataRootMove | null) => move?.phase === 'copying' || move?
 
 
 export function PreferencesPage() {
+  const desktopStorage = shellStorage() !== null;
   const [root, setRoot] = useState('');
   const [move, setMove] = useState<DataRootMove | null>(null);
   const [loading, setLoading] = useState(true);
@@ -114,7 +116,8 @@ export function PreferencesPage() {
     <section id="storage" aria-labelledby="storage-title" className="scroll-mt-6 space-y-2">
       <h2 id="storage-title" className="px-1 text-xs font-normal text-muted-foreground">存储</h2>
       <div className="divide-y divide-border rounded-xl border border-border bg-card">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4.5 py-3.5">
+        {/* 桌面客户端在「设置 → 存储」里管数据目录；浏览器与旧外壳仍在这里换。 */}
+        {!desktopStorage && <div className="flex flex-wrap items-center justify-between gap-3 px-4.5 py-3.5">
           <span className="text-sm">数据目录</span>
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">
             <span aria-label="数据目录" className="min-w-0 break-all font-mono text-sm text-muted-foreground">
@@ -128,7 +131,7 @@ export function PreferencesPage() {
               <FolderOpenIcon size="sm" aria-hidden /><SwapLabel active={choosing} on="选择中…" off="更换文件夹" />
             </Button>
           </div>
-        </div>
+        </div>}
         <div className="flex items-center justify-between gap-3 px-4.5 py-3.5">
           <span className="text-sm">首页展示画布出图</span>
           <Switch checked={showCanvasOnHome} aria-label="首页展示画布出图" disabled={togglingStudio} onCheckedChange={() => void toggleShowStudioOnHome()} />

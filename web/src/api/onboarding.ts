@@ -24,7 +24,7 @@ export async function fetchOnboardingStatus(signal?: AbortSignal): Promise<Onboa
 
 export interface DataRootMove {
   phase: 'idle' | 'copying' | 'verifying' | 'done' | 'failed';
-  mode: 'copy' | 'switch' | null;
+  mode: 'copy' | 'switch' | 'fresh' | null;
   target: string | null;
   total_bytes: number;
   copied_bytes: number;
@@ -41,12 +41,15 @@ export function fetchDataRoot(): Promise<DataRootState> {
   return requestJson<DataRootState>('/api/data-root', '读取数据目录');
 }
 
-/** 更换数据目录：空目标复制后切换、已有 Atelier 数据直接切换；复制在后台进行，用 fetchDataRoot 看进度。 */
-export function changeDataRoot(path: string): Promise<DataRootState> {
+/**
+ * 更换数据目录：已有 Cobrush 数据直接切换；空目标默认复制后切换（复制在后台进行，用 fetchDataRoot 看进度），
+ * `copyData: false`（设置 → 存储）时不复制，从空白数据目录开始。
+ */
+export function changeDataRoot(path: string, { copyData = true }: { copyData?: boolean } = {}): Promise<DataRootState> {
   return requestJson<DataRootState>('/api/data-root', '更换数据目录', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ path }),
+    body: JSON.stringify({ path, copy_data: copyData }),
   });
 }
 

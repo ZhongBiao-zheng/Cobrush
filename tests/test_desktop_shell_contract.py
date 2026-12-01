@@ -328,14 +328,16 @@ ELECTRON = REPO_ROOT / "desktop/src"
 
 
 def test_preload_exposes_only_the_documented_interfaces():
-    # docs/contracts/desktop-shell.md: the Atelier page gets setTheme, openLog, showDownload and startDrag, the bundled loading page
+    # docs/contracts/desktop-shell.md: the Atelier page gets setTheme, openLog, showDownload, startDrag and the 存储
+    # calls (storage, chooseFolder, chooseDownloadDir, resetDownloadDir, clearCache, revealFolder), the bundled loading page
     # retry, openLog and the runtime download's cancel / resume / importFile, every other page nothing.
     import re
     preload = (ELECTRON / "preload.cjs").read_text(encoding="utf-8")
     exposed = re.findall(r"exposeInMainWorld\('(\w+)', \{(.*?)\n  \}\);", preload, re.S)
     assert [name for name, _ in exposed] == ["atelierShell", "atelierLoading"]
     keys = {name: re.findall(r"^\s+(\w+): ", body, re.M) for name, body in exposed}
-    assert keys == {"atelierShell": ["setTheme", "openLog", "showDownload", "startDrag"],
+    assert keys == {"atelierShell": ["setTheme", "openLog", "showDownload", "startDrag", "storage", "chooseFolder",
+                                     "chooseDownloadDir", "resetDownloadDir", "clearCache", "revealFolder"],
                     "atelierLoading": ["retry", "openLog", "cancel", "resume", "importFile"]}
     assert "protocol === 'http:' && hostname === '127.0.0.1'" in preload
     assert "exposeInMainWorld('ipcRenderer'" not in preload
@@ -344,11 +346,17 @@ def test_preload_exposes_only_the_documented_interfaces():
 def test_every_ipc_message_is_checked_against_the_sender_frame():
     import re
     main = (ELECTRON / "main.mjs").read_text(encoding="utf-8")
-    # The only ipcMain listener is the checked one.
-    assert re.findall(r"ipcMain\.(\w+)\(", main) == ["on"]
-    listener = main.split("ipcMain.on(channel, (event, ...args) => {", 1)[1].split("\n  });", 1)[0]
-    assert "trustedSender(event.senderFrame, state.win?.webContents.mainFrame, kind, context)" in listener
-    assert listener.index("trustedSender") < listener.index("handler(...args)")
+    # The only ipcMain listeners are the checked ones.
+    assert re.findall(r"ipcMain\.(\w+)\(", main) == ["on", "handle"]
+    check = main.split("function trusted(channel, event, kind) {", 1)[1].split("\n}", 1)[0]
+    assert "trustedSender(event.senderFrame, state.win?.webContents.mainFrame, kind, context)" in check
+    for opening in ("ipcMain.on(channel, (event, ...args) => {", "ipcMain.handle(channel, async (event, ...args) => {"):
+        listener = main.split(opening, 1)[1].split("\n  });", 1)[0]
+        assert listener.index("trusted(channel, event, kind)") < listener.index("handler(...args)")
+    answers = re.findall(r"answer\('([\w:-]+)', '(\w+)'", main)
+    assert answers == [("atelier:storage", "page"), ("atelier:choose-folder", "page"),
+                       ("atelier:choose-download-dir", "page"), ("atelier:reset-download-dir", "page"),
+                       ("atelier:clear-cache", "page"), ("atelier:reveal-folder", "page")]
     channels = re.findall(r"listen\('([\w:-]+)', '(\w+)'", main)
     assert channels == [("atelier:set-theme", "page"), ("atelier:retry", "local"), ("atelier:open-log", "local"),
                         ("atelier:page-open-log", "page"), ("atelier:show-download", "page"),

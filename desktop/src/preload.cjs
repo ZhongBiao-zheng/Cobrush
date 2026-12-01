@@ -28,6 +28,12 @@ if (protocol === 'http:' && hostname === '127.0.0.1') {
     openLog: () => ipcRenderer.send('atelier:page-open-log'),
     showDownload: (id) => ipcRenderer.send('atelier:show-download', String(id)),
     startDrag: (file) => ipcRenderer.send('atelier:start-drag', { name: String(file?.name ?? ''), type: String(file?.type ?? ''), data: file?.data }),
+    storage: () => ipcRenderer.invoke('atelier:storage'),
+    chooseFolder: (title) => ipcRenderer.invoke('atelier:choose-folder', String(title ?? '')),
+    chooseDownloadDir: () => ipcRenderer.invoke('atelier:choose-download-dir'),
+    resetDownloadDir: () => ipcRenderer.invoke('atelier:reset-download-dir'),
+    clearCache: () => ipcRenderer.invoke('atelier:clear-cache'),
+    revealFolder: (dir) => ipcRenderer.invoke('atelier:reveal-folder', String(dir ?? '')),
   });
 } else if (protocol === 'file:' && pathname.endsWith('/ui/index.html')) {
   contextBridge.exposeInMainWorld('atelierLoading', {

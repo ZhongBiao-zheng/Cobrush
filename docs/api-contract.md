@@ -403,7 +403,7 @@ Studio 作品总是混入。画布作品由 `/config` 的 `show_canvas_on_home` 
 参考路径必须位于允许的数据根范围，否则返回 422。
 
 `POST /keys` `PATCH /keys/{alias}` `DELETE /keys/{alias}` `POST /keys/models-preview`
-`POST /config` `POST /gallery/{hidden,favorites,ratings}` `POST /data-root` `POST /folder-picker`
+`POST /config` `POST /gallery/{hidden,favorites,ratings}` `POST /data-root` `POST /storage/clear-cache` `POST /folder-picker`
 `POST /onboarding/events` `POST /onboarding/key-probe`
 `POST /clipboard-attempt`
 `POST /jobs/{id}/{confirm,cancel}` `DELETE /jobs/{id}` `DELETE /jobs/{id}/image`
@@ -434,7 +434,7 @@ Studio 作品总是混入。画布作品由 `/config` 的 `show_canvas_on_home` 
 `PUT /ui-prefs/{key}`
 
 **只读**
-`GET /jobs` `/jobs/{id}` `/config` `/keys` `/onboarding/status` `/onboarding/metrics` `/data-root` `/ui-prefs`
+`GET /jobs` `/jobs/{id}` `/config` `/keys` `/onboarding/status` `/onboarding/metrics` `/data-root` `/storage` `/ui-prefs`
 `GET /gallery/{recent,hidden,favorites,ratings,image}` `GET /raw`
 `GET /canvas/projects` `/canvas/project-options` `/canvas/projects/{id}/document` `/canvas/projects/{id}/jobs`
 `GET /canvas/projects/{id}/versions/{version_id}/media`
@@ -1644,7 +1644,8 @@ Agent 侧（Canvas MCP，ADR-0036，只认 Agent 会话、不挂项目；本机�
 - `GET /onboarding/status` 在 bootstrap 结果上多带 `onboarding_skipped: bool` 与 `keys_recovered: {backup, at} | null`：`needs_first_key` 且未跳过（或刚备份过损坏配置）时前端显示「连接一个模型」整页，跳过后进首页。服务端把 `needs_data_root` 静默补成默认目录 `~/game-atelier`、把 `needs_keys_repair` 的 keys.json 改名备份为 `keys.json.corrupt-<时间>` 后按 `needs_first_key` 返回，前端只见 `ready | needs_first_key`。更新信息只读缓存，源码版在后台联网刷新缓存。
 - 首启遇到损坏的供应商 JSON 时，在 `keys.lock` 内复读确认后备份原始字节。对于可解析但版本或结构不受支持的配置，保留原件，`GET /onboarding/status` 及供应商读写接口返回 409。
 - 新增或编辑供应商时遇到本机文件权限、文件占用或空间不足，接口返回 503 和相应的中文说明。表单可导出诊断日志。
-- `GET /data-root` → `{data_root, move}`；`POST /data-root {path}` 更换数据目录（规格 D1）：目标与当前相同不动；目标不存在或为空 → 后台复制（跳过 `.venv/` 与 `.runtime/` 下本次服务的运行文件，JSON 里的旧目录绝对路径前缀改写为新目录）、逐文件校验后切换指针，原目录保留；目标已有 `.config/` 或 `canvases/` → 直接切换；其他非空目录、当前目录的上级或子目录 → 409。有进行中的生成时 409。`move = {phase: idle|copying|verifying|done|failed, mode: copy|switch|null, source, target, total_bytes, copied_bytes, total_files, copied_files, error, detail, started_at, finished_at}`；复制期间除 `/api/connection/*` 外的写请求一律 503 `code=moving_data_root`（未受理，可原样重发）。
+- `GET /data-root` → `{data_root, move}`；`POST /data-root {path, copy_data?=true}` 更换数据目录（规格 D1）。`copy_data=false`（设置 → 存储）：目标不存在或为空时不复制，建 `.config/`、`.runtime/` 后直接切换（`mode=fresh`），其余分流同下。默认：目标与当前相同不动；目标不存在或为空 → 后台复制（跳过 `.venv/` 与 `.runtime/` 下本次服务的运行文件，JSON 里的旧目录绝对路径前缀改写为新目录）、逐文件校验后切换指针，原目录保留；目标已有 `.config/` 或 `canvases/` → 直接切换；其他非空目录、当前目录的上级或子目录 → 409。有进行中的生成时 409。`move = {phase: idle|copying|verifying|done|failed, mode: copy|switch|fresh|null, source, target, total_bytes, copied_bytes, total_files, copied_files, error, detail, started_at, finished_at}`；复制期间除 `/api/connection/*` 外的写请求一律 503 `code=moving_data_root`（未受理，可原样重发）。
+- `GET /storage` → `{data_root, total_bytes, categories: [{id: canvases|studio|library|uploads|trash|cache|other, bytes}], free_bytes}`：各项相加等于 `total_bytes`；`cache` 只含可按需重新生成的三类缩略图（`.runtime/{canvas,history,library}-thumbnails`，不含 `*-pending.webp`）。`POST /storage/clear-cache` → 删 `cache` 白名单里的文件（正被读取删不掉的跳过），返回 `{freed_bytes, ...GET /storage}`；更换数据目录期间 503 `moving_data_root`。
 - `GET /ui-prefs` → `{prefs}`；`PUT /ui-prefs/{key} {value}`（`value: null` 删除）。存 `.config/ui-prefs.json`，键名 `[a-z0-9][a-z0-9_.-]{0,63}`，整份 ≤ 64 KiB。当前用到 `announcements-seen: string[]`、`changelog-seen: string`；不随端口变化丢失。
 - `POST /onboarding/events`（204）：本机度量，只收枚举。`event ∈ guide_opened | path_selected | step_opened | models_detected | key_probed | provider_saved | skipped | closed`；可选 `source ∈ first_run | model_chip | providers`、`path ∈ key | chatgpt | comfyui | gateway | other`、`vendor ∈ tuzi | tokendance`、`step ∈ signup | topup | key_page | key_form`、`count`（0–10000）、`result ∈ ok | invalid | unknown`。其他字段或取值返回 422。`skipped` 同时写入跳过时间。
 - `GET /onboarding/metrics`：`first_seen_at`、`data_root_set_at`、`skipped_at`、`paths_tried`（`key:tuzi` 形式）、`completed_path`、`last_event`、`first_generation`（`.runtime/jobs/` 里 `completed_at ≥ data_root_set_at` 的第一条 DONE）、`seconds_to_first_generation`、`event_count`。

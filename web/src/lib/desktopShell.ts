@@ -11,12 +11,35 @@ export const DESKTOP_NAVIGATE_EVENT = 'atelier:navigate';
 /** 交给外壳拖出的文件：页面自己取回的内容（外壳主进程请求本机服务会被同源校验拒绝）。 */
 export interface ShellDragFile { name: string; type: string; data: ArrayBuffer }
 
+/** 设置 → 存储里外壳负责的部分：下载目录与客户端内核缓存。 */
+export interface ShellStorageInfo {
+  downloadDir: string;
+  /** 用户改过下载目录且它现在能用。 */
+  downloadDirCustom: boolean;
+  /** 改过的下载目录不存在或不可写，正回落到系统「下载」。 */
+  downloadDirMissing: boolean;
+  /** 客户端网页缓存字节数；读不到时 null。 */
+  cacheBytes: number | null;
+}
+
+/** 外壳的存储接口；新外壳才有，旧外壳与浏览器里设置不显示「存储」页。 */
+export interface ShellStorage {
+  storage: () => Promise<ShellStorageInfo>;
+  chooseFolder: (title: string) => Promise<string | null>;
+  chooseDownloadDir: () => Promise<ShellStorageInfo>;
+  resetDownloadDir: () => Promise<ShellStorageInfo>;
+  /** 清网页缓存、着色器、Service Worker 与 Cache Storage，返回清掉的字节数。 */
+  clearCache: () => Promise<number>;
+  /** 在访达 / 资源管理器里打开下载目录或数据目录；其他路径外壳不打开，返回 false。 */
+  revealFolder: (dir: string) => Promise<boolean>;
+}
+
 type ShellBridge = {
   setTheme: (theme: Theme) => void;
   openLog?: () => void;
   showDownload?: (id: string) => void;
   startDrag?: (file: ShellDragFile) => void;
-};
+} & Partial<ShellStorage>;
 
 function shell(): ShellBridge | null {
   if (!document.documentElement.dataset.shell) return null;
@@ -44,6 +67,14 @@ export function shellDownloadRevealer(): ((id: string) => void) | null {
 export function shellFileDragger(): ((file: ShellDragFile) => void) | null {
   const start = shell()?.startDrag;
   return start ? (file) => start(file) : null;
+}
+
+/** 桌面版的存储接口；浏览器与旧外壳返回 null（设置里不出现「存储」页）。 */
+export function shellStorage(): ShellStorage | null {
+  const bridge = shell();
+  if (!bridge?.storage || !bridge.chooseFolder || !bridge.chooseDownloadDir || !bridge.resetDownloadDir
+      || !bridge.clearCache || !bridge.revealFolder) return null;
+  return bridge as ShellStorage;
 }
 
 /** 只接受站内路径，避免事件被用来导航到别处。 */

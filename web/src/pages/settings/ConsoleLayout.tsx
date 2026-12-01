@@ -1,6 +1,6 @@
 import { useEffect, useState, type ComponentType } from 'react';
 import { Link, Redirect, useLocation } from 'wouter';
-import { AgentIcon, BackIcon, DeleteIcon, ExternalToolIcon, HelpIcon, KeyIcon, LibraryIcon, ParamsIcon, PluginIcon, RouteIcon, ServerIcon, ShareIcon, UsageIcon, type AppIcon } from '@/components/ui/icons';
+import { AgentIcon, BackIcon, DeleteIcon, ExternalToolIcon, FolderIcon, HelpIcon, KeyIcon, LibraryIcon, ParamsIcon, PluginIcon, RouteIcon, ServerIcon, ShareIcon, UsageIcon, type AppIcon } from '@/components/ui/icons';
 import { listKeys, type KeyView } from '@/api/keys';
 import { fetchGateway, fetchGatewayProviderMe, type GatewayState } from '@/api/gateway';
 import { subscribeGatewayEvents } from '@/api/gatewayEvents';
@@ -17,6 +17,8 @@ import { PluginsPage } from './PluginsPage';
 import { ToolsPage } from './ToolsPage';
 import { PreferencesPage } from './PreferencesPage';
 import { TrashPage } from './TrashPage';
+import { StoragePage } from './StoragePage';
+import { shellStorage } from '@/lib/desktopShell';
 import { Hint } from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
@@ -24,7 +26,8 @@ import { SelectionHighlight } from '@/components/ui/selection-highlight';
 
 export const CONSOLE_NAV: {
   group: string;
-  items: { path: string; label: string; page: ComponentType; icon: AppIcon; hint?: string }[];
+  /** desktopOnly：只在提供了对应接口的桌面客户端里出现，浏览器与旧外壳里不显示、地址跳回默认页。 */
+  items: { path: string; label: string; page: ComponentType; icon: AppIcon; hint?: string; desktopOnly?: boolean }[];
 }[] = [
   { group: '模型', items: [
     { path: '/settings/providers', label: '供应商', page: ProvidersPage, icon: KeyIcon },
@@ -36,6 +39,7 @@ export const CONSOLE_NAV: {
   { group: '资源', items: [
     { path: '/settings/libraries', label: '团队库', page: LibrariesPage, icon: LibraryIcon, hint: SYNC_HINT },
     { path: '/settings/trash', label: '回收站', page: TrashPage, icon: DeleteIcon },
+    { path: '/settings/storage', label: '存储', page: StoragePage, icon: FolderIcon, desktopOnly: true },
   ] },
   { group: '扩展', items: [
     { path: '/settings/agent', label: 'Agent 连接', page: AgentPage, icon: AgentIcon },
@@ -130,10 +134,12 @@ function GatewayConnection() {
 export function ConsoleLayout() {
   const { aliases: adminAliases } = useAdminGateways();
   const [location] = useLocation();
-  const current = CONSOLE_NAV.flatMap(group => group.items).find(item => location === item.path);
+  const desktop = shellStorage() !== null;
+  const nav = CONSOLE_NAV.map(group => ({ ...group, items: group.items.filter(item => desktop || !item.desktopOnly) }));
+  const current = nav.flatMap(group => group.items).find(item => location === item.path);
   if (!current) return <Redirect to="/settings/providers" replace />;
   const Page = current.page;
-  const groupLabel = CONSOLE_NAV.find(group => group.items.includes(current))?.group;
+  const groupLabel = nav.find(group => group.items.includes(current))?.group;
   return <div className="flex min-h-full min-w-0 flex-col bg-sidebar md:flex-row">
     <aside className="flex min-w-0 shrink-0 flex-col gap-6 border-b border-border p-4 md:sticky md:top-0 md:h-[calc(100dvh-80px)] md:w-[220px] md:border-b-0">
       <Link href={lastCreativeLocation} className="flex items-center gap-2 px-3 text-sm text-muted-foreground">
@@ -142,7 +148,7 @@ export function ConsoleLayout() {
       {/* 选中底色是一个跟着当前项滑动的独立层（SelectionHighlight 认 aria-current="page"），各项只换文字与图标颜色。 */}
       <nav aria-label="控制台" className="relative isolate flex gap-2 overflow-x-auto md:flex-1 md:flex-col md:gap-4.5">
         <SelectionHighlight className="bg-popover ring-0" />
-        {CONSOLE_NAV.map(group => <div key={group.group} className={group.group ? 'shrink-0' : 'flex shrink-0 gap-1 md:mt-auto md:block'}>
+        {nav.map(group => <div key={group.group} className={group.group ? 'shrink-0' : 'flex shrink-0 gap-1 md:mt-auto md:block'}>
           {group.group && <p className="mb-2 hidden px-3 text-xs text-subtle-foreground md:block">{group.group}</p>}
           <div className="flex gap-1 md:flex-col">
             {group.items.map(item => {

@@ -25,14 +25,35 @@ vi.mock('./PreferencesPage', () => ({ PreferencesPage: () => <p>preferences-cont
 vi.mock('./ToolsPage', () => ({ ToolsPage: () => <p>tools-content</p> }));
 vi.mock('./PluginsPage', () => ({ PluginsPage: () => <p>plugins-content</p> }));
 vi.mock('./TrashPage', () => ({ TrashPage: () => <p>trash-content</p> }));
+vi.mock('./StoragePage', () => ({ StoragePage: () => <p>storage-content</p> }));
+
+/** 新外壳：页面拿得到存储接口。 */
+function withDesktopShell() {
+  document.documentElement.dataset.shell = 'macos';
+  const call = vi.fn();
+  Object.assign(window, { atelierShell: { setTheme: call, storage: call, chooseFolder: call, chooseDownloadDir: call,
+    resetDownloadDir: call, clearCache: call, revealFolder: call } });
+  return () => {
+    delete document.documentElement.dataset.shell;
+    delete (window as { atelierShell?: unknown }).atelierShell;
+  };
+}
 
 describe('控制台路由', () => {
   it.each(CONSOLE_NAV.flatMap(group => group.items).filter(item => item.path !== '/settings/relay-admin'))('$path 渲染对应页和选中态', item => {
+    const restore = item.desktopOnly ? withDesktopShell() : () => {};
     const { hook } = memoryLocation({ path: item.path });
     render(<Router hook={hook}><ConsoleLayout /></Router>);
     expect(screen.getByRole('heading', { level: 1, name: item.label })).toBeInTheDocument();
     expect(screen.getByText(`${item.path.split('/').pop()}-content`)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: item.label })).toHaveAttribute('aria-current', 'page');
+    restore();
+  });
+  it('浏览器与旧外壳里没有「存储」，直接访问跳回供应商', () => {
+    const { hook } = memoryLocation({ path: '/settings/storage' });
+    render(<Router hook={hook}><ConsoleLayout /></Router>);
+    expect(screen.getByRole('heading', { name: '供应商' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '存储' })).not.toBeInTheDocument();
   });
   it.each(['/settings', '/settings/unknown'])('%s 重定向到供应商', path => {
     const location = memoryLocation({ path });

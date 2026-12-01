@@ -680,6 +680,8 @@ def post_config(payload: dict = Body(...)) -> dict:
 
 class _DataRootPayload(BaseModel):
     path: str
+    # False：设置 → 存储的「更换」，空目标不复制当前数据，从空白数据目录开始（data_root_move fresh）。
+    copy_data: bool = True
 
 
 class _FolderPickerPayload(BaseModel):
@@ -940,12 +942,36 @@ def change_data_root(payload: _DataRootPayload) -> dict:
             logging.getLogger(__name__).warning("data root metrics not recorded", exc_info=True)
 
     try:
-        move = data_root_move.start(payload.path, busy=busy, on_switched=switched)
+        move = data_root_move.start(payload.path, copy=payload.copy_data, busy=busy,
+                                    on_switched=switched)
     except data_root_move.MoveRejected as error:
         raise HTTPException(409, detail=str(error)) from error
     except OSError as error:
         raise HTTPException(409, detail={"message": "无法读取选中的文件夹", "raw": str(error)}) from error
+    if move.get("mode") == "fresh" and move.get("phase") == "done":
+        from character_workflow.lib import onboarding_metrics
+
+        onboarding_metrics.skip_guide(data_root.resolve_data_root())
     return {"data_root": str(data_root.resolve_data_root()), "move": move}
+
+
+@router.get("/storage")
+def storage_state() -> dict:
+    """设置 → 存储：数据目录占用（分类字节数）与磁盘剩余空间。"""
+    from character_workflow.lib import storage_usage
+
+    return storage_usage.usage()
+
+
+@router.post("/storage/clear-cache")
+def clear_storage_cache() -> dict:
+    """删能按需重新生成的缓存（白名单见 storage_usage.CACHE_DIRS），返回释放的字节数与新的占用。
+
+    更换数据目录期间由写入门闩中间件挡住（503 moving_data_root），不会删到切换中的目录。"""
+    from character_workflow.lib import storage_usage
+
+    freed = storage_usage.clear_cache()
+    return {"freed_bytes": freed, **storage_usage.usage()}
 
 
 class _UiPrefPayload(BaseModel):

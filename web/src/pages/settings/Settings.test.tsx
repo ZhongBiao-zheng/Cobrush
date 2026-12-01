@@ -105,7 +105,7 @@ describe('SettingsPage', () => {
         '/api/data-root',
         expect.objectContaining({
           method: 'POST',
-          body: JSON.stringify({ path: '/Users/me/new-root' }),
+          body: JSON.stringify({ path: '/Users/me/new-root', copy_data: true }),
         }),
       );
     });

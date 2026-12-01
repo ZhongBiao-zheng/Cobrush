@@ -15,6 +15,8 @@
 | `<本地应用数据>/game-atelier/runtime/shell.log` | 外壳日志（含每个来源的下载结果、用时与速度） | 外壳 |
 | `<数据目录>/.runtime/` | 服务记录 | 见下 |
 
+「设置 → 存储」选的下载目录记在 `<本地应用数据>/game-atelier/desktop/download-dir`（一行绝对路径，与 Chromium 配置同目录，Windows 卸载时保留）；没有这个文件就用系统「下载」。
+
 本地应用数据：macOS 是 `~/Library/Application Support`，Windows 是 `%LOCALAPPDATA%`。产品名只决定安装位置、主程序名、快捷方式与「设置 → 应用」条目；运行包父目录与 Chromium 配置（`<本地应用数据>/game-atelier/desktop`，含单实例锁）与产品名无关，改名前后的外壳共用。Windows 卸载时删除运行包父目录（下载残留一并删除），数据目录不动；卸载程序从 `%TEMP%` 运行且工作目录也设在 `%TEMP%`，安装目录在空了之后删除（暂时被占用时在卸载程序退出后再删一次，里面有用户自己的文件则保留）。
 
 ## 运行包替换
@@ -134,9 +136,9 @@ macOS：dmg 无法替换另一个名字的应用包，旧 `Atelier.app` 留在�
 ## 窗口与页面
 
 - 窗口加载 `http://127.0.0.1:<端口>/`，页面与浏览器访问同源，会话与编辑租约照常工作。
-- 页面只拿到四个接口，都由 preload 暴露：`window.atelierShell.setTheme("light" | "dark")`（页面的深浅色，外壳记下来，下次启动的窗口底色与加载页跟着走）、`window.atelierShell.openLog()`（首屏读不到状态时打开服务日志）、`window.atelierShell.showDownload(id)`（在访达 / 资源管理器里定位外壳存进「下载」的文件；页面只传下载事件给的 `id`，外壳按自己记下的最近 50 个文件查路径，查不到不做事）与 `window.atelierShell.startDrag({ name, type, data })`（下载按钮拖到其他应用：页面在 dragstart 里取消网页拖动，自己取回文件内容（本机服务只认同源页面的请求，外壳主进程的请求会被拒）后调用；外壳只收图片 / 视频 / 音频类型、512 MB 以内，扩展名按类型定，文件名去路径与非法字符，每次写进系统临时目录 `Cobrush-drag/` 下的独立目录，留最近 30 个、启动时先清空，再以缩略图为图标调 `startDrag`）。旧外壳可能没有 `openLog` / `showDownload` / `startDrag`，页面先判断再用；没有 `startDrag` 时退回浏览器的 DownloadURL 拖动。内置加载页另有 `window.atelierLoading.retry()` / `openLog()` / `cancel()` / `resume()` / `importFile()`。主进程收到的每条消息都核对发送方是主框架且来自本机服务或加载页；页面运行在沙箱里、没有 Node。插件的沙箱 iframe（`srcdoc`，origin 为 `null`）拿不到任何接口。
+- 页面拿到的接口都由 preload 暴露：`window.atelierShell.setTheme("light" | "dark")`（页面的深浅色，外壳记下来，下次启动的窗口底色与加载页跟着走）、`window.atelierShell.openLog()`（首屏读不到状态时打开服务日志）、`window.atelierShell.showDownload(id)`（在访达 / 资源管理器里定位外壳存进「下载」的文件；页面只传下载事件给的 `id`，外壳按自己记下的最近 50 个文件查路径，查不到不做事）与 `window.atelierShell.startDrag({ name, type, data })`（下载按钮拖到其他应用：页面在 dragstart 里取消网页拖动，自己取回文件内容（本机服务只认同源页面的请求，外壳主进程的请求会被拒）后调用；外壳只收图片 / 视频 / 音频类型、512 MB 以内，扩展名按类型定，文件名去路径与非法字符，每次写进系统临时目录 `Cobrush-drag/` 下的独立目录，留最近 30 个、启动时先清空，再以缩略图为图标调 `startDrag`）。「设置 → 存储」另有六个有返回值的接口（`ipcRenderer.invoke`，主进程同样先核对发送方，不可信时返回 null）：`storage()` → `{ downloadDir, downloadDirCustom, downloadDirMissing, cacheBytes }`；`chooseFolder(title)` → 系统文件夹选择框选中的路径或 null（页面拿去调 `POST /api/data-root`）；`chooseDownloadDir()` / `resetDownloadDir()` → 新的 `storage()`；`clearCache()` → 清网页缓存、着色器、Service Worker 与 Cache Storage（不动 localStorage、IndexedDB、Cookie），返回清掉的字节数；`revealFolder(dir)` 只打开当前下载目录或带 `.config` / `canvases` 的数据目录，其他路径不打开、返回 false。下载与「图片另存为」的默认位置都是选过的目录；它不存在或不可写时用系统「下载」，`downloadDirMissing` 为真。设置里换了数据目录后，看门狗发现旧目录的服务记录失效时按启动器重新解析数据目录，改看新目录。旧外壳可能没有 `openLog` / `showDownload` / `startDrag` / 存储接口，页面先判断再用（没有存储接口时设置里不出现「存储」）；没有 `startDrag` 时退回浏览器的 DownloadURL 拖动。内置加载页另有 `window.atelierLoading.retry()` / `openLog()` / `cancel()` / `resume()` / `importFile()`。主进程收到的每条消息都核对发送方是主框架且来自本机服务或加载页；页面运行在沙箱里、没有 Node。插件的沙箱 iframe（`srcdoc`，origin 为 `null`）拿不到任何接口。
 - 拖动窗口与双击缩放由页面的 `app-region: drag`（顶栏）交给系统处理；根元素声明 `no-drag`，避免沿用上一页的拖动区。
 - preload 在页面脚本之前给 `<html>` 写 `data-shell="macos|windows"` 与 `data-titlebar="overlay"`：macOS 页面给左上红绿灯留位，Windows 页面给右上系统按钮留位（`env(titlebar-area-*)`，按钮高 40px、背景透明、符号颜色跟随深浅色）；铺满窗口的浮层用 `desktop-clear-top` 避开它们。网页自带的右键菜单被屏蔽，只留外壳自己的菜单：输入框（剪切 / 拷贝 / 粘贴 / 全选）、选中文字（拷贝）、图片（复制图片 / 图片另存为…）。另存为由系统保存对话框选位置，默认文件名取图片地址 `path` 参数或路径的最后一段（没有扩展名时用浏览器给的下载名），不带目录。
-- 外壳向页面派发的 `window` 事件：下载存进「下载」后 `atelier:download-saved`（`detail: { name, id }`，`id` 交给 `showDownload`；旧外壳只有 `name`；图片另存为不派发）；系统菜单「设置…」`atelier:navigate`（`detail: { path }`，站内路径）。页面可选择监听，浏览器里不会出现。
+- 外壳向页面派发的 `window` 事件：下载存进下载目录后 `atelier:download-saved`（`detail: { name, id, folder }`，`id` 交给 `showDownload`，`folder` 是实际存到的文件夹名；旧外壳只有 `name`；图片另存为不派发）；系统菜单「设置…」`atelier:navigate`（`detail: { path }`，站内路径）。页面可选择监听，浏览器里不会出现。
 - `127.0.0.1` 以外的导航与新窗口转交系统浏览器。
 - 关窗口收进托盘，服务继续运行；退出时只停止外壳自己启动的服务，有进行中的工作先确认。

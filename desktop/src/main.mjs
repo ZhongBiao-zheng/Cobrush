@@ -14,6 +14,9 @@ import { createFileDrag } from './file-drag.mjs';
 import { buildMenu } from './menu.mjs';
 import { securityProbe } from './probe.mjs';
 import * as rt from './runtime.mjs';
+import {
+  clearDownloadDir, downloadTarget, saveDownloadDir, usableFolder,
+} from './storage.mjs';
 import { allowedNavigation, externalAllowed, trustedSender } from './security.mjs';
 import { unpackRuntime } from './unpack.mjs';
 import { initialBounds, MIN_SIZE, saveBounds } from './window-state.mjs';
@@ -60,7 +63,8 @@ const localData = rt.localDataDir();
 const parent = rt.runtimeParent(localData);
 // Chromium profile (cookies, localStorage, single-instance lock) at a fixed place: renaming the
 // product keeps it, and on Windows it stays out of the roaming profile.
-app.setPath('userData', path.join(localData, rt.APP_DIR, 'desktop'));
+const profile = path.join(localData, rt.APP_DIR, 'desktop');
+app.setPath('userData', profile);
 
 const state = {
   win: null,
@@ -422,6 +426,8 @@ function watchdog() {
         navigate(serverUrl(server), server);
       } else if (runtime?.updateInProgress(dataRoot)) {
         failures = 0;
+      } else if (await dataRootMoved(runtime, dataRoot)) {
+        failures = 0;
       } else {
         failures += 1;
         log(`status probe failed (${failures})`);
@@ -443,6 +449,18 @@ function watchdog() {
       busy = false;
     }
   }, PROBE_INTERVAL);
+}
+
+/**
+ * 设置 → 存储换了数据目录：服务把运行记录交接到新目录，旧目录那份只在同一个服务活着时有效。服务重启后
+ * （应用内更新等）旧记录失效，这里按启动器重新解析数据目录，改看新目录，不当作服务停止。
+ */
+async function dataRootMoved(runtime, dataRoot) {
+  const current = runtime && await runtime.dataRoot().catch(() => null);
+  if (!current || path.resolve(current) === path.resolve(dataRoot)) return false;
+  log(`data root changed ${dataRoot} -> ${current}`);
+  state.dataRoot = current;
+  return true;
 }
 
 /** Stop the server only if this shell started it; ask first while work is in flight. */
@@ -491,17 +509,28 @@ function setTheme(value) {
 }
 
 /** IPC from the pages, each checked against the sender frame first (src/security.mjs). */
+function trusted(channel, event, kind) {
+  const context = {
+    serverOrigin: state.shown ? `http://127.0.0.1:${state.shown.port}` : null,
+    localPagePath: LOCAL_PAGE,
+  };
+  if (trustedSender(event.senderFrame, state.win?.webContents.mainFrame, kind, context)) return true;
+  log(`ignored ${channel} from ${event.senderFrame?.url ?? 'unknown frame'}`);
+  return false;
+}
+
 function listen(channel, kind, handler) {
   ipcMain.on(channel, (event, ...args) => {
-    const context = {
-      serverOrigin: state.shown ? `http://127.0.0.1:${state.shown.port}` : null,
-      localPagePath: LOCAL_PAGE,
-    };
-    if (!trustedSender(event.senderFrame, state.win?.webContents.mainFrame, kind, context)) {
-      log(`ignored ${channel} from ${event.senderFrame?.url ?? 'unknown frame'}`);
-      return;
-    }
+    if (!trusted(channel, event, kind)) return;
     handler(...args);
+  });
+}
+
+/** Same check for the calls that answer (`ipcRenderer.invoke`); an untrusted sender gets null. */
+function answer(channel, kind, handler) {
+  ipcMain.handle(channel, async (event, ...args) => {
+    if (!trusted(channel, event, kind)) return null;
+    return handler(...args);
   });
 }
 
@@ -722,7 +751,7 @@ function setupSession() {
   });
   ses.setPermissionCheckHandler((_wc, permission, origin, details) => permitted(permission, origin, details?.isMainFrame));
   ses.on('will-download', (_event, item) => {
-    const dir = MAC ? path.join(process.env.HOME || app.getPath('home'), 'Downloads') : app.getPath('downloads');
+    const { dir } = downloadTarget(profile, systemDownloads());
     const url = item.getURLChain()[0] ?? item.getURL();
     if (saveAsPending.delete(url)) {
       // No save path set: Electron asks with the system save dialog; cancelling it cancels the download.
@@ -737,9 +766,63 @@ function setupSession() {
     log(`download ${item.getURL().slice(0, 200)} -> ${target}`);
     item.once('done', (_e, result) => {
       log(`download finished ${target} ${result}`);
-      if (result === 'completed') dispatch(DOWNLOAD_EVENT, { name: path.basename(target), id: rememberDownload(target) });
+      if (result === 'completed') {
+        dispatch(DOWNLOAD_EVENT, { name: path.basename(target), id: rememberDownload(target), folder: path.basename(dir) });
+      }
     });
   });
+}
+
+/** 系统的「下载」文件夹：下载目录没改过或改过的那个不能用时存这里。 */
+function systemDownloads() {
+  return MAC ? path.join(process.env.HOME || app.getPath('home'), 'Downloads') : app.getPath('downloads');
+}
+
+/** 设置 → 存储（docs/contracts/desktop-shell.md「存储」）：外壳这边的状态。 */
+async function storageInfo() {
+  const target = downloadTarget(profile, systemDownloads());
+  const cacheBytes = await session.defaultSession.getCacheSize().catch(() => null);
+  return {
+    downloadDir: target.dir, downloadDirCustom: target.custom, downloadDirMissing: target.missing, cacheBytes,
+  };
+}
+
+async function pickFolder(title, defaultPath) {
+  const { canceled, filePaths } = await dialog.showOpenDialog(state.win, {
+    title, defaultPath, buttonLabel: '选择', properties: ['openDirectory', 'createDirectory'],
+  });
+  return canceled || !filePaths[0] ? null : filePaths[0];
+}
+
+async function chooseDownloadDir() {
+  const picked = await pickFolder('选择下载目录', downloadTarget(profile, systemDownloads()).dir);
+  if (picked) {
+    if (!usableFolder(picked)) throw new Error('这个文件夹不能写入，请换一个');
+    saveDownloadDir(profile, picked);
+    log(`download folder ${picked}`);
+  }
+  return storageInfo();
+}
+
+/** 网页缓存、着色器、Service Worker 与 Cache Storage；不动 localStorage / IndexedDB / Cookie（页面的会话与偏好）。 */
+async function clearShellCache() {
+  const ses = session.defaultSession;
+  const before = await ses.getCacheSize().catch(() => 0);
+  await ses.clearCache();
+  await ses.clearStorageData({ storages: ['shadercache', 'serviceworkers', 'cachestorage'] });
+  log(`cleared shell cache (${before} bytes)`);
+  return before;
+}
+
+/** 只打开下载目录或 Cobrush 数据目录（有 .config 或 canvases）：页面不能借它打开任意路径或启动程序。 */
+async function revealFolder(dir) {
+  if (!dir || !path.isAbsolute(dir) || !usableFolder(dir)) return false;
+  const resolved = path.resolve(dir);
+  const isDataRoot = ['.config', 'canvases'].some((name) => usableFolder(path.join(resolved, name)));
+  if (resolved !== path.resolve(downloadTarget(profile, systemDownloads()).dir) && !isDataRoot) return false;
+  const error = await shell.openPath(resolved);
+  if (error) log(`open folder failed: ${error}`);
+  return !error;
 }
 
 function setupMenu() {
@@ -831,6 +914,12 @@ function start() {
   listen('atelier:page-open-log', 'page', openLog);
   listen('atelier:show-download', 'page', showDownload);
   listen('atelier:start-drag', 'page', (request) => { startFileDrag(request); });
+  answer('atelier:storage', 'page', storageInfo);
+  answer('atelier:choose-folder', 'page', (title) => pickFolder(title || '选择文件夹'));
+  answer('atelier:choose-download-dir', 'page', chooseDownloadDir);
+  answer('atelier:reset-download-dir', 'page', () => { clearDownloadDir(profile); return storageInfo(); });
+  answer('atelier:clear-cache', 'page', clearShellCache);
+  answer('atelier:reveal-folder', 'page', revealFolder);
   listen('atelier:cancel', 'local', cancelDownload);
   listen('atelier:resume', 'local', () => { boot(); });
   listen('atelier:import', 'local', () => { importRuntime(); });

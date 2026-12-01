@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 
@@ -14,6 +16,10 @@ def isolated_data_root(tmp_path, monkeypatch):
     (root / "projects").mkdir()
     (root / "characters").mkdir()
     monkeypatch.setenv("GAME_ATELIER_DATA_ROOT", str(root))
+    # 更换数据目录会写平台配置文件 data-root：指到临时目录，测试绝不改真实指针。
+    from character_workflow.lib import data_root as data_root_module
+    monkeypatch.setattr(data_root_module, "_global_config_file",
+                        lambda: tmp_path / "global-config" / "data-root")
     # 更新检查关网禁写：子进程跑 bootstrap --check 时既不联 GitHub 也不写真实用户 config 目录
     monkeypatch.setenv("GAME_ATELIER_NO_UPDATE_CHECK", "1")
     # 共享画布的网段查找会连本网段所有主机：测试里关掉。
@@ -49,6 +55,13 @@ def isolated_data_root(tmp_path, monkeypatch):
     # 公告源同理：启动不拉 CNB / GitHub。
     monkeypatch.setattr(announcement_feed, "start_background_sync", lambda: None)
     yield root
+    # 更换数据目录的复制在后台线程里跑：拆除前等它结束。monkeypatch 在本 fixture 之后才撤销，
+    # 线程若晚于撤销提交，会把临时目录写进真实的 data-root 指针（2026-12-01 发生过一次）。
+    from character_workflow.lib import data_root_move
+    deadline = time.monotonic() + 30
+    while data_root_move.active() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not data_root_move.active(), "data root move still running when the test ended"
     for module in (announcement_feed, openai_hk_prices, tokendance_prices, tuzi_prices):
         thread = module.stop_background_sync()
         if thread is not None:

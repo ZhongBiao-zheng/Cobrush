@@ -29,6 +29,8 @@ POST /api/onboarding/data-root
 POST /api/folder-picker
 GET /api/data-root
 POST /api/data-root
+GET /api/storage
+POST /api/storage/clear-cache
 GET /api/ui-prefs
 PUT /api/ui-prefs/{key}
 POST /api/onboarding/events
@@ -339,7 +341,7 @@ LOCAL_MANAGEMENT = frozenset({
     "/api/http-protocols", "/api/http-protocols/validate", "/api/http-protocols/{identifier}",
     "/api/http-protocols/assist/models", "/api/http-protocols/assist",
     "/api/keys/models-preview", "/api/models/order", "/api/models/mode", "/api/folder-picker", "/api/onboarding/status", "/api/onboarding/data-root",
-    "/api/data-root", "/api/onboarding/events", "/api/onboarding/metrics",
+    "/api/data-root", "/api/storage", "/api/storage/clear-cache", "/api/onboarding/events", "/api/onboarding/metrics",
     # 引导里的 Key 探针会把密钥发给固定的厂商地址，只给本机页面。
     "/api/onboarding/key-probe",
     # 局域网共享：开关会让本机对局域网开端口，密钥与用量也只给本机页面（ADR-0025）。

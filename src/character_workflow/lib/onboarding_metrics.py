@@ -88,6 +88,15 @@ def record_data_root_set(root: Path) -> None:
         _write({**_empty(), "first_seen_at": _first_seen_at or now, "data_root_set_at": now}, root)
 
 
+def skip_guide(root: Path) -> None:
+    """设置 → 存储切到空白数据目录：不弹全屏首启引导（用户是有意换目录，回设置能切回原目录）。
+    不记 skipped 事件，引导度量里只有用户自己点的「稍后」。"""
+    with _lock:
+        state = _read(root) or _empty()
+        if not state.get("skipped_at"):
+            _write({**state, "skipped_at": _now()}, root)
+
+
 def is_skipped(root: Path | None = None) -> bool:
     state = _read(root)
     return bool(state and state.get("skipped_at"))

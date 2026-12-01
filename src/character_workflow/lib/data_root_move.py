@@ -3,6 +3,8 @@
 - 目标不存在或是空文件夹 → 复制当前数据、校验、切换指针；原目录保留不删。
 - 目标已是 Atelier 数据目录（有 `.config/` 或 `canvases/`）→ 直接切换指针。
 - 目标非空且不是 Atelier 数据 → 拒绝，让用户新建子文件夹。
+- `copy=False`（设置 → 存储）：目标不存在或是空文件夹时不复制，建成空数据目录后直接切换；原目录不动，
+  切回原目录即可看到原来的内容。
 
 写入门闩：`start()` 先封住门闩（`enter_write()` 起一律拒绝），等在途写请求排空，再确认没有进行中的
 生成 / Agent / 网关任务，然后才复制或切换；门闩到整个更换结束（成功、失败或回滚）才打开。
@@ -76,7 +78,7 @@ class MoveState:
     error: str | None = None
     started_at: float | None = None
     finished_at: float | None = None
-    mode: Literal["copy", "switch"] | None = None
+    mode: Literal["copy", "switch", "fresh"] | None = None
     # 技术原文（异常类型与信息），界面收在「查看技术详情」里。
     detail: str | None = None
 
@@ -516,9 +518,25 @@ def _copy(source: Path, target: Path, created: bool, on_switched: Callable[[], N
         _unseal()
 
 
-def start(target_text: str, *, busy: Callable[[], int] = lambda: 0,
+def _start_fresh(source: Path, target: Path, created: bool,
+                 on_switched: Callable[[], None]) -> None:
+    """空数据目录：建好 `.config/`（认作 Cobrush 目录，下次可直接切回）与 `.runtime/` 后切换。"""
+    try:
+        for name in (".config", ".runtime"):
+            (target / name).mkdir(parents=True, exist_ok=True)
+    except Exception as error:  # noqa: BLE001 —— 建不出来（无权限、磁盘满）就报给界面
+        if target.exists():
+            _cleanup(target, created)
+        _fail(error, "无法在选中的文件夹里建立数据目录")
+        return
+    _commit(source, target, "fresh", on_switched, discard=lambda: _cleanup(target, created))
+
+
+def start(target_text: str, *, copy: bool = True, busy: Callable[[], int] = lambda: 0,
           on_switched: Callable[[], None] = lambda: None) -> dict:
     """开始更换；直接切换的情形同步完成，复制在后台线程里跑。
+
+    copy=False：空目标不复制当前数据，建成空数据目录直接切换（mode="fresh"）。
 
     busy() 返回进行中的生成 / Agent / 网关任务数；先查一次快速拒绝，封住门闩、排空在途写请求后再查一次，
     这之间不会再有新工作进来。on_switched() 在指针提交后把文件监听挪到当前目录，抛错 = 切换失败、退回。"""
@@ -528,6 +546,8 @@ def start(target_text: str, *, busy: Callable[[], int] = lambda: 0,
     mode = classify(target, current)
     if mode == "same":
         return snapshot()
+    if mode == "copy" and not copy:
+        mode = "fresh"
     if count := busy():
         raise MoveRejected(f"有 {count} 个生成正在进行，完成后再更换数据目录")
     _seal()
@@ -547,6 +567,12 @@ def start(target_text: str, *, busy: Callable[[], int] = lambda: 0,
     if mode == "switch":
         try:
             _commit(current, target, "switch", on_switched, discard=lambda: None)
+        finally:
+            _unseal()
+        return snapshot()
+    if mode == "fresh":
+        try:
+            _start_fresh(current, target, created, on_switched)
         finally:
             _unseal()
         return snapshot()

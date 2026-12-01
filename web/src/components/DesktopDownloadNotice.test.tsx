@@ -30,3 +30,11 @@ it('opens the saved file in its folder through the shell', async () => {
   await userEvent.click(await screen.findByRole('button', { name: '打开所在文件夹' }));
   expect(showDownload).toHaveBeenCalledWith('7');
 });
+
+it('names the folder the download went to when the user changed it', async () => {
+  render(<><Toaster /><DesktopDownloadNotice /></>);
+  act(() => {
+    window.dispatchEvent(new CustomEvent(DESKTOP_DOWNLOAD_EVENT, { detail: { name: 'a.png', id: '1', folder: 'Cobrush 素材' } }));
+  });
+  expect(await screen.findByText('已保存到「Cobrush 素材」')).toBeInTheDocument();
+});

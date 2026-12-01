@@ -42,3 +42,9 @@
 - 原因：给模型加计算模态 `tool`（不落盘）后，经过 `model_modality` 的入口都排除了它，但直接读存盘 `ModelSpec.modality` 的入口仍把它当图片生成模型。
 - 证据：2026-12-01 智能超清。`canvas_model_catalog.model_configuration` 直读 `model.modality`，Agent / MCP 模型目录会列出「智能超清」；补判据并加回归用例（撤掉修复时失败）。同日飙哥定即梦密钥是独立工具密钥、不进供应商，`tool` 模态与该用例随之删除，规则本身仍适用。
 - 出现：1
+
+## 测试里起的后台线程要在 monkeypatch 撤销前结束
+
+- 原因：更换数据目录的复制在后台线程里跑。单独运行一个不等待的测试时，线程在测试拆除、monkeypatch 撤销之后才提交，把临时目录写进了真实的全局 `data-root` 指针。
+- 证据：2026-12-01 存储设置开发中 `pytest -k onboarding_still` 后真实指针指向 pytest 临时目录，当场写回。`tests/conftest.py` 的 `isolated_data_root` 拆除时等 `data_root_move` 结束（monkeypatch 在它之后才撤销），并默认把全局指针文件指到临时目录；不等待的复制测试单独跑后真实指针不变。
+- 出现：1
