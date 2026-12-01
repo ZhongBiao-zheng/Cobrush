@@ -6,8 +6,10 @@ import { HomeDotGhost } from '@/components/HomeDotGhost';
  * 首页波点背景：React Bits 官方 DotGrid（WebGL2），用法照 reactbits.dev 首页 Hero
  * （src/components/landingnew/Hero/Hero.jsx）：
  *   - 静止的点就是页面底色，平时看不见；鼠标一动，光标附近的点被推开、拉成短条、按弹簧回弹，
- *     以淡淡的中性灰显出来；点击一下扩散一圈。鼠标停下 2.6s（IDLE_MS）后关掉跟随，点回到看不见。
- *   - 激活色用官网的 dotTint：从底色混向前景色，只走固定的一小段亮度（深色 54、浅色 48，0–255）。
+ *     以淡淡的主题色显出来；点击一下扩散一圈。鼠标停下 2.6s（IDLE_MS）后关掉跟随，点回到看不见。
+ *   - 激活色用官网的 dotTint：从底色混向染色源，只走固定的一小段亮度（深色 54、浅色 48，0–255）。
+ *     染色源 = 主题主色归一到官网预设那一档（见 tokens.css .home-dot-grid-palette）。
+ *   - 换主题色时颜色照官网换预设的方式过渡：900ms、三次方缓出，按 sRGB 通道插值；深浅色切换直接跳。
  *   - 鼠标停着时（含刚打开页面）另有一块大而柔的光斑（HomeDotGhost，移植官网 GhostReveal）淡淡透出点阵、
  *     慢慢游走；鼠标一动光斑淡出，交给 DotGrid 跟手。
  *   - 只在可悬停的精细指针设备上挂（官网同样）；触屏不显示。
@@ -26,6 +28,15 @@ interface DotColors {
   base: string;
   active: string;
 }
+
+interface DotTarget {
+  base: Rgb;
+  active: Rgb;
+  light: boolean;
+}
+
+/** 换主题色的过渡时长（reactbits.dev 首页换预设的 tween） */
+const COLOR_TWEEN_MS = 900;
 
 type Rgb = [number, number, number];
 
@@ -48,7 +59,7 @@ function dotTint(base: Rgb, wave: Rgb, light: boolean): Rgb {
   return base.map((channel, i) => channel + (wave[i] - channel) * t) as Rgb;
 }
 
-function readColors(): DotColors | null {
+function readColors(): DotTarget | null {
   const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
   if (!ctx) return null;
   const probe = document.createElement('span');
@@ -63,17 +74,56 @@ function readColors(): DotColors | null {
   const wave = read('--home-dot-wave');
   probe.remove();
   const light = document.documentElement.classList.contains('light');
-  return { base: toHex(base), active: toHex(dotTint(base, wave, light)) };
+  return { base, active: dotTint(base, wave, light), light };
 }
 
-function useDotColors(): DotColors | null {
+const mixRgb = (from: Rgb, to: Rgb, t: number) => from.map((channel, i) => channel + (to[i] - channel) * t) as Rgb;
+const sameRgb = (a: Rgb, b: Rgb) => a.every((channel, i) => Math.round(channel) === Math.round(b[i]));
+const toColors = (base: Rgb, active: Rgb): DotColors => ({ base: toHex(base), active: toHex(active) });
+
+/**
+ * 读主题颜色并在主题色变化时过渡：同一深浅模式下从当前显示色补间到新色（900ms 三次方缓出）；
+ * 深浅切换、首次读取或减弱动态效果时直接换。补间中途再变，从当前显示色接着走。
+ */
+function useDotColors(reduced: boolean): DotColors | null {
   const [colors, setColors] = useState<DotColors | null>(null);
+  const shownRef = useRef<DotTarget | null>(null);
   useEffect(() => {
-    setColors(readColors());
-    const observer = new MutationObserver(() => setColors(readColors()));
+    let frame = 0;
+    const apply = () => {
+      const target = readColors();
+      if (!target) return;
+      const from = shownRef.current;
+      cancelAnimationFrame(frame);
+      if (!from || from.light !== target.light || reduced) {
+        shownRef.current = target;
+        setColors(toColors(target.base, target.active));
+        return;
+      }
+      if (sameRgb(from.base, target.base) && sameRgb(from.active, target.active)) return;
+      const start = performance.now();
+      const step = (now: number) => {
+        const t = Math.min(1, (now - start) / COLOR_TWEEN_MS);
+        const eased = 1 - Math.pow(1 - t, 3);
+        const shown = {
+          base: mixRgb(from.base, target.base, eased),
+          active: mixRgb(from.active, target.active, eased),
+          light: target.light,
+        };
+        shownRef.current = shown;
+        setColors(toColors(shown.base, shown.active));
+        if (t < 1) frame = requestAnimationFrame(step);
+      };
+      frame = requestAnimationFrame(step);
+    };
+    apply();
+    const observer = new MutationObserver(apply);
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'] });
-    return () => observer.disconnect();
-  }, []);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [reduced]);
   return colors;
 }
 
@@ -107,10 +157,10 @@ function useIdle() {
 }
 
 export function HomeDottedBackground({ className, paused = false }: { className?: string; paused?: boolean }) {
-  const colors = useDotColors();
-  const { idle, pointerRef } = useIdle();
   const [hover] = useState(() => window.matchMedia?.('(hover: hover) and (pointer: fine)').matches ?? false);
   const [reduced] = useState(() => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
+  const colors = useDotColors(reduced);
+  const { idle, pointerRef } = useIdle();
 
   return (
     <div

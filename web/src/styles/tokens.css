@@ -217,10 +217,12 @@
 
 @layer utilities {
   /* 首页波点（HomeDottedBackground → React Bits DotGrid）：底色与染色源，JS 读出后照 reactbits.dev 首页的
-     dotTint 算出激活色。静止点 = 页面底色（看不见），被光标推动的点从底色混向前景色一小段亮度（官网默认是中性灰）。 */
+     dotTint 算出激活色。静止点 = 页面底色（看不见），被光标推动的点从底色混向染色源一小段亮度。
+     染色源跟主题主色走，但先归一到官网预设 waveColor 那一档（Tailwind 400：OKLCH 亮度 0.75、彩度不超过 0.17，
+     色相不变）——不管用户选多亮多艳的主色，点的亮度和饱和度都一样克制，只换色相。 */
   .home-dot-grid-palette {
     --home-dot-base: var(--background);
-    --home-dot-wave: var(--foreground);
+    --home-dot-wave: oklch(from var(--primary) 0.75 min(c, 0.17) h);
   }
   /* 首页波点空闲光斑（HomeDotGhost，移植自 reactbits.dev 首页 HeroFrame.css 的 .lh-ghost）：
      停下时 1.6s 淡入到 --ghost-strength，动起来 0.7s 淡出；光斑边缘十段柔和衰减。
