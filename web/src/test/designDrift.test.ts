@@ -39,18 +39,13 @@ const ALLOWLIST: AllowEntry[] = [
     reason: '品牌字标 "Cobrush" 固定 24px serif —— 唯一介于 base 与 display 之间的例外',
   },
   {
-    file: 'components/reactbits/DotField.tsx',
-    pattern: "gradientFrom = '#",
+    file: 'components/reactbits/DotGrid.tsx',
+    pattern: "baseColor = '#",
     reason: 'React Bits 官方组件原样引入的默认值；首页调用时传主题色（.home-dot-grid-palette）',
   },
   {
-    file: 'components/reactbits/DotField.tsx',
-    pattern: "gradientTo = '#",
-    reason: 'React Bits 官方组件原样引入的默认值；首页调用时传主题色（.home-dot-grid-palette）',
-  },
-  {
-    file: 'components/reactbits/DotField.tsx',
-    pattern: "glowColor = '#",
+    file: 'components/reactbits/DotGrid.tsx',
+    pattern: "activeColor = '#",
     reason: 'React Bits 官方组件原样引入的默认值；首页调用时传主题色（.home-dot-grid-palette）',
   },
   {

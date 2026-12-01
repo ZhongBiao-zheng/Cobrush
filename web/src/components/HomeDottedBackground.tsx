@@ -1,61 +1,49 @@
 import { useEffect, useRef, useState } from 'react';
-import DotField from '@/components/reactbits/DotField';
+import DotGrid from '@/components/reactbits/DotGrid';
 
 /**
- * 首页波点背景：React Bits 官方 DotField（WebGL2，点阵全在 GPU 上算）。
- * 照 reactbits.dev 首页的用法：平时看不到，鼠标一动，光标周围的点被透镜放大并点亮（按住加深）；
- * 停下 2.6s（同官网 IDLE_MS）后光晕收起，点阵隐回背景。点阵按主题色渐变。
+ * 首页波点背景：React Bits 官方 DotGrid（WebGL2），用法照 reactbits.dev 首页 Hero
+ * （src/components/landingnew/Hero/Hero.jsx）：
+ *   - 静止的点就是页面底色，平时看不见；鼠标一动，光标附近的点被推开、拉成短条、按弹簧回弹，
+ *     染上一点主题色显出来；点击一下扩散一圈。鼠标停下 2.6s（IDLE_MS）后关掉跟随，点回到看不见。
+ *   - 激活色用官网的 dotTint：从底色混向主色，只走固定的一小段亮度（深色 54、浅色 48，0–255）。
+ *   - 只在可悬停的精细指针设备上挂（官网同样）；触屏不显示。
+ *   官网空闲时还有一束自己游走的光（GhostReveal），这里不要：平时看不见、鼠标动才出现。
  *
- * - 只铺一屏：外层随页面铺满（overflow-clip，不另起滚动容器），里面一层 sticky 贴住滚动区顶部，
- *   内容从点阵上滑过；点数与画布像素都按一屏算。
- * - 颜色读主题：`.home-dot-grid-palette` 给出渐变两端与光晕色，这里读出来转成 DotField 认的 hex；
- *   浅色主题打开 lightMode（组件自己把点压成墨色）。换主题或主题色（<html> 的 class / 内联变量）时重读。
- * - 触屏（没有悬停）不显示：没有光标就没有可揭示的东西（官网同样只在可悬停设备上挂）；看大图时透镜收起。
- * - 不播入场聚焦：首页是反复回来的地方，每次 1.8s 的聚焦太慢。
- * - 减弱动态效果：透镜不再挤开点（bulgeStrength 0），只留跟着光标的光晕；DotField 自己也不走波动与闪烁。
+ * - 只铺一屏：外层随页面铺满（overflow-clip，不另起滚动容器），里面一层 sticky 贴住滚动区顶部。
+ *   DotGrid 每个点都在 CPU 上逐帧积分，铺满长页会到上万个点；一屏约两千个，停下后自己停帧。
+ * - 颜色读主题：`.home-dot-grid-palette` 给出底色与染色源，读出转 hex；换主题或主题色时重读。
+ * - 看大图时停帧。减弱动态效果由 DotGrid 自己处理（不位移、不拉伸、不扩散）。
  */
 
-interface DotColors {
-  from: string;
-  to: string;
-  glow: string;
-  light: boolean;
-}
-
-/** 鼠标停下多久后收起光晕（reactbits.dev 首页 Hero 的 IDLE_MS） */
+/** reactbits.dev 首页 Hero 的取值 */
+const DOT = { size: 2.6, gap: 22, radius: 360 };
 const IDLE_MS = 2600;
 
-/** 指针最近 IDLE_MS 内动过：动一下就亮，停下满 IDLE_MS 才熄；只在状态翻转时触发渲染。 */
-function usePointerActive(enabled: boolean): boolean {
-  const [active, setActive] = useState(false);
-  const timerRef = useRef(0);
-  useEffect(() => {
-    if (!enabled) {
-      setActive(false);
-      return;
-    }
-    const onMove = (event: PointerEvent) => {
-      if (event.pointerType !== 'mouse') return;
-      setActive(true);
-      window.clearTimeout(timerRef.current);
-      timerRef.current = window.setTimeout(() => setActive(false), IDLE_MS);
-    };
-    window.addEventListener('pointermove', onMove, { passive: true });
-    return () => {
-      window.removeEventListener('pointermove', onMove);
-      window.clearTimeout(timerRef.current);
-    };
-  }, [enabled]);
-  return active;
+interface DotColors {
+  base: string;
+  active: string;
 }
 
-/** 任意 CSS 颜色 → #rrggbb：画到 1×1 画布上读像素，oklch / color-mix 都能解析。 */
-function toHex(color: string, ctx: CanvasRenderingContext2D): string {
+type Rgb = [number, number, number];
+
+/** 任意 CSS 颜色 → 0–255 的 rgb：画到 1×1 画布上读像素，oklch / color-mix 都能解析。 */
+function toRgb(color: string, ctx: CanvasRenderingContext2D): Rgb {
   ctx.clearRect(0, 0, 1, 1);
   ctx.fillStyle = color;
   ctx.fillRect(0, 0, 1, 1);
   const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
-  return `#${[r, g, b].map(v => v.toString(16).padStart(2, '0')).join('')}`;
+  return [r, g, b];
+}
+
+const toHex = (rgb: Rgb) => `#${rgb.map(v => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+const luminance = ([r, g, b]: Rgb) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+
+/** 官网 dotTint：底色往染色源走一段，亮度差固定在深色 54 / 浅色 48，至少走 15%。 */
+function dotTint(base: Rgb, wave: Rgb, light: boolean): Rgb {
+  const delta = Math.abs(luminance(wave) - luminance(base)) || 1;
+  const t = Math.min(1, Math.max(0.15, (light ? 48 : 54) / delta));
+  return base.map((channel, i) => channel + (wave[i] - channel) * t) as Rgb;
 }
 
 function readColors(): DotColors | null {
@@ -67,16 +55,13 @@ function readColors(): DotColors | null {
   document.body.appendChild(probe);
   const read = (name: string) => {
     probe.style.color = `var(${name})`;
-    return toHex(getComputedStyle(probe).color, ctx);
+    return toRgb(getComputedStyle(probe).color, ctx);
   };
-  const colors = {
-    from: read('--home-dot-from'),
-    to: read('--home-dot-to'),
-    glow: read('--home-dot-glow'),
-    light: document.documentElement.classList.contains('light'),
-  };
+  const base = read('--home-dot-base');
+  const wave = read('--home-dot-wave');
   probe.remove();
-  return colors;
+  const light = document.documentElement.classList.contains('light');
+  return { base: toHex(base), active: toHex(dotTint(base, wave, light)) };
 }
 
 function useDotColors(): DotColors | null {
@@ -90,11 +75,37 @@ function useDotColors(): DotColors | null {
   return colors;
 }
 
+/** 官网的空闲判定：鼠标动一下就醒，停满 IDLE_MS 才睡；只在状态翻转时触发渲染。 */
+function useIdle(): boolean {
+  const [idle, setIdle] = useState(true);
+  const idleRef = useRef(true);
+  useEffect(() => {
+    let timer = 0;
+    const move = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') return;
+      if (idleRef.current) {
+        idleRef.current = false;
+        setIdle(false);
+      }
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        idleRef.current = true;
+        setIdle(true);
+      }, IDLE_MS);
+    };
+    window.addEventListener('pointermove', move, { passive: true });
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pointermove', move);
+    };
+  }, []);
+  return idle;
+}
+
 export function HomeDottedBackground({ className, paused = false }: { className?: string; paused?: boolean }) {
   const colors = useDotColors();
+  const idle = useIdle();
   const [hover] = useState(() => window.matchMedia?.('(hover: hover) and (pointer: fine)').matches ?? false);
-  const [reduced] = useState(() => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
-  const active = usePointerActive(hover && !paused);
 
   return (
     <div
@@ -103,19 +114,25 @@ export function HomeDottedBackground({ className, paused = false }: { className?
     >
       <div className="sticky top-0 h-dvh w-full">
         {colors && hover && (
-          <DotField
-            gradientFrom={colors.from}
-            gradientTo={colors.to}
-            glowColor={colors.glow}
-            lightMode={colors.light}
-            dotRadius={1.5}
-            dotSpacing={14}
-            cursorRadius={240}
-            bulgeStrength={reduced ? 0 : 0.6}
-            glowRadius={240}
-            baseOpacity={0}
-            interactive={active}
+          <DotGrid
+            dpr={Math.min(window.devicePixelRatio || 1, 1.5)}
+            dotSize={DOT.size}
+            gap={DOT.gap}
+            baseColor={colors.base}
+            activeColor={colors.active}
+            proximity={DOT.radius}
+            strength={1.15}
+            bounce={0.7}
+            tension={0.35}
+            swell={1.4}
+            stretch={0.5}
+            glow={0.15}
+            opacity={0.55}
+            shockRadius={380}
+            shockStrength={4}
             intro={false}
+            mouseInteraction={!idle}
+            paused={paused}
           />
         )}
       </div>
