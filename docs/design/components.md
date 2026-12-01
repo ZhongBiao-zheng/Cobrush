@@ -41,7 +41,7 @@
 | 图标换态 | `SwapIcon` | `swapKey` 变化时新图标淡入放大；`variant="pop"` 只给喜欢、复制成功等正向确认 |
 | 按钮文案换态 | `SwapLabel` | 两段文案叠格占宽，切换时按钮不跳 |
 | 图片出现 | `RevealImage` | 解码完成再淡入，已缓存的不播；`onReady` 供父级交叉淡化后卸掉旧层 |
-| 生成中占位 | `DotFlow` | 铺满 `relative` 父元素的「弥散渐变 + 半色调波点」（五色弥散渐变取色，颜色在 tokens.css `.dot-flow-palette`），不表达进度；`step` 调点距（状态胶囊里的小图标用 4）；`seedKey` 相同的两块画面连续；同屏 ≤ 6 块 60fps、更多 30fps，视口外不画，减弱动态效果时放慢到三分之一、不停 |
+| 生成中占位 | `DotFlow` | 铺满 `relative` 父元素的半色调波点（大部分中性灰，只有亮斑处带主题色，颜色在 tokens.css `.dot-flow-palette`；窄于 32px 时是两色主题渐变）；完成交接用 `revealFromDotFlow` 从亮斑处揭开，不表达进度；`step` 调点距（状态胶囊里的小图标用 4）；`seedKey` 相同的两块画面连续；同屏 ≤ 6 块 60fps、更多 30fps，视口外不画，减弱动态效果时放慢到三分之一、不停 |
 | 竖排工具栏的悬停 | `RailHover` | 放进 `relative isolate` 的工具栏，按钮带 `data-rail-label`（可选 `data-rail-shortcut`）且不挂 `Hint`：悬停底色跟指针滑动，右侧提示窗随之平移、名字竖排滚动 |
 
 缺组件时先在 `components/ui/` 补齐再用，不在页面里写原生控件。

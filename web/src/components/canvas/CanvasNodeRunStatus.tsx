@@ -1,9 +1,9 @@
 import { useEffect, useRef } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, type TargetAndTransition } from 'motion/react';
 
 import { Button } from '@/components/ui/button';
-import { DotFlow } from '@/components/ui/dot-flow';
-import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, motionAvailable, shakeOnError, useAnimateOnChange } from '@/lib/motion';
+import { DotFlow, revealFromDotFlow } from '@/components/ui/dot-flow';
+import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, motionAvailable, prefersReducedMotion, shakeOnError, useAnimateOnChange } from '@/lib/motion';
 
 import { presentJobError, type JobErrorAction } from '@/lib/errorPresentation';
 import { cn } from '@/lib/utils';
@@ -194,17 +194,32 @@ export function CanvasNodeRunOverlay({
     <AnimatePresence custom={shown ? phase : 'done'}>
       {shown && (
         <motion.div
+          data-run-overlay=""
           key={`run-overlay-${phase}`}
           custom={shown ? phase : 'done'}
           variants={{
-            exit: (next: string) => ({
-              opacity: 0,
-              transition: {
-                duration: MOTION_DURATION.fast,
-                ease: MOTION_EASE.subtle,
-                delay: next === 'done' && !shown.compact ? MOTION_DURATION.base : 0,
-              },
-            }),
+            exit: (next: string): TargetAndTransition => {
+              // 生成完、结果回来：铺满节点的波点层等新图淡入（base）后，从波点亮斑的位置开洞、柔边扩到全透（slow），
+              // 新图像是从亮斑处被揭开（同创作台的交接，revealFromDotFlow 'out'）。减弱动态效果、小胶囊、换成失败层照旧淡出。
+              // 不在 AnimatePresence 的直接子元素上挂 ref（motion 会在 React 18 下告警），从里面的说明文字往上找这一层。
+              const element = labelRef.current?.closest<HTMLElement>('[data-run-overlay]') ?? null;
+              if (next === 'done' && !shown.compact && shown.state.status === 'loading' && element && !prefersReducedMotion()) {
+                // 变体可能被解析不止一次：已经在揭就不再起第二段
+                if (!element.classList.contains('dot-reveal-out')) {
+                  revealFromDotFlow(element, shown.state.job?.job_id, 'out', undefined, MOTION_DURATION.base);
+                }
+                // 这一层由上面的补间开洞；这里只负责留够时长（等 base + 揭 slow），洞开满时透明度归零再卸掉。
+                return { opacity: [1, 1, 0], transition: { duration: MOTION_DURATION.base + MOTION_DURATION.slow, times: [0, 0.95, 1] } };
+              }
+              return {
+                opacity: 0,
+                transition: {
+                  duration: MOTION_DURATION.fast,
+                  ease: MOTION_EASE.subtle,
+                  delay: next === 'done' && !shown.compact ? MOTION_DURATION.base : 0,
+                },
+              };
+            },
           }}
           initial={entered.current && motionAvailable() ? { opacity: 0 } : false}
           animate={{ opacity: 1, transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } }}

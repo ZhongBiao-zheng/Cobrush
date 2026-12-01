@@ -1,20 +1,25 @@
 import { useLayoutEffect, useRef } from 'react';
 
-import { motionAvailable } from '@/lib/motion';
+import { cubicBezier } from 'motion/react';
+
+import { MOTION_DURATION, MOTION_EASE, motionAvailable, prefersReducedMotion } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 
 /**
- * 生成中的「弥散渐变 + 半色调波点」：只表示「正在生成」，不表达进度。
+ * 生成中的半色调波点：只表示「正在生成」，不表达进度。
  *
- * - 波点：方格点阵铺满整块（照 2026-12-01 飙哥给的参考录屏）。一条宽亮带斜着慢慢扫过、再加一团游走的亮斑，
- *   亮处的点大而实、暗处小而淡但看得见（半色调）。
- * - 颜色：弥散渐变（mesh gradient）——五个色点（--dot-flow-1..5：珊瑚、杏黄、粉、长春花蓝、藏青，取自参考图）
- *   各自慢慢游走；每个像素按到五个色点的距离加权（高斯权重归一），在 OKLab 里混色，再把彩度拉回各色彩度加权平均的 85%
- *   （同 React Bits DotField 的混色）——交界处过渡到中间色相、不发灰发脏（半透明径向渐变叠起来会在交界处变泥色）。点阵按所在位置取色；同一张渐变再以 --dot-flow-bg 的不透明度垫在点阵下面。
- * - 性能：渐变逐像素算在 32px 宽的小画布上（不超过 32×64 个像素，每像素五个权重）再平滑放大；逐点亮度用可分离的波与高斯（每行每列各算一次）；
- *   点按亮度分三档透明度，各一条路径，每帧三次填充。所有实例共用一个循环：同屏不多于 6 块时 60fps，更多时 30fps；
- *   不在视口内的不画，一块都看不见时循环停掉。点距随面积放大，单块不超过 2500 个点。
- * - 主题切换（<html> 的 class / style 变化）时重读颜色并立即重画。
+ * - 波点：方格点阵铺满整块（照 2026-12-01 飙哥给的参考录屏），卡片内部不垫背景。一条宽亮带斜着慢慢扫过、
+ *   再加一团游走的亮斑，亮处的点大而实、暗处小而淡但看得见（半色调）。
+ * - 颜色克制（照即梦一类）：大部分点是中性的黑白灰（--dot-flow-neutral，深色主题浅灰、浅色主题深灰）；
+ *   只有亮斑处和另一团游走的色团带颜色，取主题主色与第二色降彩度后的柔和版本（--dot-flow-1/2，随主题变）。
+ *   逐像素在 OKLab 里从中性混向色团颜色（两个色团之间按权重混色相），交界柔和、不发灰发脏。
+ * - 小图标（窄于 SMALL_PX：状态胶囊、任务托盘里的小圆点）不画点：几个点只会像一颗花珠子，改成两色主题渐变慢慢流动。
+ * - 完成交接：revealFromDotFlow 从亮斑此刻的位置揭开——结果从这里圆形长大到盖满（in），
+ *   或波点层从这里开洞直到全透（out）；slow + out 曲线，边缘带柔边（tokens.css 的 .dot-reveal-in/out）。减弱动态效果时不做。
+ * - 性能：颜色逐像素算在 32px 宽的小画布上（不超过 32×64 个像素，每像素两个权重）再平滑放大；逐点亮度用可分离的波与高斯
+ *   （每行每列各算一次）；点按亮度分三档透明度，各一条路径，每帧三次填充。所有实例共用一个循环：同屏不多于 6 块时 60fps，
+ *   更多时 30fps；不在视口内的不画，一块都看不见时循环停掉。点距随面积放大，单块不超过 2500 个点。
+ * - 主题或主题色切换（<html> 的 class / style 变化）时重读颜色并立即重画。
  * - 减弱动态效果时照样流动，放慢到三分之一、30fps：表示进行中的指示不能停（DESIGN「减弱动态效果」）。
  * - 时间轴是全局的 performance.now()：同一个 seedKey 的两块（占位卡与它的完成交接层）画面连续，不重置。
  */
@@ -30,35 +35,30 @@ const SMOOTH_LIMIT = 6;
 const REDUCED_SPEED = 1 / 3;
 const TINT_WIDTH_PX = 32;
 const TINT_MAX_HEIGHT_PX = 64;
-const COLOR_COUNT = 5;
-/** 混色后彩度拉回各色加权平均的这个比例：1 时珊瑚与蓝之间会穿过一道很艳的品红，参考图里那段过渡更柔 */
-const CHROMA_KEEP = 0.85;
+/** 窄于这个宽度的画布不画点，只画流动的两色渐变 */
+const SMALL_PX = 32;
 const SEED_RANGE = 100;
 /** 亮度分档：低于 below 的点用这一档的不透明度。 */
 const TIERS = [
-  { below: 0.3, alpha: 0.4 },
-  { below: 0.6, alpha: 0.72 },
-  { below: Infinity, alpha: 1 },
+  { below: 0.3, alpha: 0.35 },
+  { below: 0.6, alpha: 0.65 },
+  { below: Infinity, alpha: 0.95 },
 ] as const;
 /** 亮度场：斜向亮带（波长约 1.6 个卡宽，约 7s 扫过一轮）+ 一团游走的亮斑；坐标以卡宽为单位。 */
 const BAND = { kx: 2.6, ky: 2.0, speed: 0.9, weight: 0.45 };
-const SPOT = { ax: 0.32, ay: 0.3, fx: 0.31, fy: 0.23, sigma: 0.28, weight: 0.6 };
+const SPOT = { ax: 0.3, ay: 0.3, fx: 0.31, fy: 0.23, sigma: 0.28, weight: 0.6 };
 const BASE_LIGHT = 0.12;
-/** 弥散渐变的五个色点：按参考图的构图摆（左上珊瑚、中间杏黄、右下粉、右上蓝、左下藏青），各自小幅游走。
- *  x / y 以卡宽卡高为单位，sigma（高斯权重的宽度）以较长边为单位。顺序对应 --dot-flow-1..5。 */
-const MESH = [
-  { x: 0.2, y: 0.16, ax: 0.14, ay: 0.1, fx: 0.23, fy: 0.31, phase: 0, sigma: 0.21 },
-  { x: 0.58, y: 0.55, ax: 0.12, ay: 0.12, fx: 0.19, fy: 0.27, phase: 1.7, sigma: 0.2 },
-  { x: 0.92, y: 0.9, ax: 0.1, ay: 0.1, fx: 0.29, fy: 0.21, phase: 3.1, sigma: 0.19 },
-  { x: 0.88, y: 0.1, ax: 0.1, ay: 0.12, fx: 0.25, fy: 0.33, phase: 4.4, sigma: 0.21 },
-  { x: 0.1, y: 0.88, ax: 0.12, ay: 0.1, fx: 0.21, fy: 0.17, phase: 5.6, sigma: 0.18 },
+/** 色团：第一团跟着亮斑走（重要的地方才有颜色），第二团另走一条路；sigma 以较长边为单位，weight 是最大着色比例。 */
+const HUES = [
+  { sigma: 0.2, weight: 0.85 },
+  { ax: 0.34, ay: 0.32, fx: 0.17, fy: 0.27, phase: 2.4, sigma: 0.17, weight: 0.6 },
 ] as const;
 
+type Lab = [number, number, number];
+
 interface Palette {
-  /** 五个色点的 OKLab 值 */
-  labs: Lab[];
-  /** 渐变垫底的不透明度 */
-  bgAlpha: number;
+  neutral: Lab;
+  hues: Lab[];
 }
 
 interface Instance {
@@ -66,7 +66,7 @@ interface Instance {
   ctx: CanvasRenderingContext2D;
   tint: HTMLCanvasElement;
   tintCtx: CanvasRenderingContext2D;
-  /** 渐变小画布的像素缓冲（按尺寸复用） */
+  /** 颜色小画布的像素缓冲（按尺寸复用） */
   tintPixels: ImageData | null;
   width: number;
   height: number;
@@ -83,16 +83,9 @@ let frame = 0;
 let lastDraw = 0;
 let palette: Palette | null = null;
 let probe: HTMLSpanElement | null = null;
+let readback: CanvasRenderingContext2D | null = null;
 let themeObserver: MutationObserver | null = null;
 let reducedQuery: MediaQueryList | null = null;
-
-/** 计算样式里的颜色串 → 0–255 的 [r, g, b]；解析不了返回 null。 */
-function channels(color: string): [number, number, number] | null {
-  const match = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/.exec(color);
-  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
-}
-
-type Lab = [number, number, number];
 
 const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 const toGamma = (c: number) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
@@ -126,8 +119,19 @@ function writeLab(data: Uint8ClampedArray, offset: number, L: number, A: number,
   data[offset + 3] = 255;
 }
 
+/** 任意 CSS 颜色（主题里用 oklch / color-mix）→ 0–255 sRGB：画到 1×1 画布上读像素。 */
+function readRgb(color: string): [number, number, number] | null {
+  if (!readback) readback = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  if (!readback) return null;
+  readback.clearRect(0, 0, 1, 1);
+  readback.fillStyle = color;
+  readback.fillRect(0, 0, 1, 1);
+  const [r, g, b] = readback.getImageData(0, 0, 1, 1).data;
+  return [r, g, b];
+}
+
 /** 主题颜色：用一个隐藏元素按 CSS 变量解析成具体颜色，结果缓存到主题变化为止（themeObserver 清掉缓存）。 */
-function themePalette(): Palette {
+function themePalette(): Palette | null {
   if (palette) return palette;
   if (!probe) {
     probe = document.createElement('span');
@@ -135,14 +139,15 @@ function themePalette(): Palette {
     probe.className = 'dot-flow-palette';
     document.body.appendChild(probe);
   }
-  const labs: Lab[] = [];
-  for (let k = 1; k <= COLOR_COUNT; k++) {
-    probe.style.color = `var(--dot-flow-${k})`;
-    const rgb = channels(getComputedStyle(probe).color);
-    if (rgb) labs.push(toLab(rgb));
-  }
-  const bgAlpha = Number.parseFloat(getComputedStyle(probe).getPropertyValue('--dot-flow-bg')) || 0;
-  palette = { labs, bgAlpha };
+  const read = (name: string) => {
+    probe!.style.color = `var(${name})`;
+    const rgb = readRgb(getComputedStyle(probe!).color);
+    return rgb ? toLab(rgb) : null;
+  };
+  const neutral = read('--dot-flow-neutral');
+  const hues = [read('--dot-flow-1'), read('--dot-flow-2')].filter((lab): lab is Lab => lab !== null);
+  if (!neutral || hues.length === 0) return null;
+  palette = { neutral, hues };
   return palette;
 }
 
@@ -158,8 +163,84 @@ function seedFor(key: string | undefined): number {
   return ((hash >>> 0) / 0x100000000) * SEED_RANGE;
 }
 
-/** 弥散渐变：每个像素按到各色点的高斯权重归一，在 OKLab 里加权平均。 */
-function paintMesh(instance: Instance, t: number, labs: Lab[]) {
+/** 亮斑中心（相对卡宽、卡高，0–1） */
+function spotAt(t: number) {
+  return { x: 0.5 + SPOT.ax * Math.sin(t * SPOT.fx), y: 0.5 + SPOT.ay * Math.cos(t * SPOT.fy + 1.1) };
+}
+
+/** 第二个色团中心（相对卡宽、卡高） */
+function hueAt(t: number) {
+  const hue = HUES[1];
+  return { x: 0.5 + hue.ax * Math.sin(t * hue.fx + hue.phase), y: 0.5 + hue.ay * Math.cos(t * hue.fy + hue.phase * 1.3) };
+}
+
+/** 同一个 seedKey 的波点此刻亮斑在哪（相对卡宽、卡高，0–1）：完成交接从这里揭开。没有 key 时取中心。 */
+export function dotFlowFocus(seedKey: string | undefined): { x: number; y: number } {
+  if (seedKey === undefined) return { x: 0.5, y: 0.5 };
+  return spotAt(clock(performance.now()) + seedFor(seedKey));
+}
+
+/**
+ * 从波点亮斑处揭开：in 给新出现的结果（从亮斑处长大到盖满），out 给退场的波点层（从亮斑处开洞到全透）。
+ * 返回取消函数（停动画、摘掉遮罩）。减弱动态效果或 jsdom 下什么都不做、立即 onDone。
+ * 结果还在解码时先用 hideForDotFlowReveal 藏好，免得揭开前先露出半透明的一帧。
+ */
+const revealEase = cubicBezier(...MOTION_EASE.out);
+
+export function revealFromDotFlow(
+  element: HTMLElement | null,
+  seedKey: string | undefined,
+  direction: 'in' | 'out',
+  onDone?: () => void,
+  /** 等多久再开始揭（秒）；起点遮罩立即挂上 */
+  delay = 0,
+): () => void {
+  if (!element || !motionAvailable() || prefersReducedMotion()) {
+    onDone?.();
+    return () => {};
+  }
+  const className = direction === 'in' ? 'dot-reveal-in' : 'dot-reveal-out';
+  const focus = dotFlowFocus(seedKey);
+  const clear = () => {
+    element.classList.remove(className);
+    for (const name of ['--reveal', '--reveal-x', '--reveal-y']) element.style.removeProperty(name);
+  };
+  element.style.setProperty('--reveal-x', `${(focus.x * 100).toFixed(1)}%`);
+  element.style.setProperty('--reveal-y', `${(focus.y * 100).toFixed(1)}%`);
+  element.style.setProperty('--reveal', '0');
+  element.classList.add(className);
+  // 自己跑一段 rAF 补间（slow + out 曲线）：只改一个 CSS 变量，时长与收尾完全可控。
+  let frame = 0;
+  let start = 0;
+  const step = (now: number) => {
+    if (!start) start = now;
+    const t = Math.min(1, (now - start) / (MOTION_DURATION.slow * 1000));
+    element.style.setProperty('--reveal', String(revealEase(t)));
+    if (t < 1) {
+      frame = requestAnimationFrame(step);
+      return;
+    }
+    frame = 0;
+    clear();
+    onDone?.();
+  };
+  const timer = window.setTimeout(() => { frame = requestAnimationFrame(step); }, delay * 1000);
+  return () => {
+    window.clearTimeout(timer);
+    if (frame) cancelAnimationFrame(frame);
+    clear();
+  };
+}
+
+/** 结果还没解码好时先挂上 in 的起始遮罩（完全看不见），等 revealFromDotFlow 接着播。减弱动态效果时不挂。 */
+export function hideForDotFlowReveal(element: HTMLElement | null) {
+  if (!element || !motionAvailable() || prefersReducedMotion()) return;
+  element.style.setProperty('--reveal', '0');
+  element.classList.add('dot-reveal-in');
+}
+
+/** 颜色层：每个像素从中性色混向两个色团。full 时（小图标）不留中性，整块是两色渐变。 */
+function paintTint(instance: Instance, t: number, colors: Palette, full: boolean) {
   const { tint, tintCtx } = instance;
   const w = tint.width;
   const h = tint.height;
@@ -168,52 +249,45 @@ function paintMesh(instance: Instance, t: number, labs: Lab[]) {
   }
   const data = instance.tintPixels.data;
   const reach = Math.max(w, h);
-  const count = Math.min(labs.length, MESH.length);
-  const px = new Float32Array(count);
-  const py = new Float32Array(count);
-  const inv = new Float32Array(count);
-  const chroma = new Float32Array(count);
-  for (let k = 0; k < count; k++) {
-    const point = MESH[k];
-    px[k] = w * (point.x + point.ax * Math.sin(t * point.fx + point.phase));
-    py[k] = h * (point.y + point.ay * Math.cos(t * point.fy + point.phase * 1.3));
-    const sigma = point.sigma * reach;
-    inv[k] = 1 / (2 * sigma * sigma);
-    chroma[k] = Math.hypot(labs[k][1], labs[k][2]);
-  }
+  const centers = [spotAt(t), hueAt(t)];
+  const [first, second] = colors.hues;
+  const hues = [first, second ?? first];
+  const inv = HUES.map(hue => 1 / (2 * (hue.sigma * reach) ** 2));
+  const [nL, nA, nB] = colors.neutral;
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       let total = 1e-6;
       let L = 0;
       let A = 0;
       let B = 0;
-      let C = 0;
-      for (let k = 0; k < count; k++) {
-        const dx = x + 0.5 - px[k];
-        const dy = y + 0.5 - py[k];
-        const weight = Math.exp(-(dx * dx + dy * dy) * inv[k]);
-        total += weight;
-        L += weight * labs[k][0];
-        A += weight * labs[k][1];
-        B += weight * labs[k][2];
-        C += weight * chroma[k];
+      let cover = 0;
+      for (let k = 0; k < 2; k++) {
+        const dx = x + 0.5 - centers[k].x * w;
+        const dy = y + 0.5 - centers[k].y * h;
+        const g = Math.exp(-(dx * dx + dy * dy) * inv[k]);
+        total += g;
+        L += g * hues[k][0];
+        A += g * hues[k][1];
+        B += g * hues[k][2];
+        cover = Math.max(cover, g * HUES[k].weight);
       }
-      // 平均后的 a/b 方向是混出来的色相，长度拉回加权平均彩度，免得对冲色相混成灰
-      const length = Math.hypot(A, B);
-      const scale = length > 1e-6 ? (CHROMA_KEEP * C) / length : 0;
-      writeLab(data, (y * w + x) * 4, L / total, A * scale, B * scale);
+      const amount = full ? 1 : cover;
+      writeLab(
+        data,
+        (y * w + x) * 4,
+        nL + (L / total - nL) * amount,
+        nA + (A / total - nA) * amount,
+        nB + (B / total - nB) * amount,
+      );
     }
   }
   tintCtx.putImageData(instance.tintPixels, 0, 0);
 }
 
-function draw(instance: Instance, seconds: number, colors: Palette) {
-  const { ctx, tint, width, height, dpr, step } = instance;
-  if (width <= 0 || height <= 0) return;
-  const t = seconds + instance.seed;
+function paintDots(instance: Instance, t: number) {
+  const { ctx, width, height, step } = instance;
   const cols = Math.ceil(width / step);
   const rows = Math.ceil(height / step);
-  const aspect = height / width;
   // 亮度场按行列拆开：亮带 sin(a + b) = sin a·cos b + cos a·sin b，亮斑是可分离高斯；逐点只剩乘加。
   const phase = t * BAND.speed;
   const colA = new Float32Array(cols);
@@ -222,14 +296,14 @@ function draw(instance: Instance, seconds: number, colors: Palette) {
   const rowA = new Float32Array(rows);
   const rowB = new Float32Array(rows);
   const rowG = new Float32Array(rows);
-  const spotX = 0.5 + SPOT.ax * Math.sin(t * SPOT.fx);
-  const spotY = aspect * (0.5 + SPOT.ay * Math.cos(t * SPOT.fy + 1.1));
+  const spot = spotAt(t);
+  const spotY = (spot.y * height) / width;
   const k = 1 / (2 * SPOT.sigma * SPOT.sigma);
   for (let i = 0; i < cols; i++) {
     const u = ((i + 0.5) * step) / width;
     colA[i] = Math.sin(BAND.kx * u - phase);
     colB[i] = Math.cos(BAND.kx * u - phase);
-    colG[i] = Math.exp(-(u - spotX) * (u - spotX) * k);
+    colG[i] = Math.exp(-(u - spot.x) * (u - spot.x) * k);
   }
   for (let j = 0; j < rows; j++) {
     const v = ((j + 0.5) * step) / width;
@@ -237,10 +311,6 @@ function draw(instance: Instance, seconds: number, colors: Palette) {
     rowB[j] = Math.sin(BAND.ky * v);
     rowG[j] = Math.exp(-(v - spotY) * (v - spotY) * k);
   }
-
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.globalCompositeOperation = 'source-over';
-  ctx.clearRect(0, 0, width, height);
   const paths = TIERS.map(() => new Path2D());
   const minRadius = step * MIN_RADIUS_RATIO;
   const maxRadius = step * MAX_RADIUS_RATIO;
@@ -265,22 +335,24 @@ function draw(instance: Instance, seconds: number, colors: Palette) {
     ctx.fill(paths[n]);
   });
   ctx.globalAlpha = 1;
-  if (colors.labs.length === 0) return;
+}
 
-  paintMesh(instance, t, colors.labs);
+function draw(instance: Instance, seconds: number, colors: Palette | null) {
+  const { ctx, tint, width, height, dpr } = instance;
+  if (width <= 0 || height <= 0 || !colors) return;
+  const t = seconds + instance.seed;
+  const small = width < SMALL_PX;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.clearRect(0, 0, width, height);
+  if (!small) paintDots(instance, t);
+  paintTint(instance, t, colors, small);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  // 点阵按位置取渐变色
-  ctx.globalCompositeOperation = 'source-in';
+  // 小图标直接铺颜色层；其余按点阵遮罩取色（source-in），卡片内部不垫底。
+  ctx.globalCompositeOperation = small ? 'source-over' : 'source-in';
   ctx.drawImage(tint, 0, 0, instance.canvas.width, instance.canvas.height);
-  // 同一张渐变淡淡地垫在点阵下面
-  if (colors.bgAlpha > 0) {
-    ctx.globalCompositeOperation = 'destination-over';
-    ctx.globalAlpha = colors.bgAlpha;
-    ctx.drawImage(tint, 0, 0, instance.canvas.width, instance.canvas.height);
-    ctx.globalAlpha = 1;
-  }
   ctx.globalCompositeOperation = 'source-over';
 }
 
