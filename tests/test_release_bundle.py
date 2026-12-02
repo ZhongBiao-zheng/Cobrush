@@ -181,8 +181,9 @@ def test_app_layer_and_local_python_assemble_the_released_version(tmp_path, monk
         worker.join(timeout=5)
         server.server_close()
     assert result["status"] == "ready" and result["layer"] == "app", result
+    # 下完后会再问一次最新版（慢速下载期间可能又发了新版），所以末尾多一次 /latest。
     assert [hit for hit in hits if not hit.endswith(".sha256")] == [
-        "/latest", f"/download/v{version}/{app.name}"]
+        "/latest", f"/download/v{version}/{app.name}", "/latest"]
     print(f"layered update: {app.stat().st_size / 1024**2:.1f} MiB instead of "
           f"{archive.stat().st_size / 1024**2:.1f} MiB, ready in {elapsed:.1f}s")
 
