@@ -116,6 +116,76 @@ def test_relocated_archive_runs_without_system_tools_and_preserves_data(tmp_path
     assert sentinel.read_text() == "persistent"
 
 
+@pytest.mark.skipif(not os.environ.get("ATELIER_BUNDLE_ARCHIVE"), reason="requires release archive")
+def test_app_layer_and_local_python_assemble_the_released_version(tmp_path, monkeypatch):
+    """分层更新用真实发布产物走一遍：本机已有同一 python 层时只下代码层包，组装出的版本目录与整包解出的
+    逐文件一致，并通过真实的启动探测。"""
+    import functools
+    import hashlib
+    import http.server
+    import threading
+    from viewer_server import bundle_download as download
+
+    archive = Path(os.environ["ATELIER_BUNDLE_ARCHIVE"])
+    platform_name = archive.name.split("-", 2)[2].split(".", 1)[0]
+    version = archive.name.split("-")[1]
+    app = archive.with_name(download.asset_name(version, platform_name, layer="app"))
+    assert app.is_file() and app.with_name(app.name + ".sha256").is_file()
+    feed = tmp_path / "feed"
+    files = feed / "download" / f"v{version}"
+    files.mkdir(parents=True)
+    for source in (archive, app):
+        for name in (source.name, source.name + ".sha256"):
+            shutil.copy2(source.with_name(name), files / name)
+    root = tmp_path / "installation"
+    (root / "updates").mkdir(parents=True)
+    # 本机旧版本：同一次构建的 python 层，放在一个更旧的版本号下。
+    download.extract_version(archive, root / "versions/5.0.0", version)
+    for pointer in ("current", "last-good"):
+        (root / pointer).write_text("5.0.0", encoding="utf-8")
+    hits = []
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            if self.path == "/latest":
+                self.send_response(307)
+                self.send_header("Location", f"/tag/v{version}")
+                self.end_headers()
+                return
+            super().do_GET()
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0),
+                                            functools.partial(Handler, directory=str(feed)))
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    monkeypatch.setenv("GAME_ATELIER_TESTING", "1")
+    monkeypatch.setenv("GAME_ATELIER_TEST_UPDATE_FEED", f"http://127.0.0.1:{server.server_port}")
+    monkeypatch.setattr(download, "_platform_name", lambda: platform_name)
+    try:
+        started = time.perf_counter()
+        result = download.BundleDownloader(root, "5.0.0").check()
+        elapsed = time.perf_counter() - started
+    finally:
+        server.shutdown()
+        worker.join(timeout=5)
+        server.server_close()
+    assert result["status"] == "ready" and result["layer"] == "app", result
+    assert [hit for hit in hits if not hit.endswith(".sha256")] == [
+        "/latest", f"/download/v{version}/{app.name}"]
+    print(f"layered update: {app.stat().st_size / 1024**2:.1f} MiB instead of "
+          f"{archive.stat().st_size / 1024**2:.1f} MiB, ready in {elapsed:.1f}s")
+
+    def tree(folder: Path) -> dict:
+        return {path.relative_to(folder).as_posix():
+                (os.readlink(path) if path.is_symlink() else hashlib.sha256(path.read_bytes()).hexdigest())
+                for path in folder.rglob("*") if path.is_symlink() or path.is_file()}
+    assert tree(root / "versions" / version) == tree(root / "versions/5.0.0")
+
+
 @pytest.fixture
 def versioned_bundle(tmp_path, monkeypatch):
     spec = importlib.util.spec_from_file_location("layout_bootstrap", REPO / "scripts/bootstrap.py")

@@ -25,6 +25,7 @@ import zipfile
 
 from character_workflow.lib.atomic_io import atomic_write_json, read_text_with_retry
 from character_workflow.lib.file_lock import file_lock, try_file_lock
+from viewer_server import python_layer
 
 # Where release archives live and how they are named: one file shared with the desktop shell, which
 # downloads the runtime on first start (docs/contracts/desktop-shell.md).
@@ -38,9 +39,10 @@ MAX_UNPACKED = 4 * 1024**3
 MAX_MEMBERS = 100_000
 
 
-def asset_name(version: str, platform_name: str) -> str:
-    return RELEASE["asset"].format(version=version, platform=platform_name,
-                                   ext=RELEASE["archive_ext"][platform_name])
+def asset_name(version: str, platform_name: str, *, layer: str = "full") -> str:
+    """整包（`full`）或只含代码层的包（`app`：版本目录去掉 python/，带 python-layer.json）。"""
+    return RELEASE["asset" if layer == "full" else "app_asset"].format(
+        version=version, platform=platform_name, ext=RELEASE["archive_ext"][platform_name])
 
 
 def asset_url(base: str, version: str, filename: str) -> str:
@@ -263,6 +265,10 @@ class ReleaseMissing(ValueError):
     """所有源都明确回 404/410：这个版本的安装包已下架，断点没有用了。"""
 
 
+class _ProbeFailed(Exception):
+    """新版目录准备好了但起不来（整包也试过）：拉黑这个版本，等用户手动重试。"""
+
+
 class _RestartFromZero(Exception):
     """断点续不上（416、起点不对的 206）：丢掉已有字节，不带 Range 重下。"""
 
@@ -295,20 +301,25 @@ class BundleDownloader:
         }
 
     def _state(self, status: str, version: str | None = None, *, size: int = 0,
-               reason: str = "", total: int = 0, rate: float = 0) -> dict:
+               reason: str = "", total: int = 0, rate: float = 0, layer: str = "") -> dict:
         value = {"status": status, "to": version, "version": version, "bytes": size,
                  "total": total, "rate": round(rate), "reason": reason, "checked_at": time.time()}
+        if layer:
+            value["layer"] = layer  # 排障用：这次是只下了代码层（app）还是整包（full）
         atomic_write_json(self.updates / "state.json", value)
         return value
 
-    def _partials(self, target_platform: str) -> dict[str, Path]:
-        """updates/ 里已下了一部分的版本 → .part 文件。"""
-        found = {}
+    def _partials(self, target_platform: str) -> dict[str, list[Path]]:
+        """updates/ 里已下了一部分的版本 → 它的 .part 文件（整包、代码层包）。"""
+        found: dict[str, list[Path]] = {}
         for part in self.updates.glob("*" + PART_SUFFIX):
             match = re.search(r"(\d+\.\d+\.\d+)", part.name)
-            if (match and VERSION.fullmatch(match.group(1)) and part.is_file()
-                    and part.name == asset_name(match.group(1), target_platform) + PART_SUFFIX):
-                found[match.group(1)] = part
+            if not (match and VERSION.fullmatch(match.group(1)) and part.is_file()):
+                continue
+            names = {asset_name(match.group(1), target_platform, layer=layer) + PART_SUFFIX
+                     for layer in ("full", "app")}
+            if part.name in names:
+                found.setdefault(match.group(1), []).append(part)
         return found
 
     @staticmethod
@@ -401,9 +412,7 @@ class BundleDownloader:
             self._drop_partial(part)
             raise ValueError("安装包校验失败，请重新检查。")
 
-    def _download(self, version: str) -> Path:
-        target_platform = _platform_name()
-        filename = asset_name(version, target_platform)
+    def _download(self, version: str, filename: str) -> Path:
         archive = self.updates / filename
         part = archive.with_name(filename + PART_SUFFIX)
         feed = _test_feed()
@@ -437,6 +446,68 @@ class BundleDownloader:
             raise ReleaseMissing(version)
         raise ValueError("安装包下载或校验失败，下次检查会从断点继续。")
 
+    def _stage_full(self, version: str, staging: Path) -> Path:
+        archive = self._download(version, asset_name(version, _platform_name()))
+        extract_version(archive, staging, version)
+        return archive
+
+    def _donors(self, version: str) -> list[tuple[Path, str]]:
+        """本机已装、带 python 层清单的版本目录 → (目录, 清单摘要)，正在用的版本排前面。"""
+        from viewer_server.bundle_update import version_key
+        names = []
+        for pointer in ("current", "last-good", "previous"):
+            try:
+                names.append((self.root / pointer).read_text(encoding="utf-8").strip())
+            except (OSError, UnicodeError):
+                pass
+        try:
+            others = [p.name for p in (self.root / "versions").iterdir() if VERSION.fullmatch(p.name)]
+        except OSError:
+            others = []
+        names += sorted(others, key=version_key, reverse=True)
+        donors, seen = [], {version}
+        for name in names:
+            folder = self.root / "versions" / name
+            if name in seen or not VERSION.fullmatch(name) or folder.is_symlink():
+                continue
+            seen.add(name)
+            try:
+                manifest = (folder / python_layer.MANIFEST).read_bytes()
+            except OSError:
+                continue
+            donors.append((folder, python_layer.digest(manifest)))
+        return donors
+
+    def _stage_layered(self, version: str, staging: Path) -> Path | None:
+        """只下载代码层，python 目录从本机已装版本按清单复制（逐个文件校验）。返回下载的代码层包；
+        用不上分层时返回 None，由调用方改下整包：本机没有带清单的版本（分层更新之前装的）、
+        这一版没发代码层包、python 层变了（本机没有相同清单的版本）、本机那份与清单不符。"""
+        donors = self._donors(version)
+        if not donors:
+            return None
+        try:
+            archive = self._download(version, asset_name(version, _platform_name(), layer="app"))
+        except ReleaseMissing:
+            return None
+        extract_version(archive, staging, version)
+        try:
+            manifest = (staging / python_layer.MANIFEST).read_bytes()
+        except OSError:
+            manifest = None
+        if manifest is not None and not (staging / "python").exists():
+            wanted = python_layer.digest(manifest)
+            for donor, key in donors:
+                if key != wanted:
+                    continue
+                try:
+                    python_layer.copy_layer(manifest, donor, staging)
+                    return archive
+                except (python_layer.LayerMismatch, OSError):
+                    shutil.rmtree(staging / "python", ignore_errors=True)
+        shutil.rmtree(staging)
+        archive.unlink(missing_ok=True)
+        return None
+
     def _target(self, latest: str, ready: str | None, skip: set[str]) -> str | None:
         """这次要下载的版本：已经下了一部分、比已就绪版本新的那个先下完；没有就下最新版。
 
@@ -444,9 +515,10 @@ class BundleDownloader:
         from viewer_server.bundle_update import version_key
         floor = max((v for v in (self.current, ready) if v), key=version_key)
         partials = self._partials(_platform_name())
-        for version, part in partials.items():
+        for version, parts in partials.items():
             if version_key(version) <= version_key(floor):
-                self._drop_partial(part)
+                for part in parts:
+                    self._drop_partial(part)
         if version_key(latest) <= version_key(floor):
             return None
         started = [v for v in partials if v not in skip
@@ -498,19 +570,29 @@ class BundleDownloader:
             for pointer in ("current", "last-good"):
                 if (self.root / pointer).is_file() and (self.root / pointer).read_text().strip() == version:
                     raise ValueError("目标版本正在使用，不能重新下载。")
-            archive = self._download(version)
-            size = archive.stat().st_size
             staging = self.updates / f"{version}.staging"
             if staging.exists():
                 shutil.rmtree(staging)
-            extract_version(archive, staging, version)
+            archive = self._stage_layered(version, staging)
+            layer = "app" if archive else "full"
+            if archive is None:
+                archive = self._stage_full(version, staging)
+            size = archive.stat().st_size
             try:
                 probe_version(staging, version)
             except (OSError, ValueError, subprocess.SubprocessError):
-                reason = "新版无法启动，已停止自动重试；可在设置中重新检查。"
-                block_version(self.root, version, reason)
+                if layer == "full":
+                    raise _ProbeFailed from None
+                # 组装出的版本起不来，可能是本机那份 python 目录的问题：换整包再试一次，再下结论。
                 archive.unlink(missing_ok=True)
-                return self._state("blocked", version, reason=reason)
+                shutil.rmtree(staging)
+                archive = self._stage_full(version, staging)
+                layer = "full"
+                size += archive.stat().st_size
+                try:
+                    probe_version(staging, version)
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    raise _ProbeFailed from None
             destination.parent.mkdir(parents=True, exist_ok=True)
             if destination.exists():
                 # 冷启动会把 versions/ 里的目录当作已就绪的新版；先整体挪出再删，
@@ -526,13 +608,18 @@ class BundleDownloader:
                 blocked.pop(version, None)
                 atomic_write_json(self.updates / "blocked.json", blocked)
             archive.unlink(missing_ok=True)
-            return self._state("ready", version, size=size, total=size)
+            return self._state("ready", version, size=size, total=size, layer=layer)
+        except _ProbeFailed:
+            reason = "新版无法启动，已停止自动重试；可在设置中重新检查。"
+            block_version(self.root, version, reason)
+            for layer in ("full", "app"):
+                (self.updates / asset_name(version, _platform_name(), layer=layer)).unlink(missing_ok=True)
+            return self._state("blocked", version, reason=reason)
         except DownloadCancelled:
             return self.state()
         except ReleaseMissing:
-            for part in self._partials(_platform_name()).values():
-                if part.name == asset_name(version, _platform_name()) + PART_SUFFIX:
-                    self._drop_partial(part)
+            for part in self._partials(_platform_name()).get(version, []):
+                self._drop_partial(part)
             return self._state("missing", version)
         except (OSError, ValueError, http.client.HTTPException,
                 tarfile.TarError, zipfile.BadZipFile) as error:

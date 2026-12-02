@@ -58,7 +58,7 @@
 - 级别 2：`bootstrap.py` 认识 `--desktop-start`；页面用 `app-region` 声明拖动区、通过 `window.atelierShell` 报告深浅色、在 `data-titlebar="overlay"` 下给窗口按钮留位。外壳开始依赖运行包的新能力时，两边一起加一。
 - 外壳读 `current` 与 `last-good` 两个版本的标记，两个都达到要求才算满足：`last-good` 的 `bootstrap.py` 负责解析参数，`current` 提供页面（回滚时改由 `last-good` 提供）。文件缺失、内容不是整数，一律按 0 处理。
 - 不满足的运行包按「运行包替换」下载替换，外壳只用 `--desktop-start` 启动，窗口始终隐藏系统标题栏。
-- 应用内更新从同一种发布压缩包解出整个版本目录，标记随之更新。
+- 应用内更新得到的也是完整的版本目录（整包解出，或代码层包加本机相同的 python 层组装，ADR-0046），标记随之更新。外壳只下载整包。
 
 ## 固定启动器
 

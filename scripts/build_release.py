@@ -8,8 +8,20 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
+import tarfile
+import zipfile
 
 REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "src"))
+from viewer_server import python_layer  # noqa: E402  标准库实现，与下载器共用同一份清单格式
+
+# 发布文件名与下载器、外壳共用 src/viewer_server/release_sources.json。
+RELEASE = json.loads((REPO / "src/viewer_server/release_sources.json").read_text(encoding="utf-8"))
+
+# 解释器补丁版本写死：uv 的「3.11」会随 uv 版本解析到不同补丁版本，python 层就整层变化（release.yml
+# 同时锁定 uv 版本）。升级它等于让所有用户下一次更新重新下载整包。
+PYTHON_VERSION = "3.11.18"
 # What this runtime offers the desktop shell (docs/contracts/desktop-shell.md); the shell reads it
 # from versions/<version>/DESKTOP_CONTRACT. 2: bootstrap.py --desktop-start; the page declares its
 # drag regions with app-region, reports its theme through window.atelierShell and leaves room for
@@ -79,33 +91,67 @@ def write_launchers(folder: Path, *, windows: bool) -> None:
         launcher.chmod(0o755)
 
 
-def build(output: Path, platform: str) -> Path:
-    version = json.loads((REPO / ".claude-plugin/plugin.json").read_text())["version"]
-    folder = output.resolve() / "GameAtelier"
+def _checksum(archive: Path) -> None:
+    with archive.open("rb") as source:
+        digest = hashlib.file_digest(source, "sha256").hexdigest()
+    archive.with_name(archive.name + ".sha256").write_text(
+        f"{digest}  {archive.name}\n", encoding="utf-8",
+    )
+
+
+def write_app_layer(folder: Path, version: str, archive: Path) -> None:
+    """代码层包：与整包同样的 `GameAtelier/versions/<版本>/` 前缀，只是不带 python/。应用内更新在本机
+    已有相同 python 层（python-layer.json 一致）时只下载它。"""
     payload = folder / "versions" / version
-    payload.mkdir(parents=True, exist_ok=False)
-    (folder / "updates").mkdir()
-    for pointer in ("current", "last-good"):
-        (folder / pointer).write_text(version + "\n", encoding="utf-8")
+    files = sorted(p for p in payload.rglob("*")
+                   if p.is_file() and p.relative_to(payload).parts[0] != "python")
+    if archive.name.endswith(".zip"):
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as target:
+            for path in files:
+                target.write(path, path.relative_to(folder.parent).as_posix())
+    else:
+        with tarfile.open(archive, "w:gz") as target:
+            for path in files:
+                target.add(path, path.relative_to(folder.parent).as_posix(), recursive=False)
+    _checksum(archive)
+
+
+def install_python(output: Path, requirements: Path) -> Path:
+    """解释器与依赖装在与版本号无关的固定目录：pip 生成的命令行脚本 shebang 和 dist-info/RECORD 会写进
+    安装路径，路径带版本号时 python 层每版都不同（.scratch/layered-update 有排查记录）。"""
     # uv downloads python-build-standalone; pin the interpreter, never copy a local venv.
-    subprocess.run(["uv", "python", "install", "3.11", "--no-bin"], check=True)
+    subprocess.run(["uv", "python", "install", PYTHON_VERSION, "--no-bin"], check=True)
     executable = Path(subprocess.check_output(
-        ["uv", "python", "find", "--managed-python", "3.11"], text=True,
+        ["uv", "python", "find", "--managed-python", PYTHON_VERSION], text=True,
     ).strip()).resolve()
     runtime = executable.parent if os.name == "nt" else executable.parent.parent
-    shutil.copytree(runtime, payload / "python", symlinks=True)
-    python = payload / "python" / ("python.exe" if os.name == "nt" else "bin/python3")
-    requirements = payload / "requirements.txt"
-    subprocess.run([
-        "uv", "export", "--locked", "--no-dev", "--no-emit-project",
-        "--output-file", str(requirements),
-    ], cwd=REPO, check=True, stdout=subprocess.DEVNULL)
+    target = output / "python-build" / "python"
+    shutil.copytree(runtime, target, symlinks=True)
+    python = target / ("python.exe" if os.name == "nt" else "bin/python3")
     subprocess.run([
         # 仅修改已复制进包的解释器；uv 的受管解释器原件保持不动。
         "uv", "pip", "install", "--python", str(python), "--break-system-packages",
         "--require-hashes",
         "-r", str(requirements),
     ], cwd=REPO, check=True)
+    return target
+
+
+def build(output: Path, platform: str) -> Path:
+    version = json.loads((REPO / ".claude-plugin/plugin.json").read_text())["version"]
+    output = output.resolve()
+    folder = output / "GameAtelier"
+    payload = folder / "versions" / version
+    payload.mkdir(parents=True, exist_ok=False)
+    (folder / "updates").mkdir()
+    for pointer in ("current", "last-good"):
+        (folder / pointer).write_text(version + "\n", encoding="utf-8")
+    requirements = payload / "requirements.txt"
+    subprocess.run([
+        "uv", "export", "--locked", "--no-dev", "--no-emit-project", "--no-header",
+        "--output-file", str(requirements),
+    ], cwd=REPO, check=True, stdout=subprocess.DEVNULL)
+    shutil.move(install_python(output, requirements), payload / "python")
     app = payload / "app"
     app.mkdir()
     for name in ("src", "web/dist", "scripts", "skills", ".claude-plugin", "plugins"):
@@ -118,18 +164,21 @@ def build(output: Path, platform: str) -> Path:
     (payload / "VERSION").write_text(version + "\n", encoding="utf-8")
     (payload / "DESKTOP_CONTRACT").write_text(f"{DESKTOP_CONTRACT}\n", encoding="utf-8")
     (payload / "BUILD_ID").write_text(build_id(payload) + "\n", encoding="utf-8")
+    (payload / python_layer.MANIFEST).write_bytes(python_layer.build_manifest(payload))
     write_launchers(folder, windows=os.name == "nt")
     archive = Path(shutil.make_archive(
-        str(output.resolve() / f"GameAtelier-{version}-{platform}"),
+        str(output / f"GameAtelier-{version}-{platform}"),
         "zip" if os.name == "nt" else "gztar",
         root_dir=folder.parent, base_dir=folder.name,
     ))
-    with archive.open("rb") as source:
-        digest = hashlib.file_digest(source, "sha256").hexdigest()
-    archive.with_name(archive.name + ".sha256").write_text(
-        f"{digest}  {archive.name}\n", encoding="utf-8",
-    )
-    print(f"{archive.name}: {archive.stat().st_size / 1024**2:.1f} MiB")
+    _checksum(archive)
+    app = output / RELEASE["app_asset"].format(
+        version=version, platform=platform, ext=".zip" if os.name == "nt" else ".tar.gz")
+    write_app_layer(folder, version, app)
+    manifest = (payload / python_layer.MANIFEST).read_bytes()
+    print(f"python layer: {python_layer.digest(manifest)}")
+    for built in (archive, app):
+        print(f"{built.name}: {built.stat().st_size / 1024**2:.1f} MiB")
     return archive
 
 

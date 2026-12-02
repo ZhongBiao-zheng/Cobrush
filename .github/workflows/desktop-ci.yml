@@ -47,6 +47,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.12"
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -79,7 +81,7 @@ jobs:
       - name: Build the runtime bundle the app downloads
         run: |
           uv run --no-project python scripts/build_release.py --output release-build --platform ${{ matrix.platform }}
-          echo "RUNTIME=$(find release-build -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' \) | head -1)" >> "$GITHUB_ENV"
+          echo "RUNTIME=$(find release-build -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' \) ! -name '*-app.*' | head -1)" >> "$GITHUB_ENV"
       - name: Build installer
         run: uv run --no-project python scripts/build_desktop.py --runtime "$RUNTIME" --output desktop-build --platform ${{ matrix.platform }}
       - name: Install, open and quit the app; runtime download, resume and replacement

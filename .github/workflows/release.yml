@@ -71,13 +71,17 @@ jobs:
       PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@v4
+      # uv 版本决定解释器的具体构建（scripts/build_release.py 的 PYTHON_VERSION 同时写死补丁版本）。
+      # 换 uv 版本可能让 python 层变化，用户下一次更新就要重新下载整包，升级时有意为之。
       - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.12"
       - name: Build from locked dependencies and committed UI
         run: uv run --no-project python scripts/build_release.py --output release-build --platform ${{ matrix.platform }}
       - name: Smoke relocated archive without system tools
         shell: bash
         run: |
-          export ATELIER_BUNDLE_ARCHIVE="$(find release-build -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' \) | head -1)"
+          export ATELIER_BUNDLE_ARCHIVE="$(find release-build -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' \) ! -name '*-app.*' | head -1)"
           uv run pytest -v -s tests/test_release_bundle.py
       - uses: actions/upload-artifact@v4
         with:
@@ -129,8 +133,8 @@ jobs:
       - name: Build installer for the runtime bundle
         shell: bash
         run: |
-          echo "RUNTIME=$(find runtime -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' \) | head -1)" >> "$GITHUB_ENV"
-          runtime="$(find runtime -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' \) | head -1)"
+          echo "RUNTIME=$(find runtime -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' \) ! -name '*-app.*' | head -1)" >> "$GITHUB_ENV"
+          runtime="$(find runtime -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' \) ! -name '*-app.*' | head -1)"
           uv run --no-project python scripts/build_desktop.py --runtime "$runtime" --output desktop-build --platform ${{ matrix.platform }}
       # Before the release exists the app downloads from the smoke's local feed (same bytes).
       - name: Install, open, quit and uninstall the installed app
@@ -198,8 +202,8 @@ jobs:
     with:
       release_tag: ${{ github.ref_name }}
     secrets: inherit
-  # 桌面安装包首启从 CNB / GitHub 下载同版本运行包：镜像结束后逐个来源、逐个平台请求运行包与 .sha256
-  # 的第一个字节，缺任何一个就失败，提醒补同步（不下载整个文件）。
+  # 桌面安装包首启从 CNB / GitHub 下载同版本运行包，应用内更新优先下载代码层包（-app）：镜像结束后逐个
+  # 来源、逐个平台请求整包、代码层包与各自 .sha256 的第一个字节，缺任何一个就失败，提醒补同步（不下载整个文件）。
   release-assets:
     if: always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.publish.result == 'success'
     needs: [publish, mirror]
@@ -212,7 +216,8 @@ jobs:
           version="${RELEASE_TAG#v}"
           missing=0
           for base in https://cnb.cool/ZhongBiao-zheng/game-atelier/-/releases https://github.com/ZhongBiao-zheng/game-atelier/releases; do
-            for asset in "GameAtelier-$version-windows-x64.zip" "GameAtelier-$version-macos-arm64.tar.gz" "GameAtelier-$version-linux-x64.tar.gz"; do
+            for asset in "GameAtelier-$version-windows-x64.zip" "GameAtelier-$version-macos-arm64.tar.gz" "GameAtelier-$version-linux-x64.tar.gz" \
+                "GameAtelier-$version-windows-x64-app.zip" "GameAtelier-$version-macos-arm64-app.tar.gz" "GameAtelier-$version-linux-x64-app.tar.gz"; do
               for file in "$asset" "$asset.sha256"; do
                 url="$base/download/$RELEASE_TAG/$file"
                 if curl -fsSL --retry 3 -r 0-0 -o /dev/null "$url"; then echo "ok      $url"; else echo "MISSING $url"; missing=1; fi

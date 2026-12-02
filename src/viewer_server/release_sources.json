@@ -4,6 +4,7 @@
     {"id": "github", "base": "https://github.com/ZhongBiao-zheng/game-atelier/releases"}
   ],
   "asset": "GameAtelier-{version}-{platform}{ext}",
+  "app_asset": "GameAtelier-{version}-{platform}-app{ext}",
   "archive_ext": {"windows-x64": ".zip", "macos-arm64": ".tar.gz", "linux-x64": ".tar.gz"},
   "download": "{base}/download/v{version}/{asset}",
   "checksum_suffix": ".sha256"

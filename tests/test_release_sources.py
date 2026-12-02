@@ -28,6 +28,11 @@ def test_archive_names_and_addresses_match_the_published_assets():
         "https://github.com/ZhongBiao-zheng/game-atelier/releases/download/v5.138.0/"
         "GameAtelier-5.138.0-windows-x64.zip")
     assert bundle_download.RELEASE["checksum_suffix"] == ".sha256"
+    # 代码层包（ADR-0046）与整包同目录、同扩展名。
+    assert bundle_download.asset_name("5.138.0", "windows-x64", layer="app") == (
+        "GameAtelier-5.138.0-windows-x64-app.zip")
+    assert bundle_download.asset_name("5.138.0", "linux-x64", layer="app") == (
+        "GameAtelier-5.138.0-linux-x64-app.tar.gz")
 
 
 def test_the_updater_keeps_no_copy_of_the_download_rules():
