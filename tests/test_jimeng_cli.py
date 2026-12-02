@@ -1,3 +1,4 @@
+import json
 import time
 from pathlib import Path
 
@@ -41,6 +42,40 @@ def test_status(fake):
     assert len(calls()) == 2
     assert cli.status(True)["account"]["credits"] == 0
     assert len(calls()) == 4
+
+
+# 1.5.1 真机 auth account 回执的形状（身份字段为假值）：availableCredits 可能是字符串或整数。
+REAL_ACCOUNT = {"schemaVersion": "2", "ok": True, "data": {
+    "displayName": "测试", "userId": 1, "availableCredits": "40", "isVip": False,
+    "credits": {"available": "40", "details": [{"available": "40", "expiresAt": "2026-12-02T15:59:59Z"}]},
+    "teamSpaceDiscovery": {"status": "ok", "hasTeamSpace": False, "teams": []}}}
+
+
+@pytest.mark.parametrize("credits", ["40", 40])
+def test_status_reads_real_account_shape(fake, credits):
+    account = json.loads(json.dumps(REAL_ACCOUNT))
+    account["data"]["availableCredits"] = credits
+    fake(version=[{"data": {"version": "1.5.1"}}], **{"auth account": [{"payload": account}]})
+    status = cli.status(True)
+    assert status["logged_in"] and status["error"] is None
+    assert status["account"] == {"membership": "非会员", "credits": 40, "credits_expiring": "2026-12-02T15:59:59Z"}
+
+
+def test_unreadable_reply_is_not_reported_as_update(fake, caplog):
+    fake(version=[{"data": {"version": "1.5.1"}}],
+         **{"auth account": [{"data": {"userId": 1, "availableCredits": {"unexpected": True}}}]})
+    status = cli.status(True)
+    assert status["error"] == "读不懂即梦 CLI 返回的数据（CLI 版本 1.5.1）" and status["error_action"] is None
+    assert "需要更新" not in status["error"]
+    assert "即梦 CLI 回执无法识别" in caplog.text and "unexpected" not in caplog.text
+
+
+def test_client_upgrade_asks_to_reinstall(fake):
+    fake(version=[{"data": {"version": "1.5.1"}}],
+         **{"auth account": [{"exit": 1, "payload": {"ok": False, "error": {"code": 1, "message": "upgrade",
+                                                                           "clientUpgrade": {"installCommands": []}}}}]})
+    status = cli.status(True)
+    assert status["error"] == "即梦 CLI 需要更新" and status["error_action"] == "install"
 
 
 @pytest.mark.parametrize("terminal,state", [({}, "logged_in"), ({"code": 40014}, "expired"),

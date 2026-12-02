@@ -170,7 +170,7 @@ def translated(exit_code, payload):
     if exit_code == 11 or code in (3, 10001, 40013):
         return contract.CliError(NOT_LOGGED_IN, code)
     if type(code) is not int:
-        return contract.CliError(contract.UPDATE)
+        return contract.unreadable(f"错误回执没有数值 code（退出码 {exit_code}）")
     return service_error(code, contract.request_id(payload))
 
 

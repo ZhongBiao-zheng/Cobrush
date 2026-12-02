@@ -33,12 +33,16 @@ describe('即梦供应商', () => {
     [{}, '未登录', '授权登录'],
     [{ logged_in: true, account: { membership: 'VIP', credits: 30 } }, 'VIP · 30 积分', '刷新'],
     [{ error: '读取失败' }, '读取失败', '重试'],
+    [{ error: '读不懂即梦 CLI 返回的数据（CLI 版本 1.5.1）' }, '读不懂即梦 CLI 返回的数据（CLI 版本 1.5.1）', '重试'],
+    [{ error: '即梦 CLI 需要更新', error_action: 'install' }, '即梦 CLI 需要更新', '安装方法'],
+    [{ logged_in: true, account: { membership: '', credits: 40 } }, '40 积分', '刷新'],
   ] as const)('根据状态显示操作 %s', async (patch, text, action) => {
     vi.mocked(api.cliStatus).mockResolvedValue({ ...status, ...patch });
     render(<JimengCliStatus />);
     expect(screen.getByText('…')).toBeInTheDocument();
     expect(await screen.findByText(text)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: action })).toBeEnabled();
+    expect(screen.getAllByRole('button')).toHaveLength(1);
   });
   it('安装后在同一行重新检测', async () => {
     vi.mocked(api.cliStatus).mockResolvedValueOnce({ ...status, installed: false }).mockResolvedValue(status);

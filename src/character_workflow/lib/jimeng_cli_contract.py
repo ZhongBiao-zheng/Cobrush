@@ -1,9 +1,13 @@
 """dreamina-canvas schema v2. Section references refer to the CLI integration contract."""
 from __future__ import annotations
 
+import logging
+import sys
 from urllib.parse import urlsplit
 
-UPDATE = "即梦 CLI 需要更新，到 设置 → 供应商 → 即梦 CLI 查看安装方法重新安装"
+# 只在 CLI 回执自己带 clientUpgrade 时用；字段对不上不代表要更新（用户可能刚装好最新版）。
+UPDATE = "即梦 CLI 需要更新，到 设置 → 供应商 重新安装"
+UNREADABLE = "读不懂即梦 CLI 返回的数据"
 NO_QUOTE = "无法获取即梦报价，请稍后重试"
 
 
@@ -21,15 +25,22 @@ def data(payload) -> dict:
     return obj(obj(payload).get("data"))
 
 
+def unreadable(detail: str = "") -> CliError:
+    """回执结构对不上：写服务日志（只记哪一处、什么类型，不记值），界面如实说读不懂。"""
+    where = sys._getframe(2).f_code.co_name
+    logging.getLogger(__name__).warning("即梦 CLI 回执无法识别：%s %s", where, detail)
+    return CliError(UNREADABLE)
+
+
 def string(value) -> str:
     if not isinstance(value, str) or not value.strip():
-        raise CliError(UPDATE)
+        raise unreadable(f"需要非空字符串，实际 {type(value).__name__}")
     return value
 
 
 def amount(value) -> int:
     if type(value) is not int or value < 0:
-        raise CliError(UPDATE)
+        raise unreadable(f"需要非负整数，实际 {type(value).__name__}")
     return value
 
 
@@ -63,7 +74,7 @@ def credit_number(value) -> int:
             number = -1
         if number >= 0:
             return int(number)
-    raise CliError(UPDATE)
+    raise unreadable(f"积分需要数字，实际 {type(value).__name__}")
 
 
 def account(payload):
@@ -91,7 +102,7 @@ def challenge(payload):
     auth = obj(data(payload).get("challenge"))
     url = string(auth.get("verificationUriComplete") or auth.get("verificationUri"))
     if urlsplit(url).scheme != "https":
-        raise CliError(UPDATE)
+        raise unreadable("challenge: 授权链接不是 https")
     return string(auth.get("deviceCode")), url, auth.get("userCode")
 
 
@@ -99,7 +110,7 @@ def models(payload, modality):
     # schema "model ls"（CLI 1.5.1 实测）：data.items[].model（canonical ID）/ displayName（可缺省）。
     rows = data(payload).get("items")
     if not isinstance(rows, list):
-        raise CliError(UPDATE)
+        raise unreadable("models: data.items 不是数组")
     result = []
     for row in rows:
         identifier = string(obj(row).get("model"))

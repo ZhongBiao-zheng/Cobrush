@@ -9,6 +9,8 @@ export interface CliStatus {
   version: string | null;
   account: { membership: string; credits: number } | null;
   error: string | null;
+  /** install：CLI 自己要求更新，动作给「安装方法」；其余错误给「重试」。 */
+  error_action?: 'install' | null;
 }
 export interface LoginState {
   state: 'idle' | 'pending' | 'logged_in' | 'expired' | 'denied' | 'failed';

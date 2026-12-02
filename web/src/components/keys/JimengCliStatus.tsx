@@ -78,16 +78,15 @@ export function JimengCliStatus({ onModels }: { onModels?: (models: KeyModel[]) 
 
   const failure = error || status?.error;
   const pending = login.state === 'pending';
+  const account = status?.logged_in ? status.account : null;
   const label = failure || (pending ? '等待网页授权' : !status ? '…' : !status.installed ? '未安装'
-    : status.logged_in && status.account ? status.account.membership + ' · ' + status.account.credits + ' 积分' : '未登录');
-  const action = failure ? '重试' : pending ? '取消' : !status ? null : !status.installed ? '安装方法'
-    : status.logged_in ? '刷新' : '授权登录';
+    : account ? [account.membership, account.credits + ' 积分'].filter(Boolean).join(' · ') : '未登录');
+  const needsInstall = !status?.installed || (!error && status?.error_action === 'install');
+  const action = failure ? (needsInstall ? '安装方法' : '重试') : pending ? '取消' : !status ? null
+    : needsInstall ? '安装方法' : status.logged_in ? '刷新' : '授权登录';
   return <div className="flex items-center gap-3 text-xs">
     <div className={failure ? 'text-destructive' : 'text-muted-foreground'}>
-      <span>{failure?.includes('查看安装方法') ? <>
-        {failure.split('查看安装方法')[0]}<Button variant="link" size="sm" className="h-auto p-0 text-xs"
-          onClick={() => setInstall(true)}>查看安装方法</Button>{failure.split('查看安装方法')[1]}
-      </> : label}</span>
+      <span>{label}</span>
       {pending && <div className="flex items-center gap-2">
         <a href={login.verification_url} target="_blank" rel="noreferrer" className="underline">重新打开授权页</a>
         {login.user_code && <><span>验证码 {login.user_code}</span><Copy value={login.user_code} /></>}

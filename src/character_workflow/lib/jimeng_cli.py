@@ -43,7 +43,7 @@ class CliResult:
 
     def checked(self):
         if self.payload and self.payload.get("schemaVersion", "2") != "2":
-            raise contract.CliError(contract.UPDATE)
+            raise contract.unreadable(f"schemaVersion={self.payload.get('schemaVersion')!r}")
         if self.exit_code or self.payload is None or self.payload.get("ok") is False:
             raise errors.translated(self.exit_code, self.payload)
         return self.payload
@@ -127,7 +127,7 @@ def status(refresh=False):
             return _cache[1].copy()
         exe = executable()
         value = dict(installed=bool(exe), executable=exe, version=None, logged_in=False,
-                     account=None, space=None, error=None)
+                     account=None, space=None, error=None, error_action=None)
         if exe:
             try:
                 value["version"] = contract.version(run(["version"], timeout=10).checked())
@@ -136,7 +136,14 @@ def status(refresh=False):
                     value["account"], value["space"] = contract.account(result.checked())
                     value["logged_in"] = True
             except (contract.CliError, TimeoutError) as error:
-                value["error"] = str(error)
+                message = str(error)
+                if message == contract.UPDATE:
+                    # 设置页本身就是安装方法所在处：只说结论，动作给「安装方法」按钮。
+                    value["error"], value["error_action"] = "即梦 CLI 需要更新", "install"
+                elif message == contract.UNREADABLE and value["version"]:
+                    value["error"] = f"{message}（CLI 版本 {value['version']}）"
+                else:
+                    value["error"] = message or "检测即梦 CLI 超时"
         _cache = time.monotonic() + 300, value
         return value.copy()
 
@@ -179,7 +186,7 @@ def _wait(code, stop):
                 state = {"state": "logged_in"}
                 invalidate()
             else:
-                raise contract.CliError(contract.UPDATE)
+                raise contract.unreadable("auth wait: 未知 status")
             break
     except TimeoutError:
         pass
@@ -210,7 +217,7 @@ def login():
                 _login = dict(state="pending", verification_url=url, user_code=user_code)
                 threading.Thread(target=_wait, args=(code, _cancel), daemon=True).start()
             else:
-                raise contract.CliError(contract.UPDATE)
+                raise contract.unreadable("auth login: 未知 status")
         except (contract.CliError, TimeoutError) as error:
             _login = {"state": "failed", "error": str(error)}
         return _login.copy()

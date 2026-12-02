@@ -88,7 +88,7 @@ def _wait(row, submit_id, kind, cancel):
         elif state == "failed":
             raise errors.service_error(contract.operation_error(payload) or 1, contract.request_id(payload))
         else:
-            raise contract.CliError(contract.UPDATE)
+            raise contract.unreadable(f"operation wait: 未知 state {state!r}")
     raise contract.CliError(errors.WAIT_TIMEOUT)
 
 
