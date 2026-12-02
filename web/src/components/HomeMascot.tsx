@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { animate, motion, useMotionTemplate, useMotionValue, useSpring } from 'motion/react';
+import { animate, motion, useMotionTemplate, useMotionValue, useSpring, useTransform } from 'motion/react';
 import { MOTION_DURATION, MOTION_EASE, MOTION_SPRING, prefersReducedMotion } from '@/lib/motion';
 import { PROMPT_SUBMITTED_EVENT } from '@/lib/promptEvents';
 
@@ -10,7 +10,7 @@ import { PROMPT_SUBMITTED_EVENT } from '@/lib/promptEvents';
  * - 转头：脸是一张贴在球面上的平面，绕球心转（CSS 3D：rotateY/rotateX 后 translateZ 一个半径）。
  *   光标方向决定朝向，离得越远转得越多，320px 外横向转到 42°、纵向 36°——眼睛贴到球边但不出界，靠边时被透视压扁，看着像头转过去了。
  *   用 snappy 弹簧（空间移动的统一曲线），光标离开窗口回正。
- * - 眨眼：合上 70ms、停 30ms、睁开 140ms；五次里有一次连眨两下；每 2.6–6s 一次。点页面别处也眨一下。
+ * - 眨眼：上下裁切收成一条线（不用 scaleY，见 blinkClip），合上 70ms、停 30ms、睁开 140ms；五次里有一次连眨两下；每 2.6–6s 一次。点页面别处也眨一下。
  * - 闲着（没有光标：触屏、光标离开窗口）时每 1.2–3.5s 随机瞟一眼，三次里一次回正。
  * - 点球：整球压扁回弹，眼睛换成粗圆头的 ∩（线宽为弧直径的 22%，弧宽 1.37 个眼宽，各向外歪 6°）0.9s，笑时不眨眼。
  * - 打字（watchRef 范围内的输入框）：转头看文字光标，换成「倾听」脸——眼睛略宽、微微上抬、向内歪 4°，
@@ -69,6 +69,9 @@ export function HomeMascot({ watchRef }: { watchRef?: RefObject<HTMLElement | nu
   const pitch = useSpring(pitchTarget, SPRING);
   const face = useMotionTemplate`rotateY(${yaw}deg) rotateX(${pitch}deg) translateZ(0.575em)`;
   const blink = useMotionValue(1);
+  // 眨眼用裁切收窄，不用 scaleY：元素盒子不变、每帧整块重绘。Windows（Chromium + D3D）上 scaleY
+  // 落在亚像素位置的眼睛会留下一列没擦掉的旧像素，合眼时左眼边上剩一竖条。
+  const blinkClip = useTransform(blink, open => `inset(${((1 - open) * 50).toFixed(2)}% 0 round 9999px)`);
   const squashX = useMotionValue(1);
   const squashY = useMotionValue(1);
 
@@ -235,7 +238,7 @@ export function HomeMascot({ watchRef }: { watchRef?: RefObject<HTMLElement | nu
       <motion.span className="home-mascot-face" style={{ transform: face }}>
         {[0, 1].map(i => (
           <span key={i} className="home-mascot-eye" data-side={i ? 'right' : 'left'} data-happy={happy ? '' : undefined}>
-            <motion.span className="home-mascot-eye-open" style={{ scaleY: blink }} />
+            <motion.span className="home-mascot-eye-open" style={{ clipPath: blinkClip }} />
             <svg className="home-mascot-eye-happy" viewBox="0 0 100 60">
               <path d="M 14 50 A 36 36 0 0 1 86 50" />
             </svg>

@@ -308,12 +308,14 @@
     stroke-width: 16;
     stroke-linecap: round;
     opacity: 0;
-    transition: opacity var(--motion-fast) var(--ease-atelier-subtle);
+    /* 不笑时 visibility 也关掉，透明的笑眼不参与绘制，避免在 Windows 上留下残影 */
+    visibility: hidden;
+    transition: opacity var(--motion-fast) var(--ease-atelier-subtle), visibility 0s linear var(--motion-fast);
   }
   .home-mascot-eye[data-side='left'] .home-mascot-eye-happy { rotate: -6deg; }
   .home-mascot-eye[data-side='right'] .home-mascot-eye-happy { rotate: 6deg; }
   .home-mascot-eye[data-happy] .home-mascot-eye-open { opacity: 0; }
-  .home-mascot-eye[data-happy] .home-mascot-eye-happy { opacity: 1; }
+  .home-mascot-eye[data-happy] .home-mascot-eye-happy { opacity: 1; visibility: visible; transition-delay: 0s; }
 
   /* 首页波点空闲光斑（HomeDotGhost，移植自 reactbits.dev 首页 HeroFrame.css 的 .lh-ghost）：
      停下时 1.6s 淡入到 --ghost-strength，动起来 0.7s 淡出；光斑边缘十段柔和衰减。
