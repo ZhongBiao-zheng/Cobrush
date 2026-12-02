@@ -128,6 +128,7 @@ import {
 } from '@/lib/videoControlCaps';
 import { dragFileName, FILE_DRAG_HINT, fileDragProps } from '@/lib/fileDrag';
 import { cn } from '@/lib/utils';
+import { isImeKeyEvent } from '@/lib/ime';
 import { presentCanvasCandidates, type CanvasCandidateEntry } from '@/lib/canvasCandidates';
 import { pendingResultStack } from '@/lib/canvasResultStacks';
 import { useVideoFrame } from '@/lib/videoFrame';
@@ -2653,7 +2654,7 @@ export function CanvasGenerationComposer({
       onKeyDown={event => event.stopPropagation()}
       // 捕获阶段：提示词编辑器自己会吃掉 Escape（关 @ 菜单）；菜单开着时让它先关，否则收面板。
       onKeyDownCapture={event => {
-        if (event.key !== 'Escape' || !promptExpanded) return;
+        if (event.key !== 'Escape' || !promptExpanded || isImeKeyEvent(event)) return;
         if (document.querySelector('[data-canvas-prompt-menu]')) return;
         setPromptExpanded(false);
         (document.activeElement as HTMLElement | null)?.blur();

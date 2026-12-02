@@ -459,7 +459,9 @@ describe('PromptInput 参考素材超限提示', () => {
         referenceImages={files} onReferenceImagesChange={onChange} />,
     );
     expect(onChange).not.toHaveBeenCalled();
-    expect(container.querySelectorAll('[data-over-limit]')).toHaveLength(2);
+    // 堆叠只叠前 3 张；超出的在抽屉里逐张置灰
+    fireEvent.click(screen.getByTestId('reference-drawer-expand'));
+    expect(container.querySelectorAll('[data-testid=reference-drawer-item][data-over-limit]')).toHaveLength(2);
     cleanup();
   });
 });
@@ -662,41 +664,49 @@ describe('shared model picker interactions', () => {
 });
 
 
-describe('参考素材三阶交互（堆叠 → 悬停预览与展开卡 → 顶部素材抽屉）', () => {
-  it('折叠态右下角 + 圆钮在悬停时同一个节点动态形变为「+ 参考内容」卡，≥3 张时显示 ⤢ 展开抽屉', () => {
+describe('参考素材堆叠与顶部抽屉', () => {
+  it('多张时堆叠最多叠 3 张、角标显示总数，悬停不向右展开，点击打开抽屉', () => {
     const onChange = vi.fn();
-    const files = [0, 1, 2].map(i => new File(['image'], `${i}.png`, { type: 'image/png' }));
+    const files = [0, 1, 2, 3].map(i => new File(['image'], `${i}.png`, { type: 'image/png' }));
     render(<PromptInput onSubmit={vi.fn()} providers={[hkKey]} providerAlias="hk" model="gpt-image-2" referenceImages={files} onReferenceImagesChange={onChange} />);
-    const items = screen.getAllByTestId('reference-stack-item');
-    const addNode = screen.getByTestId('reference-stack-add');
-    expect(items).toHaveLength(3);
-    expect(addNode.style.width).toBe('26px');
+    expect(screen.getAllByTestId('reference-stack-item')).toHaveLength(3);
+    expect(screen.getByTestId('reference-stack-count')).toHaveTextContent('4');
+    expect(screen.getByTestId('reference-stack-add')).toBeInTheDocument();
 
-    // 第 2 阶：悬停首图 → 同一个 addNode 形变为 48×60 卡片，顶部浮出无描边大图预览且位置跟随当前悬停图，中间出现 ⤢ 展开卡
-    fireEvent.mouseEnter(items[0]);
-    expect(screen.getByTestId('reference-stack-add')).toBe(addNode);
-    expect(addNode.style.width).toBe('48px');
-    expect(screen.getByTestId('reference-hover-preview')).toBeInTheDocument();
+    // 悬停：首图微上抬、顶部浮出大图预览，堆叠不展开、不出现 ×
+    const stack = screen.getByTestId('reference-drawer-expand');
+    fireEvent.mouseEnter(stack);
     expect(screen.getByTestId('reference-hover-preview').style.translate).toBe('16px -100%');
-    expect(screen.getByTestId('reference-drawer-expand')).toBeInTheDocument();
     expect(screen.getAllByTestId('reference-stack-item')[0].style.transform).toContain('scale(1.02)');
+    expect(screen.queryByRole('button', { name: /移除参考素材/ })).toBeNull();
 
-    // 第 3 阶：点击 ⤢ 展开卡 → 打开输入框顶部素材抽屉
-    fireEvent.click(screen.getByTestId('reference-drawer-expand'));
+    // 点击堆叠 → 打开输入框顶部素材抽屉
+    fireEvent.click(stack);
     expect(screen.getByTestId('reference-drawer')).toBeInTheDocument();
-    expect(screen.getAllByTestId('reference-drawer-item')).toHaveLength(3);
-    expect(screen.getByRole('button', { name: '全部 (3)' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '图片 (3)' })).toBeInTheDocument();
+    expect(screen.getAllByTestId('reference-drawer-item')).toHaveLength(4);
+    expect(screen.getByRole('button', { name: '全部 (4)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '图片 (4)' })).toBeInTheDocument();
 
-    // 点击 ⤡ 收起按钮回到左上角堆叠态
+    // 收起回到堆叠态
     fireEvent.click(screen.getByTestId('reference-drawer-collapse'));
     expect(screen.queryByTestId('reference-drawer')).toBeNull();
     expect(screen.getAllByTestId('reference-stack-item')).toHaveLength(3);
 
-    // 再次展开并点击清空全部素材
-    fireEvent.mouseEnter(screen.getAllByTestId('reference-stack-item')[0]);
+    // 再次展开并清空全部素材
     fireEvent.click(screen.getByTestId('reference-drawer-expand'));
     fireEvent.click(screen.getByTestId('reference-drawer-clear'));
+    expect(onChange).toHaveBeenCalledWith([]);
+    cleanup();
+  });
+
+  it('一张时没有角标，悬停出 ×，点击看大图', () => {
+    const onChange = vi.fn();
+    const file = new File(['image'], '0.png', { type: 'image/png' });
+    render(<PromptInput onSubmit={vi.fn()} providers={[hkKey]} providerAlias="hk" model="gpt-image-2" referenceImages={[file]} onReferenceImagesChange={onChange} />);
+    expect(screen.queryByTestId('reference-stack-count')).toBeNull();
+    expect(screen.queryByTestId('reference-drawer-expand')).toBeNull();
+    fireEvent.mouseEnter(screen.getByRole('button', { name: '查看参考图大图' }));
+    fireEvent.click(screen.getByRole('button', { name: '移除参考素材 1' }));
     expect(onChange).toHaveBeenCalledWith([]);
     cleanup();
   });

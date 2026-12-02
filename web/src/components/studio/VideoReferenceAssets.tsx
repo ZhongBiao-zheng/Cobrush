@@ -32,7 +32,7 @@ export function FirstLastFrames({
 }) {
   const canSwap = Boolean(frames.first || frames.last);
   return (
-    <div className="flex items-center gap-1.5 self-center shrink-0">
+    <div className="flex items-center gap-1.5 self-center shrink-0 px-1.5">
       <FixedSlot label="上传首帧" file={frames.first} accept="image/*" tilt="left"
         onPick={(f) => onChange({ ...frames, first: f })}
         onRemove={() => onChange({ ...frames, first: null })} />

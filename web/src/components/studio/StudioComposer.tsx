@@ -15,6 +15,9 @@ import { ErrorIcon } from '@/components/ui/icons';
 import { canvasAgentSetupNotice } from '@/components/agent/canvasAgentSetupNotice';
 import { shakeOnError, useAnimateOnChange } from '@/lib/motion';
 
+/** Agent 模式一次最多带的参考图（与输入框的上限一致）。 */
+const AGENT_MAX_REFS = 16;
+
 export function useStudioComposer(home = false) {
   const [location, navigate] = useLocation();
   const search = useSearch();
@@ -139,6 +142,14 @@ export function StudioComposer({ state, onOpenProviders, ...props }: {
     // 设置写入失败抖的是设置控件，不抖发送按钮。
     submitErrorKey: agent.error !== agent.settingsError ? agent.error : null,
   } : {};
+  // 图片和 Agent 共用参考图：两边各存一份草稿，切换时把当前这份带过去，换模式不丢已传的图。
+  const switchKind = (next: StudioInputMode) => {
+    if (props.onReferenceImagesChange) {
+      if (state.mode === 'image' && next === 'agent') state.setFiles((props.referenceImages ?? []).slice(0, AGENT_MAX_REFS));
+      if (state.mode === 'agent' && next === 'image') props.onReferenceImagesChange(state.files);
+    }
+    state.switchMode(next);
+  };
   // 报错行用 Collapse 从上沿展开，收起时保留最后一条文案播完退场。
   const lastError = useRef(agent.error);
   if (agent.error) lastError.current = agent.error;
@@ -160,6 +171,6 @@ export function StudioComposer({ state, onOpenProviders, ...props }: {
         >{notice.action === 'settings' ? '去设置' : '改为自动'}</Button>
       </p>}
     </Collapse>
-    <PromptInput {...props} {...agentProps} kind={state.mode} onKindChange={state.switchMode} inputRef={state.editor} />
+    <PromptInput {...props} {...agentProps} kind={state.mode} onKindChange={switchKind} inputRef={state.editor} />
   </div>;
 }

@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Toggle } from '@/components/ui/toggle';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
+import { useImeGuard } from '@/lib/ime';
 import { errorText } from '@/lib/errorText';
 import { notify } from '@/lib/notify';
 import type { CanvasAgentApproval, CanvasAgentMessage } from '@/schema/canvas';
@@ -289,6 +290,7 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
   const agent = useCanvasAgent(projectId, true);
   const { session, streaming, tool, pending, loading, outgoing, waitingForSession } = agent;
   const [text, setText] = useState('');
+  const ime = useImeGuard();
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
   const [skill, setSkill] = useState<string | null>(null);
   const { width: panelWidth, startResize, resizeByKey, panelRef } = useAgentPanelWidth();
@@ -466,7 +468,7 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+    if (event.key !== 'Enter' || event.shiftKey || ime.isComposing(event)) return;
     event.preventDefault();
     void submit();
   }
@@ -673,6 +675,7 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
           value={text}
           onChange={event => setText(event.target.value)}
           onKeyDown={onKeyDown}
+          {...ime.compositionProps}
           rows={3}
           placeholder={awaiting ? AWAITING_HINT : '描述你想在画布上做什么'}
           aria-label="给 Agent 的消息"

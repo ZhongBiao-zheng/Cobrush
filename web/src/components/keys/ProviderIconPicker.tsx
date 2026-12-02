@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Hint } from '@/components/ui/tooltip';
+import { useImeGuard } from '@/lib/ime';
 
 type Display = { provider?: string; base_url?: string | null; alias?: string };
 
@@ -29,6 +30,7 @@ export function ProviderIconPicker({ icon, display, defaultUrl, onChange }: {
   const [open, setOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const ime = useImeGuard();
   const [url, setUrl] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   // 每次选择、关闭弹层或发起新请求都换一个编号：请求回来时编号变了，说明用户已经另做了选择，结果丢弃。
@@ -102,7 +104,8 @@ export function ProviderIconPicker({ icon, display, defaultUrl, onChange }: {
           </TabsContent>
           <TabsContent value="url" className="space-y-2 py-1">
             <Input aria-label="图标网址" placeholder="https://" maxLength={2048} value={url ?? defaultUrl} onChange={event => setUrl(event.target.value)}
-              onKeyDown={event => { if (event.key === 'Enter' && address && !uploading) { event.preventDefault(); void run(() => fetchProviderIcon(address)); } }} />
+              {...ime.compositionProps}
+              onKeyDown={event => { if (event.key === 'Enter' && !ime.isComposing(event) && address && !uploading) { event.preventDefault(); void run(() => fetchProviderIcon(address)); } }} />
             <Button variant="outline" type="button" className="w-full" disabled={uploading || !address} onClick={() => void run(() => fetchProviderIcon(address))}>
               <SwapLabel active={uploading} on="获取中…" off="获取" />
             </Button>

@@ -1,4 +1,5 @@
 import { formatGenerationCost } from '@/lib/generationCost';
+import { useImeGuard } from '@/lib/ime';
 import { AddIcon, CloseIcon, FitScreenIcon, LoadingIcon, MinusIcon, type AppIcon } from '@/components/ui/icons';
 import { useCallback, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import type { KeyView } from '@/api/keys';
@@ -127,12 +128,14 @@ export function EditorComposer({ prompt, onPrompt, placeholder, chips, blocker, 
   blocker: string | null; error: string | null; cost: number | null; busy: boolean; generateLabel: string; saveOnly?: boolean;
   onGenerate: () => void; children?: ReactNode; promptDisabled?: boolean;
 }) {
+  const ime = useImeGuard();
   return <fieldset disabled={busy} className="contents">
     {children}
     <Textarea variant="bare" aria-label="编辑提示词" rows={2} value={prompt} placeholder={placeholder} disabled={promptDisabled}
       className="block w-full resize-none border-0 bg-transparent px-1 text-sm leading-6 text-foreground outline-none placeholder:text-muted-foreground"
       onChange={event => onPrompt(event.target.value)}
-      onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); if (!blocker) onGenerate(); } }} />
+      {...ime.compositionProps}
+      onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !ime.isComposing(event)) { event.preventDefault(); if (!blocker) onGenerate(); } }} />
     {error && <p role="alert" className="px-1 text-xs text-destructive">{error}</p>}
     <div className="flex flex-wrap items-center gap-2">
       {chips}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { cn } from '@/lib/utils';
+import { isImeKeyEvent } from '@/lib/ime';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
 
 export type ToolbarPopoverDirection = 'up' | 'down';
@@ -104,6 +105,8 @@ export function ToolbarPopover({
           // 关闭后焦点去哪由调用方决定（Esc 回触发器，点外面留在被点处）
           onCloseAutoFocus={event => event.preventDefault()}
           onEscapeKeyDown={event => {
+            // 输入法里按 Esc 是取消拼音，不是关弹层。
+            if (isImeKeyEvent(event)) { event.preventDefault(); return; }
             onEscapeKeyDown?.(event);
             if (event.defaultPrevented) return;
             const anchor = anchorRef.current;

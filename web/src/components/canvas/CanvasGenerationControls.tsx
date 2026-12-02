@@ -22,6 +22,7 @@ import {
 } from '@/components/studio/ToolbarPopover';
 import { QUALITY_LABELS, type ImageControlCaps, type Quality } from '@/lib/imageControlCaps';
 import { cn } from '@/lib/utils';
+import { isImeKeyEvent } from '@/lib/ime';
 import {
   AUDIO_SPEED_PRESETS,
   CUSTOM_VOICE_MAX_LENGTH,
@@ -476,7 +477,7 @@ export function CanvasAudioSettings({
                 onChange={event => setCustomVoiceDraft(event.target.value)}
                 onBlur={() => commitDrafts({ speed: false, instructions: false, customVoice: true })}
                 onKeyDown={event => {
-                  if (event.key === 'Enter') event.currentTarget.blur();
+                  if (event.key === 'Enter' && !isImeKeyEvent(event)) event.currentTarget.blur();
                 }}
                 className="mt-2 w-full"
               />

@@ -8,6 +8,7 @@ import { FolderPicker } from './FolderPicker';
 import { request } from '@/api/http';
 import { restoreTrash } from '@/api/trash';
 import { useRetained } from '@/components/ui/retained';
+import { useImeGuard } from '@/lib/ime';
 import { Lightbox } from '@/components/Lightbox';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
@@ -48,6 +49,7 @@ export function HistoryPanel({ onReference, onCanvas }: { onReference: Reference
   const [search, setSearch] = useState(false);
   const [draft, setDraft] = useState('');
   const [composing, setComposing] = useState(false);
+  const ime = useImeGuard();
   const latest = useRef<Position | null>(null);
   const dirty = useRef(false);
   useEffect(() => {
@@ -92,10 +94,11 @@ export function HistoryPanel({ onReference, onCanvas }: { onReference: Reference
         <SelectContent>{Object.entries(labels).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
       </Select>
       {search && <Input autoFocus aria-label="按提示词搜索" placeholder="按提示词搜索" value={draft}
-        onCompositionStart={() => setComposing(true)} onCompositionEnd={event => { setDraft(event.currentTarget.value); setComposing(false); }}
+        onCompositionStart={() => { ime.compositionProps.onCompositionStart(); setComposing(true); }}
+        onCompositionEnd={event => { ime.compositionProps.onCompositionEnd(); setDraft(event.currentTarget.value); setComposing(false); }}
         className="h-8 min-w-0 flex-1" onChange={event => setDraft(event.target.value)}
         onKeyDown={event => {
-          if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+          if (event.key !== 'Escape' || ime.isComposing(event)) return;
           event.preventDefault(); event.stopPropagation(); closeSearch();
         }} />}
       <Button variant="ghost" size="icon" aria-label={search ? '关闭搜索' : '搜索'} className="size-8 shrink-0"

@@ -1,6 +1,7 @@
 import * as React from 'react';
 
 import { cn } from '@/lib/utils';
+import { useImeGuard } from '@/lib/ime';
 import { FOCUS_RING } from './focus';
 import { Input } from './input';
 
@@ -48,7 +49,7 @@ export const EditableText = React.forwardRef<EditableTextHandle, EditableTextPro
   const inputRef = React.useRef<HTMLInputElement>(null);
   const pointerStart = React.useRef<{ x: number; y: number } | null>(null);
   const settled = React.useRef(false);
-  const composing = React.useRef(false);
+  const ime = useImeGuard();
   const blurredWhileComposing = React.useRef(false);
   const editing = draft !== null;
 
@@ -107,21 +108,21 @@ export const EditableText = React.forwardRef<EditableTextHandle, EditableTextPro
             className={cn('nodrag nowheel nopan col-start-1 row-start-1 min-w-8', sizeClass)}
             onChange={event => setDraft(event.target.value)}
             onPointerDown={event => event.stopPropagation()}
-            onCompositionStart={() => { composing.current = true; }}
+            onCompositionStart={ime.compositionProps.onCompositionStart}
             onCompositionEnd={event => {
-              composing.current = false;
+              ime.compositionProps.onCompositionEnd();
               if (!blurredWhileComposing.current) return;
               blurredWhileComposing.current = false;
               void commit(false, event.currentTarget.value);
             }}
             onBlur={() => {
               if (!window.document.hasFocus()) return;
-              if (composing.current) { blurredWhileComposing.current = true; return; }
+              if (ime.composing()) { blurredWhileComposing.current = true; return; }
               void commit(false);
             }}
             onKeyDown={event => {
               event.stopPropagation();
-              if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (ime.isComposing(event)) return;
               if (event.key === 'Enter') { event.preventDefault(); void commit(true); }
               else if (event.key === 'Escape') { event.preventDefault(); close(true); }
             }}

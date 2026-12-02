@@ -20,6 +20,8 @@ import {
   type CanvasMentionReference,
 } from '@/lib/canvasMentions';
 import { clamp, cn } from '@/lib/utils';
+import { editorText } from '@/lib/editorText';
+import { useImeGuard } from '@/lib/ime';
 import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, motionAvailable, prefersReducedMotion } from '@/lib/motion';
 import {
   CanvasMaterialHoverDetail,
@@ -79,7 +81,7 @@ export function CanvasPromptInput({
 }: CanvasPromptInputProps) {
   const editorRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
-  const composingRef = useRef(false);
+  const ime = useImeGuard();
   // 组合期间编辑器里已有拼音字母，但 value 要到 compositionend 才同步；占位文字靠它先藏起来。
   const [composing, setComposing] = useState(false);
   // 拖动中的 chip 按「引用哪个节点 + 同一节点的第几个」记：拖动期间编辑器可能重建 DOM，不能攥着元素本身。
@@ -275,16 +277,16 @@ export function CanvasPromptInput({
           onFocus?.();
         }}
         onInput={event => {
-          if (composingRef.current) return;
+          if (ime.composing()) return;
           syncVariableInput(event.currentTarget, event.target);
           syncFromEditor();
         }}
         onCompositionStart={() => {
-          composingRef.current = true;
+          ime.compositionProps.onCompositionStart();
           setComposing(true);
         }}
         onCompositionEnd={event => {
-          composingRef.current = false;
+          ime.compositionProps.onCompositionEnd();
           setComposing(false);
           syncVariableInput(event.currentTarget, event.target);
           syncFromEditor();
@@ -401,7 +403,8 @@ export function CanvasPromptInput({
         onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
           event.stopPropagation();
           if (variableInput(event.target)) return;
-          if (event.nativeEvent.isComposing) return;
+          // 输入法确认候选的 Enter、取消拼音的 Esc 都不是命令。
+          if (ime.isComposing(event)) return;
           if (mention && candidates.length) {
             if (event.key === 'ArrowDown') {
               event.preventDefault();
@@ -438,7 +441,8 @@ export function CanvasPromptInput({
           }
         }}
         onKeyUp={event => {
-          if (variableInput(event.target)) return;
+          // 拼音字母要到 compositionend 才同步，组合期间不按半成品过滤 @ 候选。
+          if (variableInput(event.target) || ime.isComposing(event)) return;
           if (
             mentionsEnabled
             && (event.key.length === 1 || event.key === 'Backspace' || event.key === 'Delete')
@@ -542,7 +546,7 @@ function CanvasMentionMenu({
     <div
       ref={menuRef}
       data-canvas-prompt-menu="true"
-      className="fixed z-20 max-h-60 w-72 overflow-y-auto rounded-xl border border-border bg-card p-1"
+      className="fixed z-50 max-h-60 w-72 overflow-y-auto rounded-xl border border-border bg-card p-1"
       style={{ left, top }}
       onPointerDown={(event: PointerEvent<HTMLDivElement>) => event.stopPropagation()}
     >
@@ -655,56 +659,10 @@ function mentionChip(reference: CanvasMentionReference): HTMLElement {
 }
 
 export function serializePromptEditor(editor: HTMLElement): string {
-  return serializeNodes(editor.childNodes).replace(/\uFEFF/g, '');
-}
-
-const BLOCK_TAGS = new Set(['DIV', 'P']);
-
-function isBlock(node: ChildNode): boolean {
-  return node instanceof HTMLElement && BLOCK_TAGS.has(node.tagName);
-}
-
-// 删提及、编辑残留都会留下空文本节点，判「前后还有没有内容」时要跳过它们。
-function isEmptyText(node: ChildNode): boolean {
-  return node.nodeType === Node.TEXT_NODE && !(node.textContent ?? '');
-}
-
-// 浏览器在 contenteditable 里按 Enter 不是插 "\n"：Chrome / Firefox 把一行包进 <div>，
-// 空行是 <div><br></div>，行首按 Enter 会把新空行放在行内文本前面（<div><br></div>abc）。
-// 块末尾的 <br> 只是让空行有高度的占位，不多占一行。所以：块与前面的内容之间、块与后面紧跟的
-// 行内内容之间各一个换行，占位 <br> 不算换行。漏掉块边界就是「按一次 Enter 不换行、按两次才换一行」。
-function serializeNodes(nodes: NodeListOf<ChildNode>): string {
-  const meaningful = Array.from(nodes).filter(node => !isEmptyText(node));
-  let value = '';
-  meaningful.forEach((node, index) => {
-    if (node.nodeType === Node.TEXT_NODE) {
-      value += node.textContent ?? '';
-      return;
-    }
-    if (!(node instanceof HTMLElement)) return;
-    if (node.dataset.promptVariable) {
-      value += node.dataset.promptVariable;
-      return;
-    }
-    if (node.dataset.subjectToken) { value += node.dataset.subjectToken; return; }
-    if (node.dataset.canvasMentionToken) {
-      value += node.dataset.canvasMentionToken;
-      return;
-    }
-    if (node.tagName === 'BR') {
-      if (index < meaningful.length - 1) value += '\n';
-      return;
-    }
-    if (isBlock(node)) {
-      if (index > 0) value += '\n';
-      value += serializeNodes(node.childNodes);
-      const next = meaningful[index + 1];
-      if (next && !isBlock(next)) value += '\n';
-      return;
-    }
-    value += serializeNodes(node.childNodes);
-  });
-  return value;
+  return editorText(editor.childNodes, element => element.dataset.promptVariable
+    || element.dataset.subjectToken
+    || element.dataset.canvasMentionToken
+    || null).replace(/\uFEFF/g, '');
 }
 
 function textBeforeCaret(editor: HTMLElement): string {

@@ -4,6 +4,7 @@ import { CloseIcon } from '@/components/ui/icons';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 
 import { cn } from '@/lib/utils';
+import { isImeKeyEvent } from '@/lib/ime';
 
 export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
@@ -52,6 +53,8 @@ export const DialogContent = React.forwardRef<
           if (dirty) event.preventDefault();
         }}
         onEscapeKeyDown={event => {
+          // 输入法里按 Esc 是取消拼音，不是关弹窗。
+          if (isImeKeyEvent(event)) { event.preventDefault(); return; }
           onEscapeKeyDown?.(event);
           if (!dirty || event.defaultPrevented) return;
           event.preventDefault();

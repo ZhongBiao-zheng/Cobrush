@@ -6,6 +6,7 @@ import { DEFAULT_HISTORY_FILTERS, type GenMode, type HistoryFilters, type TimeFi
 import { Input } from '@/components/ui/input';
 import { Segmented, SegmentedItem } from '@/components/ui/segmented';
 import { Button } from '@/components/ui/button';
+import { useImeGuard } from '@/lib/ime';
 
 const TIME_OPTS: { key: TimeFilter; label: string }[] = [
   { key: 'all', label: '全部' },
@@ -56,6 +57,7 @@ export function StudioQueryBar({
 }) {
   const [open, setOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const ime = useImeGuard();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const anchorRef = useRef<HTMLDivElement>(null);
 
@@ -99,8 +101,9 @@ export function StudioQueryBar({
           tabIndex={searchOpen ? 0 : -1}
           onChange={(e) => onChange({ ...filters, search: e.target.value })}
           onBlur={() => { if (!filters.search) setSearchOpen(false); }}
+          {...ime.compositionProps}
           onKeyDown={(e) => {
-            if (e.key !== 'Escape' || e.nativeEvent.isComposing) return;
+            if (e.key !== 'Escape' || ime.isComposing(e)) return;
             e.preventDefault();
             onChange({ ...filters, search: '' });
             setSearchOpen(false);

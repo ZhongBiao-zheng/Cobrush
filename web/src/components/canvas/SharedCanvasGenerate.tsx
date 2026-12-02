@@ -23,6 +23,7 @@ import { estimateGenerationCostForSubmission, formatGenerationCost } from '@/lib
 import type { JobParams } from '@/schema/jobs';
 import { errorText } from '@/lib/errorText';
 import { shakeOnError } from '@/lib/motion';
+import { useImeGuard } from '@/lib/ime';
 
 interface Choice {
   channel_id: string; model: string; name: string; mode: string; provider: string;
@@ -68,6 +69,7 @@ export function SharedCanvasGenerate({ peerKey, projectId, node, frozen, revisio
   const latestForm = useRef<{intent: string | null; prompt: string; count: number}>({intent: null, prompt: '', count: 1});
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const [open, setOpen] = useState(false);
+  const ime = useImeGuard();
   const draft = 'generation_draft' in node.data ? node.data.generation_draft : null;
   const mode = draft?.mode ?? (node.type === 'layer_stack' || node.type === 'image_edit' ? 'image' : node.type);
   const operation = node.type === 'image_edit' ? node.data.options.mode
@@ -208,9 +210,9 @@ export function SharedCanvasGenerate({ peerKey, projectId, node, frozen, revisio
           ? '当前供应商没有支持扩图的模型' : operation === 'layer_decomposition' ? '当前供应商没有支持图层拆分的模型' : '当前供应商没有可用模型'}
       </p>}
       {!loading && choices.length > 0 && original && !choice && <p className="text-xs text-muted-foreground">原模型为 {original}，请选择可用模型</p>}
-      <Textarea aria-label="提示词" value={prompt} onChange={event => setPrompt(event.target.value)} onKeyDown={event => {
+      <Textarea aria-label="提示词" value={prompt} onChange={event => setPrompt(event.target.value)} {...ime.compositionProps} onKeyDown={event => {
         // 与画布提示词框一致：⌘↵ / Ctrl+↵ 生成，Enter 换行，输入法组合期间不处理。
-        if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.nativeEvent.isComposing) return;
+        if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || ime.isComposing(event)) return;
         event.preventDefault();
         if (!loading && !pending && !disabled && choice) void submit();
       }} />

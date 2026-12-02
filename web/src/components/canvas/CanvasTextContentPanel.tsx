@@ -14,6 +14,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { MOTION_DURATION, MOTION_EASE, shakeOnError } from '@/lib/motion';
 import { routeChannel, storedAlias } from '@/lib/modelRoutes';
 import { cn } from '@/lib/utils';
+import { useImeGuard } from '@/lib/ime';
 import { canvasGenerationModelSupportsMode, normalizeCanvasTextParams } from '@/pages/canvasEditorModel';
 import type { CanvasGenerationDraft, CanvasNode } from '@/schema/canvas';
 
@@ -48,6 +49,7 @@ export function CanvasTextContentPanel({
   // 拼音组合中只改本地草稿：文档值绕一圈回来慢一拍，直接受控会打断输入法。
   const [localText, setLocalText] = useState<string | null>(null);
   const [focused, setFocused] = useState(false);
+  const ime = useImeGuard();
   const [selection, setSelection] = useState<TextRange | null>(null);
   const value = localText ?? text;
   const runState = canvasNodeRunState(node, context.jobsByRunId, context.jobsByResultNodeId);
@@ -187,10 +189,14 @@ export function CanvasTextContentPanel({
             setLocalText(event.target.value);
             if (!(event.nativeEvent as InputEvent).isComposing) context.updateText(node.id, event.target.value);
           }}
-          onCompositionEnd={event => context.updateText(node.id, event.currentTarget.value)}
+          onCompositionStart={ime.compositionProps.onCompositionStart}
+          onCompositionEnd={event => {
+            ime.compositionProps.onCompositionEnd();
+            context.updateText(node.id, event.currentTarget.value);
+          }}
           onSelect={event => rememberSelection(event.currentTarget)}
           onKeyDown={event => {
-            if (event.nativeEvent.isComposing || event.key !== 'Escape') return;
+            if (ime.isComposing(event) || event.key !== 'Escape') return;
             event.currentTarget.blur();
           }}
         />
@@ -217,8 +223,9 @@ export function CanvasTextContentPanel({
             disabled={busy}
             placeholder={selectedCount > 0 ? '这段怎么改？' : '怎么改？'}
             onChange={event => onInstructionChange(event.target.value)}
+            {...ime.compositionProps}
             onKeyDown={event => {
-              if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+              if (event.key !== 'Enter' || ime.isComposing(event)) return;
               event.preventDefault();
               if (!busy) submitRevision();
             }}

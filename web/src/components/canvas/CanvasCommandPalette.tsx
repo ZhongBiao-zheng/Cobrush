@@ -7,6 +7,7 @@ import {
 } from '@/components/ui/icons';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { cn } from '@/lib/utils';
+import { isImeKeyEvent, useImeGuard } from '@/lib/ime';
 import {
   canvasSearchEntries, filterCanvasCommands, searchCanvasNodes,
   type CanvasCommand, type CanvasMatchRange, type CanvasSearchEntry,
@@ -51,7 +52,7 @@ export function useCanvasCommandPalette(enabled: boolean, fallbackFocus: () => H
   useEffect(() => {
     function handleKey(event: globalThis.KeyboardEvent) {
       if (!enabledRef.current) return;
-      if (event.isComposing || event.keyCode === 229 || event.altKey || event.shiftKey || (!event.metaKey && !event.ctrlKey)) return;
+      if (isImeKeyEvent(event) || event.altKey || event.shiftKey || (!event.metaKey && !event.ctrlKey)) return;
       if (event.key.toLowerCase() !== 'k' && event.code !== 'KeyK') return;
       const target = event.target instanceof Element ? event.target : null;
       const inPalette = Boolean(target?.closest(`[${PALETTE_ATTRIBUTE}]`));
@@ -114,8 +115,11 @@ export function CanvasCommandPalette({
   onJumpToNode: (nodeId: string) => void;
 }) {
   const { open, setOpen, onCloseAutoFocus, markExecuted } = palette;
+  // 输入框显示 input；搜索只用上屏后的 query，拼音组合期间候选不跟着字母跳。
+  const [input, setInput] = useState('');
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
+  const ime = useImeGuard();
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const listId = useId();
@@ -129,6 +133,7 @@ export function CanvasCommandPalette({
   useLayoutEffect(() => {
     if (!open) return;
     setAvailableCommands(filterCanvasCommands(latest.current.commands, ''));
+    setInput('');
     setQuery('');
     setActive(0);
   }, [open]);
@@ -182,7 +187,7 @@ export function CanvasCommandPalette({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (ime.isComposing(event)) return;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       if (!items.length) return;
@@ -246,7 +251,7 @@ export function CanvasCommandPalette({
             <InputGroupAddon><SearchIcon aria-hidden="true" /></InputGroupAddon>
             <InputGroupInput
               ref={inputRef}
-              value={query}
+              value={input}
               placeholder="搜索节点或命令"
               role="combobox"
               aria-label="搜索节点或命令"
@@ -254,7 +259,18 @@ export function CanvasCommandPalette({
               aria-autocomplete="list"
               aria-controls={listId}
               aria-activedescendant={activeIndex >= 0 ? optionId(activeIndex) : undefined}
-              onChange={event => { setQuery(event.target.value); setActive(0); }}
+              onChange={event => {
+                setInput(event.target.value);
+                if (ime.composing()) return;
+                setQuery(event.target.value);
+                setActive(0);
+              }}
+              onCompositionStart={ime.compositionProps.onCompositionStart}
+              onCompositionEnd={event => {
+                ime.compositionProps.onCompositionEnd();
+                setQuery(event.currentTarget.value);
+                setActive(0);
+              }}
               onKeyDown={handleKeyDown}
             />
           </InputGroup>

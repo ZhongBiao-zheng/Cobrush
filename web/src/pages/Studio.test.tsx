@@ -1985,10 +1985,13 @@ describe('Studio video submission', () => {
       expect(editor.querySelector('[data-mention="视频1"]')).not.toBeNull();
       expect(editor.querySelector('[data-mention="音频1"]')).not.toBeNull();
     });
-    const panel = screen.getByTestId('reference-images-panel');
-    expect(panel.textContent).toContain('图1');
-    expect(panel.textContent).toContain('视频1');
-    expect(panel.textContent).toContain('音频1');
+    // 堆叠只叠前几张、角标显示总数；逐张的引用标签在顶部素材抽屉里
+    expect(screen.getByTestId('reference-stack-count')).toHaveTextContent('3');
+    fireEvent.click(screen.getByTestId('reference-drawer-expand'));
+    const drawer = screen.getByTestId('reference-drawer');
+    expect(drawer.textContent).toContain('图1');
+    expect(drawer.textContent).toContain('视频1');
+    expect(drawer.textContent).toContain('音频1');
     expect(fetchMock.mock.calls.filter(([calledUrl]) => String(calledUrl).startsWith('/api/raw'))).toHaveLength(2);
     expect(fetchMock).toHaveBeenCalledWith('https://cdn.example/reference.mp4', { credentials: 'omit' });
   });
@@ -2442,11 +2445,10 @@ describe('Studio 复刻生成资产', () => {
       ],
     })));
 
-    await waitFor(() => {
-      const panel = screen.getByTestId('reference-images-panel');
-      expect(panel.textContent).toContain('图1');
-      expect(panel.textContent).toContain('视频1');
-    });
+    await waitFor(() => expect(screen.getByTestId('reference-stack-count')).toHaveTextContent('2'));
+    fireEvent.click(screen.getByTestId('reference-drawer-expand'));
+    expect(screen.getByTestId('reference-drawer').textContent).toContain('图1');
+    expect(screen.getByTestId('reference-drawer').textContent).toContain('视频1');
     expect(fetchMock.mock.calls.some(([url]) => url === '/api/creation-assets/gen-1/inputs/1')).toBe(true);
     expect(readStudioDraft()?.videoMode).toBe('omni');
     expect(readStudioDraft()?.referenceVideos).toHaveLength(1);

@@ -7,6 +7,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import type { CanvasContentNode, CanvasContentVersion } from '@/schema/canvas';
 import type { CanvasNodeContextValue } from './CanvasEditorViews';
 import { Hint } from '@/components/ui/tooltip';
+import { useImeGuard } from '@/lib/ime';
 
 export function CanvasFinalizationMenu({ node, content, context, disabled, onOverlayOpenChange }: {
   node: CanvasContentNode;
@@ -18,6 +19,7 @@ export function CanvasFinalizationMenu({ node, content, context, disabled, onOve
   // add = 新增类别并直接定稿当前图片后关掉；manage = 管理（删除 / 新增）类别。
   const [editing, setEditing] = useState<'add' | 'manage' | null>(null);
   const [name, setName] = useState('');
+  const ime = useImeGuard();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const categories = context.projectCategories ?? [];
@@ -87,7 +89,7 @@ export function CanvasFinalizationMenu({ node, content, context, disabled, onOve
           event.preventDefault();
           if (name.trim() && !busy) void addAndFinalize(name.trim());
         }}>
-          <Input autoFocus aria-label="类别名称" placeholder="类别名称" maxLength={24} value={name} disabled={busy} onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.nativeEvent.isComposing && event.key === 'Enter') event.preventDefault(); }} />
+          <Input autoFocus aria-label="类别名称" placeholder="类别名称" maxLength={24} value={name} disabled={busy} onChange={event => setName(event.target.value)} {...ime.compositionProps} onKeyDown={event => { if (event.key === 'Enter' && ime.isComposing(event)) event.preventDefault(); }} />
           <Button type="submit" disabled={busy || !name.trim() || (!categories.includes(name.trim()) && categories.length >= 40)}>定稿</Button>
         </form>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -107,7 +109,7 @@ export function CanvasFinalizationMenu({ node, content, context, disabled, onOve
           event.preventDefault();
           if (name.trim() && !busy) void save([...categories, name.trim()]);
         }}>
-          <Input aria-label="类别名称" placeholder="类别名称" maxLength={24} value={name} disabled={busy} onChange={event => setName(event.target.value)} onKeyDown={event => { if (event.nativeEvent.isComposing && event.key === 'Enter') event.preventDefault(); }} />
+          <Input aria-label="类别名称" placeholder="类别名称" maxLength={24} value={name} disabled={busy} onChange={event => setName(event.target.value)} {...ime.compositionProps} onKeyDown={event => { if (event.key === 'Enter' && ime.isComposing(event)) event.preventDefault(); }} />
           <Button type="submit" disabled={busy || !name.trim() || categories.length >= 40}>新增</Button>
         </form>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}

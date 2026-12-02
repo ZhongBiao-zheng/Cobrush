@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Slider } from '@/components/ui/slider';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ToolbarPopover, type ToolbarPopoverMenuProps } from './ToolbarPopover';
+import { isImeKeyEvent } from '@/lib/ime';
 
 export function WorkflowParameters({ inputs, params, onPatch, menuDirection = 'up', portalContainerRef }: {
   inputs: WorkflowInput[];
@@ -29,7 +30,7 @@ export function WorkflowParameters({ inputs, params, onPatch, menuDirection = 'u
   });
   if (!fields.length) return null;
   return <div ref={anchor} onKeyDown={event => {
-    if (event.key !== 'Escape' || !open || event.defaultPrevented) return;
+    if (event.key !== 'Escape' || !open || event.defaultPrevented || isImeKeyEvent(event)) return;
     event.stopPropagation();
     setOpen(false);
     anchor.current?.querySelector('button')?.focus();

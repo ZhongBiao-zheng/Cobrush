@@ -7,6 +7,7 @@ import { Hint } from '@/components/ui/tooltip';
 import { errorText } from '@/lib/errorText';
 import { notify } from '@/lib/notify';
 import { shakeOnError } from '@/lib/motion';
+import { useImeGuard } from '@/lib/ime';
 import { DEFAULT_STUDIO_SESSION_ID } from '@/pages/studioDraft';
 import type { StudioComposerState } from './StudioComposer';
 import { ToolbarPopover } from './ToolbarPopover';
@@ -28,6 +29,7 @@ export function StudioSessionControls({ agent, disabled = false }: {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<{ id: string; scope: 'header' | 'list'; draft: string } | null>(null);
   const [saving, setSaving] = useState(false);
+  const ime = useImeGuard();
   // 改名请求期间先显示新名；删除点下就藏起那一行，失败再放回。
   const [pendingTitle, setPendingTitle] = useState<{ id: string; title: string } | null>(null);
   const [hiddenIds, setHiddenIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -91,14 +93,16 @@ export function StudioSessionControls({ agent, disabled = false }: {
         value={editing.draft}
         onChange={event => setEditing(cur => cur ? { ...cur, draft: event.target.value } : null)}
         onBlur={() => void commitRename()}
+        {...ime.compositionProps}
         onKeyDown={event => {
-          if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void commitRename(); }
+          if (ime.isComposing(event)) return;
+          if (event.key === 'Enter') { event.preventDefault(); void commitRename(); }
           if (event.key === 'Escape') { event.preventDefault(); setEditing(null); }
         }}
         className="h-9 w-48 text-sm font-medium"
       />
     ) : (
-      <div className="group/title flex min-w-0 items-center gap-0.5">
+      <div className="flex min-w-0 items-center gap-0.5">
         <Button ref={anchor} variant="ghost" aria-label="切换对话" aria-expanded={open}
           className="h-9 min-w-0 shrink gap-1 rounded-full px-2 text-base font-semibold" onClick={() => setOpen(!open)}>
           {/* 换对话时标题 150ms 淡入（文案换态），重命名不重播 */}
@@ -111,7 +115,7 @@ export function StudioSessionControls({ agent, disabled = false }: {
               size="icon"
               aria-label="重命名当前对话"
               onClick={() => startRename(current.session_id, current.title, 'header')}
-              className="size-8 shrink-0 rounded-full text-muted-foreground opacity-0 transition-[opacity,background-color,color] duration-150 hover:text-foreground group-hover/title:opacity-100 group-focus-within/title:opacity-100 [@media(hover:none)]:opacity-100"
+              className="size-8 shrink-0 rounded-full text-muted-foreground transition-colors duration-150 hover:text-foreground"
             >
               <EditIcon size="sm" />
             </Button>
@@ -142,8 +146,10 @@ export function StudioSessionControls({ agent, disabled = false }: {
                   value={editing.draft}
                   onChange={event => setEditing(cur => cur ? { ...cur, draft: event.target.value } : null)}
                   onBlur={() => void commitRename()}
+                  {...ime.compositionProps}
                   onKeyDown={event => {
-                    if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void commitRename(); }
+                    if (ime.isComposing(event)) return;
+                    if (event.key === 'Enter') { event.preventDefault(); void commitRename(); }
                     if (event.key === 'Escape') { event.preventDefault(); setEditing(null); }
                   }}
                   className="h-8 text-sm"
