@@ -48,15 +48,38 @@ def needs_upgrade(payload):
 
 
 def version(payload):
-    # UNVERIFIED: 真机 schema 核对 (§1): data.version.
+    # schema "version"（CLI 1.5.1 实测）：data.version。
     return string(data(payload).get("version"))
 
 
+def credit_number(value) -> int:
+    """积分在 auth account 里是字符串（如 "2860"），按非负整数解析。"""
+    if type(value) is int and value >= 0:
+        return value
+    if isinstance(value, str):
+        try:
+            number = float(value.strip())
+        except ValueError:
+            number = -1
+        if number >= 0:
+            return int(number)
+    raise CliError(UPDATE)
+
+
 def account(payload):
-    # UNVERIFIED: 真机 schema 核对 (§2, §10): membership, credits, creditsExpiring, space.
+    # schema "auth account"（CLI 1.5.1 实测）：availableCredits（字符串）或 credits.available；
+    # 会员看 vipLevel / isVip；没有「当前空间」字段。字段值的具体写法待登录后真实输出核对。
     info = data(payload)
-    return {"membership": string(info.get("membership")), "credits": amount(info.get("credits")),
-            "credits_expiring": info.get("creditsExpiring")}, info.get("space")
+    credits = obj(info.get("credits"))
+    available = info.get("availableCredits", credits.get("available"))
+    details = credits.get("details")
+    expiring = next((obj(row).get("expiresAt") for row in details if obj(row).get("expiresAt")),
+                    None) if isinstance(details, list) else None
+    level = info.get("vipLevel")
+    membership = (level if isinstance(level, str) and level.strip()
+                  else "会员" if info.get("isVip") is True else "非会员" if info.get("isVip") is False else "")
+    return {"membership": membership, "credits": credit_number(available),
+            "credits_expiring": expiring}, None
 
 
 def login_status(payload):
@@ -73,13 +96,15 @@ def challenge(payload):
 
 
 def models(payload, modality):
-    # UNVERIFIED: 真机 schema 核对 (§4, §10): data.models[].id/name.
-    rows = data(payload).get("models")
+    # schema "model ls"（CLI 1.5.1 实测）：data.items[].model（canonical ID）/ displayName（可缺省）。
+    rows = data(payload).get("items")
     if not isinstance(rows, list):
         raise CliError(UPDATE)
     result = []
     for row in rows:
-        identifier, name = string(obj(row).get("id")), string(obj(row).get("name"))
+        identifier = string(obj(row).get("model"))
+        label = obj(row).get("displayName")
+        name = label if isinstance(label, str) and label.strip() else identifier
         if identifier == "seedance_2.5_draft" or "样片" in name:
             continue
         result.append(dict(id=identifier, name=name, modality=modality,
@@ -92,7 +117,7 @@ def project_id(payload):
 
 
 def resource_id(payload):
-    # UNVERIFIED: 真机 schema 核对 (§5): resource upload data.resourceId.
+    # schema "resource upload"（CLI 1.5.1 实测）：data.resourceId。
     return string(data(payload).get("resourceId"))
 
 
@@ -101,12 +126,15 @@ def node_id(payload):
 
 
 def credits(payload):
-    # UNVERIFIED: 真机 schema 核对 (§6): data.totalCredits.
+    # schema "node quote"（CLI 1.5.1 实测）：data.totalMaxCredits；逐项 items[].error 有值说明该项报不出价。
     info = data(payload)
     if info.get("reason") == "occupancy_unknown" or confirmation(payload).get("reason") == "occupancy_unknown":
         raise CliError(NO_QUOTE)
+    items = info.get("items")
+    if isinstance(items, list) and any(obj(row).get("error") for row in items):
+        raise CliError(NO_QUOTE)
     try:
-        return amount(info.get("totalCredits"))
+        return amount(info.get("totalMaxCredits"))
     except CliError:
         raise CliError(NO_QUOTE) from None
 
@@ -122,8 +150,13 @@ def new_ceiling(payload):
         return None
 
 
+def credit_token(payload):
+    # schema "node confirm"（CLI 1.5.1 实测）：data.creditConfirmationToken。只在内存里用，不写日志和 Job。
+    return string(data(payload).get("creditConfirmationToken"))
+
+
 def submission_id(payload):
-    # UNVERIFIED: 真机 schema 核对 (§7, §10): data.submission.submitId; batch run uses items[].
+    # schema "node run"（CLI 1.5.1 实测）：data.items[].submitId；create --run 的回执在 data.submission。
     info = data(payload)
     if "submission" in info:
         return obj(info["submission"]).get("submitId")
@@ -140,7 +173,7 @@ def operation(payload):
 
 
 def outputs(payload):
-    # UNVERIFIED: 真机 schema 核对 (§7, §10): resources[].resourceId, serviceCode.
+    # schema "operation wait"（CLI 1.5.1 实测）：data.state、data.resources[].resourceId / state / serviceCode。
     rows = data(payload).get("resources")
     if not isinstance(rows, list):
         raise CliError("即梦未返回资源列表，可在即梦「Cobrush」画布查看")
@@ -155,7 +188,7 @@ def operation_error(payload):
 
 
 def download_receipt(payload):
-    # UNVERIFIED: 真机 schema 核对 (§7, §10): data.bytes/sha256.
+    # schema "resource download"（CLI 1.5.1 实测）：data.size / sha256（必有）。缺项仍跳过比对，靠媒体校验。
     info = data(payload)
-    return (amount(info["bytes"]) if info.get("bytes") is not None else None,
+    return (amount(info["size"]) if info.get("size") is not None else None,
             string(info["sha256"]) if info.get("sha256") is not None else None)

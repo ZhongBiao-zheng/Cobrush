@@ -24,11 +24,12 @@ step = steps[min(index, len(steps) - 1)]
 time.sleep(step.get("sleep", 0))
 payload = step.get("payload", {"data": step.get("data", {})})
 if step.get("accept_submit"):
-    payload = {"data": {"submission": {"submitId": args[args.index("--submit-id") + 1]}}}
+    payload = {"data": {"items": [{"nodeId": args[args.index("--node-id") + 1], "state": "accepted", "resources": [],
+                                    "submitId": args[args.index("--submit-id") + 1]}]}}
 if "file" in step:
     raw = base64.b64decode(step["file"])
     Path(args[args.index("--output") + 1]).write_bytes(raw)
-    payload = step.get("payload", {"data": {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}})
+    payload = step.get("payload", {"data": {"resourceId": "out", "path": "p", "size": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}})
 if step.get("challenge"):
     payload = {"data": {"status": "authorization_required", "challenge": {
         "verificationUri": "https://example.test/auth", "userCode": "ABCD",

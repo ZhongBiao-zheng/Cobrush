@@ -446,7 +446,7 @@ export function videoControlCaps(
   if (p === 'jimeng_cli') {
     const spec = jimengCaps('video', modelId);
     return { ...STANDARD_CAPS, known: !!spec, maxCount: 1, modes: spec?.multimodal === false ? ['firstlast'] : ['firstlast', 'omni'],
-      ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+      ratios: spec?.ratios ?? ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
       resolutions: spec?.resolutions ?? ['720p'], durations: durationRange(spec?.min_duration ?? 5, spec?.max_duration ?? 5),
       maxFrames: spec?.max_frames === 1 ? 1 : 2, supportsReferenceVideo: false, supportsReferenceAudio: false };
   }

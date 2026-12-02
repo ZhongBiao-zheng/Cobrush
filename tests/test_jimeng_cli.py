@@ -35,7 +35,7 @@ def test_discovery(tmp_path, monkeypatch):
 
 def test_status(fake):
     calls = fake(version=[{"data": {"version": "1.5.1"}}],
-                 **{"auth account": [{"exit": 11}, {"data": {"membership": "VIP", "credits": 0}}]})
+                 **{"auth account": [{"exit": 11}, {"data": {"userId": 1, "vipLevel": "VIP", "availableCredits": "0"}}]})
     assert not cli.status()["logged_in"]
     assert cli.status()["error"] is None
     assert len(calls()) == 2
@@ -98,7 +98,7 @@ def test_errors(exit_code, code, category):
 
 def test_busy(fake):
     busy = {"exit": 1, "payload": {"error": {"code": 40020}}}
-    calls = fake(**{"node quote": [busy, {"data": {"totalCredits": 2}}], "node run": [busy]})
+    calls = fake(**{"node quote": [busy, {"data": {"totalMaxCredits": 2}}], "node run": [busy]})
     assert contract.credits(cli.run(["node", "quote"], timeout=5).checked()) == 2
     assert cli.run(["node", "run"], timeout=5).exit_code == 1
     assert len(calls()) == 3

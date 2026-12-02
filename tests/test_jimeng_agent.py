@@ -72,7 +72,7 @@ def test_changed_quote_keeps_auto_approval_pending(fake, supplier):
     from character_workflow.lib import canvas_agent_runtime as runtime, studio_agent as studio
     from character_workflow.lib import studio_agent_sessions as sessions
 
-    calls = fake(**scenario(**{"node quote": [{"data": {"totalCredits": n}} for n in (4, 7)]}))
+    calls = fake(**scenario(**{"node quote": [{"data": {"totalMaxCredits": n}} for n in (4, 7)]}))
     session = sessions.create({"permission_mode": "auto"})
     workspace = studio.StudioWorkspace(session.session_id, lambda jid: None)
     args = {"kind": "image", "alias": supplier.alias, "model": "model-i", "prompt": "猫"}
@@ -140,7 +140,7 @@ def test_canvas_agent_stale_refresh_without_session_lock(fake, supplier, monkeyp
     from character_workflow.lib.file_lock import try_file_lock
     from tests.fakes.jimeng_provider import canvas_draft
 
-    calls = fake(**scenario(**{"node quote": [{"data": {"totalCredits": n}} for n in (4, 9)]}))
+    calls = fake(**scenario(**{"node quote": [{"data": {"totalMaxCredits": n}} for n in (4, 9)]}))
     pid = canvas_draft(supplier)
     session = sessions.create_canvas_agent_session(pid, "确认")
     workspace = agent.CanvasWorkspace(pid, session.session_id)

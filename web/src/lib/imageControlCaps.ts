@@ -127,8 +127,8 @@ export function imageControlCaps(
   };
   if (provider === 'jimeng_cli') {
     const spec = jimengCaps('image', modelId);
-    return { family: 'standard', minCount: spec?.min_count ?? 1, maxCount: 4, known: !!spec,
-      ratios: spec ? ['1:1', '3:4', '16:9', '4:3', '9:16', '2:3', '3:2', '21:9'] : ['1:1'],
+    return { family: 'standard', minCount: spec?.min_count ?? 1, maxCount: spec?.max_count ?? 4, known: !!spec,
+      ratios: spec ? (spec.ratios ?? ['1:1', '3:4', '16:9', '4:3', '9:16', '2:3', '3:2', '21:9']) : ['1:1'],
       resolutions: (spec?.resolutions ?? ['2K']) as Resolution[], showResolution: true,
       showCustomSize: false, showAutoSize: false, qualities: null, sizeKind: 'ratio',
       complexities: null, gifOutput: false, transparentBackground: false };

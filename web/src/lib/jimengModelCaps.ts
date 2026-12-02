@@ -10,7 +10,9 @@ export function rememberJimengModels(keys: KeyView[]) {
 }
 interface Caps {
   resolutions: string[];
+  ratios?: string[];
   min_count?: number;
+  max_count?: number;
   max_frames?: number;
   multimodal?: boolean;
   min_duration?: number;

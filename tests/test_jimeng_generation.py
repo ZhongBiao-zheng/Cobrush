@@ -23,8 +23,10 @@ def scenario(kind="image", **overrides):
     return {"canvas create": [{"data": {"project": {"projectId": "P"}}}],
             "resource upload": [{"data": {"resourceId": "R1"}}, {"data": {"resourceId": "R2"}}],
             "node create": [{"data": {"node": {"nodeId": "N"}}}],
-            "node quote": [{"data": {"totalCredits": 4}}],
-            "auth account": [{"data": {"credits": 10, "membership": "VIP"}}],
+            "node quote": [{"data": {"totalMaxCredits": 4, "draftVersion": 1, "items": [{"nodeId": "N", "maxCredits": 4}]}}],
+            "auth account": [{"data": {"userId": 1, "availableCredits": "10", "vipLevel": "VIP"}}],
+            "node confirm": [{"data": {"creditConfirmationToken": "token-secret", "creditCeiling": 4,
+                                       "expiresAt": "2026-12-02T10:00:00Z"}}],
             "node run": [{"accept_submit": True}],
             "operation wait": [{"exit": 20}, {"data": {"state": "succeeded", "resources": [
                 {"state": "succeeded", "resourceId": "output"}]}}],
@@ -71,8 +73,12 @@ def test_quote_image_job(fake, supplier, monkeypatch):
     create, = matching(calls, "node", "create")
     assert "--run" not in create and create[create.index("--count") + 1] == "3"
     assert [create[create.index(flag) + 1] for flag in ("--mode", "--resolution", "--ratio")] == ["t2i", "3K", "16:9"]
+    confirm, = matching(calls, "node", "confirm")
+    assert confirm[confirm.index("--credit-ceiling") + 1] == "4" and confirm[confirm.index("--node-id") + 1] == "N"
     run, = matching(calls, "node", "run")
-    assert "--wait" not in run and run[run.index("--credit-ceiling") + 1] == "4"
+    assert "--wait" not in run and "--credit-ceiling" not in run
+    assert run[run.index("--credit-token") + 1] == "token-secret"
+    assert "token-secret" not in json.dumps(jobs.read_job(job.job_id).model_dump(mode="json"))
     assert len(matching(calls, "operation", "wait")) == 2
 
 
@@ -100,7 +106,7 @@ def test_modes(fake, supplier, kind, refs, frame, mode):
 
 
 def test_cancel_quote_and_unknown_price(fake, supplier):
-    calls = fake(**scenario(**{"node quote": [{"data": {"totalCredits": 0}}, {"data": {}}]}))
+    calls = fake(**scenario(**{"node quote": [{"data": {"totalMaxCredits": 0}}, {"data": {}}]}))
     quote = routes.quote_jimeng(body())
     assert quote["credits"] == 0
     before_delete = calls()
@@ -139,7 +145,7 @@ def test_digest_and_age(fake, supplier):
 
 
 def test_ceiling(fake, supplier):
-    calls = fake(**scenario(**{"node run": [{"exit": 10, "payload": {"creditConfirmation": {"minimumCreditCeiling": 9}}}]}))
+    calls = fake(**scenario(**{"node confirm": [{"exit": 10, "payload": {"creditConfirmation": {"minimumCreditCeiling": 9}}}]}))
     request = body()
     job = create_job(request, routes.quote_jimeng(request))
     with pytest.raises(job_runner.JobRunnerError, match="即梦报价已变为 9 积分，请重新生成"):
@@ -151,8 +157,9 @@ def test_ceiling(fake, supplier):
         routes.requery_studio_job(job.job_id, background)
     assert refused.value.status_code == 409 and not background.tasks
     assert jobs.read_job(job.job_id).status == "failed"
-    assert len(matching(calls, "node", "create")) == len(matching(calls, "node", "run")) == 1
-    assert not matching(calls, "operation", "wait")
+    # 报价变了在 node confirm 就被拒，node run 一次都不会发。
+    assert len(matching(calls, "node", "create")) == len(matching(calls, "node", "confirm")) == 1
+    assert not matching(calls, "node", "run") and not matching(calls, "operation", "wait")
 
 
 def test_resume_after_process_exit(fake, supplier, monkeypatch):
@@ -233,7 +240,7 @@ def test_recreate_unavailable_project(fake, supplier):
     calls = fake(**scenario(**{
         "canvas create": [{"data": {"project": {"projectId": pid}}} for pid in ("gone", "new")],
         "node quote": [{"exit": 1, "payload": {"error": {"code": 20009}}},
-                       {"data": {"totalCredits": 7}}],
+                       {"data": {"totalMaxCredits": 7}}],
     }))
     quote = routes.quote_jimeng(body())
     assert quote["credits"] == 7
@@ -243,7 +250,7 @@ def test_recreate_unavailable_project(fake, supplier):
     assert quotes._read(quotes._path(quote["quote_id"]))["project_id"] == "new"
 
 
-@pytest.mark.parametrize("submission,receipt", [({}, {"data": {}}), ({"submission": {"submitId": "different"}}, None)])
+@pytest.mark.parametrize("submission,receipt", [({}, {"data": {}}), ({"items": [{"submitId": "different"}]}, None)])
 def test_success_with_optional_receipt_fields(fake, supplier, submission, receipt, caplog):
     calls = fake(**scenario(**{
         "node run": [{"data": submission}],
@@ -331,7 +338,7 @@ def test_group_start_does_not_partially_confirm(fake, supplier):
 
 
 @pytest.mark.parametrize("receipt,message", [
-    ({"bytes": 1}, "下载结果校验失败"), ({"sha256": "incorrect"}, "下载结果校验失败"),
+    ({"size": 1}, "下载结果校验失败"), ({"sha256": "incorrect"}, "下载结果校验失败"),
     (None, "可在即梦「Cobrush」画布查看"),
 ])
 def test_completed_operation_validates_present_fields(fake, supplier, receipt, message):

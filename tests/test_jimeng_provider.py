@@ -22,9 +22,9 @@ def test_models_and_write_boundary(fake, supplier):
     db["provider"].update(access_key=123, auth_source="obsolete", base_url={})
     path.write_text(json.dumps(db))
     assert keys.read_keys_db().keys[0].access_key == ""
-    fake(**{"model ls": [{"data": {"models": [{"id": "actual-image-id", "name": "Seedream 5.5"}]}},
-                          {"data": {"models": [{"id": "actual-video-id", "name": "视频"},
-                                              {"id": "seedance_2.5_draft", "name": "样片"}]}}]})
+    fake(**{"model ls": [{"data": {"items": [{"type": "image", "model": "actual-image-id", "displayName": "Seedream 5.5", "modes": []}]}},
+                          {"data": {"items": [{"type": "video", "model": "actual-video-id", "displayName": "视频", "modes": []},
+                                              {"type": "video", "model": "seedance_2.5_draft", "displayName": "样片", "modes": []}]}}]})
     assert [m.id for m in routes.get_jimeng_models(True)["models"]] == ["actual-image-id", "actual-video-id"]
     from character_workflow.lib.canvas_model_catalog import model_rows
     assert [row["model"] for row in model_rows("image")] == ["actual-image-id"]
