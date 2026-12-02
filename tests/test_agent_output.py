@@ -180,7 +180,7 @@ async def test_repair_respects_cost_confirmation_and_never_starts_another_repair
     failed = receipt("failed", "run_generation", args, "参数错误：提交失败")
     ws.mutate(lambda s, _: {"history": [*s.history, *failed]})
     row = {"index": 0, "node_id": "hero", "count": 1, "title": "猫", "model": "fixture", "estimate_cny": 100}
-    monkeypatch.setattr(runtime, "generation_quote", lambda *a: {"rows": [row], "digests": {}})
+    monkeypatch.setattr(runtime, "generation_quote", lambda *a, **_k: {"rows": [row], "digests": {}})
     monkeypatch.setattr(studio, "estimate_rows", lambda *a: [row])
     paused, requests = await replay(ws, monkeypatch, [
         _chat_text("画好了"), calls(("expensive", "run_generation", args))])
@@ -392,7 +392,7 @@ async def test_repair_batch_buys_only_missing_item_across_approval(monkeypatch, 
     monkeypatch.setattr(output, "read_canvas_document", lambda _: SimpleNamespace(nodes=[SimpleNamespace(id="hero")]))
     rows = [{"index": i, "node_id": node, "count": 1, "title": node, "model": "fixture",
              "estimate_cny": price} for i, (node, price) in enumerate([("a", 100), ("b", 1)])]
-    monkeypatch.setattr(runtime, "generation_quote", lambda *a: {"rows": rows, "digests": {}})
+    monkeypatch.setattr(runtime, "generation_quote", lambda *a, **_k: {"rows": rows, "digests": {}})
     monkeypatch.setattr(studio, "estimate_rows", lambda *a: rows)
     monkeypatch.setattr(studio, "check_models", lambda *_: None)
     monkeypatch.setattr(studio, "item_estimate", lambda *_: 1)
