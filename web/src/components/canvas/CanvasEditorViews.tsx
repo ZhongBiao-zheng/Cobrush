@@ -1142,23 +1142,51 @@ export interface CanvasPanelPlacement {
   top: number;
   width: number;
   maxHeight: number;
-  side: 'below';
+  side: 'below' | 'above' | 'right' | 'left';
 }
 
-/** 面板跟随节点底边，碰到可视区边缘时停在边缘。 */
+/**
+ * 面板默认贴节点下方，碰到可视区边缘时停在边缘。
+ * 下方会盖住别的节点（obstacles）时依次试上方、右侧、左侧：这三处要整块放进可视区且不压节点，
+ * 都不行才回到下方。reservedAbove 是节点上方标题条与工具条占的高度，放上方时一起让开。
+ * previousSide 是当前所在的一侧：它仍放得下、不压节点就留在原处，面板变高、平移时不来回跳。
+ */
 export function placeCanvasGenerationPanel(
   anchor: CanvasPanelRect,
   bounds: CanvasPanelRect,
   panelHeight: number,
+  obstacles: readonly CanvasPanelRect[] = [],
+  reservedAbove = 0,
+  previousSide: CanvasPanelPlacement['side'] = 'below',
 ): CanvasPanelPlacement {
   const gap = CANVAS_GENERATION_PANEL_GAP;
   const width = Math.min(CANVAS_GENERATION_PANEL_WIDTH, Math.max(1, bounds.width - gap * 2));
   const maxHeight = Math.max(160, bounds.height - gap * 2);
   const height = Math.min(panelHeight > 0 ? panelHeight : maxHeight, maxHeight);
   const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), Math.max(low, high));
-  const left = clamp(anchor.left + anchor.width / 2 - width / 2, bounds.left + gap, bounds.right - gap - width);
-  const top = clamp(anchor.bottom + gap, bounds.top + gap, bounds.bottom - gap - height);
-  return { left, top, width, maxHeight, side: 'below' };
+  const centered = clamp(anchor.left + anchor.width / 2 - width / 2, bounds.left + gap, bounds.right - gap - width);
+  const below = {
+    left: centered, top: clamp(anchor.bottom + gap, bounds.top + gap, bounds.bottom - gap - height), side: 'below' as const,
+  };
+  const clear = ({ left, top }: { left: number; top: number }) => !obstacles.some(rect => (
+    left < rect.right && left + width > rect.left && top < rect.bottom && top + height > rect.top
+  ));
+  const fits = ({ left, top }: { left: number; top: number }) => (
+    left >= bounds.left + gap - 0.5 && left + width <= bounds.right - gap + 0.5
+    && top >= bounds.top + gap - 0.5 && top + height <= bounds.bottom - gap + 0.5
+  );
+  const besideTop = clamp(anchor.top, bounds.top + gap, bounds.bottom - gap - height);
+  const options: Array<{ left: number; top: number; side: CanvasPanelPlacement['side'] }> = [
+    below,
+    { left: centered, top: anchor.top - reservedAbove - gap - height, side: 'above' },
+    { left: anchor.right + gap, top: besideTop, side: 'right' },
+    { left: anchor.left - gap - width, top: besideTop, side: 'left' },
+  ];
+  // 下方允许贴着可视区边缘收进来；其余三处必须整块放得下，否则会压到节点自己。
+  const usable = (option: typeof options[number]) => clear(option) && (option.side === 'below' || fits(option));
+  const previous = options.find(option => option.side === previousSide);
+  const chosen = previous && usable(previous) ? previous : options.find(usable) ?? below;
+  return { ...chosen, width, maxHeight };
 }
 
 /** 画布外框上的常驻控件占了哪几条边。
@@ -1275,6 +1303,18 @@ function canvasNodeGeometry(state: ReactFlowState, nodeId: string) {
   return `${x},${y},${node.measured.width ?? 0},${node.measured.height ?? 0}`;
 }
 
+/** 生成面板要避让的其他节点，画布坐标；分组框（本来就套着节点）、占位与隐藏节点不算。 */
+function canvasPanelObstacles(state: ReactFlowState, nodeId: string) {
+  const rects: Array<{ x: number; y: number; width: number; height: number }> = [];
+  for (const node of state.nodeLookup.values()) {
+    if (node.id === nodeId || node.hidden || node.type !== 'canvasNode') continue;
+    if ((node.data as { domain?: { type?: string } }).domain?.type === 'group') continue;
+    const { width, height } = node.measured;
+    if (width && height) rects.push({ ...node.internals.positionAbsolute, width, height });
+  }
+  return rects;
+}
+
 /** 生成面板挂在画布区域上，不再挂在节点里面。
  *
  *  原实现是 React Flow 节点的子元素，靠 scale(1/zoom) 反缩放对抗画布缩放。两个后果：
@@ -1357,7 +1397,10 @@ export function CanvasNodeFloatingPanel({
     const panel = panelRef.current;
     if (!anchor || !panel || hiddenWhileDragging) return;
     // 外层节点不会随进场动效缩放。测量、视口原点和面板尺寸只在布局变化时重读。
+    // 要避让的其他节点也只在这里读：拖动别的节点不会让面板跟着跳，平移缩放时按同一份几何换算。
     const shell = anchor.closest<HTMLElement>('.react-flow__node') ?? anchor;
+    // 选中（或节点自己移动、变尺寸）时 effect 重跑，从下方重新挑；之后沿用当前一侧。
+    let side: CanvasPanelPlacement['side'] = 'below';
     const measure = () => {
       const measured = surface && canvasChromeInsetBounds(surface);
       const bounds = measured?.width && measured.height ? measured : {
@@ -1371,19 +1414,37 @@ export function CanvasNodeFloatingPanel({
       const origin = surface?.getBoundingClientRect();
       const fx = frame?.left ?? 0, fy = frame?.top ?? 0;
       const height = panel.offsetHeight;
-      const base = placeCanvasGenerationPanel(rect, bounds, height);
+      const obstacles = canvasPanelObstacles(state, nodeId);
+      // 节点上方的标题条随缩放变化，工具条是固定屏幕尺寸；放上方时两者都要让开。
+      const headerTop = shell.querySelector('header')?.getBoundingClientRect().top ?? rect.top;
+      const toolbarTop = [...document.querySelectorAll('.react-flow__node-toolbar')]
+        .find(element => element.getAttribute('data-id')?.split(' ').includes(nodeId))
+        ?.getBoundingClientRect().top ?? rect.top;
+      const placeAt = ([x, y, zoom]: readonly number[]) => {
+        const scale = zoom / oz;
+        const left = fx + x + (rect.left - fx - ox) * scale;
+        const top = fy + y + (rect.top - fy - oy) * scale;
+        const width = rect.width * scale, heightScaled = rect.height * scale;
+        const screen = obstacles.map(node => {
+          const nodeLeft = fx + x + node.x * zoom, nodeTop = fy + y + node.y * zoom;
+          const nodeWidth = node.width * zoom, nodeHeight = node.height * zoom;
+          return { left: nodeLeft, top: nodeTop, width: nodeWidth, height: nodeHeight,
+            right: nodeLeft + nodeWidth, bottom: nodeTop + nodeHeight };
+        });
+        const reservedAbove = Math.max((rect.top - headerTop) * scale, rect.top - toolbarTop, 0);
+        const placement = placeCanvasGenerationPanel({ left, top, width, height: heightScaled,
+          right: left + width, bottom: top + heightScaled }, bounds, height, screen, reservedAbove, side);
+        side = placement.side;
+        return placement;
+      };
+      const base = placeAt(state.transform);
       panel.style.left = `${base.left - (origin?.left ?? 0)}px`;
       panel.style.top = `${base.top - (origin?.top ?? 0)}px`;
       panel.style.removeProperty('transform');
       setPlacement(current => current?.width === base.width && current.maxHeight === base.maxHeight
         ? current : { width: base.width, maxHeight: base.maxHeight });
-      return ([x, y, zoom]: readonly number[]) => {
-        const scale = zoom / oz;
-        const left = fx + x + (rect.left - fx - ox) * scale;
-        const top = fy + y + (rect.top - fy - oy) * scale;
-        const width = rect.width * scale, heightScaled = rect.height * scale;
-        const moved = placeCanvasGenerationPanel({ left, top, width, height: heightScaled,
-          right: left + width, bottom: top + heightScaled }, bounds, height);
+      return (transform: readonly number[]) => {
+        const moved = placeAt(transform);
         panel.style.transform = `translate3d(${moved.left - base.left}px, ${moved.top - base.top}px, 0)`;
       };
     };
@@ -1401,7 +1462,7 @@ export function CanvasNodeFloatingPanel({
       observer.disconnect();
       window.removeEventListener('resize', place);
     };
-  }, [anchor, surface, flowStore, geometry, hiddenWhileDragging]);
+  }, [anchor, surface, flowStore, geometry, hiddenWhileDragging, nodeId]);
 
   return createPortal(
     <div

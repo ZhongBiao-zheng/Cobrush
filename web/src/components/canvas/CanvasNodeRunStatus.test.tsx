@@ -19,7 +19,7 @@ function versionResolver(versions: Readonly<Record<string, CanvasContentVersion>
 }
 
 vi.mock('@xyflow/react', () => ({
-  useStoreApi: () => ({ getState: () => ({ transform: [0, 0, 1] }), subscribe: () => () => {} }),
+  useStoreApi: () => ({ getState: () => ({ transform: [0, 0, 1], nodeLookup: new Map() }), subscribe: () => () => {} }),
   useStore: (selector: (state: {
     transform: [number, number, number];
     nodeLookup: Map<string, never>;
