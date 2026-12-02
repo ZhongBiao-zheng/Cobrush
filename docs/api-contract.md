@@ -1770,3 +1770,27 @@ params.subjects 记录本次主体的 id、名称、revision 和实际选中的 
 画布 Agent 的 `list_templates` 返回 `{templates: [{id, name, node_count, owner, online}]}`。
 `add_template` 接收 `template_id` 与可选的 `center: {x, y}`，返回 `{group_id}`。
 未指定坐标时沿已有内容右侧排布。添加只创建组，执行仍使用 `run_group` 的估价与确认流程。
+
+## 即梦 CLI 供应商
+
+本机供应商使用 `provider=jimeng_cli`、`auth_source=dreamina-cli`。每台主机可添加一个。模型目录取自本机登录账号。以下接口使用本地会话 cookie。
+
+| 方法及路径 | 请求及返回 |
+|---|---|
+| GET `/api/jimeng-cli/status` | 返回 `installed, executable, version, logged_in, account, space, error`。登录后 account 包含 `membership, credits, credits_expiring`。缓存 5 分钟，`?refresh=1` 强制检测。 |
+| POST / GET / DELETE `/api/jimeng-cli/login` | 发起或复用授权、读取进度、取消本机等待。响应 `state` 取 idle、pending、logged_in、expired、denied、failed。pending 可带 `verification_url, user_code`，失败可带 `error`。设备登录凭据仅在进程内使用。 |
+| GET `/api/jimeng-cli/models` | 返回 `{models: [...]}`。`?refresh=1` 同时刷新图片和视频目录，成功后写入供应商记录。 |
+| POST `/api/jimeng-cli/quotes` | 创作台沿用创建任务请求体。画布传 `project_id, surface_node_id, expected_revision, requested_count`。响应 `{quote_id, credits, quoted_at, balance}`。时间为 Unix 秒，积分为非负整数，余额读取失败时为 null。 |
+| POST `/api/jimeng-cli/quotes/{quote_id}/refresh` | 对原节点重新报价，响应与创建报价相同。 |
+| DELETE `/api/jimeng-cli/quotes/{quote_id}` | 放弃未使用的本地报价，返回 204。 |
+
+创作台创建 Job 时传 `params.jimeng_quote_id`。画布运行请求传同名顶层字段，服务端将其写入 Job 参数。报价只供一笔任务使用，核对模型、供应商、提示词、规格、数量与有序参考图内容摘要后认领。单次提交或群组开始确认时检查 10 分钟时限。群组报价绑定本次运行和节点，后续步骤提交仍校验参数摘要。错误体的 `detail` 含 `code` 与 `message`。
+
+| HTTP | code | 用户操作 |
+|---|---|---|
+| 422 | jimeng_quote_missing | 重新取得报价 |
+| 422 | jimeng_quote_used | 查看已提交的任务，新生成另取报价 |
+| 422 | jimeng_quote_mismatch | 按当前参数重新报价 |
+| 409 | jimeng_quote_stale | 刷新原报价。价格变动须再次确认 |
+
+Job Runner 在首次提交前持久化 `params.provider_task_ids[0]` 与 `params.jimeng_cli = {project_id, node_id}`。Job 参数的 `jimeng_credits` 保存确认的积分，用量任务和历史记录以积分展示；没有积分快照的旧记录省略费用。重启用同一提交 ID 续查。退出码 10 写入 `jimeng_cli.rejected` 后终止续查。再次生成取得新的报价。草稿与参数复用均排除上述一次性字段。群组使用按节点 ID 对应的 `jimeng_quotes`，取消积分确认时可用 `skip_jimeng` 运行其余节点。
