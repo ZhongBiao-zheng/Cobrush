@@ -1,6 +1,6 @@
 import { displaySubjectPrompt, SavedSubjectText } from '@/components/assets/SubjectMentions';
 import type { Job, JobParams } from '@/schema/jobs';
-import { type ButtonHTMLAttributes, forwardRef, Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type ButtonHTMLAttributes, forwardRef, Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AddImageIcon, AudioIcon, BookmarkIcon, CanvasIcon, CheckIcon, CopyIcon, DeleteIcon, DownloadIcon, EditIcon, FavoriteIcon, HideIcon, InfoIcon, MoreIcon, SaveAssetIcon, ShareIcon, ShowIcon, StopIcon, TextIcon, VideoIcon, WarningIcon, WorkflowIcon } from '@/components/ui/icons';
 import type { JobErrorAction } from '@/lib/errorPresentation';
@@ -931,11 +931,14 @@ const REF_CARD_W = 46;
 const REF_CARD_H = 58;
 const REF_ROTATIONS = [-6, 5, -4, 7, -5, 4, -3, 6];
 const REF_OVERLAP_REST = 30;
-const REF_OVERLAP_HOVER = 8;
+/** 散开步距 24：三张散开后最多多出 16px，正好落在与提示词之间的 gap-4 里，不盖字。 */
+const REF_OVERLAP_HOVER = 22;
+/** 历史里最多叠 3 张，其余记在第 3 张的 +N 上；全部在大图里翻看。 */
+const REF_STACK_VISIBLE = 3;
 /** 悬停放大与图片卡片统一 1.02：散开已经交代了「可以看」，当前那张只靠微放大和提到最上层区分。 */
 const HOVER_SCALE = 1.02;
 
-// 出图历史里提示词左侧的参考图堆叠：未 hover 重叠旋转成一叠；hover 时整组散开、每张以中心为轴放大；点击看大图（或整组复用）。
+// 出图历史里提示词左侧的参考图堆叠：未 hover 重叠旋转成一叠；hover 时轻幅散开、当前那张微放大；点击在大图里翻看全部（或整组复用）。
 function ReferenceStack({
   config,
   jobId,
@@ -950,30 +953,37 @@ function ReferenceStack({
   const refs = allRefs(config);
   const [hover, setHover] = useState(false);
   const [active, setActive] = useState<number | null>(null);
-  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+  const [viewing, setViewing] = useState<number | null>(null);
   if (refs.length === 0) return null;
-  const activeSrc = refs[active ?? 0];
-  const canPreview = activeSrc && isImagePath(activeSrc);
+  const shown = refs.slice(0, REF_STACK_VISIBLE);
+  const extra = refs.length - shown.length;
+  const images = refs.filter(isImagePath);
+  // 点 +N 那张从第一张没露出来的开始看。
+  const target = (i: number) => (i === shown.length - 1 && extra > 0 ? refs[REF_STACK_VISIBLE] : refs[i]);
+  const view = (src: string) => {
+    const index = images.indexOf(src);
+    if (index >= 0) setViewing(index);
+    else if (images.length) setViewing(0);
+  };
+  const viewingSrc = viewing === null ? null : images[viewing];
   return (
     <>
       {/* 单击看大图；复用（会替换输入框里的参考）是独立的按钮，悬停浮现，不和查看混在一次点击里。 */}
       <div className="group/stack relative shrink-0">
-        <Hint label={canPreview ? '查看大图' : undefined}><Button variant="bare"
+        <Hint label={images.length ? '查看大图' : undefined}><Button variant="bare"
           type="button"
           data-testid="reference-stack"
           aria-label="查看参考大图"
-          onClick={() => {
-            if (canPreview) setLightboxSrc(refImageSrc(activeSrc, jobId));
-          }}
+          onClick={() => view(target(active ?? 0))}
           onMouseEnter={() => setHover(true)}
           onMouseLeave={() => { setHover(false); setActive(null); }}
           style={{
-            width: REF_CARD_W + Math.max(0, refs.length - 1) * (REF_CARD_W - REF_OVERLAP_REST),
+            width: REF_CARD_W + Math.max(0, shown.length - 1) * (REF_CARD_W - REF_OVERLAP_REST),
             height: REF_CARD_H,
           }}
           className="group relative z-20 flex shrink-0 cursor-pointer items-center border-0 bg-transparent p-0"
         >
-          {refs.map((src, i) => {
+          {shown.map((src, i) => {
             const angle = REF_ROTATIONS[i % REF_ROTATIONS.length];
             const isActive = active === i;
             const scale = isActive ? HOVER_SCALE : 1;
@@ -982,9 +992,8 @@ function ReferenceStack({
                 key={i}
                 onMouseEnter={() => setActive(i)}
                 onClick={e => {
-                  if (!isImagePath(src)) return;
                   e.stopPropagation();
-                  setLightboxSrc(refImageSrc(src, jobId));
+                  view(target(i));
                 }}
                 style={{
                   width: REF_CARD_W,
@@ -998,6 +1007,11 @@ function ReferenceStack({
                 className="absolute block overflow-hidden rounded-lg border-[1.5px] border-white bg-card transition-transform duration-200 ease-in-out"
               >
                 <RefThumb src={src} jobId={jobId} mediaActive={mediaActive} />
+                {i === shown.length - 1 && extra > 0 && (
+                  <span data-testid="reference-stack-more" className="absolute inset-0 grid place-items-center bg-scrim text-xs font-medium tabular-nums text-white">
+                    +{extra}
+                  </span>
+                )}
               </span>
             );
           })}
@@ -1009,7 +1023,15 @@ function ReferenceStack({
           className="absolute -bottom-1.5 -right-1.5 z-30 size-8 rounded-full bg-scrim text-white transition-opacity duration-150 opacity-0 group-hover/stack:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
         ><AddImageIcon size="sm" aria-hidden /></Button></Hint>}
       </div>
-      {lightboxSrc && <Lightbox src={lightboxSrc} onClose={() => setLightboxSrc(null)} />}
+      {viewing !== null && viewingSrc && <Lightbox
+        src={refImageSrc(viewingSrc, jobId)}
+        onClose={() => setViewing(null)}
+        onPrevious={viewing > 0 ? () => setViewing(viewing - 1) : undefined}
+        onNext={viewing < images.length - 1 ? () => setViewing(viewing + 1) : undefined}
+        preloadSrcs={[images[viewing - 1], images[viewing + 1]].filter(Boolean).map(src => refImageSrc(src, jobId))}
+        bottomActions={onReuse && <Hint label="复用参考"><Button size="icon" variant="ghost" aria-label="复用这组参考素材" className="size-8 rounded-full"
+          onClick={() => { setViewing(null); void onReuse(config, jobId); }}><AddImageIcon size="sm" aria-hidden /></Button></Hint>}
+      />}
     </>
   );
 }
@@ -1028,6 +1050,7 @@ function mentionRefPath(config: RoundConfig, kind: MentionKind, n: number): stri
 type MentionHover = { kind: MentionKind; path: string; left: number; top: number };
 
 const PROMPT_HOVER_INTENT_MS = 200;
+const PROMPT_OVERLAY_MAX_H = 480;
 const PROMPT_OVERLAY_FADE = {
   initial: { opacity: 0 },
   animate: { opacity: 1 },
@@ -1035,7 +1058,32 @@ const PROMPT_OVERLAY_FADE = {
   transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle },
 } as const;
 
-/** 历史记录里的提示词：@图片N/@图N/@视频N/@音频N 渲染成同款 chip；悬停时零位移浮现外框（长文本展开全文，短文本浮现「使用提示词」）。 */
+type PromptOverlayPlace = { left: number; width: number; top: number; maxHeight: number; areaTop: number; areaBottom: number };
+
+/** 全文浮层只落在历史区能看见内容的范围里：上沿让出查询条、下沿让出输入壳（即滚动容器上下的留白）。 */
+function promptOverlayPlace(anchor: HTMLElement): PromptOverlayPlace {
+  const rect = anchor.getBoundingClientRect();
+  let areaTop = 8;
+  let areaBottom = window.innerHeight - 8;
+  const scroller = anchor.closest<HTMLElement>('[data-studio-history-scroll]');
+  if (scroller) {
+    const box = scroller.getBoundingClientRect();
+    const style = getComputedStyle(scroller);
+    areaTop = Math.max(areaTop, box.top + parseFloat(style.paddingTop));
+    areaBottom = Math.min(areaBottom, box.bottom - parseFloat(style.paddingBottom));
+  }
+  return {
+    left: rect.left - 13,
+    width: rect.width + 26,
+    top: Math.max(areaTop, rect.top - 9),
+    maxHeight: Math.max(120, Math.min(PROMPT_OVERLAY_MAX_H, areaBottom - areaTop)),
+    areaTop,
+    areaBottom,
+  };
+}
+
+/** 历史记录里的提示词：@图片N/@图N/@视频N/@音频N 渲染成同款 chip。
+ *  真被两行截断的才在悬停时浮出全文（限高可滚动、底部常驻操作，点一下固定）；没截断的只在行尾浮现「使用提示词」，不遮下方参数。 */
 function MentionPrompt({
   prompt,
   config,
@@ -1050,7 +1098,13 @@ function MentionPrompt({
   onUsePrompt?: () => void;
 }) {
   const [hover, setHover] = useState<MentionHover | null>(null);
-  const [expandedOpen, setExpandedOpen] = useState(false);
+  const [truncated, setTruncated] = useState(false);
+  const [place, setPlace] = useState<PromptOverlayPlace | null>(null);
+  const [pinned, setPinned] = useState(false);
+  const [copyState, copy] = useCopyFeedback();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef<HTMLParagraphElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
   // 意图延迟：鼠标扫过记录列表时不让浮层一路闪；停留 200ms 才浮现。
   const intentTimer = useRef<number | null>(null);
   const clearIntent = () => {
@@ -1058,7 +1112,48 @@ function MentionPrompt({
     intentTimer.current = null;
   };
   useEffect(() => clearIntent, []);
-  const isLongPrompt = displaySubjectPrompt(prompt).length > 48 || prompt.includes('\n');
+
+  // 截断与否按实际排版量：同一段字在宽窄窗口里可能一行放得下，也可能被截。
+  useLayoutEffect(() => {
+    const el = textRef.current;
+    if (!el) return;
+    const measure = () => setTruncated(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [prompt]);
+
+  // 浮层按自身实际高度贴在可视范围内：下方放不下就整体上移。
+  useLayoutEffect(() => {
+    const height = overlayRef.current?.offsetHeight;
+    if (!place || !height) return;
+    const top = Math.max(place.areaTop, Math.min(place.top, place.areaBottom - height));
+    if (top !== place.top) setPlace({ ...place, top });
+  }, [place]);
+
+  const open = place !== null;
+  useEffect(() => {
+    if (!open) return;
+    const close = () => { setPlace(null); setPinned(false); };
+    const inside = (target: EventTarget | null) => target instanceof Node && Boolean(overlayRef.current?.contains(target));
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') close(); };
+    const onPointerDown = (event: PointerEvent) => { if (!inside(event.target)) close(); };
+    // 浮层是 fixed 定位：历史区一滚动位置就对不上，直接收起。
+    const onScroll = (event: Event) => { if (!inside(event.target)) close(); };
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', close);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [open]);
+
   const parts = useMemo(() => {
     const out: Array<string | { label: string; kind: MentionKind; path: string }> = [];
     let last = 0;
@@ -1095,50 +1190,62 @@ function MentionPrompt({
   return (
     <>
       <div
+        ref={containerRef}
         data-testid="round-prompt-container"
-        className="relative"
+        className="group/prompt relative"
         onMouseEnter={() => {
           clearIntent();
-          intentTimer.current = window.setTimeout(() => setExpandedOpen(true), PROMPT_HOVER_INTENT_MS);
+          if (!truncated || place) return;
+          intentTimer.current = window.setTimeout(() => {
+            if (!containerRef.current) return;
+            setPinned(false);
+            setPlace(promptOverlayPlace(containerRef.current));
+          }, PROMPT_HOVER_INTENT_MS);
         }}
         onMouseLeave={() => {
           clearIntent();
-          setExpandedOpen(false);
+          if (!pinned) setPlace(null);
         }}
       >
-        <p className="line-clamp-2 text-sm leading-6 text-foreground">
+        <p ref={textRef} className="line-clamp-2 text-sm leading-6 text-foreground">
           {renderParts()}
+          {/* 行尾常驻占位：没截断时悬停浮现，不挪动排版也不盖住下方参数；截断时由全文浮层提供。 */}
+          {onUsePrompt && <UsePromptButton onClick={onUsePrompt} inline hidden={truncated} />}
         </p>
-        {/* 原位浮现外框，零位移，只淡入淡出（150ms）。 */}
-        <AnimatePresence>
-        {expandedOpen && (
-          isLongPrompt ? (
+        {/* 浮层挂到 body，不受历史区层叠与输入壳遮挡；在 React 树里仍是这一行的子节点，移进浮层不算离开。 */}
+        {createPortal(
+          <AnimatePresence>
+          {place && (
             <motion.div
-              key="long"
+              key="full"
+              ref={overlayRef}
               {...PROMPT_OVERLAY_FADE}
               data-testid="round-prompt-expanded"
-              className="shell-glow absolute -left-[13px] -right-[13px] -top-[9px] z-40 rounded-xl border border-border bg-popover px-3 py-2 text-sm leading-6 text-foreground"
+              data-pinned={pinned || undefined}
+              onClick={() => setPinned(true)}
+              style={{ left: place.left, top: place.top, width: place.width, maxHeight: place.maxHeight }}
+              className={`shell-glow fixed z-50 flex flex-col overflow-hidden rounded-xl border bg-popover text-sm leading-6 text-foreground ${pinned ? 'border-primary/40' : 'border-border'}`}
             >
-              <p className="whitespace-pre-wrap break-words">
-                {renderParts()}
-              </p>
-              {onUsePrompt && <div className="mt-1 flex justify-end"><UsePromptButton onClick={onUsePrompt} /></div>}
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-2">
+                <p className="whitespace-pre-wrap break-words">
+                  {renderParts()}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center justify-end gap-1 border-t border-border px-2 py-1">
+                <Hint label={copyState === 'copied' ? '已复制' : copyState === 'failed' ? '复制失败' : '复制'}>
+                  <Button variant="ghost" size="icon" type="button" aria-label="复制提示词"
+                    onClick={() => copy(displaySubjectPrompt(prompt))}
+                    className="size-6 text-muted-foreground hover:text-foreground">
+                    <SwapIcon swapKey={copyState === 'copied'} variant="pop">{copyState === 'copied' ? <CheckIcon size="sm" aria-hidden /> : <CopyIcon size="sm" aria-hidden />}</SwapIcon>
+                  </Button>
+                </Hint>
+                {onUsePrompt && <UsePromptButton onClick={() => { setPlace(null); onUsePrompt(); }} />}
+              </div>
             </motion.div>
-          ) : (
-            <motion.div
-              key="short"
-              {...PROMPT_OVERLAY_FADE}
-              data-testid="round-prompt-expanded"
-              className="shell-glow absolute -left-[13px] -top-[7px] z-40 inline-flex max-w-full items-center gap-3 rounded-xl border border-border bg-popover px-3 py-1.5 text-sm leading-6 text-foreground"
-            >
-              <p className="whitespace-pre-wrap break-words">
-                {renderParts()}
-              </p>
-              {onUsePrompt && <UsePromptButton onClick={onUsePrompt} />}
-            </motion.div>
-          )
+          )}
+          </AnimatePresence>,
+          document.body,
         )}
-        </AnimatePresence>
       </div>
       {hover && createPortal(
         <div
@@ -1175,15 +1282,19 @@ function MentionPrompt({
 }
 
 /** 只把提示词正文填进输入框，不换模型、参数和参考。 */
-function UsePromptButton({ onClick }: { onClick: () => void }) {
+function UsePromptButton({ onClick, inline = false, hidden = false }: { onClick: () => void; inline?: boolean; hidden?: boolean }) {
+  const reveal = hidden
+    ? 'invisible'
+    : 'opacity-0 transition-opacity duration-150 group-hover/prompt:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100';
   return (
     <Button
       variant="ghost"
       size="sm"
       type="button"
-      data-testid="round-use-prompt"
+      data-testid={hidden ? undefined : 'round-use-prompt'}
+      aria-hidden={hidden || undefined}
       onClick={onClick}
-      className="h-6 shrink-0 gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground"
+      className={`h-6 shrink-0 gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-secondary hover:text-foreground ${inline ? `ml-2 align-top ${reveal}` : ''}`}
     >
       <TextIcon size="sm" aria-hidden />
       使用提示词

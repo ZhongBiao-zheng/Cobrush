@@ -79,8 +79,11 @@ describe('RoundList video', () => {
     expect(screen.getByText('一只猫在跳舞')).toBeInTheDocument();
   });
 
-  it('expands long truncated prompts into an in-place floating card on hover, and shows 使用提示词 on short prompts', async () => {
+  it('expands only truncated prompts into a floating full-text card on hover, and keeps 使用提示词 inline on untruncated ones', async () => {
     const longPrompt = '核心主题：写实暗黑特摄 | BLACK SUN美学风格 面部：参考上传图片，五官、脸型、发型百分百还原，杜绝美化。表情全程阴郁 服装：哑光黑色皮质长风衣';
+    // jsdom 不排版：按两行截断后的实际高度模拟「被截断」。
+    const scrollHeight = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(96);
+    const clientHeight = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(48);
     const { unmount } = render(<RoundList rounds={[{
       ...videoDone,
       config: { ...videoDone.config, prompt: longPrompt },
@@ -93,6 +96,8 @@ describe('RoundList video', () => {
     fireEvent.mouseLeave(screen.getByTestId('round-prompt-container'));
     await waitFor(() => expect(screen.queryByTestId('round-prompt-expanded')).toBeNull());
     unmount();
+    scrollHeight.mockRestore();
+    clientHeight.mockRestore();
 
     // 「使用提示词」只填正文：走 onUsePrompt，不走整套重新编辑。
     const onUsePrompt = vi.fn();
@@ -100,6 +105,7 @@ describe('RoundList video', () => {
     fireEvent.mouseEnter(screen.getByTestId('round-prompt-container'));
     fireEvent.click(await screen.findByTestId('round-use-prompt'));
     expect(onUsePrompt).toHaveBeenCalledWith(videoDone.config);
+    expect(screen.queryByTestId('round-prompt-expanded')).toBeNull();
   });
 
   it('shows the frozen creation asset title without an interactive reference', () => {
@@ -789,7 +795,9 @@ describe('RoundList reference assets', () => {
     const onReuseReferences = vi.fn();
     render(<RoundList rounds={[round]} onReuseReferences={onReuseReferences} />);
     const stack = screen.getByTestId('reference-stack');
-    expect(stack.children).toHaveLength(4);
+    // 最多叠 3 张，第 4 张记在 +1 上。
+    expect(stack.children).toHaveLength(3);
+    expect(screen.getByTestId('reference-stack-more')).toHaveTextContent('+1');
     expect(stack.querySelector('img')?.getAttribute('src')).toContain('job_id=job-mj-refs');
     expect(stack.querySelector('img')?.getAttribute('src')).toContain('/api/raw');
     fireEvent.click(screen.getByRole('button', { name: '复用这组参考素材' }));

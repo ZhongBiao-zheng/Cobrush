@@ -288,6 +288,20 @@ function StudioFull() {
   const [recipeNotice, setRecipeNotice] = useState<RecipeNotice | null>(null);
   // 拖着结果图停在收起的输入壳上：先展开，松手前就看得到落点；拖走了照旧收回。
   const dockCollapsed = scrolledUp && !shellFocused && !clickPinned && !outputDragOver;
+  // 历史区底部留白跟着输入壳实际高度走：输入多行、带参考时壳会长高，最后一轮的操作行不能被压住。
+  // 收起期间不跟着缩，免得往上翻看时内容跳动。
+  const [dockHeight, setDockHeight] = useState<number | null>(null);
+  const dockCollapsedRef = useRef(dockCollapsed);
+  dockCollapsedRef.current = dockCollapsed;
+  useEffect(() => {
+    const el = dockRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (!dockCollapsedRef.current) setDockHeight(el.offsetHeight);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   // 不走 rAF 节流：后台标签页 rAF 会挂起导致联动滞后；setState 同值自动 bail-out，开销可忽略。
   const handleHistoryScroll = () => {
@@ -1527,12 +1541,13 @@ function StudioFull() {
         </div>
       </div>
       {/* col-reverse：浏览器原生钉底，scrollTop 0 即底部；rounds 反转后最新一轮落在视觉底部。
-          pt 让出查询条空间，pb 预留输入壳展开高度，最后一轮不被浮层压住。 */}
+          pt 让出查询条空间，pb 预留输入壳实际高度（bottom-4 + 48px 间距），最后一轮不被浮层压住。 */}
       <div
         ref={scrollRef}
         onScroll={handleHistoryScroll}
         data-studio-history-scroll
         data-testid="studio-history-scroll"
+        style={dockHeight === null ? undefined : { paddingBottom: dockHeight + 64 }}
         // 切对话读取中：旧对话留着，150ms 后才降透明度；新对话的列表挂上时淡入（RoundList 按会话换 key）。
         className={`scroll-fade-t flex h-full flex-col-reverse overflow-y-auto [scrollbar-gutter:stable_both-edges] pt-20 pb-64 transition-opacity ${switchingSession ? 'opacity-60' : ''}`}
       >
@@ -1568,23 +1583,25 @@ function StudioFull() {
               void handleEditAsReference(path);
             }}
           >
-          {/* 回到底部：常驻挂载才有进出动画。锚定 bottom-full 让它跟着壳顶升降——
-              壳展开时被顶着上移、同时向右上平移渐隐；收起时反向浮现。 */}
+          {/* 回到底部：常驻挂载才有进出动画。居中贴在壳顶上方（右侧是用户消息气泡的位置），
+              跟着壳顶升降——壳展开时向下渐隐，收起时反向浮现。 */}
+          <div className="pointer-events-none absolute inset-x-0 bottom-full mb-3 flex justify-center">
           <Button variant="bare"
             type="button"
             onClick={scrollToBottom}
             tabIndex={dockCollapsed ? 0 : -1}
             aria-hidden={!dockCollapsed}
-            className={`absolute bottom-full right-0 mb-3 inline-flex h-8 items-center gap-1 rounded-full border border-border bg-glass backdrop-blur-glass px-3 text-xs text-foreground transition-[opacity,translate,background-color] hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+            className={`inline-flex h-8 items-center gap-1 rounded-full border border-border bg-glass backdrop-blur-glass px-3 text-xs text-foreground transition-[opacity,translate,background-color] hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
               // 浮现 300ms in-out；隐去是退场，150ms subtle（默认曲线）。
               dockCollapsed
-                ? 'pointer-events-auto opacity-100 translate-x-0 translate-y-0 duration-300 ease-in-out'
-                : 'pointer-events-none opacity-0 translate-x-3 -translate-y-2 duration-150'
+                ? 'pointer-events-auto opacity-100 translate-y-0 duration-300 ease-in-out'
+                : 'pointer-events-none opacity-0 translate-y-2 duration-150'
             }`}
           >
             <ScrollBottomIcon size="sm" aria-hidden />
             回到底部
           </Button>
+          </div>
         {/* 提示条贴着输入壳上沿：出现时从下方 4px 淡入（150ms），消失时原位淡出，不硬切。 */}
         <div className="absolute bottom-full left-0 mb-2 flex flex-col items-start gap-1">
           <AnimatePresence initial={false}>
