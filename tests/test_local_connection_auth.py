@@ -477,8 +477,19 @@ def update_client(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from viewer_server import update_routes
 
+    import os
+    import threading
+
     root = tmp_path / "bundle"
     root.mkdir()
+    # versions/ 里完整的新版目录就是「已就绪」的凭据（UpdateController.ready_version）。
+    ready = root / "versions/5.130.0"
+    python = ready / "python" / ("python.exe" if os.name == "nt" else "bin/python3")
+    python.parent.mkdir(parents=True)
+    python.write_text("")
+    (ready / "app/scripts").mkdir(parents=True)
+    (ready / "app/scripts/bootstrap.py").write_text("")
+    (ready / "VERSION").write_text("5.130.0")
     monkeypatch.setattr(update_routes, "bootstrap", lambda: SimpleNamespace(
         bundle_root=lambda: root, _current_version=lambda: "5.129.0", is_bundle=lambda: True))
     monkeypatch.setattr(update_routes, "active_work", lambda: {
@@ -489,6 +500,7 @@ def update_client(tmp_path, monkeypatch):
     service.downloader = SimpleNamespace(
         state=lambda: {"status": "ready", "to": "5.130.0", "version": "5.130.0"},
         check=lambda **kwargs: None,
+        cancel=threading.Event(),
     )
     @asynccontextmanager
     async def lifespan(_app):
@@ -537,6 +549,17 @@ def test_update_apply_is_single_flight_and_cancel_clears_maintenance(update_clie
     assert result["status"] == "cancelled"
     assert connection.get("/api/update/result", params={"id": "another-update"}).json() is None
     assert connection.post("/api/update/cancel", json={}).status_code == 409
+
+
+def test_update_apply_installs_only_the_confirmed_version(update_client):
+    """确认框打开后已就绪的版本变了：不替用户换版本。"""
+    connection, service = update_client
+    assert connection.get("/api/update/state").json()["ready"] == "5.130.0"
+    assert connection.post("/api/update/apply", json={"to": "5.129.5"}).status_code == 409
+    assert not service.gate.blocked()
+    accepted = connection.post("/api/update/apply", json={"to": "5.130.0"})
+    assert accepted.status_code == 202 and accepted.json()["to"] == "5.130.0"
+    assert connection.post("/api/update/cancel", json={}).status_code == 200
 
 
 def test_update_existing_transaction_lock_rejects_apply(update_client):

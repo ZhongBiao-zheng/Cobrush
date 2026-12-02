@@ -207,8 +207,10 @@ describe('AppShell', () => {
 
 // The updater owns one polling loop across shell and settings, including reload recovery.
 describe('in-app update controls', () => {
-  const readyUpdate: UpdateState = { runtime_mode: 'bundle', current: '5.129.0', status: 'ready', to: '5.130.0',
+  const readyUpdate: UpdateState = { runtime_mode: 'bundle', current: '5.129.0', status: 'ready', to: '5.130.0', ready: '5.130.0',
     maintenance: false, waiting: 0, phase: 'idle', service_mode: false };
+  const downloading: UpdateState = { ...readyUpdate, status: 'downloading', to: '5.131.0', ready: null,
+    bytes: 42 * 1024 * 1024, total: 100 * 1024 * 1024, rate: 100 * 1024 };
   beforeEach(() => {
     sessionStorage.removeItem('atelier:pending-update');
     vi.useFakeTimers();
@@ -249,6 +251,22 @@ describe('in-app update controls', () => {
     await renderUpdater('bundle', '5.130.0');
     expect(screen.getByRole('link', { name: '有新版本 5.130.0' })).toHaveAttribute('href', 'https://github.com/ZhongBiao-zheng/game-atelier/releases/tag/v5.130.0');
   });
+  it('shows download progress before a version is ready', async () => {
+    updateServer({ state: downloading });
+    await renderUpdater();
+    expect(screen.queryByRole('button', { name: '更新' })).not.toBeInTheDocument();
+    const pill = screen.getByRole('status');
+    expect(pill).toHaveTextContent('下载新版 42%');
+    expect(await hoverHint(pill)).toHaveTextContent('下载 5.131.0 · 剩约 10 分钟');
+    expect(screen.getByText('正在下载 5.131.0 · 42% · 剩约 10 分钟')).toBeInTheDocument();
+  });
+  it('offers the downloaded version while the next one is still downloading', async () => {
+    updateServer({ state: { ...downloading, ready: '5.130.0' } });
+    await renderUpdater();
+    expect(await hoverHint(screen.getByRole('button', { name: '更新' }))).toHaveTextContent('更新到 5.130.0');
+    expect(screen.getByText('5.130.0 已就绪，正在下载 5.131.0 · 42% · 剩约 10 分钟')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '更新到 5.130.0' })).toBeEnabled();
+  });
   it('source mode links to the new release notes without starting an update', async () => {
     const network = updateServer({ state: { ...readyUpdate, runtime_mode: 'source' } });
     await renderUpdater('source', '5.130.0');
@@ -267,6 +285,8 @@ describe('in-app update controls', () => {
     updateServer({ state: { ...readyUpdate, waiting: 2, waiting_counts: { jobs: 1, approvals: 1 } } });
     await renderUpdater();
     await startUpdate();
+    const applyCall = vi.mocked(fetch).mock.calls.find(([path]) => path === '/api/update/apply');
+    expect(JSON.parse(String(applyCall?.[1]?.body))).toEqual({ to: '5.130.0' });
     // 等任务期间不挡界面：底部状态胶囊，没有模态。
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.getByText(/等待 2 个任务/)).toBeInTheDocument();
@@ -331,7 +351,7 @@ describe('in-app update controls', () => {
     expect(reload).toHaveBeenCalledOnce();
   });
   it('shows blocked reason and supports an explicit recheck', async () => {
-    const network = updateServer({ state: { ...readyUpdate, status: 'blocked', reason: '系统拒绝运行新版' } });
+    const network = updateServer({ state: { ...readyUpdate, status: 'blocked', ready: null, reason: '系统拒绝运行新版' } });
     await renderUpdater();
     expect(screen.queryByRole('button', { name: '更新' })).not.toBeInTheDocument();
     expect(screen.getByText('系统拒绝运行新版')).toBeInTheDocument();

@@ -213,6 +213,7 @@ class UpdateController:
         self.instance_id = instance_id
         self.phase = "idle"
         self.update_id = None
+        self.target: str | None = None
         self.restart_started_at = None
         self.waiting = 0
         self.counts: dict[str, int] = {}
@@ -229,11 +230,26 @@ class UpdateController:
         # Discovery must work even when the user's data-root configuration is broken.
         return admission()
 
+    def ready_version(self) -> str | None:
+        """versions/ 里比当前新、可以直接切换的版本；和下载进度分开，下一版在下载时照样能先装上它。"""
+        if not self.root:
+            return None
+        from viewer_server.bundle_update import downloaded_version
+        try:
+            return downloaded_version(self.root, self.current)
+        except ValueError:
+            return None
+
     def state(self) -> dict:
         state = self.downloader.state() if self.downloader else {"status": "idle"}
         if state.get("to") == self.current:
             state = {"status": "idle"}
-        return {**state, "runtime_mode": self.mode, "current": self.current,
+        running = self.check_task is not None and not self.check_task.done()
+        if state.get("status") in {"checking", "downloading"} and not running:
+            # 上次运行中途停下留下的进度：这个进程没在下载，不显示成「下载中」。
+            state = {"status": "idle"}
+        return {**state, "ready": self.ready_version(),
+                "runtime_mode": self.mode, "current": self.current,
                 "maintenance": self.gate.blocked(), "initializing": self.gate.initializing,
                 "waiting": self.waiting,
                 "waiting_counts": self.counts, "phase": self.phase,
@@ -244,6 +260,8 @@ class UpdateController:
         if not self.downloader:
             return
         if not self.gate.blocked():
+            # 每轮一个新的取消信号，在事件循环里与维护检查同一步换上：重启前置的信号不会被线程清掉。
+            self.downloader.cancel = threading.Event()
             await asyncio.to_thread(self.downloader.check, retry_blocked=retry)
 
     async def auto_check(self):
@@ -258,7 +276,7 @@ class UpdateController:
     def finish(self, status: str, reason: str = ""):
         atomic_write_json(self.gate.runtime / "update-result.json", {
             "update_id": self.update_id, "status": status, "from": self.current,
-            "to": self.state().get("to"), "reason": reason,
+            "to": self.target, "reason": reason,
             "finished_at": datetime.now(timezone.utc).isoformat(),
         })
         if self.root:
@@ -276,27 +294,24 @@ class UpdateController:
         threading.Thread(target=gateway_tasks.pump, daemon=True,
                          name="gateway-pump-after-update").start()
 
-    def begin(self) -> str:
+    def begin(self, confirmed: str | None = None) -> str:
         if not self.downloader:
             raise HTTPException(400, "请通过启动器或下载新安装包更新")
         with self.gate.lock:
             if self.gate.blocked():
                 raise HTTPException(409, "正在更新")
-            if self.check_task is not None and not self.check_task.done():
-                raise HTTPException(409, "正在准备新版，请稍后")
             with try_file_lock(self.gate.runtime / "update.lock") as acquired:
                 if not acquired:
                     raise HTTPException(409, "正在更新")
-            state = self.downloader.state()
-            if state.get("status") != "ready":
+            # 下一版还在下载不妨碍先装已就绪的版本：重启前会让下载停在断点，新版启动后续传。
+            ready = self.ready_version()
+            if ready is None:
                 raise HTTPException(409, "新版尚未准备好")
-            try:
-                from viewer_server.bundle_update import version_key
-                newer = version_key(state["to"]) > version_key(self.current)
-            except (KeyError, ValueError, AttributeError):
-                newer = False
-            if not newer:
-                raise HTTPException(409, "当前已是最新版本")
+            if confirmed is not None and confirmed != ready:
+                # 确认框打开后后台又准备好了更新的版本：不替用户换版本，让界面按新状态重新确认。
+                raise HTTPException(409, "新版本已更新，请重新确认")
+            state = {"to": ready}
+            self.target = ready
             self.update_id = uuid.uuid4().hex
             self.cancelled = asyncio.Event()
             self.restart_started_at = None
@@ -350,6 +365,8 @@ class UpdateController:
                     self.finish("failed", "等待任务完成超时，已取消更新")
                     return
                 await asyncio.sleep(0.5)
+            if self.downloader:
+                self.downloader.cancel.set()
             pending = {"update_id": self.update_id, "from": self.current, "to": version,
                        "started_at": self.restart_started_at, "from_instance": self.instance_id,
                        "service_mode": os.environ.get("GAME_ATELIER_SERVICE") == "1"}
@@ -388,6 +405,8 @@ class UpdateController:
         return counts, sum(counts.values()) + requests
 
     async def close(self):
+        if self.downloader:
+            self.downloader.cancel.set()
         for task in (self.task, self.check_task):
             if task and not task.done():
                 task.cancel()
@@ -415,7 +434,14 @@ async def check(request: Request):
 
 @router.post("/apply", status_code=202)
 async def apply(request: Request):
-    return {"update_id": controller(request).begin()}
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    confirmed = body.get("to") if isinstance(body, dict) else None
+    service = controller(request)
+    update_id = service.begin(confirmed if isinstance(confirmed, str) else None)
+    return {"update_id": update_id, "to": service.target}
 
 
 @router.post("/cancel")

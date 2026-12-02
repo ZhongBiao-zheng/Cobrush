@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -249,11 +250,44 @@ def probe_version(payload: Path, version: str) -> None:
             raise ValueError("新版无法启动，请检查系统运行权限或重新下载安装包。")
 
 
+PART_SUFFIX = ".part"
+CHUNK = 256 * 1024
+STATE_INTERVAL = 1.0
+
+
+class DownloadCancelled(Exception):
+    """服务要重启（应用内更新、退出）：停在当前字节，留下 .part 下次续传。"""
+
+
+class ReleaseMissing(ValueError):
+    """所有源都明确回 404/410：这个版本的安装包已下架，断点没有用了。"""
+
+
+class _RestartFromZero(Exception):
+    """断点续不上（416、起点不对的 206）：丢掉已有字节，不带 Range 重下。"""
+
+
+def _content_range(value: str) -> tuple[int, int, int] | None:
+    """`bytes 起-止/总长` → (起, 止, 总长)；总长未知（`*`）记 0。"""
+    match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+|\*)", value.strip())
+    if not match:
+        return None
+    return int(match.group(1)), int(match.group(2)), 0 if match.group(3) == "*" else int(match.group(3))
+
+
 class BundleDownloader:
+    """后台准备新版程序包。
+
+    下载可续传：`updates/<安装包名>.part` 加同名 `.json` 记录它对应的版本与 sha256，中断（关客户端、
+    断网、重启）后下一次检查用 Range 从断点接着下，整包下完再校验。已经下了一部分的版本先下完，
+    再追最新版；新版本号出来不会丢掉旧的半截下载。
+    """
+
     def __init__(self, root: Path, current: str):
         self.root = root
         self.current = current
         self.updates = root / "updates"
+        self.cancel = threading.Event()
 
     def state(self) -> dict:
         return _read_json(self.updates / "state.json") or {
@@ -261,21 +295,124 @@ class BundleDownloader:
         }
 
     def _state(self, status: str, version: str | None = None, *, size: int = 0,
-               reason: str = "") -> dict:
+               reason: str = "", total: int = 0, rate: float = 0) -> dict:
         value = {"status": status, "to": version, "version": version, "bytes": size,
-                 "reason": reason, "checked_at": time.time()}
+                 "total": total, "rate": round(rate), "reason": reason, "checked_at": time.time()}
         atomic_write_json(self.updates / "state.json", value)
         return value
+
+    def _partials(self, target_platform: str) -> dict[str, Path]:
+        """updates/ 里已下了一部分的版本 → .part 文件。"""
+        found = {}
+        for part in self.updates.glob("*" + PART_SUFFIX):
+            match = re.search(r"(\d+\.\d+\.\d+)", part.name)
+            if (match and VERSION.fullmatch(match.group(1)) and part.is_file()
+                    and part.name == asset_name(match.group(1), target_platform) + PART_SUFFIX):
+                found[match.group(1)] = part
+        return found
+
+    @staticmethod
+    def _drop_partial(part: Path) -> None:
+        part.unlink(missing_ok=True)
+        part.with_name(part.name + ".json").unlink(missing_ok=True)
+
+    @staticmethod
+    def _hash(path: Path) -> str:
+        digest = hashlib.sha256()
+        with path.open("rb") as source:
+            while block := source.read(1024 * 1024):
+                digest.update(block)
+        return digest.hexdigest()
+
+    def _fetch(self, opener, url: str, part: Path, checksum: str, version: str) -> None:
+        """把 url 下载进 part，已有的字节用 Range 续上；返回时 part 是完整且校验过的整包。"""
+        record = part.with_name(part.name + ".json")
+        saved = _read_json(record)
+        # 记录对不上（同版本号换过包）才从头来；没有记录的 .part 是旧版下载器留下的，按前缀续传，
+        # 下完整包校验兜底。
+        if saved and (saved.get("version") != version or saved.get("sha256") != checksum):
+            part.unlink(missing_ok=True)
+        atomic_write_json(record, {"version": version, "sha256": checksum})
+        offset = part.stat().st_size if part.is_file() else 0
+        if offset > MAX_ARCHIVE:
+            part.unlink()
+            offset = 0
+        if offset:
+            # 上次已经下完、没来得及改名就退出了：整包对得上就不再请求（否则 Range 会收到 416）。
+            if self._hash(part) == checksum:
+                return
+            try:
+                self._receive(opener, url, part, checksum, version, offset)
+                return
+            except _RestartFromZero:
+                part.unlink(missing_ok=True)
+        self._receive(opener, url, part, checksum, version, 0)
+
+    def _receive(self, opener, url: str, part: Path, checksum: str, version: str, offset: int) -> None:
+        headers = {"User-Agent": "GameAtelier-Updater"}
+        if offset:
+            headers["Range"] = f"bytes={offset}-"
+        try:
+            response = opener.open(urllib.request.Request(url, headers=headers), timeout=15)
+        except urllib.error.HTTPError as error:
+            if offset and error.code == 416:
+                raise _RestartFromZero from None
+            raise
+        with response:
+            content_range = _content_range(response.headers.get("Content-Range", ""))
+            if offset and response.status == 206 and (content_range is None or content_range[0] != offset):
+                raise _RestartFromZero  # 起点对不上的局部响应：不能接在已有字节后面
+            if offset and response.status != 206:
+                offset = 0  # 源忽略了 Range、回了整包：从头写
+            if offset:
+                total = content_range[2] if content_range else 0
+            else:
+                total = int(response.headers.get("Content-Length", 0) or 0)
+            if total > MAX_ARCHIVE:
+                raise ValueError("安装包大小超出限制。")
+            digest = hashlib.sha256()
+            if offset:
+                with part.open("rb") as existing:
+                    while block := existing.read(1024 * 1024):
+                        digest.update(block)
+            size = offset
+            started = time.monotonic()
+            reported = 0.0
+            self._state("downloading", version, size=size, total=total)
+            with part.open("ab" if offset else "wb") as output:
+                # read1：收到多少处理多少，慢速连接也能及时响应取消、更新进度。
+                while chunk := response.read1(CHUNK):
+                    if self.cancel.is_set():
+                        raise DownloadCancelled
+                    size += len(chunk)
+                    if size > MAX_ARCHIVE:
+                        raise ValueError("安装包大小超出限制。")
+                    output.write(chunk)
+                    digest.update(chunk)
+                    now = time.monotonic()
+                    if now - reported >= STATE_INTERVAL:
+                        reported = now
+                        self._state("downloading", version, size=size, total=total,
+                                    rate=(size - offset) / max(now - started, 0.001))
+        if total and size < total:
+            # 连接提前关闭时 read 只返回空串、不报 IncompleteRead：按断网处理，保留已下的字节。
+            raise ConnectionError("下载中断")
+        if digest.hexdigest() != checksum:
+            self._drop_partial(part)
+            raise ValueError("安装包校验失败，请重新检查。")
 
     def _download(self, version: str) -> Path:
         target_platform = _platform_name()
         filename = asset_name(version, target_platform)
         archive = self.updates / filename
-        part = archive.with_name(filename + ".part")
+        part = archive.with_name(filename + PART_SUFFIX)
         feed = _test_feed()
         attempts = ([(feed, urllib.request.build_opener)] if feed else
                     [(source["base"], route) for source in RELEASE["sources"] for route in _routes(source)])
+        missing = 0
         for base, route in attempts:
+            if self.cancel.is_set():
+                raise DownloadCancelled
             opener = route()
             try:
                 url = asset_url(base, version, filename)
@@ -283,84 +420,123 @@ class BundleDownloader:
                     checksum = response.read(1025).decode("ascii").split()
                 if not checksum or not re.fullmatch(r"[a-fA-F0-9]{64}", checksum[0]):
                     raise ValueError("安装包校验文件无效。")
-                digest = hashlib.sha256()
-                size = 0
-                deadline = time.monotonic() + 15 * 60
-                with opener.open(url, timeout=15) as response, part.open("wb") as output:
-                    if int(response.headers.get("Content-Length", 0)) > MAX_ARCHIVE:
-                        raise ValueError("安装包大小超出限制。")
-                    while chunk := response.read(1024 * 1024):
-                        size += len(chunk)
-                        if size > MAX_ARCHIVE or time.monotonic() > deadline:
-                            raise ValueError("安装包下载超出大小或时间限制。")
-                        output.write(chunk)
-                        digest.update(chunk)
-                        self._state("downloading", version, size=size)
-                if digest.hexdigest() != checksum[0].lower():
-                    raise ValueError("安装包校验失败，请重新检查。")
+                digest = checksum[0].lower()
+                # 上次下完、没解压完就退出：同名整包校验通过就直接用。
+                if archive.is_file() and self._hash(archive) == digest:
+                    return archive
+                self._fetch(opener, url, part, digest, version)
                 part.replace(archive)
+                part.with_name(part.name + ".json").unlink(missing_ok=True)
                 return archive
+            except urllib.error.HTTPError as error:
+                missing += error.code in {404, 410}
             except (OSError, ValueError, http.client.HTTPException):
-                part.unlink(missing_ok=True)
-                archive.unlink(missing_ok=True)
-        raise ValueError("安装包下载或校验失败，请重新检查。")
+                # 断网、超时：.part 留着，下一个源或下一次检查接着下。
+                continue
+        if missing == len(attempts):
+            raise ReleaseMissing(version)
+        raise ValueError("安装包下载或校验失败，下次检查会从断点继续。")
+
+    def _target(self, latest: str, ready: str | None, skip: set[str]) -> str | None:
+        """这次要下载的版本：已经下了一部分、比已就绪版本新的那个先下完；没有就下最新版。
+
+        比已就绪版本（或当前版本）旧的半截下载用不上了，顺手删掉。"""
+        from viewer_server.bundle_update import version_key
+        floor = max((v for v in (self.current, ready) if v), key=version_key)
+        partials = self._partials(_platform_name())
+        for version, part in partials.items():
+            if version_key(version) <= version_key(floor):
+                self._drop_partial(part)
+        if version_key(latest) <= version_key(floor):
+            return None
+        started = [v for v in partials if v not in skip
+                   and version_key(floor) < version_key(v) <= version_key(latest)]
+        return max(started, key=version_key) if started else latest
 
     def check(self, retry_blocked: bool = False) -> dict:
         with try_file_lock(self.updates / "download.lock") as acquired:
             if not acquired:
                 return self.state()
-            previous = self.state()
             self._state("checking")
-            version = None
-            staging = None
             try:
-                version = latest_version()
+                latest = latest_version()
                 if not VERSION.fullmatch(self.current):
                     raise ValueError("当前版本无效。")
-                from viewer_server.bundle_update import version_key
-                if version_key(version) <= version_key(self.current):
-                    return self._state("idle")
-                blocked = _read_json(self.updates / "blocked.json")
-                if version in blocked and not retry_blocked:
-                    return self._state("blocked", version, reason=str(blocked[version]))
-                destination = self.root / "versions" / version
-                if previous.get("status") == "ready" and previous.get("to") == version and destination.is_dir():
-                    return self._state("ready", version, size=previous.get("bytes", 0))
-                # Never replace a directory referenced by either active pointer.
-                for pointer in ("current", "last-good"):
-                    if (self.root / pointer).is_file() and (self.root / pointer).read_text().strip() == version:
-                        raise ValueError("目标版本正在使用，不能重新下载。")
-                archive = self._download(version)
-                size = archive.stat().st_size
-                staging = self.updates / f"{version}.staging"
-                if staging.exists():
-                    shutil.rmtree(staging)
-                extract_version(archive, staging, version)
-                try:
-                    probe_version(staging, version)
-                except (OSError, ValueError, subprocess.SubprocessError):
-                    reason = "新版无法启动，已停止自动重试；可在设置中重新检查。"
-                    block_version(self.root, version, reason)
-                    return self._state("blocked", version, reason=reason)
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                if destination.exists():
-                    # 冷启动会把 versions/ 里的目录当作已就绪的新版；先整体挪出再删，
-                    # 中途退出也不会留下删了一半、看起来完整的版本目录。
-                    aside = self.updates / f"{version}.old"
-                    if aside.exists():
-                        shutil.rmtree(aside)
-                    destination.replace(aside)
-                    shutil.rmtree(aside, ignore_errors=True)
-                staging.replace(destination)
-                with file_lock(self.updates / "blocked.lock"):
-                    blocked = _read_json(self.updates / "blocked.json")
-                    blocked.pop(version, None)
-                    atomic_write_json(self.updates / "blocked.json", blocked)
+            except (OSError, ValueError, http.client.HTTPException) as error:
+                return self._state("error", reason=str(error))
+            # 已下了一半的旧版本先下完（用户可以先装上它），再追最新版；那个版本在所有源都已下架时
+            # 丢掉断点改下最新版。最多三轮。
+            state = self._state("idle")
+            skip: set[str] = set()
+            for _ in range(3):
+                if self.cancel.is_set():
+                    break
+                state = self._prepare(latest, retry_blocked, skip)
+                if state["status"] == "missing" and state["to"] != latest:
+                    skip.add(state["to"])
+                    continue
+                if state["status"] != "ready" or state["to"] == latest:
+                    break
+            if state["status"] == "missing":
+                state = self._state("error", state["to"], reason="新版安装包已下架。")
+            return state
+
+    def _prepare(self, latest: str, retry_blocked: bool, skip: set[str]) -> dict:
+        from viewer_server.bundle_update import downloaded_version
+        version = None
+        staging = None
+        try:
+            ready = downloaded_version(self.root, self.current)
+            blocked = _read_json(self.updates / "blocked.json")
+            version = self._target(latest, ready, skip | (set() if retry_blocked else set(blocked)))
+            if version is None:
+                return self._state("ready", ready) if ready else self._state("idle")
+            if version in blocked and not retry_blocked:
+                return self._state("blocked", version, reason=str(blocked[version]))
+            destination = self.root / "versions" / version
+            # Never replace a directory referenced by either active pointer.
+            for pointer in ("current", "last-good"):
+                if (self.root / pointer).is_file() and (self.root / pointer).read_text().strip() == version:
+                    raise ValueError("目标版本正在使用，不能重新下载。")
+            archive = self._download(version)
+            size = archive.stat().st_size
+            staging = self.updates / f"{version}.staging"
+            if staging.exists():
+                shutil.rmtree(staging)
+            extract_version(archive, staging, version)
+            try:
+                probe_version(staging, version)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                reason = "新版无法启动，已停止自动重试；可在设置中重新检查。"
+                block_version(self.root, version, reason)
                 archive.unlink(missing_ok=True)
-                return self._state("ready", version, size=size)
-            except (OSError, ValueError, http.client.HTTPException,
-                    tarfile.TarError, zipfile.BadZipFile) as error:
-                return self._state("error", version, reason=str(error))
-            finally:
-                if staging is not None and staging.exists():
-                    shutil.rmtree(staging, ignore_errors=True)
+                return self._state("blocked", version, reason=reason)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            if destination.exists():
+                # 冷启动会把 versions/ 里的目录当作已就绪的新版；先整体挪出再删，
+                # 中途退出也不会留下删了一半、看起来完整的版本目录。
+                aside = self.updates / f"{version}.old"
+                if aside.exists():
+                    shutil.rmtree(aside)
+                destination.replace(aside)
+                shutil.rmtree(aside, ignore_errors=True)
+            staging.replace(destination)
+            with file_lock(self.updates / "blocked.lock"):
+                blocked = _read_json(self.updates / "blocked.json")
+                blocked.pop(version, None)
+                atomic_write_json(self.updates / "blocked.json", blocked)
+            archive.unlink(missing_ok=True)
+            return self._state("ready", version, size=size, total=size)
+        except DownloadCancelled:
+            return self.state()
+        except ReleaseMissing:
+            for part in self._partials(_platform_name()).values():
+                if part.name == asset_name(version, _platform_name()) + PART_SUFFIX:
+                    self._drop_partial(part)
+            return self._state("missing", version)
+        except (OSError, ValueError, http.client.HTTPException,
+                tarfile.TarError, zipfile.BadZipFile) as error:
+            return self._state("error", version, reason=str(error))
+        finally:
+            if staging is not None and staging.exists():
+                shutil.rmtree(staging, ignore_errors=True)

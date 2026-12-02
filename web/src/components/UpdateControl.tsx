@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { Link } from 'wouter';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowUpIcon, CloseIcon } from '@/components/ui/icons';
 import { applyUpdate, cancelUpdate, checkUpdate, fetchUpdateResult, fetchUpdateState, probeUpdateInstance, readPendingUpdate, savePendingUpdate, updateRecoveryExpired, updateNavigation, type PendingUpdate, type UpdateState } from '@/api/update';
@@ -11,6 +12,18 @@ import { useRetained } from '@/components/ui/retained';
 import { MOTION_DURATION, MOTION_EASE, motionAvailable } from '@/lib/motion';
 
 const reason = (error: unknown) => error instanceof ApiError ? error.reason ?? error.message : error instanceof Error ? error.message : '更新失败，请重试';
+/** 下载中的进度：百分比与按平均速度估的剩余时间（还没测出速度时不给）。 */
+export function downloadProgress(state: UpdateState | null): { version: string; percent: number | null; remaining: string | null } | null {
+  if (state?.status !== 'downloading' || !state.to || state.to === state.ready) return null;
+  const { bytes = 0, total = 0, rate = 0 } = state;
+  const percent = total > 0 ? Math.min(99, Math.floor((bytes / total) * 100)) : null;
+  let remaining: string | null = null;
+  if (total > bytes && rate > 0) {
+    const minutes = Math.ceil((total - bytes) / rate / 60);
+    remaining = minutes <= 1 ? '剩不到 1 分钟' : minutes < 60 ? `剩约 ${minutes} 分钟` : `剩约 ${Math.round(minutes / 6) / 10} 小时`;
+  }
+  return { version: state.to, percent, remaining };
+}
 const releaseUrl = (version: string) => `https://github.com/ZhongBiao-zheng/game-atelier/releases/tag/v${encodeURIComponent(version)}`;
 interface UpdateContextValue {
   state: UpdateState | null;
@@ -28,6 +41,8 @@ export function UpdateProvider({ children, runtimeMode, latestRelease }: {
   const [state, setState] = useState<UpdateState | null>(null);
   const [pending, setPending] = useState<PendingUpdate | null>(readPendingUpdate);
   const pendingRef = useRef(pending);
+  const downloadingRef = useRef(false);
+  downloadingRef.current = state?.status === 'downloading';
   const [confirm, setConfirm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -86,19 +101,19 @@ export function UpdateProvider({ children, runtimeMode, latestRelease }: {
           if (active && current && !reachable && !current.restartAt) savePending({ ...current, restartAt: Date.now() });
         }
       }
-      if (active) timer = setTimeout(() => void poll(), pendingRef.current ? 2000 : 10_000);
+      if (active) timer = setTimeout(() => void poll(), pendingRef.current || downloadingRef.current ? 2000 : 10_000);
     };
     void poll();
     return () => { active = false; clearTimeout(timer); };
   }, [finish, savePending, pending?.id]);
 
   async function apply() {
-    if (submitting || !state?.to) return;
+    if (submitting || !state?.ready) return;
     setSubmitting(true);
     try {
       const instance = await probeUpdateInstance();
-      const result = await applyUpdate();
-      savePending({ id: result.update_id, instance, to: state.to, restartAt: null, service: state.service_mode });
+      const result = await applyUpdate(state.ready);
+      savePending({ id: result.update_id, instance, to: result.to ?? state.ready, restartAt: null, service: state.service_mode });
       setState({ ...state, phase: 'waiting', update_id: result.update_id, maintenance: true });
       setConfirm(false);
     } catch (error) { setConfirm(false); setMessage(reason(error)); }
@@ -125,9 +140,9 @@ export function UpdateProvider({ children, runtimeMode, latestRelease }: {
     {children}
     <Dialog open={confirm} onOpenChange={value => { if (!submitting) setConfirm(value); }}>
       <DialogContent>
-        <DialogTitle>更新到 {state?.to}？</DialogTitle>
+        <DialogTitle>更新到 {state?.ready}？</DialogTitle>
         <DialogDescription>服务会重启。</DialogDescription>
-        {state?.to && <a className="text-sm text-primary hover:underline" href={releaseUrl(state.to)} target="_blank" rel="noopener noreferrer">查看更新内容</a>}
+        {state?.ready && <a className="text-sm text-primary hover:underline" href={releaseUrl(state.ready)} target="_blank" rel="noopener noreferrer">查看更新内容</a>}
         <div className="flex justify-end gap-2"><Button variant="outline" disabled={submitting} onClick={() => setConfirm(false)}>取消</Button><Button disabled={submitting} onClick={() => void apply()}>更新</Button></div>
       </DialogContent>
     </Dialog>
@@ -170,8 +185,15 @@ export function UpdateButton({ mobile = false }: { mobile?: boolean }) {
   const update = useContext(UpdateContext);
   if (!update) return null;
   const { state, mode, latest } = update;
-  if (mode === 'bundle') return !mobile && state?.status === 'ready' && state.to ? <Hint label={`更新到 ${state.to}`}><Button variant="bare" type="button" onClick={update.requestApply}
-    className="content-swap-in inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-3 py-2 text-xs text-primary hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><ArrowUpIcon size="sm" aria-hidden />更新</Button></Hint> : null;
+  if (mode === 'bundle') {
+    if (mobile) return null;
+    const progress = downloadProgress(state);
+    if (!state?.ready) return progress ? <Hint label={[`下载 ${progress.version}`, progress.remaining].filter(Boolean).join(' · ')}>
+      <Link href="/settings/preferences#updates" role="status" className="content-swap-in inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-2 text-xs tabular-nums text-muted-foreground hover:bg-secondary/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+        <span aria-hidden className="size-1.5 rounded-full bg-status-running" />下载新版{progress.percent !== null && ` ${progress.percent}%`}</Link></Hint> : null;
+    return <Hint label={`更新到 ${state.ready}`}><Button variant="bare" type="button" onClick={update.requestApply}
+    className="content-swap-in inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-3 py-2 text-xs text-primary hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><ArrowUpIcon size="sm" aria-hidden />更新</Button></Hint>;
+  }
   if (!latest) return null;
   const wrapper = mobile ? 'flex justify-end px-3 pb-2 sm:hidden' : 'hidden sm:contents';
   // 源码版：链到新版本自己的发布说明（本地更新日志只到当前版本）；更新靠重新运行一键启动器。
@@ -182,18 +204,25 @@ export function UpdateButton({ mobile = false }: { mobile?: boolean }) {
 
 export function UpdateSettings() {
   const update = useContext(UpdateContext);
+  // 顶栏下载胶囊链到 #updates：这一节挂上时滚到它（站内导航不会自己跳锚点）。
+  const reveal = useCallback((node: HTMLElement | null) => {
+    if (node && window.location.hash === '#updates') node.scrollIntoView({ block: 'start' });
+  }, []);
   if (!update || update.mode !== 'bundle') return null;
   const { state, checking } = update;
   const status = state?.status;
-  const label = status === 'downloading' ? `下载中…${state?.bytes ? ` · ${(state.bytes / 1024 / 1024).toFixed(1)} MB` : ''}`
-    : status === 'checking' || checking ? '检查中…' : status === 'ready' ? `新版本 ${state?.to} 已就绪`
-      : state?.reason || '已是最新版本';
-  return <section id="updates" aria-labelledby="updates-title" className="space-y-2">
+  const progress = downloadProgress(state);
+  const downloading = progress && [`正在下载 ${progress.version}`, progress.percent !== null && `${progress.percent}%`, progress.remaining]
+    .filter(Boolean).join(' · ');
+  const ready = state?.ready;
+  const label = ready ? [`${ready} 已就绪`, downloading].filter(Boolean).join('，')
+    : downloading || (status === 'checking' || checking ? '检查中…' : state?.reason || '已是最新版本');
+  return <section ref={reveal} id="updates" aria-labelledby="updates-title" className="space-y-2">
     <h2 id="updates-title" className="px-1 text-xs font-normal text-muted-foreground">版本更新</h2>
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4.5 py-3.5">
-      <div className="space-y-1"><p className="text-sm">{state?.current}</p><p className={`text-xs ${status === 'blocked' || status === 'error' ? 'text-destructive' : 'text-muted-foreground'}`}>{label}</p></div>
-      {status === 'ready' && state?.to
-        ? <Button size="sm" disabled={state.maintenance} onClick={update.requestApply}>更新到 {state.to}</Button>
+      <div className="space-y-1"><p className="text-sm">{state?.current}</p><p className={`text-xs tabular-nums ${!ready && !progress && (status === 'blocked' || status === 'error') ? 'text-destructive' : 'text-muted-foreground'}`}>{label}</p></div>
+      {ready
+        ? <Button size="sm" disabled={state?.maintenance} onClick={update.requestApply}>更新到 {ready}</Button>
         : <Button variant="outline" size="sm" disabled={checking || status === 'checking' || status === 'downloading' || state?.maintenance} onClick={() => void update.check()}>重新检查</Button>}
     </div>
   </section>;

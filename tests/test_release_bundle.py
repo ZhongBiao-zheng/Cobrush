@@ -364,8 +364,9 @@ def update_feed(tmp_path, monkeypatch):
     (payload / "app/scripts").mkdir(parents=True)
     (payload / "app/scripts/bootstrap.py").write_text("# ready", encoding="utf-8")
     (payload / "VERSION").write_text("5.129.1", encoding="utf-8")
-    (payload / "python/bin").mkdir(parents=True)
-    executable = payload / "python/bin/python3"
+    # 解释器路径按宿主系统：第二次检查经 downloaded_version 认出已就绪的版本目录。
+    executable = payload / "python" / ("python.exe" if os.name == "nt" else "bin/python3")
+    executable.parent.mkdir(parents=True)
     executable.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     executable.chmod(0o755)
     archive = Path(shutil.make_archive(str(files / "GameAtelier-5.129.1-linux-x64"), "gztar",

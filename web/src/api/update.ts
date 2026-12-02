@@ -7,6 +7,11 @@ export interface UpdateState {
   to?: string;
   reason?: string;
   bytes?: number;
+  /** 安装包总字节数（下载开始后才知道）与本次下载的平均速度（字节/秒）。 */
+  total?: number;
+  rate?: number;
+  /** versions/ 里已经可以切换的版本；下一版还在下载时也有值。 */
+  ready?: string | null;
   maintenance: boolean;
   waiting: number;
   waiting_counts?: { jobs?: number; agents?: number; approvals?: number; gateway?: number };
@@ -26,7 +31,10 @@ export interface UpdateResult {
 }
 export const fetchUpdateState = () => requestJson<UpdateState>('/api/update/state', '读取更新状态', { signal: AbortSignal.timeout(5000) });
 export const checkUpdate = () => requestJson<UpdateState>('/api/update/check', '检查更新', { method: 'POST' });
-export const applyUpdate = () => requestJson<{ update_id: string }>('/api/update/apply', '更新', { method: 'POST' });
+/** `to` 是用户在确认框里看到的版本；服务端已就绪的版本变了会回 409，不替用户换版本。 */
+export const applyUpdate = (to: string) => requestJson<{ update_id: string; to: string }>('/api/update/apply', '更新', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ to }),
+});
 export const cancelUpdate = () => requestJson<{ status: 'cancelled' }>('/api/update/cancel', '取消更新', { method: 'POST' });
 export const fetchUpdateResult = (id: string) => requestJson<UpdateResult | null>(`/api/update/result?id=${encodeURIComponent(id)}`, '读取更新结果', { signal: AbortSignal.timeout(5000) });
 
