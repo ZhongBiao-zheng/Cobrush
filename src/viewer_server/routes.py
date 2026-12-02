@@ -328,8 +328,10 @@ from character_workflow.lib.canvas_projects import (  # noqa: E402
     AUDIO_UPLOAD_EXTS as _AUDIO_UPLOAD_EXTS, IMAGE_UPLOAD_EXTS as _IMAGE_UPLOAD_EXTS,
     MEDIA_UPLOAD_MAX_BYTES as _MEDIA_UPLOAD_MAX_BYTES,
     VIDEO_UPLOAD_EXTS as _VIDEO_UPLOAD_EXTS,
+    _sniff_media_mime,
     upload_max_bytes as _upload_max_bytes,
 )
+from character_workflow.lib.schemas import MEDIA_SUFFIXES  # noqa: E402
 
 from character_workflow.lib.heic_upload import (  # noqa: E402
     HEIC_UPLOAD_EXTS as _HEIC_UPLOAD_EXTS, HeicConversionError, convert_heic_to_jpeg,
@@ -378,9 +380,14 @@ async def _read_media_upload(
     raw_name = file.filename or fallback_name
     ext = Path(raw_name).suffix.lower()
     allowed = _UPLOAD_ALLOWED_EXTS | _CONVERTED_IMAGE_EXTS
+    body = await file.read()
     if ext not in allowed:
-        raise HTTPException(422, detail=_ext_reject_detail(raw_name, ext, allowed))
-    raw_name, body = await _convert_image_upload(raw_name, await file.read())
+        # 资产「添加到画布」等入口拿显示名当文件名，常没有扩展名：按文件头补上。
+        sniffed = MEDIA_SUFFIXES.get(_sniff_media_mime(body) or "")
+        if sniffed is None:
+            raise HTTPException(422, detail=_ext_reject_detail(raw_name, ext, allowed))
+        raw_name, ext = f"{raw_name}{sniffed}", sniffed
+    raw_name, body = await _convert_image_upload(raw_name, body)
     ext = Path(raw_name).suffix.lower()
     limit = _upload_max_bytes(ext)
     if len(body) > limit:

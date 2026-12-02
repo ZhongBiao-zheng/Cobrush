@@ -1,11 +1,16 @@
 import { useSyncExternalStore } from 'react';
 import { useStore } from '@xyflow/react';
 import type { CanvasSnapController, SnapMarks } from '@/pages/canvas/canvasSnapGuides';
+import { cn } from '@/lib/utils';
 
 /** 参考线两端越过相关节点的长度，屏幕像素。 */
 const GUIDE_OVERHANG_PX = 6;
 /** 间距标注两端短线的半长，屏幕像素。 */
 const SPACING_TICK_PX = 4;
+/** 屏幕间距窄于此值时数字放不进缝里，标签挪到两个节点外侧。 */
+const NARROW_GAP_PX = 28;
+/** 挪到外侧的标签离节点边的距离，屏幕像素。 */
+const OUTSIDE_LABEL_OFFSET_PX = 4;
 
 /** 屏幕坐标落到像素中线，1px 线不发虚。 */
 const crisp = (value: number) => Math.round(value) + 0.5;
@@ -23,7 +28,9 @@ function SnapMarkLayer({ marks }: { marks: SnapMarks }) {
     const at = crisp(spacing.at * zoom + (horizontal ? ty : tx));
     const from = crisp(spacing.from * zoom + (horizontal ? tx : ty));
     const to = crisp(spacing.to * zoom + (horizontal ? tx : ty));
-    return { key: `${spacing.axis}${spacing.from}:${spacing.at}`, horizontal, at, from, to, gap: Math.round(spacing.gap) };
+    const outer = spacing.outer * zoom + (horizontal ? ty : tx) + OUTSIDE_LABEL_OFFSET_PX;
+    const narrow = to - from < NARROW_GAP_PX;
+    return { key: `${spacing.axis}${spacing.from}:${spacing.at}`, horizontal, at, from, to, outer, narrow, gap: Math.round(spacing.gap) };
   });
   return (
     <>
@@ -57,11 +64,16 @@ function SnapMarkLayer({ marks }: { marks: SnapMarks }) {
         </g>
       </svg>
       <div className="pointer-events-none absolute inset-0 z-[5] overflow-hidden" aria-hidden>
-        {spacings.map(({ key, horizontal, at, from, to, gap }) => (
+        {spacings.map(({ key, horizontal, at, from, to, outer, narrow, gap }) => (
           <span
             key={key}
-            className="absolute -translate-x-1/2 -translate-y-1/2 whitespace-nowrap rounded-sm bg-secondary px-1 text-xs tabular-nums text-secondary-foreground"
-            style={horizontal ? { left: (from + to) / 2, top: at } : { left: at, top: (from + to) / 2 }}>
+            className={cn(
+              'absolute whitespace-nowrap rounded-sm bg-secondary px-1 text-xs tabular-nums text-secondary-foreground',
+              !narrow ? '-translate-x-1/2 -translate-y-1/2' : horizontal ? '-translate-x-1/2' : '-translate-y-1/2',
+            )}
+            style={horizontal
+              ? { left: (from + to) / 2, top: narrow ? outer : at }
+              : { left: narrow ? outer : at, top: (from + to) / 2 }}>
             {gap}
           </span>
         ))}

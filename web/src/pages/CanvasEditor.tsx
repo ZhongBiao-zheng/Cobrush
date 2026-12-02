@@ -27,12 +27,14 @@ import {
   ReactFlow,
   ReactFlowProvider,
   SelectionMode,
+  getViewportForBounds,
   type Connection,
   type Edge,
   type EdgeChange,
   type IsValidConnection,
   type NodeChange,
   type OnConnectEnd,
+  type Rect,
   type Viewport,
   type ReactFlowState,
   type XYPosition,
@@ -541,6 +543,16 @@ const CANVAS_DELETE_KEYS: readonly string[] = /Mac/i.test(navigator.userAgent)
 const CANVAS_NODE_CLIPBOARD_TYPE = 'application/x-game-atelier-canvas-nodes';
 const CANVAS_MIN_ZOOM = 0.08;
 const CANVAS_MAX_ZOOM = 5;
+/** 适应视图的留白，屏幕像素：上方让出项目栏，左侧让出工具栏，下方让出缩放栏。 */
+const CANVAS_FIT_PADDING = { top: '80px', right: '32px', bottom: '80px', left: '88px' } as const;
+/** 节点与分组的标题条画在框外上方、不计入尺寸，画布坐标；适应视图时补进包围盒。 */
+const CANVAS_NODE_HEADER_HEIGHT = 36;
+
+/** 把 bounds 连同上方标题条放进 width × height 的画布区，四周按 CANVAS_FIT_PADDING 让开浮层。 */
+function canvasFitViewport(bounds: Rect, area: { width: number; height: number }): Viewport {
+  const withHeaders = { ...bounds, y: bounds.y - CANVAS_NODE_HEADER_HEIGHT, height: bounds.height + CANVAS_NODE_HEADER_HEIGHT };
+  return getViewportForBounds(withHeaders, area.width, area.height, CANVAS_MIN_ZOOM, CANVAS_MAX_ZOOM, CANVAS_FIT_PADDING);
+}
 // xyflow 默认只认 Meta/Control，Shift 归 selectionKeyCode（框选）。框选已经由 selectionOnDrag
 // 接管，所以把 Shift 也并进多选键、并把 selectionKeyCode 置空，和快捷键面板写的「Shift / ⌘ 点击」对齐。
 const CANVAS_MULTI_SELECT_KEYS = ['Shift', 'Meta', 'Control'];
@@ -584,9 +596,15 @@ export function CanvasEditor(props: {
 
 function ReadOnlyZoomDock() {
   const flow = useReactFlow();
+  const flowStore = useStoreApi();
   return <CanvasZoomDock assetControl={null} minimapToggle={null} onZoomIn={() => void flow.zoomIn(canvasViewportMove('step'))}
     onZoomOut={() => void flow.zoomOut(canvasViewportMove('step'))} onResetZoom={() => void flow.zoomTo(1, canvasViewportMove('step'))}
-    onFitView={() => void flow.fitView({ ...canvasViewportMove('travel'), padding: 0.12 })} />;
+    onFitView={() => {
+      const nodes = flow.getNodes().filter(node => !node.hidden);
+      if (nodes.length) {
+        void flow.setViewport(canvasFitViewport(flow.getNodesBounds(nodes), flowStore.getState()), canvasViewportMove('travel'));
+      }
+    }} />;
 }
 
 function CanvasEditorInner({
@@ -876,8 +894,8 @@ function CanvasEditorInner({
     screenToFlowPosition,
     flowToScreenPosition,
     setViewport,
-    fitView,
-    fitBounds,
+    getNodes,
+    getNodesBounds,
     getViewport,
     getZoom,
     setCenter,
@@ -4477,7 +4495,7 @@ function CanvasEditorInner({
       const bounds = canvasArrangeBounds(lockedViews.map(node => ({
         id: node.id, ...node.position, ...canvasNodeRenderedSize(node, current.content_versions),
       })));
-      if (bounds) void runViewportCommand(() => fitBounds(bounds, { ...canvasViewportMove('travel'), padding: 0.14 }));
+      if (bounds) void runViewportCommand(() => setViewport(canvasFitViewport(bounds, flowStore.getState()), canvasViewportMove('travel')));
       notify.info('图层已锁定，未重排');
       return;
     }
@@ -4499,12 +4517,12 @@ function CanvasEditorInner({
       const group = [...expanded.nodes, ...current.nodes].find(node => node.id === expanded.groupId);
       if (group?.size) {
         const bounds = { ...group.position, ...group.size };
-        void runViewportCommand(() => fitBounds(bounds, { ...canvasViewportMove('travel'), padding: 0.14 }));
+        void runViewportCommand(() => setViewport(canvasFitViewport(bounds, flowStore.getState()), canvasViewportMove('travel')));
       }
     } catch (error) {
       setError((error as Error).message);
     }
-  }, [commit, fitBounds, lockedIn, runViewportCommand]);
+  }, [commit, flowStore, lockedIn, runViewportCommand, setViewport]);
 
   /** 撤销 / 重做之后点出变化在哪（Q7）：视口里的受影响节点闪一圈描边；一处都看不到时边缘给胶囊。 */
   const announceHistoryChange = useCallback((action: '撤销' | '重做', before: CanvasDocument, after: CanvasDocument) => {
@@ -4762,14 +4780,17 @@ function CanvasEditorInner({
     void runViewportCommand(() => zoomTo(1, canvasViewportMove('step')));
   };
   const fitAllNodes = () => {
-    void runViewportCommand(() => fitView({ ...canvasViewportMove('travel'), padding: 0.12 }));
+    const nodes = getNodes().filter(node => !node.hidden);
+    if (!nodes.length) return;
+    void runViewportCommand(() => setViewport(canvasFitViewport(getNodesBounds(nodes), flowStore.getState()),
+      canvasViewportMove('travel')));
   };
   /** 适配选中：视口对准当前选中节点的包围盒；没有选中时不动，返回 false。 */
   const fitSelectedNodes = (): boolean => {
     const selected = (latestDocument.current?.nodes ?? []).filter(node => latestSelectedNodeIds.current.has(node.id));
     const bounds = canvasArrangeBounds(selected.map(arrangeBox));
     if (!bounds) return false;
-    void runViewportCommand(() => fitBounds(bounds, { ...canvasViewportMove('travel'), padding: 0.12 }));
+    void runViewportCommand(() => setViewport(canvasFitViewport(bounds, flowStore.getState()), canvasViewportMove('travel')));
     return true;
   };
 

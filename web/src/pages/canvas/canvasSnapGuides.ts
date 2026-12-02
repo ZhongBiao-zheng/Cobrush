@@ -41,11 +41,22 @@ export interface SnapGuide {
   to: number;
 }
 
+/** 一条轴最终吸到了什么：边缘 / 中线、等距，或没吸附。 */
+export type SnapKind = 'edge' | 'spacing' | null;
+
+/** 上一帧两条轴各自的吸附类型；hysteresis 是换类型前另一方要多近出的距离，画布坐标。 */
+export interface SnapPrevious {
+  x: SnapKind;
+  y: SnapKind;
+  hysteresis: number;
+}
+
 export interface SnapResult {
   dx: number;
   dy: number;
   guides: SnapGuide[];
   spacings: SnapSpacing[];
+  kinds: { x: SnapKind; y: SnapKind };
 }
 
 /** 吸附距离，屏幕像素。 */
@@ -145,10 +156,24 @@ interface AxisChoice {
   spacing: SpacingHit | null;
 }
 
-/** 同一轴上边缘 / 中线与等距都命中时取位移小的，相等时边缘优先；两者落在同一位置就都标出来。 */
-function chooseOnAxis(edge: number | null, spacing: SpacingHit | null): AxisChoice {
+/**
+ * 同一轴上边缘 / 中线与等距都命中时取位移小的，相等时边缘优先；两者落在同一位置就都标出来。
+ * 带迟滞：上一帧吸的是哪一种，另一种要再近出 hysteresis 才换过去，两者只差一两像素时不来回跳。
+ */
+function kindOf(choice: AxisChoice): SnapKind {
+  return choice.edge ? 'edge' : choice.spacing ? 'spacing' : null;
+}
+
+function chooseOnAxis(
+  edge: number | null,
+  spacing: SpacingHit | null,
+  previous: SnapKind = null,
+  hysteresis = 0,
+): AxisChoice {
   if (spacing === null) return { offset: edge ?? 0, edge: edge !== null, spacing: null };
-  if (edge === null || Math.abs(spacing.offset) < Math.abs(edge) - ALIGNED_EPSILON) {
+  const margin = previous === 'spacing' ? -hysteresis
+    : previous === 'edge' ? Math.max(hysteresis, ALIGNED_EPSILON) : ALIGNED_EPSILON;
+  if (edge === null || Math.abs(spacing.offset) < Math.abs(edge) - margin) {
     return { offset: spacing.offset, edge: false, spacing };
   }
   return { offset: edge, edge: true, spacing: Math.abs(spacing.offset - edge) <= ALIGNED_EPSILON ? spacing : null };
@@ -158,6 +183,7 @@ function chooseOnAxis(edge: number | null, spacing: SpacingHit | null): AxisChoi
  * 给定被拖外框，求两个方向各自的吸附位移、参考线与间距标注。threshold 用画布坐标。
  * 等距按另一轴的最终位移复核：吸附后已不在同一行（列）、标不出两段相等间距的，退回边缘 / 中线吸附。
  * lockedAxis 是 Shift 锁住不动的那一轴：该轴不吸附、不出参考线与间距标注。
+ * previous 是上一帧的吸附类型，用于边缘与等距之间的迟滞。
  * 逐帧：边缘 / 中线 O(log m)，等距 O(log m + k log m)，k 为与外框同行（列）的候选数。
  */
 export function snapMovingRect(
@@ -165,13 +191,17 @@ export function snapMovingRect(
   candidates: SnapCandidates,
   threshold: number,
   lockedAxis: SnapGuide['axis'] | null = null,
+  previous: SnapPrevious | null = null,
 ): SnapResult {
   const xs = [rect.x, rect.x + rect.width / 2, rect.x + rect.width];
   const ys = [rect.y, rect.y + rect.height / 2, rect.y + rect.height];
   const edgeX = lockedAxis === 'x' ? null : nearestOffset(candidates.x, xs, threshold);
   const edgeY = lockedAxis === 'y' ? null : nearestOffset(candidates.y, ys, threshold);
-  let choiceX = chooseOnAxis(edgeX, lockedAxis === 'x' ? null : snapSpacing(candidates.spacing, 'x', rect, threshold));
-  let choiceY = chooseOnAxis(edgeY, lockedAxis === 'y' ? null : snapSpacing(candidates.spacing, 'y', rect, threshold));
+  const hysteresis = previous?.hysteresis ?? 0;
+  let choiceX = chooseOnAxis(edgeX, lockedAxis === 'x' ? null : snapSpacing(candidates.spacing, 'x', rect, threshold),
+    previous?.x, hysteresis);
+  let choiceY = chooseOnAxis(edgeY, lockedAxis === 'y' ? null : snapSpacing(candidates.spacing, 'y', rect, threshold),
+    previous?.y, hysteresis);
   let snapped = rect;
   let spacingsX: SnapSpacing[] = [];
   let spacingsY: SnapSpacing[] = [];
@@ -194,6 +224,7 @@ export function snapMovingRect(
       ...(choiceY.edge ? guidesOnAxis('y', candidates.y, ys.map(value => value + dy), snapped.x, snapped.x + rect.width) : []),
     ],
     spacings: [...spacingsX, ...spacingsY],
+    kinds: { x: kindOf(choiceX), y: kindOf(choiceY) },
   };
 }
 
@@ -275,6 +306,8 @@ interface SnapSession {
   lockDistance: number;
   /** 最近一批拖动中的原始 position change；切换 Shift 时用它就地重算，不等下一次鼠标移动。 */
   lastChanges: NodeChange<Node>[] | null;
+  /** 上一帧的吸附类型，边缘与等距之间的迟滞用。 */
+  previous: SnapPrevious;
   /** 鼠标已松开：之后的按键不再重算（拖动结束事件若丢失，会话不该靠按 Shift 反复重放旧位移）。 */
   released: boolean;
   dispose: () => void;
@@ -282,6 +315,11 @@ interface SnapSession {
 
 const NO_MARKS: SnapMarks = { guides: [], spacings: [] };
 const NO_OFFSET: XYPosition = { x: 0, y: 0 };
+
+/** 边缘与等距之间换吸附类型前，另一方要再近出的距离，屏幕像素。 */
+const SNAP_HYSTERESIS_PX = 1.5;
+/** 候选范围：视口四周各外扩的屏数。外扩太多，放大时会吸到看不见的远处节点。 */
+const CANDIDATE_MARGIN_SCREENS = 0.2;
 
 /** 锁轴前要先移出的距离，屏幕像素；太近时还看不出方向。 */
 const AXIS_LOCK_PX = 4;
@@ -322,8 +360,8 @@ export function createCanvasSnapController() {
     },
     getMarks: () => marks,
     /**
-     * 候选只取视口及四周各一屏内、可见的画布节点；被拖节点和跟着动的节点不参与。
-     * apply 把按键前最近一批原始 change 再送一遍（经 onNodesChange 重算）：拖动中按下 / 松开 Shift 时立即生效。
+     * 候选只取视口及四周外扩 CANDIDATE_MARGIN_SCREENS 屏内、可见的画布节点；被拖节点和跟着动的节点不参与。
+     * apply 把按键前最近一批原始 change 再送一遍（经 onNodesChange 重算）：拖动中按下 / 松开 Shift、Alt 时立即生效。
      */
     begin(
       state: SnapFlowState,
@@ -353,7 +391,11 @@ export function createCanvasSnapController() {
       const [tx, ty, zoom] = state.transform;
       const viewWidth = state.width / zoom;
       const viewHeight = state.height / zoom;
-      const bounds = { x: -tx / zoom - viewWidth, y: -ty / zoom - viewHeight, width: viewWidth * 3, height: viewHeight * 3 };
+      const marginX = viewWidth * CANDIDATE_MARGIN_SCREENS;
+      const marginY = viewHeight * CANDIDATE_MARGIN_SCREENS;
+      const bounds = {
+        x: -tx / zoom - marginX, y: -ty / zoom - marginY, width: viewWidth + marginX * 2, height: viewHeight + marginY * 2,
+      };
       const rects: SnapRect[] = [];
       for (const node of state.nodeLookup.values()) {
         if (node.type !== 'canvasNode' || node.hidden || dragged.has(node.id) || followerIds.has(node.id)) continue;
@@ -376,8 +418,11 @@ export function createCanvasSnapController() {
         }
         if (event.key !== 'Alt') return;
         event.preventDefault();
-        session.disabled = event.type === 'keydown';
-        if (session.disabled) setMarks(NO_MARKS);
+        const disabled = event.type === 'keydown';
+        if (session.disabled === disabled) return;
+        session.disabled = disabled;
+        if (session.lastChanges) apply(session.lastChanges);
+        else if (disabled) setMarks(NO_MARKS);
       };
       const onRelease = () => {
         if (session) session.released = true;
@@ -397,6 +442,7 @@ export function createCanvasSnapController() {
         lastMove: NO_OFFSET,
         lockDistance: AXIS_LOCK_PX / zoom,
         lastChanges: null,
+        previous: { x: null, y: null, hysteresis: SNAP_HYSTERESIS_PX / zoom },
         released: false,
         dispose: () => {
           window.removeEventListener('keydown', onKey, true);
@@ -434,8 +480,9 @@ export function createCanvasSnapController() {
         y: current.startRect.y + moveY + lockY,
       };
       const result = current.disabled
-        ? { dx: 0, dy: 0, ...NO_MARKS }
-        : snapMovingRect(rect, current.candidates, current.threshold, lockedAxis);
+        ? { dx: 0, dy: 0, ...NO_MARKS, kinds: { x: null, y: null } }
+        : snapMovingRect(rect, current.candidates, current.threshold, lockedAxis, current.previous);
+      current.previous = { ...current.previous, ...result.kinds };
       setMarks(anchor.dragging ? { guides: result.guides, spacings: result.spacings } : NO_MARKS);
       const dx = result.dx + lockX;
       const dy = result.dy + lockY;

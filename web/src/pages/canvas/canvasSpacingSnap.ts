@@ -31,13 +31,17 @@ export interface SpacingCandidates {
   y: AxisIndex;
 }
 
-/** 一段相等间距。axis 为 x 时是水平一段：x 从 from 到 to，画在 y = at；y 同理。画布坐标。 */
+/**
+ * 一段相等间距。axis 为 x 时是水平一段：x 从 from 到 to，画在 y = at；y 同理。画布坐标。
+ * outer 是两个节点在交叉轴上的最远边（x 轴时是两者底边里更靠下的那条），窄缝放不下数字时标签挪到它外侧。
+ */
 export interface SnapSpacing {
   axis: 'x' | 'y';
   at: number;
   from: number;
   to: number;
   gap: number;
+  outer: number;
 }
 
 /** 一条轴的等距吸附命中：offset 是主轴位移，gap 是吸附后两侧要相等的间距。 */
@@ -201,7 +205,7 @@ export function snapSpacing(
 /** 两个矩形之间的一段间距标注，画在交叉轴重叠区的正中。 */
 function mark(axis: SnapSpacing['axis'], first: Span, second: Span): SnapSpacing {
   const at = (Math.max(first.b0, second.b0) + Math.min(first.b1, second.b1)) / 2;
-  return { axis, at, from: first.a1, to: second.a0, gap: second.a0 - first.a1 };
+  return { axis, at, from: first.a1, to: second.a0, gap: second.a0 - first.a1, outer: Math.max(first.b1, second.b1) };
 }
 
 /**

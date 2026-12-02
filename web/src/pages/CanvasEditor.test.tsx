@@ -102,6 +102,10 @@ vi.mock('@xyflow/react', () => {
     fitBounds: vi.fn().mockResolvedValue(true),
     setCenter: vi.fn().mockResolvedValue(true),
     getViewport: () => ({ x: flowViewport.x, y: flowViewport.y, zoom: flowViewport.zoom }),
+    setViewport: vi.fn(async (viewport: { x: number; y: number; zoom: number }) => {
+      if (flowViewport.tracking) Object.assign(flowViewport, viewport);
+      return true;
+    }),
   };
   return {
     useStore: (selector: (state: {
@@ -298,10 +302,6 @@ vi.mock('@xyflow/react', () => {
       fitView: vi.fn(),
       ...viewportHelpers,
       getZoom: () => flowViewport.zoom,
-      setViewport: vi.fn(async (viewport: { x: number; y: number; zoom: number }) => {
-        if (flowViewport.tracking) Object.assign(flowViewport, viewport);
-        return true;
-      }),
       zoomIn: vi.fn(),
       zoomOut: vi.fn(),
       zoomTo: vi.fn(),
