@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentType } from 'react';
+import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { Link, Redirect, useLocation } from 'wouter';
 import { AgentIcon, BackIcon, DeleteIcon, ExternalToolIcon, FolderIcon, HelpIcon, KeyIcon, LibraryIcon, ParamsIcon, PluginIcon, RouteIcon, ServerIcon, ShareIcon, UsageIcon, type AppIcon } from '@/components/ui/icons';
 import { listKeys, type KeyView } from '@/api/keys';
@@ -84,24 +84,48 @@ const PREFERENCE_SECTIONS = [
   ['appearance', '外观'], ['storage', '存储'], ['home', '首页'], ['profile', '个人'], ['updates', '更新'], ['troubleshooting', '故障排查'],
 ] as const;
 function PreferenceLinks() {
-  const [hash, setHash] = useState(() => window.location.hash);
+  const [active, setActive] = useState(() => window.location.hash);
   // 「版本更新」只在安装包版本出现，「存储」只在浏览器与旧外壳里出现（客户端有独立的存储页）：页面里有这一节才给锚点。
   const [sections, setSections] = useState<readonly (typeof PREFERENCE_SECTIONS)[number][]>(
     () => PREFERENCE_SECTIONS.filter(([id]) => id !== 'updates' && (id !== 'storage' || shellStorage() === null)));
+  // 点锚点跳过去的那段滚动不改高亮（末尾几节矮，滚到底时会落到最后一节）；用户自己滚轮、触摸或按键后恢复跟随。
+  const pinned = useRef(false);
   useEffect(() => {
-    const update = () => setHash(window.location.hash);
+    const update = () => setActive(window.location.hash);
     window.addEventListener('hashchange', update);
     setSections(PREFERENCE_SECTIONS.filter(([id]) => id !== 'updates' || document.getElementById('updates'))
       .filter(([id]) => id !== 'storage' || shellStorage() === null));
     return () => window.removeEventListener('hashchange', update);
   }, []);
-  const selected = sections.some(([id]) => hash === `#${id}`) ? hash : '#appearance';
-  return <div aria-label="通用分组" className="flex shrink-0 gap-1 md:ml-5 md:flex-col md:border-l md:border-border md:pl-3">
+  // 滚动跟随：顶边越过视口上三分之一的最后一节；滚到底时是最后一节。
+  useEffect(() => {
+    const follow = (event: Event) => {
+      if (pinned.current) return;
+      const nodes = sections.map(([id]) => document.getElementById(id)).filter((node): node is HTMLElement => node !== null);
+      const scroller = event.target instanceof Element ? event.target : document.scrollingElement;
+      if (!nodes.length || !scroller?.contains(nodes[0])) return;
+      const atBottom = scroller.scrollTop > 0 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
+      const line = window.innerHeight / 3;
+      const current = atBottom ? nodes[nodes.length - 1]
+        : [...nodes].reverse().find(node => node.getBoundingClientRect().top <= line) ?? nodes[0];
+      setActive(`#${current.id}`);
+    };
+    const release = () => { pinned.current = false; };
+    document.addEventListener('scroll', follow, { capture: true, passive: true });
+    for (const type of ['wheel', 'touchstart', 'keydown'] as const) window.addEventListener(type, release, { passive: true });
+    return () => {
+      document.removeEventListener('scroll', follow, { capture: true });
+      for (const type of ['wheel', 'touchstart', 'keydown'] as const) window.removeEventListener(type, release);
+    };
+  }, [sections]);
+  const selected = sections.some(([id]) => active === `#${id}`) ? active : '#appearance';
+  // 当前子项用左侧竖条 + 文字高亮，不用底色：底色留给父项「通用」，两者不同时铺底。
+  return <div aria-label="通用分组" className="flex shrink-0 gap-1 md:ml-5 md:flex-col md:border-l md:border-border">
     {sections.map(([id, label]) => <a key={id} href={`#${id}`}
       aria-current={selected === `#${id}` ? 'location' : undefined}
-      onClick={() => setHash(`#${id}`)}
-      className={`rounded-md px-3 py-2 text-xs whitespace-nowrap ${selected === `#${id}`
-        ? 'bg-popover text-foreground' : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground'}`}>
+      onClick={() => { pinned.current = true; setActive(`#${id}`); }}
+      className={`rounded-md px-3 py-2 text-xs whitespace-nowrap transition-colors md:-ml-px md:rounded-l-none md:border-l ${selected === `#${id}`
+        ? 'text-foreground max-md:bg-popover md:border-primary' : 'text-muted-foreground hover:text-foreground md:border-transparent'}`}>
       {label}
     </a>)}
   </div>;

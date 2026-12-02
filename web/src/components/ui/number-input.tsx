@@ -14,6 +14,8 @@ interface NumberInputProps {
   stepper?: boolean;
   /** 数字后的单位（如 s）。 */
   unit?: string;
+  /** 手输时每次输入都回调夹到 [min, max] 后的值（旁边有滑杆、需要跟着动时开）；默认只在回车或失焦时回调。 */
+  live?: boolean;
   onValueChange: (value: number) => void;
   className?: string;
   'aria-label'?: string;
@@ -26,8 +28,8 @@ function clampToStep(value: number, min: number, max: number, step: number) {
 
 const STEP_BUTTON = 'flex h-4 w-5 cursor-pointer items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40';
 
-/** 步进数字输入：右侧上下箭头与方向键按 step 增减；手输在回车或失焦时夹到 [min, max]，非数字还原。 */
-export function NumberInput({ value, min, max, step = 1, stepper = true, unit, onValueChange, className, 'aria-label': ariaLabel }: NumberInputProps) {
+/** 步进数字输入：右侧上下箭头与方向键按 step 增减；手输在回车或失焦时夹到 [min, max] 并改写输入框，非数字还原。 */
+export function NumberInput({ value, min, max, step = 1, stepper = true, unit, live = false, onValueChange, className, 'aria-label': ariaLabel }: NumberInputProps) {
   const [draft, setDraft] = React.useState<string | null>(null);
 
   const commit = (next: number) => {
@@ -52,7 +54,15 @@ export function NumberInput({ value, min, max, step = 1, stepper = true, unit, o
         aria-valuemax={max}
         aria-valuenow={value}
         value={draft ?? String(value)}
-        onChange={event => setDraft(event.target.value)}
+        onChange={event => {
+          const text = event.target.value;
+          setDraft(text);
+          if (!live || text.trim() === '') return;
+          const parsed = Number(text.trim());
+          if (!Number.isFinite(parsed)) return;
+          const clamped = clampToStep(parsed, min, max, step);
+          if (clamped !== value) onValueChange(clamped);
+        }}
         onBlur={commitDraft}
         onKeyDown={event => {
           if (event.key === 'Enter') commitDraft();

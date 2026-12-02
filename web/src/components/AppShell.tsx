@@ -176,14 +176,15 @@ function AppShellContent() {
   return (
     <div className="flex flex-col h-screen bg-background text-foreground">
       {!immersiveCanvas && <header className="sticky top-0 z-30 shrink-0">
-        {/* 桌面版隐藏了系统标题栏：顶栏空白处拖动窗口、双击缩放（tokens.css 的 app-region）；浏览器里没有作用。 */}
-        <div className="app-titlebar mx-auto grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 lg:h-20 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:gap-4 lg:px-8 lg:py-0">
+        {/* 桌面版隐藏了系统标题栏：顶栏空白处拖动窗口、双击缩放（tokens.css 的 app-region）；浏览器里没有作用。
+            md 起单行 80px（控制台侧栏按这个高度算）：md–lg 导航夹在品牌与右侧按钮之间，lg 起整页居中。 */}
+        <div className="app-titlebar mx-auto grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 md:h-20 md:grid-cols-[auto_minmax(0,1fr)_auto] md:px-4 md:py-0 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:gap-4 lg:px-8">
           <Link href="/" className="flex shrink-0 items-center gap-2 justify-self-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm">
             <AtelierMark />
             <span className="brand-wordmark font-display text-2xl">Cobrush</span>
           </Link>
           <LayoutGroup>
-            <nav className="order-last col-span-2 flex min-w-0 items-center justify-center gap-1 overflow-x-auto no-scrollbar px-2 lg:order-none lg:col-span-1 lg:gap-3 lg:px-3">
+            <nav className="order-last col-span-2 flex min-w-0 items-center justify-center gap-1 overflow-x-auto no-scrollbar px-2 md:order-none md:col-span-1 lg:gap-3 lg:px-3">
               {NAV_TABS.map((t, i) => (
                 <NavTab key={t.to} to={t.to} label={t.label} isActive={activeIndex === i} fromNone={fromNone} noneActive={activeIndex === -1} icon={t.icon} />
               ))}

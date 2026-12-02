@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 
+import { ModelBrandIcon } from '@/components/ModelBrandIcon';
 import { Button } from '@/components/ui/button';
 import { ChevronLeftIcon, ChevronRightIcon } from '@/components/ui/icons';
 import type { Announcement } from '@/lib/announcements';
+import { modelBrand } from '@/lib/modelCatalog';
 import { animate, MOTION_DURATION, MOTION_EASE, MOTION_SPRING, motionAvailable, prefersReducedMotion, type AnimationPlaybackControls } from '@/lib/motion';
 
 /** 触控板横滑累计到这么远翻一页；一次横滑（含惯性）只翻一页，停 200ms 才算下一次。 */
@@ -24,9 +26,9 @@ function Slide({ announcement, current, onOpen }: { announcement: Announcement; 
       className="flex w-full shrink-0 flex-col"
       data-testid="changelog-announcement"
     >
-      {/* 图挂不了（外链被墙）时留同尺寸占位：各页一样高，翻页时下面的版本列表不跳 */}
-      <div className="media-edge aspect-video w-full cursor-pointer overflow-hidden rounded-md bg-secondary" onClick={onOpen}>
-        {!imageFailed && (
+      {/* 图挂不了（外链被墙）时留同尺寸占位、居中放模型品牌图标：各页一样高，翻页时下面的版本列表不跳 */}
+      <div className="media-edge flex aspect-video w-full cursor-pointer items-center justify-center overflow-hidden rounded-md bg-secondary text-muted-foreground" onClick={onOpen}>
+        {imageFailed ? <ModelBrandIcon brand={modelBrand(announcement.models[0]?.ids[0] ?? '')} size="xl" /> : (
           <img
             src={announcement.imageUrl}
             alt=""
