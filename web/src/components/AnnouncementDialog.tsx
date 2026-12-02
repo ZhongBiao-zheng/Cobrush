@@ -17,6 +17,7 @@ import {
   loadAnnouncements,
   loadSeenAnnouncements,
   markAnnouncementsSeen,
+  pinnedAnnouncements,
   useAnnouncements,
   withAddedModels,
   type Announcement,
@@ -42,13 +43,15 @@ const selectionKey = (alias: string, modelId: string) => `${alias}\u0000${modelI
 /** 没开通的供应商不列出；拉取失败的保留，否则分不清「没开通」和「查不了」。 */
 const visibleScans = (scans: KeyScan[]) => scans.filter(item => item.status === 'error' || item.candidates.length > 0);
 
-/** 启动时弹出最新一条未读公告；关掉即记为已读。更新日志里的公告卡片按 id 通过事件再次打开。
+/** 启动时弹出最新一条未读公告；关掉即记为已读。更新日志顶部的公告区按 id 通过事件再次打开，这时可翻那一区的全部公告。
  *  第一次运行（没有已读记录）把现有公告全部静默记为已读；一个供应商都没有时也不弹：
  *  新用户刚进来，公告只会挡住输入框。 */
 export function AnnouncementHost() {
   const announcements = useAnnouncements();
   // undefined = 还没人操作，按「最新一条未读」自动弹；null = 已关闭；字符串 = 当前显示的公告 id。
   const [openedId, setOpenedId] = useState<string | null | undefined>(undefined);
+  // 从更新日志点开的：翻页范围和更新日志顶部的公告区一致；启动自动弹出的只翻同一批。
+  const [fromChangelog, setFromChangelog] = useState(false);
   // null = 还没读到（或读失败）已读记录与供应商列表：这时不自动弹。
   const [seen, setSeen] = useState<string[] | null>(null);
   const [hasKeys, setHasKeys] = useState(false);
@@ -71,6 +74,7 @@ export function AnnouncementHost() {
   useEffect(() => {
     const open = (event: Event) => {
       const id = (event as CustomEvent<string | undefined>).detail;
+      setFromChangelog(true);
       setOpenedId(announcements.find(item => item.id === id)?.id ?? announcements[0]?.id ?? null);
     };
     window.addEventListener(OPEN_ANNOUNCEMENT_EVENT, open);
@@ -80,7 +84,7 @@ export function AnnouncementHost() {
   // 关闭后沿用最后一条公告的内容，让退场动画带着原内容播完。
   const shown = useRetained(announcement);
   if (!shown) return null;
-  const siblings = announcementsInSameRelease(shown, announcements);
+  const siblings = fromChangelog ? pinnedAnnouncements(announcements) : announcementsInSameRelease(shown, announcements);
   const index = siblings.findIndex(item => item.id === shown.id);
   const step = (offset: -1 | 1) => {
     const target = siblings[index + offset];

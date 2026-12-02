@@ -87,6 +87,15 @@ export function announcementsInSameRelease(
   return announcements.filter(item => item.version === target.version && item.date === target.date);
 }
 
+/** 更新日志顶部轮播放的公告：最新的 PINNED_ANNOUNCEMENT_LIMIT 条（新的在前）。
+ *  不按未读筛：首次运行和关掉弹窗都会把全部公告记为已读，按未读几乎总是空的。
+ *  不按天数筛：公告间隔从几天到二十多天不等，固定天数会时有时无。 */
+export const PINNED_ANNOUNCEMENT_LIMIT = 10;
+
+export function pinnedAnnouncements(announcements: readonly Announcement[]): Announcement[] {
+  return announcements.slice(0, PINNED_ANNOUNCEMENT_LIMIT);
+}
+
 export type ModelMatchKind = 'exact' | 'similar';
 
 export interface ModelCandidate {

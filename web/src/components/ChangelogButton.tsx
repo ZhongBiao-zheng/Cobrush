@@ -11,7 +11,8 @@ import {
   hasUnreadChangelog,
   type ChangelogEntry,
 } from '@/lib/changelog';
-import { OPEN_ANNOUNCEMENT_EVENT, useAnnouncements, type Announcement } from '@/lib/announcements';
+import { OPEN_ANNOUNCEMENT_EVENT, pinnedAnnouncements, useAnnouncements } from '@/lib/announcements';
+import { ChangelogAnnouncements } from '@/components/ChangelogAnnouncements';
 import { loadUiPrefs, saveUiPref, UI_PREF_KEYS } from '@/lib/uiPrefs';
 import { Hint } from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
@@ -81,67 +82,6 @@ function VersionBlock({
   );
 }
 
-/** 模型公告混排在版本之间：图 + 一句介绍，完整内容与「快速添加」在右下角入口打开的弹窗里。 */
-function AnnouncementBlock({
-  announcement,
-  isFirst,
-  onOpen,
-}: {
-  announcement: Announcement;
-  isFirst: boolean;
-  onOpen: () => void;
-}) {
-  const [imageFailed, setImageFailed] = useState(false);
-  return (
-    <section
-      className={isFirst ? '' : 'border-t border-border pt-6'}
-      data-testid="changelog-announcement"
-    >
-      <time className="text-xs text-muted-foreground" dateTime={announcement.date}>
-        {announcement.date}
-      </time>
-      <h3 className="mt-1 font-display text-base text-foreground">{announcement.title}</h3>
-      {!imageFailed && (
-        <img
-          src={announcement.imageUrl}
-          alt=""
-          loading="lazy"
-          className="mt-3 aspect-video w-full rounded-md bg-secondary object-cover"
-          onError={() => setImageFailed(true)}
-        />
-      )}
-      <p className="mt-3 line-clamp-2 text-sm text-muted-foreground">{announcement.summary}</p>
-      <div className="mt-2 flex justify-end">
-        <Button variant="bare"
-          type="button"
-          onClick={onOpen}
-          className="rounded-sm text-xs text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-        >
-          模型公告
-        </Button>
-      </div>
-    </section>
-  );
-}
-
-type FeedItem =
-  | { kind: 'version'; entry: ChangelogEntry; index: number }
-  | { kind: 'announcement'; announcement: Announcement };
-
-/** 最新一条公告置顶（否则排在当天几个版本之后，打开面板看不到）；其余公告按日期插到同日及更早版本之前。 */
-function buildFeed(announcements: readonly Announcement[]): FeedItem[] {
-  const [latest, ...pending] = announcements;
-  const feed: FeedItem[] = latest ? [{ kind: 'announcement', announcement: latest }] : [];
-  CHANGELOG.forEach((entry, index) => {
-    while (pending.length && pending[0].date >= entry.date) {
-      feed.push({ kind: 'announcement', announcement: pending.shift()! });
-    }
-    feed.push({ kind: 'version', entry, index });
-  });
-  for (const announcement of pending) feed.push({ kind: 'announcement', announcement });
-  return feed;
-}
-
 /** 已读版本存在数据目录（lib/uiPrefs），端口顺延换了 origin 也不丢。 */
 function saveSeenVersion(version: string) {
   void saveUiPref(UI_PREF_KEYS.changelogSeen, version);
@@ -158,7 +98,7 @@ export function ChangelogButton() {
   const [unread, setUnread] = useState(false);
   /** 正文上下边缘渐隐，明示上下还有版本；宽度随滚动连续收放，到头不跳。 */
   const fadeRef = useScrollFade<HTMLDivElement>();
-  const announcements = useAnnouncements();
+  const pinned = pinnedAnnouncements(useAnnouncements());
 
   useEffect(() => {
     let active = true;
@@ -258,26 +198,23 @@ export function ChangelogButton() {
           data-testid="changelog-body"
           className="scroll-fade-y flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto stable-scroll px-5 pb-5 pt-4"
         >
-          {buildFeed(announcements).map((item, position) =>
-            item.kind === 'version' ? (
-              <VersionBlock
-                key={item.entry.version}
-                entry={item.entry}
-                isFirst={position === 0}
-                isNew={unread && item.index === 0}
-              />
-            ) : (
-              <AnnouncementBlock
-                key={item.announcement.id}
-                announcement={item.announcement}
-                isFirst={position === 0}
-                onOpen={() => {
-                  close();
-                  window.dispatchEvent(new CustomEvent(OPEN_ANNOUNCEMENT_EVENT, { detail: item.announcement.id }));
-                }}
-              />
-            ),
+          {pinned.length > 0 && (
+            <ChangelogAnnouncements
+              announcements={pinned}
+              onOpen={announcement => {
+                close();
+                window.dispatchEvent(new CustomEvent(OPEN_ANNOUNCEMENT_EVENT, { detail: announcement.id }));
+              }}
+            />
           )}
+          {CHANGELOG.map((entry, index) => (
+            <VersionBlock
+              key={entry.version}
+              entry={entry}
+              isFirst={index === 0 && pinned.length === 0}
+              isNew={unread && index === 0}
+            />
+          ))}
         </div>
       </ToolbarPopover>
     </>
