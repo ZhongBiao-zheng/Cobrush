@@ -35,6 +35,7 @@ from character_workflow.lib.atomic_io import (
 from character_workflow.lib.canvas_locks import CanvasLocks
 from character_workflow.lib.canvas_projects import CanvasDocumentError
 from character_workflow.lib.callers.openai_image import image_family, is_midjourney_entry
+from viewer_server import new_api_site
 from character_workflow.lib.file_lock import file_lock
 from character_workflow.lib.job_runner import image_dimensions_from_bytes
 from character_workflow.lib.local_paths import data_root_file
@@ -1539,25 +1540,39 @@ class _ModelsPreviewPayload(BaseModel):
 # 「认不出就丢」会让某个网关的模型列表整片消失且用户看不出原因。
 _VIDEO_ID_HINTS = (
     "video", "seedance", "vidu", "viduq3", "viduq4", "kling", "veo", "sora",
-    "happyhorse", "pixverse", "runway", "hailuo",
+    "happyhorse", "pixverse", "runway", "hailuo", "magi", "heygen", "motion-transfer",
+    # 任务缩写：文 / 图 / 参考 / 视频 / 音频生视频（wan-3.0-t2v、minimax-h3-ow-i2v）。
+    "t2v", "i2v", "r2v", "v2v", "a2v",
 )
 _IMAGE_ID_HINTS = (
     "image", "seedream", "seededit", "dall-e", "dalle", "flux", "banana", "midjourney",
-    "cogview", "imagen", "ideogram", "recraft", "irag", "kolors", "hidream",
+    "cogview", "imagen", "ideogram", "recraft", "irag", "kolors", "hidream", "krea",
+    "t2i", "i2i",
 )
 _AUDIO_ID_HINTS = (
     "tts", "speech", "text-to-speech",
+    "music", "song", "bgm", "suno", "udio", "mureka", "flowmusic", "seed-audio",
 )
+# 3D 生成（hunyuan3d、tripo-*、meshy-6-text-to-3d）：本机做不了，与 embeddings 一样归 excluded。
+_3D_ID_PATTERN = re.compile(r"3d(?![a-z0-9])|(?<![a-z0-9])(?:tripo|meshy|rodin|trellis)(?![a-z0-9])")
+# MiniMax H 系列是视频（MiniMax-H3、minimax-h3-ow-t2v）；M 系列是对话，见 _TEXT_ID_PATTERN。
+_VIDEO_ID_PATTERN = re.compile(r"(?<![a-z0-9])(?:minimax-h\d|veo\d)")
+# 视频品牌名下的图片模型（kling-v4-image、minimax-h3-image）：有 image 而无视频任务词就是图片。
+_VIDEO_TASK_HINTS = ("video", "t2v", "i2v", "r2v", "v2v", "a2v")
+# New API 的 supported_endpoint_types 里明确不能生成内容的端点；一个模型只标了这些就排除。
+_NEW_API_NON_GENERATION_ENDPOINTS = {
+    "audio-transcription", "embeddings", "rerank", "jina-rerank", "moderations",
+}
 _AUDIO_NON_GENERATION_ID_HINTS = (
     "asr", "speech-to-text", "speech2text", "transcription", "whisper",
 )
 _TEXT_ID_HINTS = (
     "gpt", "claude", "gemini", "deepseek", "qwen", "llama", "mistral", "command-r",
-    "grok", "kimi", "glm", "gemma",
+    "grok", "kimi", "glm", "gemma", "hunyuan", "ernie",
 )
 # 词边界判不了的对话家族：OpenAI o 系列（o1 / o3-mini / o4-mini）与 MiniMax M 系列
 # （MiniMax-M2.5；同家的 MiniMax-H3 是视频，不能整家归对话）。
-_TEXT_ID_PATTERN = re.compile(r"o\d+(?:-|$)|minimax-m\d")
+_TEXT_ID_PATTERN = re.compile(r"o\d+(?:-|$)|minimax-m\d|llama\d")
 # 协议动词（冒号后半段）判视觉；seedance:generations 这类动词无信息量，靠厂商前缀兜。
 _PROTOCOL_IMAGE_HINTS = (
     "image-generations", "image-generation", "images", "image-edits", "images-edits",
@@ -1644,18 +1659,26 @@ def _classify_model(item: dict) -> str:
         return "text"
     if out:
         return "excluded"
+    endpoints = {str(e).lower() for e in (item.get("supported_endpoint_types") or [])}
+    if endpoints and endpoints <= _NEW_API_NON_GENERATION_ENDPOINTS:
+        return "excluded"
 
     # MJ 族与运行时同一判据（image_family）：只有出图入口归图片；任务动作和速度档虽然也挂成
     # 独立 id，但不能单独生成，必须排在视频词之前（mj_fast_video 是对已有图的动作）。
     if image_family(mid) == "midjourney":
         return "image" if is_midjourney_entry(mid) else "excluded"
-    if _id_hits(mid, _VIDEO_ID_HINTS):
+    if _3D_ID_PATTERN.search(mid):
+        return "excluded"
+    if _id_hits(mid, ("image",)) and not _id_hits(mid, _VIDEO_TASK_HINTS):
+        return "image"
+    if _id_hits(mid, _VIDEO_ID_HINTS) or _VIDEO_ID_PATTERN.search(mid):
         return "video"
     if _id_hits(mid, _IMAGE_ID_HINTS):
         return "image"
     if _id_hits(mid, _AUDIO_ID_HINTS) and not _id_hits(mid, _AUDIO_NON_GENERATION_ID_HINTS):
         return "audio"
-    if mid.startswith(("doubao-seed-", "doubao-pro-", "doubao-lite-")):
+    # 聚合商常带厂商前缀（bytedance/doubao-seed-2.1-pro），前缀判据只看最后一段。
+    if mid.rsplit("/", 1)[-1].startswith(("doubao-seed-", "doubao-pro-", "doubao-lite-")):
         # 火山 /models 对豆包对话模型通常不返回 output_modalities 或
         # supported_protocols；只收明确的对话家族，未知 doubao 家族仍交给用户确认。
         return "text"
@@ -1779,24 +1802,6 @@ def _fetch_model_rows(url: str, headers: dict, *, follow_redirects: bool = True,
                       rows_key: str = "data") -> list:
     """拉一次上游模型列表并归一成 list；任何一步失败都抛 502 带上游原文。"""
     return _model_rows(_fetch_model_body(url, headers, follow_redirects=follow_redirects), rows_key)
-
-
-def _new_api_label(base_url: str) -> str | None:
-    """New API 的公开 `/api/status`（不带密钥、不跟随重定向）给出的站点名与版本，只用于显示；拿不到就不显示
-    （OpenAI-HK 回 404，2026-11-20 免费探针）。"""
-    import requests
-
-    parts = urlsplit(base_url)
-    try:
-        resp = requests.get(f"{parts.scheme}://{parts.netloc}/api/status", timeout=10, allow_redirects=False)
-        data = resp.json().get("data") if resp.status_code == 200 else None
-    except (requests.RequestException, ValueError, AttributeError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    name = str(data.get("system_name") or "").strip()
-    version = str(data.get("version") or "").strip()
-    return " ".join(part for part in (name, version) if part)[:80] or None
 
 
 def _detect_listing(base_url: str, access_key: str, provider: str) -> tuple[list, str | None, str | None]:
@@ -1968,6 +1973,8 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
     anthropic_listing = listing_protocol == llm_protocols.ANTHROPIC_MESSAGES
     gemini_listing = listing_protocol == llm_protocols.GEMINI_GENERATE_CONTENT
     detected: dict | None = None
+    # 名称规则认不出的模型按 New API 定价标签补分类（只在自动识别为 New API 时有）。
+    tag_categories: dict[str, str] = {}
     if anthropic_listing:
         # Anthropic 默认一页 20 条；带着密钥的请求不跟随重定向，不把密钥带到别的主机。
         rows = _fetch_model_rows(f"{anthropic.models_url(base_url)}?limit=1000",
@@ -1981,14 +1988,23 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
         rows, family, default = _detect_listing(base_url, access_key, preview_provider)
         anthropic_listing = family == "anthropic"
         gemini_listing = family == "gemini"
-        detected = {"protocol": default, "family": family,
-                    "label": _new_api_label(base_url) if family == "new-api" else None}
+        label = site_name = None
+        if family == "new-api":
+            # 站点名与定价标签并行取：定价表近 1 MB，只在名称规则还有认不出的模型时才读。
+            unknown = any(isinstance(row, dict) and row.get("id") and _classify_model(row) == "unknown"
+                          for row in rows)
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                status = pool.submit(new_api_site.site_status, base_url)
+                tags = pool.submit(new_api_site.pricing_categories, base_url) if unknown else None
+                label, site_name = status.result()
+                tag_categories = tags.result() if tags else {}
+        detected = {"protocol": default, "family": family, "label": label, "site_name": site_name}
     else:
         url = _model_list_url(base_url, preview_provider)
         headers = {"Authorization": f"Bearer {access_key}"} if access_key else {}
         rows = _fetch_model_rows(url, headers)
     if auto and detected is None:
-        detected = {"protocol": listing_protocol, "family": "address", "label": None}
+        detected = {"protocol": listing_protocol, "family": "address", "label": None, "site_name": None}
 
     from character_workflow.lib.callers.video_registry import resolve_protocol
 
@@ -2012,6 +2028,8 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
             excluded += 1
             continue
         category = ("video" if evolink_video else "image") if evolink else _classify_model(item)
+        if category == "unknown":
+            category = tag_categories.get(mid, category)
         # 明确不能生成内容的模型不入列表；include_all 是逃生舱：
         # deny 词表哪天判过头了，画师能自己看到全量，不至于变成死路。
         if category == "excluded" and not payload.include_all:

@@ -1,7 +1,7 @@
 import { checkComfyUI } from '@/api/comfyui';
 import { ComfyWorkflows } from './ComfyWorkflows';
 import { ProviderIconPicker } from '@/components/keys/ProviderIconPicker';
-import { defaultIconUrl } from '@/api/providerIcons';
+import { defaultIconUrl, fetchProviderIcon } from '@/api/providerIcons';
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent } from 'react';
 import { CheckIcon, CloseIcon, ErrorIcon, HelpIcon, HideIcon, LoadingIcon, ShowIcon } from '@/components/ui/icons';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
@@ -250,6 +250,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
   /** 换了站点：之前的密钥不属于新站点，清空要求重填，自动校验也不会把它发过去。 */
   const changeBaseUrl = (next: string) => {
     const effective = (value: string) => value.trim() || preset.defaultBaseUrl || '';
+    if (siteOf(effective(next)) !== siteOf(effective(baseUrl))) setDetected(null);
     if (accessKey && siteOf(effective(next)) !== siteOf(effective(baseUrl))) {
       setAccessKey('');
       setKeyRevealed(true);
@@ -382,6 +383,9 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
         previewModels({ alias: null, provider: provider || null, base_url: fetchModelsBaseUrl, access_key: key, include_all: false, text_protocol: textProtocol })
           .then(remote => {
             if (run !== listRun.current) return;
+            // 自己填地址的供应商：同名模型不代表同一套接口（贞贞工坊的 MJ、图片都是自有异步协议），
+            // 不替用户预选，直接摆出列表让人挑。
+            if (activePresetId === 'custom') { acceptPreview(remote, false); return; }
             setDetected(remote.detected ?? null);
             // 预置自带的模型（含推荐的对话模型）照预置的写法选上；其余只预选认识的图片、视频模型。
             const picked = remote.models.filter(m => presetModels.has(m.id)
@@ -416,6 +420,30 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
     }, AUTO_DETECT_DELAY_MS);
     return () => { active = false; clearTimeout(timer); };
   }, [accessKey, detectable, fetchModelsBaseUrl]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 新建自己填地址的供应商：地址填好后取站点图标（同「图标 → 网址」）。取不到就保留默认；
+  // 用户自己选过图标就不再覆盖，换了站点时只替换上次自动取的那个。
+  const iconRef = useRef(icon);
+  iconRef.current = icon;
+  // tried：最近一次去取的地址（成败都记，同一地址不重取）；icon：上次自动用上的图标。
+  const autoIcon = useRef<{ tried: string; icon: string | null }>({ tried: '', icon: null });
+  useEffect(() => {
+    if (editing || activePresetId !== 'custom') return;
+    const address = defaultIconUrl(homepage, baseUrl);
+    if (!isHttpUrl(address) || providerPresetId({ provider: 'custom', base_url: baseUrl }) !== 'custom'
+      || autoIcon.current.tried === address) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      autoIcon.current = { ...autoIcon.current, tried: address };
+      fetchProviderIcon(address).then(({ icon: next }) => {
+        const current = iconRef.current;
+        if (!active || (current !== null && current !== autoIcon.current.icon)) return;
+        autoIcon.current = { tried: address, icon: next };
+        setIcon(next);
+      }, () => undefined);
+    }, AUTO_DETECT_DELAY_MS);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [baseUrl, homepage, activePresetId, editing]);
 
   // 只有用户自己填地址的自定义供应商要选接口；预置的接口是确定的。
   const showInterface = provider === 'custom' && activePresetId === 'custom';
@@ -735,7 +763,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
 
   const reserved = usesNamedAlias(provider) ? undefined : { label: preset.label, provider };
   const autoAlias = nextFreeAlias(isGateway ? gatewayName?.trim() || '团队网关'
-    : defaultAliasBase({ presetId: activePresetId, presetLabel: preset.label, baseUrl: baseUrl.trim() }), takenAliases, reserved);
+    : defaultAliasBase({ presetId: activePresetId, presetLabel: preset.label, baseUrl: baseUrl.trim(), siteName: detected?.site_name }), takenAliases, reserved);
   const displayAlias = aliasEdited ? aliasInput : autoAlias;
   const submitAlias = (() => {
     const name = displayAlias.trim();

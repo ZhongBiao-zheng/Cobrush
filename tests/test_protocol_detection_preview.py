@@ -42,7 +42,7 @@ def test_new_api_listing_sets_protocols_per_model_and_shows_the_site_name(client
         [status] = relay.calls("GET", "/api/status")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["detected"] == {"protocol": "openai-chat", "family": "new-api", "label": "兔子API v0.9"}
+    assert body["detected"] == {"protocol": "openai-chat", "family": "new-api", "label": "兔子API v0.9", "site_name": "兔子API"}
     protocols = {row["id"]: row["protocol"] for row in body["models"]}
     assert protocols == {"claude-x": "openai-chat", "claude-only": "anthropic-messages",
                          "gpt-resp": "openai-responses", "gemini-only": "gemini-generate-content",
@@ -54,7 +54,7 @@ def test_status_that_is_missing_just_leaves_the_label_out(client):
     with FakeVendor() as relay:
         relay.on("GET", "/v1/models", {"data": [{"id": "gpt-x", "supported_endpoint_types": ["openai"]}]})
         response = _preview(client, relay.url)  # /api/status 回 404（OpenAI-HK 就是这样）
-    assert response.json()["detected"] == {"protocol": "openai-chat", "family": "new-api", "label": None}
+    assert response.json()["detected"] == {"protocol": "openai-chat", "family": "new-api", "label": None, "site_name": None}
 
 
 def test_bearer_refused_then_anthropic_headers_on_the_same_origin(client):
@@ -98,7 +98,7 @@ def test_address_rule_lists_with_anthropic_headers_directly(client):
                                                            "display_name": "D"}], "has_more": False})
         response = _preview(client, f"{relay.url}/anthropic")
         assert relay.calls("GET", "/v1/models") == []  # 地址已经定下，不先试 Bearer
-    assert response.json()["detected"] == {"protocol": "anthropic-messages", "family": "address", "label": None}
+    assert response.json()["detected"] == {"protocol": "anthropic-messages", "family": "address", "label": None, "site_name": None}
 
 
 def test_explicit_interface_skips_detection(client):

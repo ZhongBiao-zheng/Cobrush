@@ -1,6 +1,8 @@
 import { normalizedModelId } from './modelFamily';
 
-export type ModelBrand = 'openai' | 'gemini' | 'bytedance' | 'midjourney' | 'flux' | 'kling' | 'minimax' | 'alibaba' | 'anthropic' | 'deepseek' | 'moonshot' | 'zhipu';
+export type ModelBrand = 'openai' | 'gemini' | 'bytedance' | 'midjourney' | 'flux' | 'kling' | 'minimax' | 'alibaba' | 'anthropic' | 'deepseek' | 'moonshot' | 'zhipu'
+  | 'google' | 'tencent' | 'runway' | 'xai' | 'mistral' | 'hunyuan' | 'suno' | 'vidu' | 'tripo' | 'meshy' | 'pixverse'
+  | 'luma' | 'pika' | 'ideogram' | 'recraft' | 'stability' | 'krea' | 'topazlabs' | 'udio' | 'meta';
 interface CatalogEntry { key: string; name: string; brand?: ModelBrand; description: string; match: RegExp }
 // Order is display popularity only; it never changes automatic routing priority.
 const catalog: CatalogEntry[] = [
@@ -61,21 +63,52 @@ export function modelCatalog(id: string) {
   return rank < 0 ? undefined : { ...catalog[rank], rank };
 }
 
-const textBrands: [RegExp, ModelBrand][] = [
-  [/^(seed-|doubao-)/, 'bytedance'],
-  [/^claude-/, 'anthropic'],
-  [/^(gpt-|o1|o3|o4|chatgpt-)/, 'openai'],
-  [/^gemini-/, 'gemini'],
+// 按模型名认厂商，图片、视频、音频、对话都走这一张表；聚合商的厂商前缀（tencent/hy4-flash）看 vendorBrands。
+const brandRules: [RegExp, ModelBrand][] = [
+  [/^(seed|doubao|dola-|jimeng)/, 'bytedance'],
+  [/^claude/, 'anthropic'],
+  [/^(gpt|o[134](-|$)|chatgpt|dall-?e|sora|tts-1|whisper|text-(embedding|davinci|curie|babbage|ada)|davinci|babbage)/, 'openai'],
+  [/^(gemini|gemma|nano-banana)/, 'gemini'],
+  [/^(veo|imagen)/, 'google'],
   [/^deepseek/, 'deepseek'],
-  [/^(qwen|qwq)/, 'alibaba'],
+  [/^(qwen|qwq|wan(x|-?\d)|happyhorse|tongyi)/, 'alibaba'],
   [/^(kimi|moonshot)/, 'moonshot'],
-  [/^(glm|chatglm)/, 'zhipu'],
+  [/^(glm|chatglm|cogview|cogvideo)/, 'zhipu'],
+  [/^(minimax|minmax|hailuo|abab)/, 'minimax'],
+  [/^kling/, 'kling'],
+  [/^(mj-|midjourney|niji)/, 'midjourney'],
+  [/^flux/, 'flux'],
+  [/^(hunyuan|hy\d)/, 'hunyuan'],
+  [/^vidu/, 'vidu'],
+  [/^suno/, 'suno'],
+  [/^udio/, 'udio'],
+  [/^tripo/, 'tripo'],
+  [/^meshy/, 'meshy'],
+  [/^pixverse/, 'pixverse'],
+  [/^luma/, 'luma'],
+  [/^pika/, 'pika'],
+  [/^ideogram/, 'ideogram'],
+  [/^recraft/, 'recraft'],
+  [/^(stable-|stability|sd3|sdxl)/, 'stability'],
+  [/^krea/, 'krea'],
+  [/^topaz/, 'topazlabs'],
+  [/^grok/, 'xai'],
+  [/^(mistral|mixtral|codestral|magistral|pixtral|devstral)/, 'mistral'],
+  [/^runway/, 'runway'],
+  [/^llama/, 'meta'],
 ];
+const vendorBrands: Record<string, ModelBrand> = {
+  tencent: 'tencent', google: 'google', 'x-ai': 'xai', xai: 'xai', mistralai: 'mistral', moonshotai: 'moonshot',
+  'meta-llama': 'meta', anthropic: 'anthropic', openai: 'openai', deepseek: 'deepseek', bytedance: 'bytedance', qwen: 'alibaba', minimax: 'minimax',
+};
 
 /** Brand inference is independent of catalog names and display ordering. */
 export function modelBrand(id: string): ModelBrand | undefined {
+  const tail = normalizedModelId(id);
+  const vendor = id.includes('/') ? id.split('/')[0].toLowerCase() : '';
   return modelCatalog(id)?.brand
-    ?? textBrands.find(([prefix]) => prefix.test(normalizedModelId(id)))?.[1];
+    ?? brandRules.find(([prefix]) => prefix.test(tail))?.[1]
+    ?? vendorBrands[vendor];
 }
 function variantRank(id: string) {
   const value = identity(id);

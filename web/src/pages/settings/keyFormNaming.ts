@@ -17,13 +17,15 @@ export function toIssue(error: unknown): FormIssue {
   };
 }
 
-/** 名称留空时的默认名：自定义供应商按地址认品牌，认不出用 host；其他用预置名。 */
-export function defaultAliasBase({ presetId, presetLabel, baseUrl }: {
-  presetId: string; presetLabel: string; baseUrl: string;
+/** 名称留空时的默认名：自定义供应商按地址认品牌，认不出用站点自报的名称（New API 的 /api/status），
+ *  再没有用 host；其他用预置名。 */
+export function defaultAliasBase({ presetId, presetLabel, baseUrl, siteName }: {
+  presetId: string; presetLabel: string; baseUrl: string; siteName?: string | null;
 }): string {
   if (presetId !== 'custom') return presetLabel;
   const known = providerPresetId({ provider: 'custom', base_url: baseUrl });
   if (known !== 'custom') return PROVIDER_PRESETS.find(preset => preset.id === known)?.label ?? '';
+  if (siteName?.trim()) return siteName.trim();
   try { return new URL(baseUrl).hostname; } catch { return ''; }
 }
 

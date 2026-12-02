@@ -31,7 +31,8 @@ import { useTheme, type Theme } from '@/lib/theme';
  * 亮 #E9E9EB、暗 #26262A），按 18px 与 36px 逐个看，标准是 18px 下图标主体形状能否辨认。
  * 新增彩色品牌时，先在两种方块底色上看过，再决定进不进名单。
  *
- * 没有彩色版（assets/brands-color/ 下没有文件）的品牌：anthropic、openai、midjourney、flux、xai、runway、replicate
+ * 没有彩色版（assets/brands-color/ 下没有文件）的品牌：anthropic、openai、midjourney、flux、xai、runway、replicate、
+ * suno、pika、ideogram、recraft、krea、topazlabs
  * （lobe-icons 只有单色版），moonshot（lobe 只有 kimi-color，是另一个标志），tokendance、tuzi、openai-hk、evolink
  * （不在 lobe-icons 里，官网原图的许可没找到）。
  */

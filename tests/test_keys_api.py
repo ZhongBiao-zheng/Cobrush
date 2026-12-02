@@ -462,7 +462,7 @@ def test_classify_model_recognizes_doubao_conversation_without_misclassifying_me
     assert _classify_model({"id": "doubao-seed-1-8-251228"}) == "text"
     assert _classify_model({"id": "doubao-seed-1-6-vision-250815"}) == "text"
     assert _classify_model({"id": "doubao-embedding-text-240715"}) == "unknown"
-    assert _classify_model({"id": "doubao-seed3d-2-0-260328"}) == "unknown"
+    assert _classify_model({"id": "doubao-seed3d-2-0-260328"}) == "excluded"  # 3D 本机做不了
     assert _classify_model({"id": "doubao-future-media-260101"}) == "unknown"
 
 
@@ -486,7 +486,7 @@ def test_classify_model_recognizes_relay_conversation_families():
                 "o4-mini-2025-04-16", "MiniMax-M2.5-highspeed"):
         assert _classify_model({"id": mid}) == "text", mid
     # 同一厂商的视频模型与「o 开头但不是 o 系列」的 id 不能被带进对话。
-    assert _classify_model({"id": "MiniMax-H3"}) == "unknown"
+    assert _classify_model({"id": "MiniMax-H3"}) == "video"
     assert _classify_model({"id": "omni-flash"}) == "unknown"
 
 
