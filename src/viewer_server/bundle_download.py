@@ -284,9 +284,11 @@ def _content_range(value: str) -> tuple[int, int, int] | None:
 class BundleDownloader:
     """后台准备新版程序包。
 
-    下载可续传：`updates/<安装包名>.part` 加同名 `.json` 记录它对应的版本与 sha256，中断（关客户端、
-    断网、重启）后下一次检查用 Range 从断点接着下，整包下完再校验。已经下了一部分的版本先下完，
-    再追最新版；新版本号出来不会丢掉旧的半截下载。
+    只追最新版：确认最新版的安装包能下载后，比它旧的半截下载与已下好的旧版本一并丢弃，丢弃了什么、
+    为什么记进 state.json 的 `discarded` 与服务日志；用户只会被提供最新版。`latest` 记下已确认的
+    最新版，冷启动切换与「可更新」都只认它（bundle_update.downloaded_version）。
+    下载可续传：`updates/<安装包名>.part` 加同名 `.json` 记录它对应的版本与 sha256，同一个最新版中断
+    （关客户端、断网、重启）后下一次检查用 Range 从断点接着下，下完再校验。
     """
 
     def __init__(self, root: Path, current: str):
@@ -294,6 +296,8 @@ class BundleDownloader:
         self.current = current
         self.updates = root / "updates"
         self.cancel = threading.Event()
+        self.latest: str | None = None
+        self.discarded: list[dict] = []
 
     def state(self) -> dict:
         return _read_json(self.updates / "state.json") or {
@@ -306,6 +310,10 @@ class BundleDownloader:
                  "total": total, "rate": round(rate), "reason": reason, "checked_at": time.time()}
         if layer:
             value["layer"] = layer  # 排障用：这次是只下了代码层（app）还是整包（full）
+        if self.latest:
+            value["latest"] = self.latest
+        if self.discarded:
+            value["discarded"] = self.discarded
         atomic_write_json(self.updates / "state.json", value)
         return value
 
@@ -430,6 +438,8 @@ class BundleDownloader:
                 if not checksum or not re.fullmatch(r"[a-fA-F0-9]{64}", checksum[0]):
                     raise ValueError("安装包校验文件无效。")
                 digest = checksum[0].lower()
+                # 最新版确实能下：从这一刻起旧版本的下载和已就绪的旧版都不再要了。
+                self._confirm_latest(version)
                 # 上次下完、没解压完就退出：同名整包校验通过就直接用。
                 if archive.is_file() and self._hash(archive) == digest:
                     return archive
@@ -513,27 +523,71 @@ class BundleDownloader:
         archive.unlink(missing_ok=True)
         return None
 
-    def _target(self, latest: str, ready: str | None, skip: set[str]) -> str | None:
-        """这次要下载的版本：已经下了一部分、比已就绪版本新的那个先下完；没有就下最新版。
+    def _note(self, version: str, what: str, reason: str) -> None:
+        """丢弃记录：留最近 10 条在 state.json，同时打进服务日志。"""
+        self.discarded = [*self.discarded, {"version": version, "what": what, "reason": reason,
+                                            "at": time.time()}][-10:]
+        try:
+            print(f"更新：丢弃 {version} 的{what}，{reason}", file=sys.stderr)
+        except (OSError, ValueError):
+            pass
 
-        比已就绪版本（或当前版本）旧的半截下载用不上了，顺手删掉。"""
+    def _drop_partials_except(self, keep: str | None, reason: str) -> None:
+        for version, parts in self._partials(_platform_name()).items():
+            if version == keep:
+                continue
+            for part in parts:
+                self._drop_partial(part)
+            self._note(version, "未下完的安装包", reason)
+
+    def _confirm_latest(self, version: str) -> None:
+        """最新版的安装包能下载：丢掉其他版本的半截下载，以及已下好、比它旧的版本目录。"""
+        if self.latest == version:
+            return
         from viewer_server.bundle_update import version_key
-        floor = max((v for v in (self.current, ready) if v), key=version_key)
-        partials = self._partials(_platform_name())
-        for version, parts in partials.items():
-            if version_key(version) <= version_key(floor):
-                for part in parts:
-                    self._drop_partial(part)
-        if version_key(latest) <= version_key(floor):
-            return None
-        started = [v for v in partials if v not in skip
-                   and version_key(floor) < version_key(v) <= version_key(latest)]
-        return max(started, key=version_key) if started else latest
+        self.latest = version
+        reason = f"已改下最新版 {version}"
+        self._drop_partials_except(version, reason)
+        if (self.updates / "pending.json").exists():
+            return  # 正在切换到某个已就绪版本：不动版本目录，下一次检查再清
+        pointers = set()
+        for name in ("current", "last-good", "previous"):
+            try:
+                pointers.add((self.root / name).read_text(encoding="utf-8").strip())
+            except (OSError, UnicodeError):
+                pass
+        try:
+            folders = list((self.root / "versions").iterdir())
+        except OSError:
+            folders = []
+        for folder in folders:
+            name = folder.name
+            if (not VERSION.fullmatch(name) or name in pointers or folder.is_symlink()
+                    or not version_key(self.current) < version_key(name) < version_key(version)):
+                continue
+            # 先整体挪出再删：中途退出也不会留下删了一半、看起来完整的版本目录。
+            aside = self.updates / f"{name}.discard"
+            try:
+                shutil.rmtree(aside, ignore_errors=True)
+                folder.replace(aside)
+            except OSError as error:
+                self._note(name, "已下好的版本", f"{reason}；删除失败（{error}），不再提供")
+                continue
+            shutil.rmtree(aside, ignore_errors=True)
+            self._note(name, "已下好的版本", reason)
 
     def check(self, retry_blocked: bool = False) -> dict:
         with try_file_lock(self.updates / "download.lock") as acquired:
             if not acquired:
                 return self.state()
+            previous = self.state()
+            # 上次检查确认过的最新版与丢弃记录沿用到这次：中途出错时「可更新」仍只认最新版。
+            if isinstance(previous.get("latest"), str) and VERSION.fullmatch(previous["latest"]):
+                self.latest = previous["latest"]
+            if isinstance(previous.get("discarded"), list):
+                self.discarded = [d for d in previous["discarded"] if isinstance(d, dict)][-10:]
+            for aside in self.updates.glob("*.discard"):
+                shutil.rmtree(aside, ignore_errors=True)  # 上次删到一半退出留下的
             self._state("checking")
             try:
                 latest = latest_version()
@@ -541,33 +595,25 @@ class BundleDownloader:
                     raise ValueError("当前版本无效。")
             except (OSError, ValueError, http.client.HTTPException) as error:
                 return self._state("error", reason=str(error))
-            # 已下了一半的旧版本先下完（用户可以先装上它），再追最新版；那个版本在所有源都已下架时
-            # 丢掉断点改下最新版。最多三轮。
-            state = self._state("idle")
-            skip: set[str] = set()
-            for _ in range(3):
-                if self.cancel.is_set():
-                    break
-                state = self._prepare(latest, retry_blocked, skip)
-                if state["status"] == "missing" and state["to"] != latest:
-                    skip.add(state["to"])
-                    continue
-                if state["status"] != "ready" or state["to"] == latest:
-                    break
+            state = self._prepare(latest, retry_blocked)
             if state["status"] == "missing":
-                state = self._state("error", state["to"], reason="新版安装包已下架。")
+                state = self._state("error", latest, reason=f"新版 {latest} 的安装包暂时下载不到，稍后会再检查。")
             return state
 
-    def _prepare(self, latest: str, retry_blocked: bool, skip: set[str]) -> dict:
+    def _prepare(self, latest: str, retry_blocked: bool) -> dict:
         from viewer_server.bundle_update import downloaded_version
         version = None
         staging = None
         try:
+            from viewer_server.bundle_update import version_key
             ready = downloaded_version(self.root, self.current)
             blocked = _read_json(self.updates / "blocked.json")
-            version = self._target(latest, ready, skip | (set() if retry_blocked else set(blocked)))
-            if version is None:
+            floor = max((v for v in (self.current, ready) if v), key=version_key)
+            if version_key(latest) <= version_key(floor):
+                # 已是最新（或最新版已就绪）：其他版本的半截下载用不上了。
+                self._drop_partials_except(None, f"{floor} 已是最新")
                 return self._state("ready", ready) if ready else self._state("idle")
+            version = latest
             if version in blocked and not retry_blocked:
                 return self._state("blocked", version, reason=str(blocked[version]))
             destination = self.root / "versions" / version

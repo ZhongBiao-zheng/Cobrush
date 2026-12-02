@@ -10,8 +10,12 @@ export interface UpdateState {
   /** 安装包总字节数（下载开始后才知道）与本次下载的平均速度（字节/秒）。 */
   total?: number;
   rate?: number;
-  /** versions/ 里已经可以切换的版本；下一版还在下载时也有值。 */
+  /** 已下好、可以切换的最新版。出了更新的版本后旧的不再提供，所以它和下载中的版本不会同时出现。 */
   ready?: string | null;
+  /** 下载器确认过能下载的最新版。 */
+  latest?: string;
+  /** 最近丢弃的旧版本下载或已下好的旧版本，排障用。 */
+  discarded?: { version: string; what: string; reason: string; at: number }[];
   maintenance: boolean;
   waiting: number;
   waiting_counts?: { jobs?: number; agents?: number; approvals?: number; gateway?: number };

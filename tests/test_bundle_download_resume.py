@@ -172,35 +172,6 @@ def test_progress_reports_total_size(feed, monkeypatch):
     assert ("downloading", 0, len(data)) in seen
 
 
-def _partial(root: Path, version: str) -> Path:
-    part = root / "updates" / f"GameAtelier-{version}-linux-x64.tar.gz.part"
-    part.write_bytes(b"x")
-    return part
-
-
-def test_started_download_is_finished_before_chasing_latest(tmp_path, monkeypatch):
-    monkeypatch.setattr(download, "_platform_name", lambda: "linux-x64")
-    root = tmp_path / "GameAtelier"
-    (root / "updates").mkdir(parents=True)
-    old = _partial(root, "5.139.0")
-    started = _partial(root, "5.147.0")
-    _partial(root, "5.148.0")
-    updater = download.BundleDownloader(root, "5.138.0")
-
-    # 5.146 已就绪：比它旧的 5.139 半截用不上，删掉；5.148 已开始，先下完它再追 5.149。
-    assert updater._target("5.149.0", "5.146.0", set()) == "5.148.0"
-    assert not old.exists() and started.exists()
-    # 拉黑的半截不续，退到下一个。
-    assert updater._target("5.149.0", "5.146.0", {"5.148.0"}) == "5.147.0"
-    assert updater._target("5.146.0", "5.146.0", set()) is None
-
-
-def test_without_partial_downloads_latest(tmp_path, monkeypatch):
-    monkeypatch.setattr(download, "_platform_name", lambda: "linux-x64")
-    (tmp_path / "updates").mkdir()
-    assert download.BundleDownloader(tmp_path, "5.138.0")._target("5.149.0", None, set()) == "5.149.0"
-
-
 def test_complete_part_is_used_without_another_request(feed):
     """上次下完、没来得及改名：整包对得上就不再请求（Range 会收到 416）。"""
     root, data, _options, ranges = feed
@@ -235,14 +206,84 @@ def test_downloaded_archive_is_unpacked_without_downloading_again(feed):
     assert ranges == []
 
 
-def test_withdrawn_partial_version_falls_through_to_latest(feed):
-    """断点对应的版本在所有源都已下架（404）：丢掉断点，这次检查接着下最新版。"""
-    root, _data, _options, _ranges = feed
+def _older_install(root: Path) -> None:
+    """本机在 5.128.0；更新源最新版是 5.129.1。"""
     (root / "current").write_text("5.128.0", encoding="utf-8")
     (root / "last-good").write_text("5.128.0", encoding="utf-8")
-    withdrawn = root / "updates" / "GameAtelier-5.128.5-linux-x64.tar.gz.part"
-    withdrawn.write_bytes(b"x" * 100)
+
+
+def _ready_version(root: Path, version: str) -> Path:
+    payload = root / "versions" / version
+    python = payload / "python" / ("python.exe" if os.name == "nt" else "bin/python3")
+    python.parent.mkdir(parents=True)
+    python.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (payload / "app/scripts").mkdir(parents=True)
+    (payload / "app/scripts/bootstrap.py").write_text("# ready", encoding="utf-8")
+    (payload / "VERSION").write_text(version, encoding="utf-8")
+    return payload
+
+
+def test_newer_release_replaces_the_download_in_progress(feed):
+    """下载 5.128.5 的途中发布了 5.129.1：丢掉旧的半截（连同记录），改下最新版，并记下丢弃原因。"""
+    root, _data, _options, _ranges = feed
+    _older_install(root)
+    old = root / "updates" / "GameAtelier-5.128.5-linux-x64.tar.gz.part"
+    old.write_bytes(b"x" * 100)
+    old.with_name(old.name + ".json").write_text(
+        json.dumps({"version": "5.128.5", "sha256": "0" * 64}), encoding="utf-8")
 
     result = download.BundleDownloader(root, "5.128.0").check()
+
+    assert (result["status"], result["to"], result["latest"]) == ("ready", "5.129.1", "5.129.1")
+    assert not old.exists() and not old.with_name(old.name + ".json").exists()
+    assert [(d["version"], d["what"]) for d in result["discarded"]] == [("5.128.5", "未下完的安装包")]
+    assert "5.129.1" in result["discarded"][0]["reason"]
+
+
+def test_ready_older_version_is_no_longer_offered_once_a_newer_one_is_out(feed):
+    from viewer_server.bundle_update import downloaded_version
+    root, _data, _options, _ranges = feed
+    _older_install(root)
+    _ready_version(root, "5.128.5")
+    assert downloaded_version(root, "5.128.0") == "5.128.5"
+
+    result = download.BundleDownloader(root, "5.128.0").check()
+
     assert (result["status"], result["to"]) == ("ready", "5.129.1")
-    assert not withdrawn.exists()
+    assert not (root / "versions/5.128.5").exists()
+    assert downloaded_version(root, "5.128.0") == "5.129.1"
+    assert [(d["version"], d["what"]) for d in result["discarded"]] == [("5.128.5", "已下好的版本")]
+    assert not list((root / "updates").glob("*.discard"))
+
+
+def test_older_ready_version_that_cannot_be_deleted_is_still_not_offered(feed, monkeypatch):
+    from viewer_server.bundle_update import downloaded_version
+    root, _data, _options, _ranges = feed
+    _older_install(root)
+    _ready_version(root, "5.128.5")
+    # 正在切换到它（pending.json）：不动目录，但最新版确认后它不再作为更新提供。
+    (root / "updates/pending.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(download.BundleDownloader, "_prepare",
+                        lambda self, latest, retry: (self._confirm_latest(latest),
+                                                     self._state("downloading", latest))[1])
+
+    download.BundleDownloader(root, "5.128.0").check()
+
+    assert (root / "versions/5.128.5").is_dir()
+    assert downloaded_version(root, "5.128.0") is None
+
+
+def test_ready_version_kept_while_the_newer_release_cannot_be_downloaded(feed):
+    """最新版的安装包还没上传（或已下架）：不丢已就绪的旧版，照常提供它，并说明原因。"""
+    from viewer_server.bundle_update import downloaded_version
+    root, _data, _options, _ranges = feed
+    _older_install(root)
+    _ready_version(root, "5.128.5")
+    for name in ("GameAtelier-5.129.1-linux-x64.tar.gz", "GameAtelier-5.129.1-linux-x64.tar.gz.sha256"):
+        (root.parent / "feed/download/v5.129.1" / name).unlink()
+
+    result = download.BundleDownloader(root, "5.128.0").check()
+
+    assert result["status"] == "error" and "5.129.1" in result["reason"]
+    assert (root / "versions/5.128.5").is_dir()
+    assert downloaded_version(root, "5.128.0") == "5.128.5"

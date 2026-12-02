@@ -260,11 +260,12 @@ describe('in-app update controls', () => {
     expect(await hoverHint(pill)).toHaveTextContent('下载 5.131.0 · 剩约 10 分钟');
     expect(screen.getByText('正在下载 5.131.0 · 42% · 剩约 10 分钟')).toBeInTheDocument();
   });
-  it('offers the downloaded version while the next one is still downloading', async () => {
-    updateServer({ state: { ...downloading, ready: '5.130.0' } });
+  it('describes only the latest version once it is ready', async () => {
+    updateServer();
     await renderUpdater();
     expect(await hoverHint(screen.getByRole('button', { name: '更新' }))).toHaveTextContent('更新到 5.130.0');
-    expect(screen.getByText('5.130.0 已就绪，正在下载 5.131.0 · 42% · 剩约 10 分钟')).toBeInTheDocument();
+    expect(screen.getByText('5.130.0 已就绪')).toBeInTheDocument();
+    expect(screen.queryByText(/正在下载/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '更新到 5.130.0' })).toBeEnabled();
   });
   it('source mode links to the new release notes without starting an update', async () => {

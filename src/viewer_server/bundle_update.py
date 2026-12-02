@@ -310,9 +310,12 @@ def downloaded_version(root: Path, old: str) -> str | None:
     """比 `old` 新、没被拉黑、目录完整的最新已下载版本。
 
     下载器只在校验和启动探测都通过后才把版本目录移进 versions/，所以目录本身就是「已就绪」的
-    凭据；不看 state.json——下一版开始下载时它会被改成 downloading，下载中途退出就一直停在那里。
+    凭据；state.json 只读下载器确认过的最新版 `latest`：比它旧的版本不再提供（只追最新版，旧目录
+    由下载器删掉，删不掉时也不会被切上去）。
     """
     blocked = _read_blocked(root)
+    latest = read_json(root / "updates/state.json").get("latest")
+    floor = latest if isinstance(latest, str) and VERSION.fullmatch(latest) else None
     try:
         names = [folder.name for folder in (root / "versions").iterdir()]
     except OSError:
@@ -320,6 +323,8 @@ def downloaded_version(root: Path, old: str) -> str | None:
     best = None
     for name in names:
         if not VERSION.fullmatch(name) or name in blocked or version_key(name) <= version_key(old):
+            continue
+        if floor and version_key(name) < version_key(floor):
             continue
         try:
             _payload(root, name)

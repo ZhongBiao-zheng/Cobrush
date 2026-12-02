@@ -214,8 +214,9 @@ export function UpdateSettings() {
   const progress = downloadProgress(state);
   const downloading = progress && [`正在下载 ${progress.version}`, progress.percent !== null && `${progress.percent}%`, progress.remaining]
     .filter(Boolean).join(' · ');
+  // 只追最新版：已就绪的就是最新版，有它时不会同时在下载别的版本。
   const ready = state?.ready;
-  const label = ready ? [`${ready} 已就绪`, downloading].filter(Boolean).join('，')
+  const label = ready ? `${ready} 已就绪`
     : downloading || (status === 'checking' || checking ? '检查中…' : state?.reason || '已是最新版本');
   return <section ref={reveal} id="updates" aria-labelledby="updates-title" className="space-y-2">
     <h2 id="updates-title" className="px-1 text-xs font-normal text-muted-foreground">版本更新</h2>
