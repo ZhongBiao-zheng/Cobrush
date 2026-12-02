@@ -1028,6 +1028,7 @@ function ReferenceStack({
         onClose={() => setViewing(null)}
         onPrevious={viewing > 0 ? () => setViewing(viewing - 1) : undefined}
         onNext={viewing < images.length - 1 ? () => setViewing(viewing + 1) : undefined}
+        counter={{ current: viewing + 1, total: images.length }}
         preloadSrcs={[images[viewing - 1], images[viewing + 1]].filter(Boolean).map(src => refImageSrc(src, jobId))}
         bottomActions={onReuse && <Hint label="复用参考"><Button size="icon" variant="ghost" aria-label="复用这组参考素材" className="size-8 rounded-full"
           onClick={() => { setViewing(null); void onReuse(config, jobId); }}><AddImageIcon size="sm" aria-hidden /></Button></Hint>}

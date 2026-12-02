@@ -302,6 +302,12 @@ export function Lightbox({
   // 能下载的图就能复制：贴进聊天比先下载再拖省一步。
   const canCopyImage = Boolean(onDownload || downloadName);
 
+  const counterBadge = counter && counter.total > 1 && (
+    <span data-testid="lightbox-counter" className="shrink-0 rounded-sm bg-secondary px-1.5 py-0.5 text-xs tabular-nums text-muted-foreground">
+      {counter.current} / {counter.total}
+    </span>
+  );
+
   const mediaStage = <>
     {/* 与画布右下角缩放栏同一形态：− 百分比 +，再加一颗「适应 / 实际大小」切换。图片原尺寸就放得下时两者同画面，切换禁用。 */}
     <div role="group" aria-label="图片缩放" className="relative z-10 mx-auto my-1 flex shrink-0 items-center gap-1 rounded-full border border-border bg-card p-1"
@@ -383,11 +389,7 @@ export function Lightbox({
             <header className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
               <div className="flex min-w-0 items-center gap-2">
                 <span className="truncate text-sm font-medium text-foreground">{meta?.title || '作品详情'}</span>
-                {counter && counter.total > 1 && (
-                  <span className="shrink-0 rounded-sm bg-secondary px-1.5 py-0.5 text-xs tabular-nums text-muted-foreground">
-                    {counter.current} / {counter.total}
-                  </span>
-                )}
+                {counterBadge}
               </div>
               <Button variant="ghost" size="icon" type="button" aria-label="关闭" onClick={requestClose} className="size-8 shrink-0 rounded-full">
                 <CloseIcon size="md" />
@@ -530,6 +532,7 @@ export function Lightbox({
         <CloseIcon size="lg" />
       </Button>
       <div className="desktop-clear-top absolute right-20 top-6 flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+        {counterBadge}
         {onCopyPrompt && <Hint label={copyState === 'failed' ? '复制失败' : '复制提示词'}>
           <Button variant="ghost" size="icon" type="button" aria-label="复制提示词" onClick={() => copy(onCopyPrompt())}
             className={ACTION_CLASS}>
