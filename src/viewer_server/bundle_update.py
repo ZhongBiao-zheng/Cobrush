@@ -13,7 +13,7 @@ import threading
 import time
 
 from character_workflow.lib.atomic_io import atomic_write_json, atomic_write_text
-from character_workflow.lib.file_lock import file_lock, try_file_lock
+from character_workflow.lib.file_lock import try_file_lock
 from viewer_server.connection_status import probe_connection_status
 from viewer_server.pid import _is_alive, read_instance, read_pid, read_port
 
@@ -214,7 +214,12 @@ def _block(root: Path, version: str, reason: str) -> None:
     from viewer_server.bundle_download import block_version
     block_version(root, version, reason)
     # 保留下载器确认过的最新版与丢弃记录：丢了 latest，删不掉的旧版本会重新成为候选。
-    previous = read_json(root / "updates/state.json")
+    from character_workflow.lib.atomic_io import read_text_with_retry
+    try:
+        previous = json.loads(read_text_with_retry(root / "updates/state.json"))
+    except (OSError, ValueError):
+        previous = {}
+    previous = previous if isinstance(previous, dict) else {}
     kept = {key: previous[key] for key in ("latest", "discarded") if key in previous}
     atomic_write_json(root / "updates/state.json", {
         "status": "blocked", "to": version, "version": version, "reason": reason, **kept,
@@ -386,7 +391,10 @@ def apply_downloaded(root: Path, runtime: Path) -> bool:
         return False
     # 选版本与登记事务在同一把锁里，与下载器丢弃旧版本目录互斥（见 SELECT_LOCK）。
     try:
-        with file_lock(root / SELECT_LOCK):
+        with try_file_lock(root / SELECT_LOCK) as selectable:
+            if not selectable:
+                _record_cold(root, "skipped", old, None, "下载器正在整理新版，下次启动再切换")
+                return False
             try:
                 to = downloaded_version(root, old)
             except ValueError as exc:

@@ -19,7 +19,7 @@ from starlette.responses import JSONResponse
 
 from character_workflow.lib import data_root, data_root_move
 from character_workflow.lib.atomic_io import atomic_write_json
-from character_workflow.lib.file_lock import file_lock, try_file_lock
+from character_workflow.lib.file_lock import try_file_lock
 
 WAIT_SECONDS = 600
 UPDATING_CODE = "updating"
@@ -306,7 +306,10 @@ class UpdateController:
             from viewer_server.bundle_update import SELECT_LOCK
             # 选版本与登记事务在同一把锁里：下载器丢弃旧版本目录时也拿这把锁，看到 pending.json
             # 就不动目录，不会删掉用户刚点了「更新」的那个版本。
-            with file_lock(self.root / SELECT_LOCK):
+            with try_file_lock(self.root / SELECT_LOCK) as selectable:
+                if not selectable:
+                    # 下载器正在清理旧版本（很短）：不在事件循环里等锁。
+                    raise HTTPException(409, "正在整理新版，请稍后重试")
                 ready = self.ready_version()
                 if ready is None:
                     raise HTTPException(409, "新版尚未准备好")

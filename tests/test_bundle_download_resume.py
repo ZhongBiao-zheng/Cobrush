@@ -366,3 +366,32 @@ def test_blocking_a_failed_switch_keeps_the_confirmed_latest(tmp_path):
     state = json.loads((tmp_path / "updates/state.json").read_text(encoding="utf-8"))
     assert state["status"] == "blocked" and state["latest"] == "5.129.1"
     assert state["discarded"] == [{"version": "5.128.5"}]
+
+
+def test_source_rolling_back_below_the_confirmed_latest_changes_nothing(feed, monkeypatch):
+    """已确认并下载了一部分 5.130.0，镜像回退成报 5.129.1：断点不动、旧版不删，等下次检查。"""
+    root, _data, _options, _ranges = feed
+    confirmed = root / "updates" / "GameAtelier-5.130.0-linux-x64.tar.gz.part"
+    confirmed.write_bytes(b"x" * 100)
+    (root / "updates/state.json").write_text(json.dumps({"status": "downloading", "latest": "5.130.0"}),
+                                             encoding="utf-8")
+
+    result = download.BundleDownloader(root, "5.129.0").check()
+
+    assert result["status"] == "error" and "5.129.1" in result["reason"]
+    assert result["latest"] == "5.130.0" and confirmed.exists()
+
+
+def test_failed_download_of_the_latest_keeps_the_older_ready_version_on_disk(feed):
+    """最新版确认了但没下成：旧版不再提供，目录先留着（下次分层更新可能要从它复制）。"""
+    from viewer_server.bundle_update import downloaded_version
+    root, _data, options, _ranges = feed
+    _older_install(root)
+    _ready_version(root, "5.128.5")
+    options["cut"] = 1000  # 只发 1000 字节就断开
+
+    result = download.BundleDownloader(root, "5.128.0").check()
+
+    assert result["status"] == "error"
+    assert (root / "versions/5.128.5").is_dir()
+    assert downloaded_version(root, "5.128.0") is None
