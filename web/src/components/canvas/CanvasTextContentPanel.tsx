@@ -187,7 +187,7 @@ export function CanvasTextContentPanel({
           }}
           onChange={event => {
             setLocalText(event.target.value);
-            if (!(event.nativeEvent as InputEvent).isComposing) context.updateText(node.id, event.target.value);
+            if (!ime.composing()) context.updateText(node.id, event.target.value);
           }}
           onCompositionStart={ime.compositionProps.onCompositionStart}
           onCompositionEnd={event => {

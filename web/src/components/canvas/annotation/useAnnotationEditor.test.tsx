@@ -52,7 +52,12 @@ it('keeps IME composition and app blur separate from explicit text commit', () =
   fireEvent.compositionStart(input); fireEvent.change(input, { target: { value: '帽子改红' } });
   fireEvent.keyDown(input, { key: 'Enter', isComposing: true }); fireEvent.blur(input);
   expect(commit).not.toHaveBeenCalled(); expect(input).toBeInTheDocument();
+  // Safari / 桌面版先发 compositionend 再发确认候选的 Enter：紧跟着的这一下仍属输入法
   fireEvent.compositionEnd(input); fireEvent.keyDown(input, { key: 'Enter' });
+  expect(commit).not.toHaveBeenCalled();
+  const later = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 100);
+  fireEvent.keyDown(input, { key: 'Enter' });
+  later.mockRestore();
   expect(commit).toHaveBeenCalledTimes(1); expect(commit.mock.lastCall?.[0][0].text).toBe('帽子改红');
   fireEvent.click(screen.getByText('文字'));
   fireEvent.pointerDown(container.querySelector('[data-annotation-surface] svg')!, { clientX: 200, clientY: 200, button: 0 });

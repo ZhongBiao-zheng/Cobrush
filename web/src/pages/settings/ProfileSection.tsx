@@ -4,6 +4,7 @@ import { fetchProfile, saveProfile } from '@/api/teamLibraries';
 import { CheckIcon } from '@/components/ui/icons';
 import { Label } from '@/components/ui/label';
 import { errorText } from '@/lib/errorText';
+import { useImeGuard } from '@/lib/ime';
 
 /** 显示名：分享到团队库的资产用它署名。 */
 export function ProfileSection() {
@@ -12,6 +13,7 @@ export function ProfileSection() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [justSaved, setJustSaved] = useState(false);
+  const ime = useImeGuard();
   useEffect(() => {
     if (!justSaved) return;
     const timer = window.setTimeout(() => setJustSaved(false), 1500);
@@ -51,7 +53,8 @@ export function ProfileSection() {
           <Input id="profile-name" aria-label="显示名" value={name} maxLength={40} disabled={savedName === null}
             aria-invalid={changed && !name.trim() ? true : undefined}
             onChange={event => { setName(event.target.value); setJustSaved(false); }}
-            onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) void save(); }}
+            {...ime.compositionProps}
+            onKeyDown={event => { if (event.key === 'Enter' && !ime.isComposing(event)) void save(); }}
             onBlur={() => { if (document.hasFocus()) void save(); }} className="w-50 min-w-0" />
           <span className="flex size-4 shrink-0 items-center justify-center">
             {justSaved && <CheckIcon size="sm" role="img" aria-label="已保存" className="content-swap-in text-[color:var(--status-done)]" />}

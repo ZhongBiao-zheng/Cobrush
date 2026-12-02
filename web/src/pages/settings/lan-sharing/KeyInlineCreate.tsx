@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useImeGuard } from '@/lib/ime';
 import { createGatewayKey, type GatewayKey } from '@/api/gateway';
 import { Button } from '@/components/ui/button';
 import { SwapLabel } from '@/components/ui/swap-label';
@@ -15,7 +16,10 @@ export function KeyInlineCreate({ gatewayAlias, onCancel, onCreated }: {
   const [suffix, setSuffix] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  return <form autoComplete="off" aria-label="新建成员密钥" className="space-y-3 p-4" onKeyDown={event => {
+  const ime = useImeGuard();
+  return <form autoComplete="off" aria-label="新建成员密钥" className="space-y-3 p-4" {...ime.compositionProps} onKeyDown={event => {
+    // 输入法选词的 Enter 不提交表单，取消拼音的 Esc 不收起。
+    if (ime.isComposing(event)) { if (event.key === 'Enter') event.preventDefault(); return; }
     if (event.key === 'Escape' && !busy) { event.stopPropagation(); onCancel(); }
   }} onSubmit={event => {
     event.preventDefault(); if (!name.trim() || busy) return;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 
 import type { CanvasDocument } from '@/schema/canvas';
+import { isImeKeyEvent } from '@/lib/ime';
 
 import { canvasCoveredByModal } from './useCanvasArrangeShortcuts';
 
@@ -125,7 +126,7 @@ export function useCanvasLinkNavigation(
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.isComposing || event.keyCode === 229) return;
+      if (isImeKeyEvent(event)) return;
       const direction = linkDirectionForKey(event);
       if (!direction) return;
       const { isBlockedTarget, getOriginNodeId } = latest.current;

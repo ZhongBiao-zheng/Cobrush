@@ -3,10 +3,12 @@ import { AnnotationLayer } from './AnnotationLayer';
 import { useAnnotationView, type AnnotationEditor } from './useAnnotationEditor';
 import { ANNOTATION_FONT, ANNOTATION_COLORS, ANNOTATION_WHITE, ANNOTATION_INK, ANNOTATION_DARK, annotationUnitScale } from './annotationModel';
 import { Textarea } from '@/components/ui/textarea';
+import { useImeGuard } from '@/lib/ime';
 export function AnnotationEditingLayer({ editor, width, height, fit }: {
   editor: AnnotationEditor; width: number; height: number; fit: 'contain' | 'cover' | 'fill';
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const ime = useImeGuard();
   const [size, setSize] = useState({ width: 0, height: 0 });
   useLayoutEffect(() => {
     const element = host.current; if (!element) return;
@@ -57,11 +59,11 @@ export function AnnotationEditingLayer({ editor, width, height, fit }: {
         height: Math.max(40, (text.text.split('\n').length + 1) * text.font_size * annotationUnitScale(width, height) * yscale * 1.3) }}
       onChange={event => editor.setText({ ...text, text: event.target.value })}
       onPointerDown={event => event.stopPropagation()}
-      onCompositionStart={() => { editor.composing.current = true; }}
-      onCompositionEnd={() => { editor.composing.current = false; }}
+      onCompositionStart={() => { editor.composing.current = true; ime.compositionProps.onCompositionStart(); }}
+      onCompositionEnd={() => { editor.composing.current = false; ime.compositionProps.onCompositionEnd(); }}
       onKeyDown={event => {
         event.stopPropagation();
-        if (editor.composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+        if (ime.isComposing(event)) return;
         if (event.key === 'Escape') { event.preventDefault(); editor.finishText(true); }
         if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); editor.finishText(); }
       }} />}

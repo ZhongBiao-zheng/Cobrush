@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react';
 
 import type { CanvasContentVersion, CanvasNode } from '@/schema/canvas';
 
+import { isImeKeyEvent } from '@/lib/ime';
+
 import { canvasCoveredByModal } from './useCanvasArrangeShortcuts';
 
 /** 全屏查看的快捷键（无修饰键）；查看器里再按一次关闭。 */
@@ -9,8 +11,7 @@ export const CANVAS_VIEW_KEY = 'f';
 
 /** F 是不是这一次「查看 / 关闭查看」：无修饰键、不在输入法组合期、不是按住连发（按住不放不会开了又关）。 */
 export function isCanvasViewKey(event: KeyboardEvent | React.KeyboardEvent) {
-  const native = 'nativeEvent' in event ? event.nativeEvent : event;
-  if (native.isComposing || native.keyCode === 229 || event.repeat) return false;
+  if (isImeKeyEvent(event) || event.repeat) return false;
   return event.key.toLowerCase() === CANVAS_VIEW_KEY
     && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
 }

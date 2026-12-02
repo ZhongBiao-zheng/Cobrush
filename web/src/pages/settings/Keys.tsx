@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useImeGuard } from '@/lib/ime';
 import { AnimatePresence, motion } from 'motion/react';
 import { CloseIcon, SearchIcon } from '@/components/ui/icons';
 
@@ -59,6 +60,7 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
     return () => window.clearTimeout(timer);
   }, [savedAlias]);
   const [query, setQuery] = useState('');
+  const ime = useImeGuard();
   const [listMotion, setListMotion] = useState<'reveal' | 'instant'>('reveal');
   const [overdue, setOverdue] = useState<Set<string>>(new Set());
   const [pending, setPending] = useState<Set<string>>(new Set());
@@ -232,8 +234,9 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
               <InputGroupAddon><SearchIcon aria-hidden /></InputGroupAddon>
               <InputGroupInput ref={searchRef} aria-label="查找供应商" placeholder="查找供应商" value={query}
                 onChange={event => updateQuery(event.target.value)}
+                {...ime.compositionProps}
                 onKeyDown={event => {
-                  if (event.key !== 'Escape' || event.nativeEvent.isComposing || !query) return;
+                  if (event.key !== 'Escape' || ime.isComposing(event) || !query) return;
                   event.preventDefault();
                   updateQuery('');
                 }} />

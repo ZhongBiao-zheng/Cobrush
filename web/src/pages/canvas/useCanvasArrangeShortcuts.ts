@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 import { localConnection } from '@/api/connection';
+import { isImeKeyEvent } from '@/lib/ime';
 
 import { canvasArrangeCommandForKey, type CanvasArrangeCommand } from './canvasArrange';
 
@@ -71,7 +72,7 @@ export function useCanvasArrangeShortcuts(
     );
 
     function onKeyDown(event: KeyboardEvent) {
-      if (event.isComposing || event.keyCode === 229) return;
+      if (isImeKeyEvent(event)) return;
       const current = latest.current;
       const mod = event.metaKey || event.ctrlKey;
       if (blocked(event)) return;
