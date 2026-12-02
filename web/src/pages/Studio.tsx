@@ -1,3 +1,4 @@
+import { useJimengApproval } from '@/components/useJimengApproval';
 import { displaySubjectPrompt } from '@/components/assets/SubjectMentions';
 import { connectionFetch } from '@/api/connection';
 import { useHeicAsJpeg } from '@/lib/heicImages';
@@ -219,6 +220,7 @@ export function Studio({ compact = false }: { compact?: boolean }) {
 }
 
 function StudioFull() {
+  const { approve: approveCredits, beginPreparation, dialog: creditDialog } = useJimengApproval();
   const composer = useStudioComposer();
   const scopedId = composer.agent.selectedSessionId;
   const [saved] = useState(loadSelection);
@@ -963,7 +965,7 @@ function StudioFull() {
     // MJ 一次 imagine 固定回 4 张方案，张数不由画师定（见 MJ_IMAGES_PER_TASK）。
     const effectiveCount = caps.family === 'midjourney'
       ? MJ_IMAGES_PER_TASK
-      : Math.min(caps.maxCount ?? 4, clampImageCount(overrideConfig?.n ?? count));
+      : Math.max(caps.minCount ?? 1, Math.min(caps.maxCount ?? 4, clampImageCount(overrideConfig?.n ?? count)));
     const rawSizeParams: JobParams = overrideConfig
       ? { workflow_inputs: overrideConfig.workflowInputs, size_mode: overrideConfig.sizeMode ?? 'ratio', size: overrideConfig.size, ratio: overrideConfig.ratio, resolution: overrideConfig.resolution }
       : sizeParams;
@@ -991,6 +993,7 @@ function StudioFull() {
       ? overrideConfig.sourceAssetTitle
       : promptAssetSourceTitle ?? undefined;
 
+    const finishPreparation = effectiveProvider === 'jimeng_cli' ? beginPreparation() : undefined;
     setPending(true);
     // 这次提交意图的请求 ID：受理未知后重试沿用它，服务端同 ID 只建一个任务。
     const clientRequestId = requestId ?? newStudioRequestId();
@@ -999,6 +1002,7 @@ function StudioFull() {
     try {
       sessionId = await submissionSession(prompt);
     } catch (error) {
+      finishPreparation?.();
       notify.error(errorText(error));
       setPending(false);
       return;
@@ -1026,8 +1030,10 @@ function StudioFull() {
       kind: 'pending' as const, sessionId, startedAt, config: baseConfig, clientKey,
       uploading: uploadsFiles && hasFiles(files),
     };
-    setRounds((rs) => [placeholder, ...rs]);
-    scrollToBottom();
+    if (!finishPreparation) {
+      setRounds((rs) => [placeholder, ...rs]);
+      scrollToBottom();
+    }
     let refPaths: string[];
     let mjRefPaths: { sref?: string[]; cref?: string[]; oref?: string[] } = {};
     try {
@@ -1040,6 +1046,10 @@ function StudioFull() {
         srefCodeActive: hasSrefCode(effectiveMjParams),
       }));
     } catch (e) {
+      if (finishPreparation) {
+        if (finishPreparation()) setRounds(rs => [placeholder, ...rs]);
+        else { setPending(false); return; }
+      }
       failLocally(placeholder, baseConfig, e, { files });
       return;
     }
@@ -1097,12 +1107,17 @@ function StudioFull() {
     );
     if (estimatedCost != null && effectiveMode !== 'auto') jobParams.estimated_cost_cny = estimatedCost;
 
+    if (finishPreparation && !finishPreparation()) {
+      setRounds(items => items.filter(item => item !== placeholder));
+      setPending(false);
+      return;
+    }
     const myRound = { kind: 'pending' as const, sessionId, startedAt, config, clientKey };
-    setRounds((rs) => rs.map(r => r === placeholder ? myRound : r));
+    if (!finishPreparation) setRounds((rs) => rs.map(r => r === placeholder ? myRound : r));
 
     let job: Job;
     try {
-      job = await createStudioJob({
+      const body: Parameters<typeof createStudioJob>[0] = {
         studio_agent_session_id: sessionId,
         prompt,
         ...(promptTemplate ? { prompt_template: promptTemplate } : {}),
@@ -1111,7 +1126,16 @@ function StudioFull() {
         params: jobParams,
         ...(reattachJobId ? { reattach_job_id: reattachJobId } : {}),
         client_request_id: clientRequestId,
-      });
+      };
+      const result = effectiveProvider === 'jimeng_cli'
+        ? await submitWithCredits(body, myRound)
+        : await createStudioJob(body);
+      if (!result) {
+        setRounds(items => items.filter(item => item !== myRound));
+        setPending(false);
+        return;
+      }
+      job = result;
     } catch (e) {
       failLocally(myRound, config, e, { requestId: clientRequestId });
       return;
@@ -1148,6 +1172,7 @@ function StudioFull() {
     // 协议由后端按模型 id/供应商自动判定（read_keys_db 回填）；前端只在已知时用它精化 caps。
     const effectiveCaps = videoControlCaps(channel.modelId, selectedModel?.protocol, selectedModel?.declared);
 
+    const finishPreparation = effectiveProvider === 'jimeng_cli' ? beginPreparation() : undefined;
     setPending(true);
     // 这次提交意图的请求 ID：受理未知后重试沿用它，服务端同 ID 只建一个任务。
     const clientRequestId = requestId ?? newStudioRequestId();
@@ -1156,6 +1181,7 @@ function StudioFull() {
     try {
       sessionId = await submissionSession(prompt);
     } catch (error) {
+      finishPreparation?.();
       notify.error(errorText(error));
       setPending(false);
       return;
@@ -1192,8 +1218,10 @@ function StudioFull() {
       kind: 'pending' as const, sessionId, startedAt, config: baseConfig, clientKey,
       uploading: uploadsFiles && hasFiles(files),
     };
-    setRounds((rs) => [placeholder, ...rs]);
-    scrollToBottom();
+    if (!finishPreparation) {
+      setRounds((rs) => [placeholder, ...rs]);
+      scrollToBottom();
+    }
     try {
       imgPaths = !uploadsFiles && overrideConfig?.referenceImages
         ? overrideConfig.referenceImages
@@ -1201,6 +1229,10 @@ function StudioFull() {
       vidPaths = !uploadsFiles && overrideConfig?.referenceVideos ? overrideConfig.referenceVideos : await upload(files.videos);
       audPaths = !uploadsFiles && overrideConfig?.referenceAudios ? overrideConfig.referenceAudios : await upload(files.audios);
     } catch (e) {
+      if (finishPreparation) {
+        if (finishPreparation()) setRounds(rs => [placeholder, ...rs]);
+        else { setPending(false); return; }
+      }
       failLocally(placeholder, baseConfig, e, { files });
       return;
     }
@@ -1216,7 +1248,7 @@ function StudioFull() {
     const effectiveQuality = overrideConfig
       ? overrideConfig.videoQuality
       : (effectiveCaps.qualities ? videoQuality : undefined);
-    const effectiveCount = clampImageCount(overrideConfig?.n ?? videoCount);
+    const effectiveCount = Math.min(effectiveCaps.maxCount ?? 4, clampImageCount(overrideConfig?.n ?? videoCount));
     const effectiveSourceAssetTitle = overrideConfig
       ? overrideConfig.sourceAssetTitle
       : promptAssetSourceTitle ?? undefined;
@@ -1279,12 +1311,17 @@ function StudioFull() {
       ...(effectiveSourceAssetTitle ? { sourceAssetTitle: effectiveSourceAssetTitle } : {}),
     };
 
+    if (finishPreparation && !finishPreparation()) {
+      setRounds(items => items.filter(item => item !== placeholder));
+      setPending(false);
+      return;
+    }
     const myRound = { kind: 'pending' as const, sessionId, startedAt, config, clientKey };
-    setRounds((rs) => rs.map(r => r === placeholder ? myRound : r));
+    if (!finishPreparation) setRounds((rs) => rs.map(r => r === placeholder ? myRound : r));
 
     let job: Job;
     try {
-      job = await createStudioJob({
+      const body: Parameters<typeof createStudioJob>[0] = {
         studio_agent_session_id: sessionId,
         prompt,
         ...(promptTemplate ? { prompt_template: promptTemplate } : {}),
@@ -1294,7 +1331,16 @@ function StudioFull() {
         kind: 'video',
         ...(reattachJobId ? { reattach_job_id: reattachJobId } : {}),
         client_request_id: clientRequestId,
-      });
+      };
+      const result = effectiveProvider === 'jimeng_cli'
+        ? await submitWithCredits(body, myRound)
+        : await createStudioJob(body);
+      if (!result) {
+        setRounds(items => items.filter(item => item !== myRound));
+        setPending(false);
+        return;
+      }
+      job = result;
     } catch (e) {
       failLocally(myRound, config, e, { requestId: clientRequestId });
       return;
@@ -1313,6 +1359,21 @@ function StudioFull() {
   // 受理未知（回包途中断开，任务可能已建）——最后一种不给「再次生成」，先按请求 ID 核对。
   const localSubmissionFiles = useRef(new Map<string, SubmissionFiles>());
   const localRequestIds = useRef(new Map<string, string>());
+  function submitWithCredits(body: Parameters<typeof createStudioJob>[0], round: RoundState & { sessionId: string }) {
+    return approveCredits([body], async ([id]) => {
+      setRounds(rs => [round, ...rs]);
+      scrollToBottom();
+      try {
+        return await createStudioJob({ ...body, params: { ...body.params, jimeng_quote_id: id } });
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'jimeng_quote_stale') {
+          setRounds(rs => rs.filter(r => r !== round));
+        }
+        throw error;
+      }
+    });
+  }
+
   function failLocally(
     round: RoundState & { sessionId: string; clientKey: string }, config: RoundConfig, error: unknown,
     { files, requestId }: { files?: SubmissionFiles; requestId?: string },
@@ -1447,6 +1508,7 @@ function StudioFull() {
       className="relative h-full overflow-hidden px-3 sm:px-6"
       aria-label="生图沙箱"
     >
+      {creditDialog}
       {shownSharedAuth && <SharedCanvasPasscodeDialog key={shownSharedAuth.session} open={Boolean(sharedAuth)}
         peerKey={shownSharedAuth.value.target.peer_key}
         projectId={shownSharedAuth.value.target.project_id} name={shownSharedAuth.value.target.name} needsName={shownSharedAuth.value.needsName}
@@ -2208,6 +2270,7 @@ function studioJobsToRounds(jobs: Job[], keys: KeyView[] = [], order: 'desc' | '
           // R6：只有 studio 自家出图能分享；归档来的角色 / UI 等记录不行。
           shareable: job.namespace === 'studio',
           generationCost: frozenGenerationCost(job),
+          jimengCredits: job.params?.jimeng_credits,
           config: configForJob(job, keys),
         }];
       }
@@ -2253,7 +2316,8 @@ const REQUERY_PROTOCOLS = new Set(['tuzi_images', 'atelier_gateway', 'declarativ
 function canRequeryStudioJob(job: Job): boolean {
   const params = job.params;
   if ((params.provider_task_ids ?? []).some(Boolean)
-    && (REQUERY_PROTOCOLS.has(params.provider_task_protocol ?? '') || job.provider === 'comfyui')) {
+    && (REQUERY_PROTOCOLS.has(params.provider_task_protocol ?? '') || job.provider === 'comfyui'
+      || (job.provider === 'jimeng_cli' && params.jimeng_quote_id && !params.jimeng_cli?.rejected))) {
     return true;
   }
   return job.provider === 'atelier' && Boolean(params.gateway_unconfirmed && params.gateway_idempotency_key);

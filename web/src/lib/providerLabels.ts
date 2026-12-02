@@ -2,6 +2,7 @@
 export const PROVIDER_LABELS: Record<string, string> = {
   openai: 'OpenAI',
   comfyui: 'ComfyUI',
+  jimeng_cli: '即梦 CLI',
   chatgpt: 'ChatGPT（Codex 登录）',
   seedream: 'Volcengine Ark',
   tokendance: 'TokenDance',

@@ -1,0 +1,285 @@
+"""One saved Dreamina node per quote, one Cobrush job per approval."""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import shutil
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from uuid import uuid4
+
+from . import data_root, jimeng_cli as cli, jimeng_cli_contract as contract
+from .atomic_io import atomic_write_json
+from .file_lock import file_lock
+from .jimeng_cli_errors import LOCAL_ONLY
+
+TTL = 600
+MESSAGES = {
+    "missing": "请先确认即梦报价", "used": "即梦报价已被使用",
+    "mismatch": "生成参数已更改，请重新报价", "stale": "即梦报价已过期，请刷新报价",
+}
+
+
+class QuoteError(ValueError):
+    def __init__(self, reason):
+        self.code = f"jimeng_quote_{reason}"
+        self.status = {"missing": 422, "used": 422, "mismatch": 422, "stale": 409}[reason]
+        super().__init__(MESSAGES[reason])
+
+
+def _call(args, timeout=30):
+    return cli.run(args, timeout=timeout).checked()
+
+
+def _project(replace=None):
+    path = data_root.config_dir() / "jimeng-cli.json"
+    with file_lock(path.with_suffix(".lock")):
+        current = json.loads(path.read_text("utf-8"))["project_id"] if path.exists() else None
+        if current and current != replace:
+            return current
+        project = contract.project_id(_call(["canvas", "create", "Cobrush"]))
+        atomic_write_json(path, {"project_id": project}, durable=True)
+        return project
+
+
+def _path(identifier):
+    if not isinstance(identifier, str) or not re.fullmatch("[0-9a-f]{32}", identifier):
+        raise QuoteError("missing")
+    return data_root.runtime_dir() / "jimeng-cli" / "quotes" / f"{identifier}.json"
+
+
+def _lock(path):
+    # One short filesystem transaction; generation and initial quotation run outside this lock.
+    return file_lock(path.parent.parent / "quotes.lock")
+
+
+def _read(path):
+    try:
+        return json.loads(path.read_text("utf-8"))
+    except FileNotFoundError:
+        raise QuoteError("missing") from None
+
+
+def clean():
+    directory = _path("0" * 32).parent
+    if directory.exists():
+        with _lock(directory / "_"):
+            for path in directory.glob("*.json"):
+                try:
+                    row = _read(path)
+                    if row["job_id"] or time.time() - (row.get("confirmed_at") or row["quoted_at"]) <= 86400:
+                        continue
+                    if row.get("confirmed_at"):
+                        from .canvas_group_runs import _load
+                        try:
+                            run = _load(row["canvas_project_id"], row["group_run_id"])
+                        except FileNotFoundError:
+                            pass
+                        else:
+                            if run["status"] not in {"done", "cancelled"}:
+                                continue
+                except (KeyError, TypeError, ValueError):
+                    continue
+
+                path.unlink()
+
+
+def sha(path):
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _plan(alias, model, kind, prompt, params, refs):
+    from .jimeng_model_caps import caps_for
+    caps = caps_for(alias, model, kind)
+    if params.reference_audios or params.reference_videos or params.image_edit or params.layer_decomposition:
+        raise ValueError("即梦 CLI 仅支持图片参考")
+    count = params.n if params.n is not None else 1
+    if not caps["min_count"] <= count <= caps["max_count"]:
+        raise ValueError("当前即梦模型不支持这个生成数量")
+    ratio = params.ratio or caps["ratios"][0]
+    default = "2K" if kind == "image" else "720p"
+    resolution = params.resolution or (default if default in caps["resolutions"] else caps["resolutions"][0])
+    if ratio not in caps["ratios"] or resolution not in caps["resolutions"]:
+        raise ValueError("当前即梦模型不支持这个比例或分辨率")
+    if kind == "image":
+        mode = "i2i" if refs else "t2i"
+    elif not refs:
+        mode = "t2v"
+    elif params.frame_mode in ("first", "last", "firstlast"):
+        if len(refs) > caps["max_frames"] or params.frame_mode == "last":
+            raise ValueError("当前即梦模型需要首帧或首尾帧")
+        mode = "first_last_frame"
+    elif caps["multimodal"]:
+        mode = "m2v"
+    else:
+        raise ValueError("当前即梦模型不支持多模态参考")
+    duration = (params.duration or 5) if kind == "video" else None
+    if duration is not None and not caps["min_duration"] <= duration <= caps["max_duration"]:
+        raise ValueError("当前即梦模型不支持这个时长")
+    return dict(alias=alias, model=model, kind=kind, prompt=prompt, mode=mode, ratio=ratio,
+                resolution=resolution, count=count, duration=duration, refs=[sha(p) for p in refs])
+
+
+def _digest(plan):
+    return hashlib.sha256(json.dumps(plan, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def _price(row):
+    payload = _call(["node", "quote", "--project-id", row["project_id"], "--node-id", row["node_id"]])
+    row.update(credits=contract.credits(payload), quoted_at=time.time())
+    try:
+        account, _ = contract.account(_call(["auth", "account"]))
+        balance = account["credits"]
+    except (contract.CliError, TimeoutError):
+        balance = None
+    row["balance"] = balance
+    return {k: row[k] for k in ("quote_id", "credits", "quoted_at", "balance")}
+
+
+def create(alias, model, kind, prompt, params):
+    clean()
+    with tempfile.TemporaryDirectory() as temporary:
+        # Freeze the exact bytes hashed and uploaded, even if an input file changes mid-request.
+        refs = []
+        for i, source in enumerate(params.reference_images or []):
+            path = Path(temporary) / str(i) / Path(source).name
+            path.parent.mkdir()
+            try:
+                shutil.copyfile(source, path)
+            except OSError:
+                raise ValueError("无法读取即梦参考图，请重新选择") from None
+            refs.append(path)
+        plan = _plan(alias, model, kind, prompt, params, refs)
+        project = _project()
+        for attempt in range(2):
+            try:
+                project_args = ["--project-id", project]
+                resources = [contract.resource_id(_call(
+                    ["resource", "upload", *project_args, "--file", str(p), "--name", p.name], 120))
+                    for p in refs]
+                args = ["node", "create", kind, *project_args, "--title", "Cobrush", "--mode", plan["mode"],
+                        "--model", model, "--prompt", prompt, "--ratio", plan["ratio"],
+                        "--resolution", plan["resolution"], "--count", str(plan["count"])]
+                if plan["duration"] is not None:
+                    args.extend(["--duration", str(plan["duration"])])
+                for resource in resources:
+                    args.extend(["--ref", f"res:{resource}"])
+                node = contract.node_id(_call(args))
+                row = dict(quote_id=uuid4().hex, project_id=project, node_id=node,
+                           resource_ids=resources, params_digest=_digest(plan), job_id=None)
+                public = _price(row)
+                atomic_write_json(_path(row["quote_id"]), row, durable=True)
+                return public
+            except contract.CliError as error:
+                if attempt or error.code != 20009:
+                    raise
+                project = _project(replace=project)
+
+
+def refresh(identifier, *, since=None):
+    path = _path(identifier)
+    row = _read(path)
+    if row["job_id"] or row.get("confirmed_at"):
+        raise QuoteError("used")
+    observed = row["quoted_at"]
+    if since is not None and observed > since and time.time() - observed <= TTL:
+        return {k: row.get(k) for k in ("quote_id", "credits", "quoted_at", "balance")}
+    public = _price(row)
+    with _lock(path):
+        current = _read(path)
+        if current["job_id"] or current.get("confirmed_at"):
+            raise QuoteError("used")
+        # Concurrent confirmation requests must see the same refreshed price.
+        if current["quoted_at"] != observed:
+            return {k: current.get(k) for k in ("quote_id", "credits", "quoted_at", "balance")}
+        atomic_write_json(path, row, durable=True)
+    return public
+
+
+def delete(identifier):
+    path = _path(identifier)
+    with _lock(path):
+        if not path.exists():
+            return
+        row = _read(path)
+        if not row["job_id"] and not row.get("confirmed_at"):
+            path.unlink()
+
+
+def check_available(identifier):
+    row = _read(_path(identifier))
+    if row["job_id"] or row.get("confirmed_at"):
+        raise QuoteError("used")
+    if time.time() - row["quoted_at"] > TTL:
+        raise QuoteError("stale")
+    return row
+
+
+@contextmanager
+def confirm_group(project_id, run_id, identifiers):
+    # Reserve every node under the same lock, before any group worker can start.
+    if len(set(identifiers.values())) != len(identifiers):
+        raise QuoteError("used")
+    with _lock(_path(next(iter(identifiers.values())))):
+        rows = [(node, check_available(identifier)) for node, identifier in identifiers.items()]
+        written = []
+        confirmed_at = time.time()
+        try:
+            for node, row in rows:
+                path = _path(row["quote_id"])
+                atomic_write_json(path, {**row, "confirmed_at": confirmed_at, "canvas_project_id": project_id,
+                                         "group_run_id": run_id, "group_node_id": node}, durable=True)
+                written.append((path, row))
+            yield
+        except Exception:
+            for path, original in written:
+                atomic_write_json(path, original, durable=True)
+            raise
+
+
+def claim(job, *, group_run_id=None, node_id=None):
+    if job.provider != "jimeng_cli":
+        if job.params.jimeng_quote_id:
+            raise QuoteError("mismatch")
+        return
+    path = _path(job.params.jimeng_quote_id)
+    plan = _plan(job.alias, job.model, job.kind.value, job.prompt, job.params,
+                 job.params.reference_images or [])
+    with _lock(path):
+        if group_run_id:
+            row = _read(path)
+            if row["job_id"]:
+                raise QuoteError("used")
+            if (row.get("group_run_id"), row.get("group_node_id")) != (group_run_id, node_id):
+                raise QuoteError("mismatch")
+        else:
+            row = check_available(job.params.jimeng_quote_id)
+        if _digest(plan) != row["params_digest"]:
+            raise QuoteError("mismatch")
+        job.params.jimeng_credits = row["credits"]
+        row["job_id"] = job.job_id
+        atomic_write_json(path, row, durable=True)
+
+
+def mark_resubmission(row):
+    path = _path(row["quote_id"])
+    with _lock(path):
+        current = _read(path)
+        if current["job_id"] != row["job_id"] or current.get("resubmitted"):
+            return False
+        current["resubmitted"] = True
+        atomic_write_json(path, current, durable=True)
+        return True
+
+
+def claimed(identifier, job_id):
+    if not job_id:
+        raise contract.CliError(LOCAL_ONLY)
+    row = _read(_path(identifier))
+    if row["job_id"] != job_id:
+        raise QuoteError("mismatch")
+    return row

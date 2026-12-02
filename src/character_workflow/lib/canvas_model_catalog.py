@@ -24,7 +24,7 @@ def model_configuration(alias: str, model_id: str, kind: str):
     if key is not None and not key.enabled:
         raise CanvasToolError("MODEL_UNAVAILABLE", "供应商已停用", 422)
     model = next((m for m in key.models if m.id == model_id), None) if key else None
-    if key is None or model is None or not key.access_key:
+    if key is None or model is None or (not key.access_key and key.provider != "jimeng_cli"):
         raise CanvasToolError("MODEL_UNAVAILABLE", "模型没有在本机配置，请先在设置中配置", 422)
     modalities = key.modalities or (["image"] if key.capabilities else [])
     if (model.modality is not None and model.modality != kind) or (
@@ -45,9 +45,11 @@ def model_configuration(alias: str, model_id: str, kind: str):
     return key, model
 
 
-def model_rows(kind: str) -> list[dict]:
+def model_rows(kind: str, *, external: bool = False) -> list[dict]:
     rows = []
     for key in keys.read_keys_db().keys:
+        if external and key.provider == "jimeng_cli":
+            continue
         for model in key.models:
             try:
                 _, configured = model_configuration(key.alias, model.id, kind)
@@ -105,6 +107,14 @@ def model_rows(kind: str) -> list[dict]:
             ratios = resolutions = None
             if kind == "image":
                 ratios, resolutions = _image_dimensions(key, model)
+            if key.provider == "jimeng_cli":
+                from .jimeng_model_caps import caps_for
+                caps = caps_for(key.alias, model.id, kind)
+                ratios, resolutions = caps["ratios"], caps["resolutions"]
+                count = {"min": caps["min_count"], "max": caps["max_count"]}
+                if kind == "video":
+                    duration = {"min": caps["min_duration"], "max": caps["max_duration"]}
+                quality = complexity = None
             rows.append({"alias": key.alias, "provider": key.provider, "model": model.id,
                          "name": model.name, "kind": kind, "protocol": configured.protocol,
                          "reference_limits": limits, "estimated_cost_cny": price,

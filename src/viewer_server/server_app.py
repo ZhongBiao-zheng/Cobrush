@@ -221,6 +221,8 @@ def _refresh_agent_clients(app: FastAPI) -> None:
 
 @asynccontextmanager
 async def normal_lifespan(app: FastAPI):
+    from character_workflow.lib.jimeng_quotes import clean
+    await asyncio.to_thread(clean)
     hub.set_loop(asyncio.get_running_loop())
     from character_workflow.lib import data_root
     try:
@@ -277,7 +279,7 @@ async def normal_lifespan(app: FastAPI):
     reconciled = reconcile_canvas_jobs(fail_pending=True)
     from character_workflow.lib.canvas_image_edits import has_resumable_mj_task
     from character_workflow.lib.jobs import (
-        has_resumable_comfyui_task, has_resumable_gateway_task, has_resumable_music_task,
+        has_resumable_comfyui_task, has_resumable_jimeng_task, has_resumable_gateway_task, has_resumable_music_task,
     )
     resumable = [
         job_id for job_id in reconciled
@@ -285,7 +287,7 @@ async def normal_lifespan(app: FastAPI):
             (job := read_job(job_id)).status.value in {"pending", "pending_confirm"}
             and (job.runner_started_at is None or has_resumable_mj_task(job)
                  or has_resumable_gateway_task(job) or has_resumable_music_task(job)
-                 or has_resumable_comfyui_task(job))
+                 or has_resumable_comfyui_task(job) or has_resumable_jimeng_task(job))
         )
     ]
     for project in canvas_projects:

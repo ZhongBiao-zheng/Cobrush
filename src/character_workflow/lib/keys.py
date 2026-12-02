@@ -26,6 +26,7 @@ from character_workflow.lib.comfyui_schema import WorkflowInput, local_base_url
 Provider = Literal[
     "comfyui",
     "chatgpt",
+    "jimeng_cli",
     "openai",
     "midjourney",
     "nano_banana",
@@ -117,7 +118,7 @@ class KeySpec(BaseModel):
     # 聚合商可按账号分组采用不同价目；未配置时计价器必须保持未知，不能猜 default。
     billing_group: str | None = None
     access_key: str = ""
-    auth_source: Literal["codex-cli"] | None = None
+    auth_source: Literal["codex-cli", "dreamina-cli"] | None = None
     secret_key: str | None = None
     capabilities: list[Kind] = Field(default_factory=list)
     models: list[ModelSpec] = Field(default_factory=list)
@@ -134,6 +135,8 @@ class KeySpec(BaseModel):
 
     @model_validator(mode="after")
     def _subscription_contract(self):
+        if self.provider == "jimeng_cli":
+            return self
         if self.provider == "comfyui":
             self.base_url = local_base_url(self.base_url)
             if self.access_key or self.secret_key or self.auth_source or self.billing_group:
@@ -213,6 +216,10 @@ class KeysDB(BaseModel):
 
 class DuplicateAliasError(Exception):
     ...
+
+
+class DuplicateJimengCliError(ValueError):
+    pass
 
 
 class NoSuchAliasError(Exception):
@@ -301,9 +308,31 @@ def _migrate_legacy_providers(raw: object) -> None:
     rows = raw.get("keys")
     if not isinstance(rows, list):
         return
+    retained = []
     for row in rows:
+        if isinstance(row, dict) and row.get("provider") == "jimeng_cli":
+            for field in ("access_key", "secret_key", "billing_group", "base_url"):
+                row.pop(field, None)
+            row.update(auth_source="dreamina-cli", modalities=["image", "video"])
+            cached = row.get("models")
+            row["models"] = []
+            for entry in cached if isinstance(cached, list) else []:
+                try:
+                    model = ModelSpec.model_validate(entry)
+                except ValidationError:
+                    continue
+                row["models"].append(model.model_dump(exclude_none=True))
+            try:
+                KeySpec.model_validate(row)
+            except ValidationError:
+                # An unusable local CLI record must not hide unrelated providers.
+                continue
+        elif isinstance(row, dict) and row.get("auth_source") == "dreamina-cli":
+            row["auth_source"] = "codex-cli" if row.get("provider") == "chatgpt" else None
         if isinstance(row, dict) and row.get("provider") == "zhenzhen":
             row["provider"] = "custom"
+        retained.append(row)
+    rows[:] = retained
 
 
 def model_modality(spec: ModelSpec, key: KeySpec) -> ModelModality:
@@ -342,7 +371,7 @@ def _backfill_model_protocols(db: KeysDB) -> None:
         for spec in key.models:
             if spec.protocol is not None:
                 continue
-            if key.provider in {"chatgpt", "comfyui"}:
+            if key.provider in {"chatgpt", "comfyui", "jimeng_cli"}:
                 continue
             # 文本/音频没有图片协议回填；它们只接受上游明确标注或各 caller 自己的
             # 保守旧模型推断，不能因为共用 ModelSpec 就误走 image resolver。
@@ -448,6 +477,8 @@ def add_key(spec: KeySpec) -> None:
         db = read_keys_db()
         if any(k.alias == spec.alias for k in db.keys):
             raise DuplicateAliasError(spec.alias)
+        if spec.provider == "jimeng_cli" and any(k.provider == spec.provider for k in db.keys):
+            raise DuplicateJimengCliError("本机已添加即梦 CLI")
         db.keys.append(spec)
         write_keys_db(db)
 

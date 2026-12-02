@@ -93,6 +93,7 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
           const id = `${choice.key.alias}:${choice.model.id}`;
           const local = choice.model.workflow_inputs != null;
           const { key: channel, model: channelModel } = routeChannel(choice.key, choice.model);
+          const jimeng = channel.provider === 'jimeng_cli';
           const subscription = channel.provider === 'chatgpt';
           // 自定义接口（ADR-0036）：名字常与内置模型相同，标出供应商与「自定义」；目录简介描述的是内置模型，不显示。
           const custom = choice.model.declared != null;
@@ -113,9 +114,9 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
               <span className="block truncate text-sm font-medium">{modelDisplayName(choice.model)}</span>
               {custom && <span className="mt-1 block truncate text-xs text-muted-foreground">自定义 · {channel.alias}</span>}
               {entry && !subscription && <span className="mt-1 block line-clamp-2 text-xs text-muted-foreground">{entry.description}</span>}
-              {(seconds != null || cost != null || subscription || local || custom) && <span className="mt-2 flex justify-between gap-2 text-xs tabular-nums text-muted-foreground">
+              {(seconds != null || cost != null || jimeng || subscription || local || custom) && <span className="mt-2 flex justify-between gap-2 text-xs tabular-nums text-muted-foreground">
                 {seconds != null && <MetaTag>{formatModelDuration(seconds)}</MetaTag>}
-                {local ? <MetaTag className="ml-auto">本机</MetaTag> : subscription ? <MetaTag className="ml-auto">订阅</MetaTag> : custom && cost == null ? <MetaTag className="ml-auto">未计价</MetaTag> : cost != null && <MetaTag className="ml-auto">{formatGenerationCost(cost)}{costUnit}</MetaTag>}
+                {jimeng ? <MetaTag className="ml-auto">即梦积分</MetaTag> : local ? <MetaTag className="ml-auto">本机</MetaTag> : subscription ? <MetaTag className="ml-auto">订阅</MetaTag> : custom && cost == null ? <MetaTag className="ml-auto">未计价</MetaTag> : cost != null && <MetaTag className="ml-auto">{formatGenerationCost(cost)}{costUnit}</MetaTag>}
               </span>}
             </span>
           </Button>;

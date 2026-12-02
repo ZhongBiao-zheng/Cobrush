@@ -3152,3 +3152,51 @@ it('共享视频复刻后在设置显示零种子，并随实际提交发送', a
   const call = fetchMock.mock.calls.find(([url]) => url === '/api/studio/jobs')!;
   expect(JSON.parse(String(call[1]!.body)).params).toMatchObject({ seed: 0, duration: 5 });
 });
+
+it('即梦生成确认前不占历史，取消后可以重新报价，完成后展示积分', async () => {
+  const original = globalThis.fetch;
+  const issued: string[] = [];
+  const deleted: string[] = [];
+  const submit = vi.fn();
+  globalThis.fetch = vi.fn(async (url, init) => {
+    const path = String(url);
+    const response = (value: unknown) => new Response(JSON.stringify(value));
+    if (path === '/api/keys') return response({ default_alias: 'local', keys: [{
+      alias: 'local', provider: 'jimeng_cli', models: [{ id: 'img', name: 'Seedream 5.5', modality: 'image', protocol: 'jimeng_cli' }],
+    }] });
+    if (path === '/api/jimeng-cli/quotes') {
+      const id = 'quote-' + issued.length;
+      issued.push(id);
+      return response({ quote_id: id, credits: 120, balance: 300, quoted_at: Date.now() / 1000 });
+    }
+    if (path.startsWith('/api/jimeng-cli/quotes/') && init?.method === 'DELETE') {
+      deleted.push(path);
+      return new Response(null, { status: 204 });
+    }
+    if (path === '/api/studio/jobs') {
+      const body = JSON.parse(String(init?.body));
+      submit(body);
+      return response({ ...body, params: { ...body.params, jimeng_credits: 120 }, provider: 'jimeng_cli',
+        job_id: 'job-jimeng', submitted_at: new Date().toISOString(), status: 'done',
+        output_paths: ['/tmp/fake.png'], namespace: 'studio', kind: 'image' });
+    }
+    return original(url, init);
+  });
+  renderStudio();
+  await screen.findByRole('button', { name: '选择比例和分辨率' });
+  typePrompt(screen.getByLabelText('生图 prompt'), '猫');
+  for (const accept of [false, true]) {
+    await waitFor(() => expect(screen.getByLabelText('生成')).toBeEnabled());
+    fireEvent.click(screen.getByLabelText('生成'));
+    const modal = await screen.findByRole('alertdialog');
+    await within(modal).findByText('将消耗 120 积分');
+    expect(screen.queryByTestId('pending-run-meta')).toBeNull();
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.click(within(modal).getByRole('button', { name: accept ? '生成' : '取消' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    if (!accept) expect(screen.queryByTestId('pending-run-meta')).toBeNull();
+  }
+  expect(deleted).toEqual(['/api/jimeng-cli/quotes/quote-0']);
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ jimeng_quote_id: 'quote-1' }) }));
+  expect(await screen.findByTestId('round-generation-cost')).toHaveTextContent('120 积分');
+});

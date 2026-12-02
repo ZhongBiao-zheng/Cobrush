@@ -63,7 +63,13 @@ def _vidu_render(**kw: Any) -> list[str]:
     return vidu_video.render_video(**kw)
 
 
+def _jimeng_render(**kw):
+    from .jimeng_cli_image import render_video
+    return render_video(**kw)
+
+
 VIDEO_ADAPTERS: dict[str, VideoAdapter] = {
+    "jimeng_cli": VideoAdapter("jimeng_cli", "即梦 CLI", _jimeng_render),
     "declarative": VideoAdapter("declarative", "自定义接口", _declarative_render),
     "seedance": VideoAdapter("seedance", "Seedance(火山 / Ark)", _seedance_render),
     "kling": VideoAdapter("kling", "可灵 Kling（OpenAI-HK 旧版接口）", _kling_render),
@@ -81,6 +87,8 @@ def resolve_protocol(provider: str, base_url: str | None, model: str) -> str | N
     规则与历史一一对应，故回填后命名 provider 行为逐字节不变。
     """
     m = (model or "").lower()
+    if provider == "jimeng_cli":
+        return "jimeng_cli"
     if provider == "seedance":
         return "seedance"
     # OpenRouter 全部视频模型走同一异步 job API，与模型无关。

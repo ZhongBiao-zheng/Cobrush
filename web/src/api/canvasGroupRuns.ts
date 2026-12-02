@@ -3,7 +3,8 @@ import { requestJson } from './http';
 export interface GroupPlan {
   quote_id: string;
   order: string[];
-  steps: {node_id: string; name: string; model: string; estimate_cny: number | null}[];
+  revision?: number;
+  steps: {node_id: string; jimeng_cli?: boolean; count?: number; name: string; model: string; estimate_cny: number | null}[];
   total_cny: number;
   unpriced: number;
   cycle: boolean;
@@ -28,9 +29,9 @@ export function listGroupRuns(project: string) {
 export function planGroupRun(project: string, id: string) {
   return requestJson<GroupPlan>(group(project, id) + '/run-plan', '读取执行计划', post);
 }
-export function startGroupRun(project: string, id: string, {quote_id, order, total_cny}: GroupPlan) {
+export function startGroupRun(project: string, id: string, {quote_id, order, total_cny}: GroupPlan, approval?: { jimeng_quotes?: Record<string, string>; skip_jimeng?: boolean }) {
   return requestJson<GroupRun>(group(project, id) + '/group-runs', '开始执行',
-    {...post, body: JSON.stringify({quote_id, order, total_cny})});
+    {...post, body: JSON.stringify({quote_id, order, total_cny, ...approval})});
 }
 export function updateGroupRun(project: string, runId: string, action: 'resume' | 'cancel') {
   return requestJson<GroupRun>(`${base(project)}/group-runs/${encodeURIComponent(runId)}/${action}`,

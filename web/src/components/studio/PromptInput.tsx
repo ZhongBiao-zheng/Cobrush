@@ -1687,10 +1687,10 @@ export function PromptInput({
               <ControlButton
                 active={openPanel === 'count'}
                 aria-label="选择出图数量"
-                disabled={fixedWorkflowSeed}
+                disabled={fixedWorkflowSeed || caps.minCount === caps.maxCount && caps.minCount != null}
                 onClick={() => setOpenPanel(openPanel === 'count' ? null : 'count')}
               >
-                <ImagesIcon size="sm" aria-hidden /> {fixedWorkflowSeed ? 1 : Math.min(count, caps.maxCount ?? 4)} 张
+                <ImagesIcon size="sm" aria-hidden /> {fixedWorkflowSeed ? 1 : Math.max(caps.minCount ?? 1, Math.min(count, caps.maxCount ?? 4))} 张
               </ControlButton>
             )}
             <ToolbarPopover
@@ -1740,7 +1740,7 @@ export function PromptInput({
                   aria-label="选择视频生成数量"
                   onClick={() => setOpenPanel(openPanel === 'count' ? null : 'count')}
                 >
-                  <ImagesIcon size="sm" aria-hidden /> {videoCount} 条
+                  <ImagesIcon size="sm" aria-hidden /> {Math.min(videoCount, videoCaps.maxCount ?? 4)} 条
                 </ControlButton>
                 <ToolbarPopover
                   open={openPanel === 'count'}
@@ -1751,7 +1751,8 @@ export function PromptInput({
                   className="rounded-xl border border-border bg-card p-3"
                 >
                     <CountOptions
-                      value={videoCount}
+                      value={Math.min(videoCount, videoCaps.maxCount ?? 4)}
+                      max={videoCaps.maxCount}
                       onSelect={(item) => {
                         onVideoCountChange?.(item);
                         setOpenPanel(null);

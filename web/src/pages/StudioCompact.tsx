@@ -1,3 +1,4 @@
+import { useJimengApproval } from '@/components/useJimengApproval';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, useAnimateOnChange } from '@/lib/motion';
 import { useHeicAsJpeg } from '@/lib/heicImages';
@@ -68,6 +69,7 @@ function saveSelection(sel: SavedSelection): void {
 }
 
 export function StudioCompact() {
+  const { approve: approveCredits, beginPreparation, dialog: creditDialog } = useJimengApproval();
   const composer = useStudioComposer(true);
   const [, setLocation] = useLocation();
   const [saved] = useState(loadSelection);
@@ -233,7 +235,12 @@ export function StudioCompact() {
       const adopted = pendingRequest ? await findStudioJobByRequest(pendingRequest) : null;
       if (!adopted) {
         try {
-          await createStudioJob({ ...body, client_request_id: requestId });
+          const payload = { ...body, client_request_id: requestId };
+          const selected = resolveChannel(keys, providers.find(k => k.alias === (body.alias ?? providerAlias)), body.model);
+          if (selected.key?.provider === 'jimeng_cli') {
+            const job = await approveCredits([payload], ([id]) => createStudioJob({ ...payload, params: { ...payload.params, jimeng_quote_id: id } }));
+            if (!job) return;
+          } else await createStudioJob(payload);
         } catch (error) {
           unconfirmedRequest.current = submissionRejected(error) ? null : requestId;
           throw error;
@@ -270,7 +277,7 @@ export function StudioCompact() {
     // MJ 一次 imagine 固定回 4 张方案（同 Studio.onSubmit）。
     const effectiveCount = caps.family === 'midjourney'
       ? MJ_IMAGES_PER_TASK
-      : Math.min(caps.maxCount ?? 4, clampImageCount(overrideConfig?.n ?? count));
+      : Math.max(caps.minCount ?? 1, Math.min(caps.maxCount ?? 4, clampImageCount(overrideConfig?.n ?? count)));
     const rawSizeParams: JobParams = overrideConfig
       ? { workflow_inputs: overrideConfig.workflowInputs, size_mode: overrideConfig.sizeMode ?? 'ratio', size: overrideConfig.size, ratio: overrideConfig.ratio, resolution: overrideConfig.resolution }
       : sizeParams;
@@ -291,6 +298,7 @@ export function StudioCompact() {
     const effectiveQuality = caps.qualities?.includes(rawQuality) ? rawQuality : undefined;
     const effectiveMjParams = overrideConfig?.mjParams ?? mjParams;
 
+    const finishPreparation = channel.key?.provider === 'jimeng_cli' ? beginPreparation() : undefined;
     setPending(true);
     setCompactError(null);
     let refPaths: string[];
@@ -305,6 +313,7 @@ export function StudioCompact() {
         srefCodeActive: hasSrefCode(effectiveMjParams),
       }));
     } catch (e: any) {
+      finishPreparation?.();
       setPending(false);
       setCompactError(errorText(e));
       return;
@@ -339,6 +348,7 @@ export function StudioCompact() {
     );
     if (estimatedCost != null && effectiveMode !== 'auto') jobParams.estimated_cost_cny = estimatedCost;
 
+    if (finishPreparation && !finishPreparation()) { setPending(false); return; }
     await submitJob({
       studio_agent_session_id: DEFAULT_STUDIO_SESSION_ID,
       prompt,
@@ -365,6 +375,7 @@ export function StudioCompact() {
     const channel = resolveChannel(keys, selectedKey, effectiveModel);
     const effectiveCaps = videoControlCaps(channel.modelId, selectedModel?.protocol, selectedModel?.declared);
 
+    const finishPreparation = channel.key?.provider === 'jimeng_cli' ? beginPreparation() : undefined;
     setPending(true);
     setCompactError(null);
     let imgPaths: string[];
@@ -387,6 +398,7 @@ export function StudioCompact() {
       audPaths = overrideConfig?.referenceAudios
         ?? (referenceAudios.length > 0 ? await Promise.all(referenceAudios.map(uploadReferenceImage)) : []);
     } catch (e: any) {
+      finishPreparation?.();
       setPending(false);
       setCompactError(errorText(e));
       return;
@@ -400,7 +412,7 @@ export function StudioCompact() {
     const effectiveQuality = overrideConfig
       ? overrideConfig.videoQuality
       : (effectiveCaps.qualities ? videoQuality : undefined);
-    const effectiveCount = clampImageCount(overrideConfig?.n ?? videoCount);
+    const effectiveCount = Math.min(effectiveCaps.maxCount ?? 4, clampImageCount(overrideConfig?.n ?? videoCount));
     const effectiveFrameMode = overrideConfig
       ? overrideConfig.frameMode
       : (videoMode === 'firstlast'
@@ -431,6 +443,7 @@ export function StudioCompact() {
     );
     if (estimatedCost != null) videoParams.estimated_cost_cny = estimatedCost;
 
+    if (finishPreparation && !finishPreparation()) { setPending(false); return; }
     await submitJob({
       studio_agent_session_id: DEFAULT_STUDIO_SESSION_ID,
       prompt,
@@ -459,6 +472,7 @@ export function StudioCompact() {
 
   return (
     <div ref={composerAreaRef} className="py-8" aria-label="生图沙箱">
+      {creditDialog}
       <h1 className="flex items-start gap-3 font-display text-display leading-tight mb-6 sm:mb-8 max-w-[780px] mx-auto">
         <HomeMascot watchRef={composerAreaRef} />
         <span ref={headingRef}>{heroHeading}</span>

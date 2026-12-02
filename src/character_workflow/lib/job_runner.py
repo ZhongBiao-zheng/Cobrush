@@ -82,7 +82,7 @@ def _switch_route(job_id: str, error: BaseException) -> bool:
 
     job = read_job(job_id)
     params = job.params
-    if not params.route_id or not job.alias or params.provider_task_ids:
+    if job.provider == "jimeng_cli" or not params.route_id or not job.alias or params.provider_task_ids:
         return False
     if params.gateway_unconfirmed:
         # 网关上这把幂等键的结局未知（20 小时内）：原单可能还在出图，不换家。
@@ -104,6 +104,9 @@ def _switch_route(job_id: str, error: BaseException) -> bool:
         params=params.model_dump(exclude_none=True),
     )) is not None:
         key, model = candidate
+        if key.provider == "jimeng_cli":
+            tried.append(key.alias)
+            continue
         next_params = params.model_dump(exclude_none=True)
         # 预计费用按新渠道重算（「自动」任务的预计由 runner 补，不是提交方冻结的）。
         next_params.pop("estimated_cost_cny", None)
@@ -172,6 +175,9 @@ def _settle_canceled(job_id: str, params: dict[str, Any]) -> None:
 
 
 def _canceled_error(params: dict[str, Any]) -> str:
+    if params.get("jimeng_quote_id"):
+        from .jimeng_cli_errors import CANCELED
+        return CANCELED
     if params.get("provider_task_protocol") == "atelier_gateway" or params.get("gateway_idempotency_key"):
         # 局域网网关（飙哥定 Q3-1=B）：按停止请求有没有送到、主机怎么答来选文案，不按状态猜。
         if params.get("gateway_cancel_pending"):
@@ -191,6 +197,9 @@ def _friendly_error(err: BaseException) -> str:
     **永远保留原始报错**：视频侧会把 task_id 挂在报错里（产物已计费、要靠它人工找回），
     整条替换会把这类关键标识一起冲掉。所以分支只负责给中文提示，原文由这里统一附加。
     """
+    from .jimeng_cli_contract import CliError
+    if isinstance(err, CliError):
+        return str(err)
     if getattr(err, "detail", None) and str(err).startswith("gateway api 429:"):
         return _redact_local_paths(err.detail)
     raw = _redact_local_paths(str(err))
@@ -265,6 +274,10 @@ def _error_code(err: BaseException) -> JobErrorCode:
     from character_workflow.lib.callers import NoSuchKeyError
     from character_workflow.lib.callers.task_submission import SubmissionUnconfirmed
 
+    from .jimeng_cli_contract import CliError
+    if isinstance(err, CliError):
+        return {20004: "content_rejected", 20005: "insufficient_balance",
+                5000: "insufficient_balance"}.get(err.code, "unknown")
     chain = _exception_chain(err)
     if any(isinstance(item, NoSuchKeyError) for item in chain):
         return "invalid_key"
@@ -565,6 +578,8 @@ def _freeze_estimated_cost(job: Job, params: dict[str, Any]) -> None:
     from character_workflow.lib.keys import find_by_alias
     from character_workflow.lib.smart_upscale import SMART_UPSCALE_BASE_URL, is_smart_upscale_model
 
+    if job.provider == "jimeng_cli":
+        return
     if is_smart_upscale_model(job.model):
         # 智能超清不对应供应商 KEY（密钥是 keys.json 的 jimeng）：按官方入口直接估价。
         if params.get("estimated_cost_cny") is None:
@@ -1198,7 +1213,7 @@ def _run_video_job(job: Job, *, park_gateway_wait: bool = False) -> Job:
             ids.append(task_id)
         params["provider_task_ids"] = ids
         # 网关与自定义接口自己写协议标记（后者支持凭任务号续查）；其余视频 caller 记作 seedance。
-        if params.get("provider_task_protocol") not in ("atelier_gateway", "declarative"):
+        if job.provider != "jimeng_cli" and params.get("provider_task_protocol") not in ("atelier_gateway", "declarative"):
             params["provider_task_protocol"] = "seedance"
         update_job_params(job.job_id, params)
 
@@ -1218,6 +1233,7 @@ def _run_video_job(job: Job, *, park_gateway_wait: bool = False) -> Job:
         _raise_if_canceled(should_cancel)
         with tempfile.TemporaryDirectory(prefix=f"{job.job_id}-{job.provider or 'video'}-") as tmp:
             paths = dispatch_video(
+                **({"job_id": job.job_id} if job.provider == "jimeng_cli" else {}),
                 prompt=job.prompt,
                 model=job.model,
                 alias=job.alias,

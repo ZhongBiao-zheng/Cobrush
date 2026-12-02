@@ -277,7 +277,8 @@ async def approve(session_id: CanvasAgentSessionId, payload: CanvasAgentApproval
         decisions = {item.call_id: item.approve for item in payload.decisions}
         indexes = {item.call_id: item.items for item in payload.decisions if item.items is not None}
         row = await asyncio.to_thread(runtime.resolve_workspace_approvals, ws, decisions, indexes)
-        launch(ws)
+        if row.status == "running":
+            launch(ws)
         return sessions.public(row)
 
 
@@ -298,7 +299,7 @@ def batch(session_id: CanvasAgentSessionId, call_id: str):
     repair = agent_output.RepairReceipts(runtime._current_turn_items(session.history))
     rows = estimate_rows(items_for(item.tool, args), session_id)
     return {
-        "items": repair.quote_rows(item.tool, args, rows),
+        "items": runtime.public_credit_rows(repair.quote_rows(item.tool, args, rows), item),
         **({"turn_estimate_cny": cost.TurnSpend(session.history).submitted}
            if session.permission_mode == "auto" else {}),
         "confirm_above_cny": cost.confirm_above_cny(),

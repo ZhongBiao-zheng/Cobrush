@@ -1,4 +1,5 @@
 """Durable serial orchestration on top of the ordinary canvas Job queue."""
+from contextlib import nullcontext
 from copy import deepcopy
 
 import json
@@ -46,7 +47,7 @@ def _stored_runs(project_id):
 
 
 def _public_run(run):
-    return {key: value for key, value in run.items() if key != "agent_draft_digests"}
+    return {key: value for key, value in run.items() if key not in {"agent_draft_digests", "jimeng_quotes"}}
 
 
 def list_runs(project_id):
@@ -84,7 +85,8 @@ def _check_idle(project_id, group_id):
         raise RuntimeError(BUSY)
 
 
-def start(project_id, group_id, order, total_cny, *, confirmed_quote=None, run_id=None, agent_quote=False):
+def start(project_id, group_id, order, total_cny, *, confirmed_quote=None, run_id=None, agent_quote=False,
+          jimeng_quotes=None, skip_jimeng=False):
     with file_lock(projects.canvas_project_lock_path(project_id)):
         _check_idle(project_id, group_id)
         canvas_runs.recover_canvas_transactions_unlocked(project_id)
@@ -100,16 +102,31 @@ def start(project_id, group_id, order, total_cny, *, confirmed_quote=None, run_i
             raise RuntimeError(STALE)
         if order != plan["order"] or total_cny != plan["total_cny"]:
             raise RuntimeError(STALE)
-        if plan["cycle"] or plan["blocked"] or not order:
+        if plan["blocked"]:
+            raise ValueError(plan["blocked"][0]["reason"])
+        if plan["cycle"] or not order:
             raise ValueError("组里的连线有循环" if plan["cycle"] else "组里有未完成的草稿或没有可生成的节点")
         run = {"run_id": run_id or "grun_" + secrets.token_hex(12), "group_id": group_id,
                "order": order, "estimate_cny": total_cny, "unpriced": plan["unpriced"],
                "created_at": _now(), "revision": 0, "status": "running",
                "steps": [{**row, "status": "pending", "job_id": None, "error": None}
                          for row in plan["steps"]]}
+        credit_nodes = {step["node_id"] for step in run["steps"] if step.get("jimeng_cli")}
+        reservation = nullcontext()
+        if skip_jimeng:
+            run["steps"] = [s for s in run["steps"] if s["node_id"] not in credit_nodes]
+            run["order"] = [n for n in order if n not in credit_nodes]
+        elif credit_nodes:
+            if set(jimeng_quotes or {}) != credit_nodes:
+                from .jimeng_quotes import QuoteError
+                raise QuoteError("missing")
+            from .jimeng_quotes import confirm_group
+            reservation = confirm_group(project_id, run["run_id"], jimeng_quotes)
+            run["jimeng_quotes"] = jimeng_quotes
         if agent_quote:
             run["agent_draft_digests"] = digests
-        _save(project_id, run)
+        with reservation:
+            _save(project_id, run)
     _launch(project_id, run["run_id"])
     return _public_run(run)
 
@@ -205,6 +222,7 @@ def _submit_step(project_id, run, step):
             raise ValueError(canvas_runs.STALE_AGENT_DRAFT)
     prepared = canvas_runs.prepare_canvas_generation(
         project_id, doc, surface, step["count"], consume_route=True)
+    prepared.job_params.jimeng_quote_id = run.get("jimeng_quotes", {}).get(step["node_id"])
     job, _ = canvas_runs.commit_canvas_generation_under_lock(
         project_id, doc, surface, prepared, job_id=step["job_id"], group_run_id=run["run_id"])
     return job

@@ -40,7 +40,7 @@ from character_workflow.lib.job_runner import (
 )
 from character_workflow.lib.media_probe import video_dimensions
 from character_workflow.lib.jobs import (
-    has_resumable_comfyui_task,
+    has_resumable_comfyui_task, has_resumable_jimeng_task,
     job_lock,
     list_jobs,
     new_job_id,
@@ -513,6 +513,8 @@ def _supports_canvas_image_generation(key: KeySpec, model: ModelSpec) -> bool:
 
     if model_modality(model, key) != "image" or key.provider == "nano_banana":
         return False
+    if key.provider == "jimeng_cli":
+        return model.protocol == "jimeng_cli"
     if key.provider == "comfyui":
         return model.workflow_inputs is not None
     if key.provider == "evolink":
@@ -1047,6 +1049,10 @@ def _validate_input_capabilities(
 
         if kind != JobKind.IMAGE or image_family(model.id) != "midjourney":
             raise ValueError("当前模型不支持 Midjourney 参考，请更换模型或断开该参考连接")
+    if provider == "jimeng_cli":
+        if counts["video"] or counts["audio"]:
+            raise ValueError("即梦 CLI 仅支持图片参考")
+        return
     if kind == JobKind.TEXT:
         unsupported = [
             media_kind
@@ -1230,7 +1236,7 @@ def _normalized_params(
 
         normalized = normalize_image_size_params(key, model.id, normalized)
         family = image_family(model.id)
-        if family == "midjourney":
+        if family == "midjourney" or (key.provider == "jimeng_cli" and model.name == "图片美学模型 V8.2"):
             effective_count = 4
         normalized["n"] = effective_count
     elif draft.mode == "text":
@@ -1582,6 +1588,8 @@ def _commit_frozen_run(
         "connections": connections,
         "content_versions": content_versions,
     })
+    from .jimeng_quotes import claim
+    claim(job, group_run_id=group_run_id, node_id=surface.id)
     _commit_transaction_unlocked(
         project_id,
         run_id,
@@ -1742,7 +1750,8 @@ def submit_canvas_run(
     expected_revision: int | None,
     requested_count: int = 1,
     *, borrow: BorrowedGeneration | None = None, job_id: str | None = None,
-    expected_draft: str | None = None, check_price=None,
+    expected_draft: str | None = None, check_price=None, jimeng_quote_id: str | None = None,
+    external: bool = False,
 ) -> tuple[Job, CanvasDocument]:
     """Atomically freeze one persisted draft into a Job and visible result surface."""
     with file_lock(canvas_project_lock_path(project_id)):
@@ -1765,6 +1774,10 @@ def submit_canvas_run(
         prepared = prepare_canvas_generation(
             project_id, current, surface, requested_count, consume_route=True,
         )
+        if external and prepared.key.provider == "jimeng_cli":
+            from .jimeng_cli_errors import LOCAL_ONLY
+            raise ValueError(LOCAL_ONLY)
+        prepared.job_params.jimeng_quote_id = jimeng_quote_id
         if check_price is not None:
             check_price(surface_node_id, prepared)
         if borrow:
@@ -3051,7 +3064,7 @@ def _uses_incremental_candidates(job: Job) -> bool:
     from character_workflow.lib.callers.openai_image import image_family
 
     # Midjourney returns one paid four-image grid from one request.
-    return image_family(job.model) != "midjourney"
+    return job.provider != "jimeng_cli" and image_family(job.model) != "midjourney"
 
 
 def _keep_group_frame(document, node, context):
@@ -3897,7 +3910,7 @@ def reconcile_canvas_jobs(
                 # Staged guest jobs only have a live lease while their originating process runs.
                 _fail_pending_canvas_candidates(job.canvas_project_id, job.job_id,
                                                 "共享画布连接已中断，请回到画布重新生成")
-            elif (has_resumable_comfyui_task(job) or has_resumable_mj_task(job) or has_resumable_gateway_task(job)
+            elif (has_resumable_comfyui_task(job) or has_resumable_jimeng_task(job) or has_resumable_mj_task(job) or has_resumable_gateway_task(job)
                   or has_resumable_music_task(job)):
                 # Only resume a known order. The caller reuses its durable task ID.
                 reconciled.append(job.job_id)

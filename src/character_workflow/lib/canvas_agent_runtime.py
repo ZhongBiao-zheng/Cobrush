@@ -224,7 +224,7 @@ def _node_estimate(project_id, document, node, count):
     return cost.prepared_estimate(prepared)
 
 
-def generation_quote(project_id, arguments, changes=(), scope=ALL_MODELS):
+def generation_quote(project_id, arguments, changes=(), scope=ALL_MODELS, *, quote_credits=False, excluded=frozenset()):
     """One document snapshot drives the accepted price, card preview and transaction check."""
     document = read_canvas_document(project_id)
     saved_versions = document.content_versions
@@ -254,6 +254,21 @@ def generation_quote(project_id, arguments, changes=(), scope=ALL_MODELS):
         digests[nid] = digest
         price = _node_estimate(project_id, document, node, count)
         preview = _generation_preview(document, nid, [])
+        if draft is not None:
+            from . import jimeng_quotes
+            from .canvas_runs import _resolve_key_and_model
+            try:
+                key, _, _ = _resolve_key_and_model(draft, consume_route=False)
+            except (ValueError, KeyError):
+                key = None
+            if key and key.provider == "jimeng_cli":
+                preview["jimeng"] = True
+                if quote_credits and i not in excluded:
+                    p = prepare_canvas_generation(project_id, document, node, count)
+                    from .library_subjects import expand
+                    prompt = expand(p.final_prompt, p.job_params, p.model.id, mode=p.kind.value)
+                    preview["credit_quote"] = jimeng_quotes.create(
+                        key.alias, p.model.id, p.kind.value, prompt, p.job_params)
         preview["references"] = [ref for ref in preview["references"] if ref["version_id"] in saved_versions]
         rows.append({"index": i, "node_id": nid, "count": count, "title": _one_line(node.title if node else nid),
                      "model": _one_line(draft.model) if draft else None, "estimate_cny": price,
@@ -417,7 +432,7 @@ def execute_tool(project_id: str, tool: str, arguments: dict, scope: ModelScope 
                  created_ids: frozenset[str] = frozenset(),
                  rejected: frozenset[int] = frozenset(), submission_key: str = "",
                  expected_drafts=None, check_price=None, skill_catalog=None,
-                 blocked_nodes=frozenset()) -> tuple[dict, list[str]]:
+                 blocked_nodes=frozenset(), group_credits=None) -> tuple[dict, list[str]]:
     """Run one tool call; returns (result, node ids it created). Raises CanvasToolError.
 
     created_ids: 本会话已建的节点，新节点排位时用来找「上一次出图」。
@@ -516,6 +531,8 @@ def execute_tool(project_id: str, tool: str, arguments: dict, scope: ModelScope 
             return {"quote_id": quote, **plan}, []
         if arguments["quote_id"] != quote:
             raise CanvasToolError("REVISION_CONFLICT", STALE_AGENT_DRAFT, 409)
+        if plan["blocked"]:
+            raise CanvasToolError("INVALID_PARAMETERS", plan["blocked"][0]["reason"], 422)
         if blocked_nodes.intersection(plan["order"]):
             raise CanvasToolError("RETRY_LIMIT", agent_output.RETRY_LIMIT, 422)
         for node_id in plan["order"]:
@@ -524,7 +541,7 @@ def execute_tool(project_id: str, tool: str, arguments: dict, scope: ModelScope 
             raise CanvasToolError("TURN_STOPPED", tools.STOPPED_SUBMISSION, 409)
         try:
             run = group_runs.start(project_id, group_id, plan["order"], plan["total_cny"],
-                                   confirmed_quote=quote, run_id=run_id, agent_quote=True)
+                                   confirmed_quote=quote, run_id=run_id, agent_quote=True, **({"jimeng_quotes": group_credits} if group_credits else {}))
         except RuntimeError as error:
             raise CanvasToolError("REVISION_CONFLICT", str(error), 409) from error
         return _group_receipt(run), []
@@ -683,7 +700,7 @@ def _submitted_by_key(project_id, digest):
 
 
 def run_canvas_call(project_id, session_id, call_id, name, args, scope, created, rejected, prices,
-                    turn=0, expected_drafts=None, spend=None, skill_catalog=None, submissions=None):
+                    turn=0, expected_drafts=None, spend=None, skill_catalog=None, submissions=None, credit_quotes=None):
     if name in SKILL_TOOLS:
         if skill_catalog is None and session_id:
             skill_catalog = session_skill_catalog(project_id, session_id)
@@ -717,13 +734,15 @@ def run_canvas_call(project_id, session_id, call_id, name, args, scope, created,
                     return f"参数错误：{error}", []
 
             def check_price(nid, prepared):
+                if credit_quotes and nid in credit_quotes:
+                    prepared.job_params.jimeng_quote_id = credit_quotes[nid]
                 prices[selected[nid]] = cost.prepared_estimate(prepared)
                 reserve()
                 if persist:
                     persist(nid, prices[selected[nid]])
 
         text, nodes = run_tool_safely(project_id, name, args, scope, created, rejected, key, expected_drafts,
-                                      check_price, None, blocked)
+                                      check_price, None, blocked, **({"group_credits": credit_quotes} if name == "run_group" and credit_quotes else {}))
         return cost.with_submitted_estimate(text, prices) if prices else text, nodes
 
     paid = name in cost.GENERATION_TOOLS or (name == "run_group" and args.get("quote_id"))
@@ -789,11 +808,11 @@ def run_tool_safely(project_id: str, tool: str, arguments: dict, scope: ModelSco
                     created_ids: frozenset[str] = frozenset(),
                     rejected: frozenset[int] = frozenset(), submission_key: str = "",
                     expected_drafts=None, check_price=None, skill_catalog=None,
-                    blocked_nodes=frozenset()) -> tuple[str, list[str]]:
+                    blocked_nodes=frozenset(), group_credits=None) -> tuple[str, list[str]]:
     """Tool output text for the model; errors become text the model can react to."""
     try:
         result, created = execute_tool(project_id, tool, arguments, scope, created_ids, rejected, submission_key,
-                                      expected_drafts, check_price, skill_catalog, blocked_nodes)
+                                      expected_drafts, check_price, skill_catalog, blocked_nodes, **({"group_credits": group_credits} if group_credits else {}))
     except CanvasToolError as error:
         return f"错误（{error.code}）：{error.message}", []
     except (KeyError, TypeError, ValueError) as error:
@@ -1173,9 +1192,7 @@ def build_tools(skill_catalog=None) -> list:
                     items = _generation_items(arguments) if name == "run_generations" else [arguments]
                     if items and all(item.get("surface_node_id") in blocked for item in items):
                         return False
-            if await asyncio.to_thread(needs_confirmation, name, turn.permission_mode):
-                return True
-
+            review = await asyncio.to_thread(needs_confirmation, name, turn.permission_mode)
             if name == "run_group":
                 try:
                     group_id = arguments["group_id"]
@@ -1184,9 +1201,17 @@ def build_tools(skill_catalog=None) -> list:
                     return True
                 if arguments["quote_id"] != quote:
                     return True
+                if plan["blocked"]:
+                    return False
+                if review or any(step.get("jimeng_cli") for step in plan["steps"]):
+                    return True
                 prices = [plan["total_cny"]]
+            elif review:
+                return True
             elif name in cost.GENERATION_TOOLS:
                 quote = await asyncio.to_thread(generation_quote, turn.project_id, arguments)
+                if any(row.get("jimeng") for i, row in enumerate(quote["rows"]) if i not in duplicates):
+                    return True
                 quotes[call_id] = quote
                 prices = [row["estimate_cny"] for i, row in enumerate(quote["rows"]) if i not in duplicates]
             else:
@@ -1262,12 +1287,26 @@ def _reasoning_text(item: dict) -> str:
                      if isinstance(part, dict))
 
 
+def _credit_summary(quotes):
+    total = sum(q["credits"] for q in quotes.values())
+    return f"将消耗 {total} 积分" if len(quotes) == 1 else f"{len(quotes)} 条，共 {total} 积分"
+
+
+def _approval_credits(approval):
+    if "_cobrush_credit_quotes" not in (approval.arguments or ""):
+        return {}
+    return json.loads(approval.arguments).get("_cobrush_credit_quotes", {})
+
+
 def _arguments(raw: str | None) -> dict:
     try:
         value = json.loads(raw or "{}")
     except json.JSONDecodeError:
         return {}
-    return value if isinstance(value, dict) else {}
+    if isinstance(value, dict):
+        value.pop("_cobrush_credit_quotes", None)
+        return value
+    return {}
 
 
 READ_LABELS = {"ask_user_choice": "询问创作主体", "list_skills": "查看技能目录", "list_templates": "查看模板", "get_canvas": "读取画布", "list_models": "查看可用模型", "get_run": "查询生成进度",
@@ -1355,8 +1394,9 @@ def generation_rows(project_id: str, arguments: dict, batch_changes: list[dict])
 
 def _row_line(row: dict) -> str:
     price = row["estimate_cny"]
+    unit = "即梦积分" if row.get("jimeng") else "未计价" if price is None else f"预计 {_money(price)}"
     return " · ".join([f"{row['index'] + 1}. {row['title']}", row["model"] or "读不到生成配置",
-                       f"{row['count']} 张", "未计价" if price is None else f"预计 {_money(price)}"])
+                       f"{row['count']} 张", unit])
 
 
 def _rows_total(rows: list[dict], label: str) -> str:
@@ -1373,10 +1413,13 @@ def _quote_summary(name, rows):
         lines = [f"在节点 {row['title']} 上生成 {row['count']} 个结果"]
         if row["model"]:
             price = row["estimate_cny"]
-            lines.append(f"{row['model']} · {'未计价' if price is None else '预计 ' + _money(price)}")
+            unit = "即梦积分" if row.get("jimeng") else "未计价" if price is None else "预计 " + _money(price)
+            lines.append(f"{row['model']} · {unit}")
     else:
         lines = [f"批量生成 {len(rows)} 项，共 {sum(row['count'] for row in rows)} 张",
-                 *(_row_line(row) for row in rows), _rows_total(rows, "合计")]
+                 *(_row_line(row) for row in rows)]
+        if monetary := [row for row in rows if not row.get("jimeng")]:
+            lines.append(_rows_total(monetary, "合计"))
     if cost.needs_cost_confirmation(sum(row["estimate_cny"] or 0 for row in rows)):
         lines.append(f"超过确认金额 {_money(cost.confirm_above_cny())}")
     return "\n".join(lines)
@@ -1400,7 +1443,14 @@ def batch_items(project_id: str, session_id: str, call_id: str) -> dict:
     prior = cost.TurnSpend(session.history).submitted if session.permission_mode == "auto" else 0
     return {**({"turn_estimate_cny": prior} if session.permission_mode == "auto" else {}),
             "confirm_above_cny": cost.confirm_above_cny(),
-            "items": quote.get("rows", [])}
+            "items": public_credit_rows(quote.get("rows", []), approval)}
+
+
+def public_credit_rows(rows, approval):
+    quotes = _approval_credits(approval)
+    return [{**{k: v for k, v in row.items() if k not in {"credit_quote", "jimeng", "provider"}},
+             **({"credits": quotes[str(row["index"])]["credits"]} if str(row["index"]) in quotes else {})}
+            for row in rows]
 
 
 def generations_record(rows: list[dict], text: str) -> str | None:
@@ -1704,6 +1754,9 @@ def friendly_error(error: BaseException) -> str:
     from openai import APIConnectionError, APIError, APIStatusError, APITimeoutError
     from character_workflow.lib.direct_text_retry import INTERRUPTED, TextInterrupted
 
+    from .jimeng_cli_contract import CliError
+    if isinstance(error, CliError):
+        return str(error)
     if isinstance(error, TextInterrupted) or isinstance(error.__cause__, TextInterrupted):
         return INTERRUPTED
     if isinstance(error, CanvasToolError):
@@ -1806,14 +1859,31 @@ class CanvasWorkspace:
         return {"created_node_ids": sorted(set(current.created_node_ids) | created)}
 
     def save_approval_quote(self, session, call_id, arguments, changes):
-        quote = generation_quote(self.project_id, arguments, changes, ModelScope.of(session))
         repair = agent_output.RepairReceipts(_current_turn_items(session.history), self.project_id)
+        name = "run_generations" if "items" in arguments else "run_generation"
+        excluded = repair.duplicates(name, arguments) if repair.active else ()
+        quote = generation_quote(self.project_id, arguments, changes, ModelScope.of(session),
+                                 quote_credits=True, excluded=excluded)
         if repair.active:
-            name = "run_generations" if "items" in arguments else "run_generation"
             quote = {**quote, "rows": repair.quote_rows(name, arguments, quote["rows"])}
         path = _receipt_path(self.project_id, self.session_id, call_id, _turn_index(session.history))
         atomic_write_json(path.with_suffix(".quote"), quote)
         return quote
+
+    def credit_quotes(self, name, args, session):
+        if name != "run_group" or not args.get("quote_id"):
+            return {}
+        plan, token, _ = agent_group_quote(self.project_id, args["group_id"])
+        if token != args["quote_id"] or plan["blocked"] or plan["cycle"]:
+            return {}
+        items = [{"surface_node_id": step["node_id"], "count": step["count"]}
+                 for step in plan["steps"] if step.get("jimeng_cli")]
+        if not items:
+            return {}
+        rows = generation_quote(self.project_id, {"items": items}, scope=ModelScope.of(session),
+                                quote_credits=True)["rows"]
+        return {str(r["index"]): {**r["credit_quote"], "node_id": r["node_id"]}
+                for r in rows if r.get("credit_quote")}
 
     def execute_approved(self, session, approval, created, rejected, *, spend=None, submissions=None):
         arguments = _arguments(approval.arguments)
@@ -1824,11 +1894,15 @@ class CanvasWorkspace:
             quote = _read_receipt(path) or {}
         rows = quote.get("rows", [])
         prices = [row["estimate_cny"] for row in rows]
+        credits = {row["node_id"]: row["credit_quote"]["quote_id"] for row in rows if row.get("credit_quote")}
+        if approval.tool == "run_group":
+            credits = {q["node_id"]: q["quote_id"] for q in _approval_credits(approval).values()}
         text, nodes = run_canvas_call(self.project_id, self.session_id, getattr(approval, "call_id", None),
                                       approval.tool, arguments, ModelScope.of(session),
                                       frozenset(session.created_node_ids) | created, rejected, prices,
                                       turn, quote.get("digests", {}) if approval.tool in cost.GENERATION_TOOLS else None,
-                                      spend or cost.TurnSpend(getattr(session, "history", ())), submissions=submissions)
+                                      spend or cost.TurnSpend(getattr(session, "history", ())), submissions=submissions,
+                                      credit_quotes=credits)
         rows = [{**row, "estimate_cny": price} for row, price in zip(rows, prices)]
         record = None
         if rows and not is_tool_error(text):
@@ -2258,16 +2332,24 @@ async def _finish_model_result(workspace, session, turn_id, base, result, contex
                      for change in _arguments(call.arguments).get("changes") or []]
     for call in calls:
         arguments = _arguments(call.arguments)
+        credits = {}
         if isinstance(workspace, CanvasWorkspace) and call.name in cost.GENERATION_TOOLS:
             quote = await asyncio.to_thread(workspace.save_approval_quote, session, call.call_id,
                                             arguments, batch_changes)
             summary = _quote_summary(call.name, quote["rows"])
+            credits = {str(row["index"]): row["credit_quote"] for row in quote["rows"] if row.get("credit_quote")}
         else:
             summary = await asyncio.to_thread(workspace.summary, call.name, arguments, batch_changes)
-        if session.permission_mode == "auto" and call.name in cost.GENERATION_TOOLS:
+            if call.name in GENERATION_CALLS and hasattr(workspace, "credit_quotes"):
+                credits = await asyncio.to_thread(workspace.credit_quotes, call.name, arguments, session)
+        if credits:
+            summary = _credit_summary(credits) + "\n" + summary
+        if not credits and session.permission_mode == "auto" and call.name in cost.GENERATION_TOOLS:
             summary = f"{summary}\n本轮已提交预计 {_money(context.spend.submitted)}"
         pending.append(CanvasAgentApproval(
-            call_id=call.call_id, tool=call.name, arguments=call.arguments or "{}",
+            call_id=call.call_id, tool=call.name, arguments=(json.dumps({**arguments, "_cobrush_credit_quotes": credits}) if credits
+                                           else json.dumps(arguments) if "_cobrush_credit_quotes" in (call.arguments or "")
+                                           else call.arguments or "{}"),
             summary=redact(summary)[:4000],
         ))
     usage = result.context_wrapper.usage if result else None
@@ -2789,22 +2871,53 @@ def resolve_approvals(project_id: str, session_id: str, decisions: dict[str, boo
 
 def resolve_workspace_approvals(workspace, decisions, items=None):
     items = items or {}
-    claimed: dict = {}
+    from . import jimeng_quotes
 
-    def claim(current: CanvasAgentSession, _now: str) -> dict:
-        if current.status != "awaiting_approval":
-            raise CanvasToolError("SESSION_BUSY", "没有待确认的操作", 409)
-        if set(decisions) != {approval.call_id for approval in current.pending_approvals}:
-            raise CanvasToolError("INVALID_PARAMETERS", "请对每个待确认操作都给出决定", 422)
-        claimed["rejected"] = _rejected_items(current.pending_approvals, items)
-        if _missing_dependencies(current.pending_approvals, decisions, claimed["rejected"]):
-            raise CanvasToolError("INVALID_PARAMETERS", "生成要用到的画布修改需要一起执行", 422)
-        claimed["session"] = current
+    session = workspace.read()
+    if session.status != "awaiting_approval":
+        raise CanvasToolError("SESSION_BUSY", "没有待确认的操作", 409)
+    approvals = session.pending_approvals
+    if set(decisions) != {approval.call_id for approval in approvals}:
+        raise CanvasToolError("INVALID_PARAMETERS", "请对每个待确认操作都给出决定", 422)
+    rejected_items = _rejected_items(approvals, items)
+    if _missing_dependencies(approvals, decisions, rejected_items):
+        raise CanvasToolError("INVALID_PARAMETERS", "生成要用到的画布修改需要一起执行", 422)
+
+    pending = []
+    discarded = []
+    changed = False
+    for approval in approvals:
+        quotes = _approval_credits(approval)
+        for i, old in quotes.items():
+            if not decisions[approval.call_id] or int(i) in rejected_items.get(approval.call_id, ()):
+                discarded.append(old["quote_id"])
+                continue
+            if time.time() - old["quoted_at"] > jimeng_quotes.TTL:
+                try:
+                    fresh = jimeng_quotes.refresh(old["quote_id"], since=old["quoted_at"])
+                except (ValueError, TimeoutError) as error:
+                    code = error.code if isinstance(error, jimeng_quotes.QuoteError) else "QUOTE_UNAVAILABLE"
+                    raise CanvasToolError(code, str(error), 422) from error
+                changed |= fresh["credits"] != old["credits"]
+                quotes[i] = {**old, **fresh}
+        if quotes:
+            raw = {**_arguments(approval.arguments), "_cobrush_credit_quotes": quotes}
+            summary = _credit_summary(quotes) + "\n" + approval.summary.partition("\n")[2]
+            approval = approval.model_copy(update={"arguments": json.dumps(raw), "summary": summary})
+        pending.append(approval)
+
+    def claim(current, _now):
+        if current.status != "awaiting_approval" or current.pending_approvals != approvals:
+            raise CanvasToolError("SESSION_BUSY", "确认状态已更新，请查看当前操作", 409)
+        if changed:
+            return {"pending_approvals": pending}
         return {"status": "running", "pending_approvals": []}
 
-    workspace.mutate(claim)
-    session: CanvasAgentSession = claimed["session"]
-    rejected_items: dict[str, frozenset[int]] = claimed["rejected"]
+    updated = workspace.mutate(claim)
+    if changed:
+        return updated
+    for identifier in discarded:
+        jimeng_quotes.delete(identifier)
     spend = cost.TurnSpend(session.history) if isinstance(workspace, CanvasWorkspace) else None
     submissions = (agent_output.NodeSubmissions(_current_turn_items(session.history), workspace.project_id,
                                                 workspace.session_id, _turn_index(session.history))

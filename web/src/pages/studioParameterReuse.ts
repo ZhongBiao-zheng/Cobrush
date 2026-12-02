@@ -79,7 +79,7 @@ export function reuseRoundParameter(config: RoundConfig, parameter: RoundParamet
         }, caps) } : null;
     case 'background': return config.background === 'transparent' && caps.transparentBackground
       ? { sizeParams: normalizeImageSizeParams(size.modelId, size.provider, size.baseUrl, { ...sizeParams, background: 'transparent' }, caps) } : null;
-    case 'count': return config.n != null && caps.family !== 'midjourney' ? { count: Math.min(caps.maxCount ?? 4, clampImageCount(config.n)) } : null;
+    case 'count': return config.n != null && caps.family !== 'midjourney' ? { count: Math.max(caps.minCount ?? 1, Math.min(caps.maxCount ?? 4, clampImageCount(config.n))) } : null;
     default: return null;
   }
 }

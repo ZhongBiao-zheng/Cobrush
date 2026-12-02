@@ -40,6 +40,9 @@ def _provider_render(key: _keys.KeySpec, model: str = ""):
     if key.provider == "comfyui":
         from .comfyui import render
         return render
+    if key.provider == "jimeng_cli":
+        from .jimeng_cli_image import render
+        return render
     if key.provider == "chatgpt":
         from .chatgpt_image import render
         return render

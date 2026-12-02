@@ -197,7 +197,7 @@ def get_document(principal: Any, payload: CanvasProjectInput, *, node_ids=None) 
 def list_models(principal: Any, payload: CanvasListModelsInput) -> dict:
     from character_workflow.lib.canvas_model_catalog import model_rows
     authorize(principal, payload.project_id, "canvas_read")
-    return {"models": model_rows(payload.mode)}
+    return {"models": model_rows(payload.mode, external=True)}
 
 
 def _find_node(document: CanvasDocument, node_id: str) -> CanvasNode:
@@ -534,7 +534,7 @@ def run(principal: Any, payload: CurrentRevisionRunInput, *, job_id: str | None 
     try:
         job, document = submit_canvas_run(payload.project_id, payload.surface_node_id,
                                           payload.expected_revision if isinstance(payload, RunInput) else None,
-                                          payload.requested_count, **({"job_id": job_id} if job_id else {}),
+                                          payload.requested_count, **({"job_id": job_id} if job_id else {"external": True}),
                                           **({"expected_draft": expected_draft} if expected_draft is not None else {}),
                                           **({"check_price": check_price} if check_price else {}))
     except KeyError:

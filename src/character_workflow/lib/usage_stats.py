@@ -64,6 +64,8 @@ def mine_records(
         cost = job.params.actual_cost_cny
         if cost is None and job.status != "failed":
             cost = job.params.estimated_cost_cny
+        if job.provider == "jimeng_cli":
+            cost = None
         # 「项目」回答这笔钱花在哪：画布按项目，创作台本身没有项目，整体算「创作台」；
         # 画布项目被删后找不到名字，单独标出来，不和创作台混在一起。
         # 画布里发起的辅助调用（剧本解析）把项目记在 params 里：Job.canvas_project_id 只给画布生成用。
@@ -78,6 +80,8 @@ def mine_records(
         records.append({
             # 没有价格的成功任务记 None（未计价），不能当成免费；失败且无实际账单按 0 计。
             "id": job.job_id, "cost_cny": cost if cost is not None or job.status != "failed" else 0,
+            **({"jimeng_credits": job.params.jimeng_credits if job.status in {"done", "partial"} else None}
+               if job.provider == "jimeng_cli" else {}),
             "at": job.submitted_at, "alias": job.alias, "status": job.status.value,
             "duration_s": max(0, (datetime.fromisoformat(job.completed_at)
                 - datetime.fromisoformat(job.submitted_at)).total_seconds())
@@ -133,6 +137,10 @@ def usage_kind(kind: str) -> str:
     return "image" if kind in {"image_edit", "layer_split"} else kind
 
 
+def _unpriced(row):
+    return row["cost_cny"] is None and "jimeng_credits" not in row
+
+
 def usage_tasks(
     records: list[dict], *, scope: str, period: str, now: datetime,
     source: str = "all", member: str | None = None, status: str = "all",
@@ -143,7 +151,7 @@ def usage_tasks(
     _, _, _, current = select_usage(records, scope=scope, period=period, now=now,
                                      source=source, member=member)
     filtered = [(row, at) for row, at in current if (status == "all"
-                or (status == "unpriced" and row["cost_cny"] is None)
+                or (status == "unpriced" and _unpriced(row))
                 or row["status"] == status)
                 and (not project or row.get("project") == project)
                 and (not model or row["model"] == model)
@@ -201,14 +209,14 @@ def aggregate_usage(
             })
             item["cost_cny"] += cost(row)
             item["count"] += 1
-            item["unpriced"] += row["cost_cny"] is None
+            item["unpriced"] += _unpriced(row)
         rankings.append({"by": by, "rows": sorted(
             grouped.values(), key=lambda item: (-item["cost_cny"], item["key"]))[:5]})
     return {
         "scope": scope, "range": period, "bucket": bucket,
         "totals": {
             "cost_cny": sum(cost(row) for row, _ in current),
-            "unpriced": sum(row["cost_cny"] is None for row, _ in current),
+            "unpriced": sum(_unpriced(row) for row, _ in current),
             "previous_cost_cny": previous if period != "all" else None,
             "count": len(current), "by_kind": dict(kinds),
             "failed": sum(row["failed"] for row, _ in current),

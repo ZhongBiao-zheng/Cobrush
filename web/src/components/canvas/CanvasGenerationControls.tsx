@@ -156,7 +156,7 @@ export function CanvasImageSettings({
   const fixedWorkflowSeed = workflowInputs?.some(input => input.type === 'seed' && params.workflow_inputs?.[input.id] != null) ?? false;
   const count = fixedWorkflowSeed ? 1 : caps.family === 'midjourney'
     ? 4
-    : Math.max(1, Math.min(caps.maxCount ?? 4, Number(params.n) || 1));
+    : Math.max(caps.minCount ?? 1, Math.min(caps.maxCount ?? 4, Number(params.n) || 1));
   const summary = [
     caps.ratios.length || caps.showAutoSize || caps.showCustomSize ? imageSizeSummary(params) : null,
     caps.showResolution && imageSizeMode(params) === 'ratio'
@@ -221,7 +221,7 @@ export function CanvasImageSettings({
             ) : (
               <OptionTrack
                 label="选择图片生成数量"
-                values={[1, 2, 3, 4].filter(value => value <= (caps.maxCount ?? 4))}
+                values={[1, 2, 3, 4].filter(value => value >= (caps.minCount ?? 1) && value <= (caps.maxCount ?? 4))}
                 selected={String(count)}
                 getLabel={value => `${value} 张`}
                 onSelect={value => onPatch({ n: Number(value) })}

@@ -22,6 +22,9 @@ export type JobKind = 'text' | 'image' | 'video' | 'audio';
 export type Namespace = 'studio' | 'canvas' | 'assist';
 
 export interface JobParams {
+  jimeng_quote_id?: string | null;
+  jimeng_credits?: number | null;
+  jimeng_cli?: { project_id: string; node_id: string; rejected?: boolean } | null;
   subjects?: { id: string; name: string; revision: number; item_ids: string[] }[] | null;
   subject_prompt?: string | null;
   collab_guest_name?: string | null;

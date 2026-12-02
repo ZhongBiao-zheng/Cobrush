@@ -13,6 +13,7 @@
  * provider 决定传输与尺寸子集：OpenRouter 从共享目录读取精确型号的比例/分辨率；
  * 分辨率默认不指定，不因为新增控件而静默改变计费档位。
  */
+import { jimengCaps } from './jimengModelCaps';
 import {
   imageFamily,
   normalizedModelId,
@@ -45,6 +46,8 @@ export function supportsTransparentBackground(modelId?: string | null): boolean 
 
 export interface ImageControlCaps {
   family: ImageFamily;
+  minCount?: number;
+  known?: boolean;
   maxCount?: number;
   maxRefImages?: number;
   /** 比例枚举（standard 族由 PromptInput 用 1:1 + 侧比例的特殊布局，此处仍给全集）。 */
@@ -122,6 +125,14 @@ export function imageControlCaps(
     showCustomSize: false, showAutoSize: false, qualities: null, sizeKind: 'none',
     complexities: null, gifOutput: false, transparentBackground: false,
   };
+  if (provider === 'jimeng_cli') {
+    const spec = jimengCaps('image', modelId);
+    return { family: 'standard', minCount: spec?.min_count ?? 1, maxCount: 4, known: !!spec,
+      ratios: spec ? ['1:1', '3:4', '16:9', '4:3', '9:16', '2:3', '3:2', '21:9'] : ['1:1'],
+      resolutions: (spec?.resolutions ?? ['2K']) as Resolution[], showResolution: true,
+      showCustomSize: false, showAutoSize: false, qualities: null, sizeKind: 'ratio',
+      complexities: null, gifOutput: false, transparentBackground: false };
+  }
   if (provider === 'chatgpt') return {
     family, maxCount: 1, maxRefImages: 1, ratios: [], resolutions: [], showResolution: false,
     showCustomSize: false, showAutoSize: false, qualities: null, sizeKind: 'none',

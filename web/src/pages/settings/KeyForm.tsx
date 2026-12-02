@@ -5,7 +5,7 @@ import { defaultIconUrl } from '@/api/providerIcons';
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent } from 'react';
 import { CheckIcon, CloseIcon, ErrorIcon, HelpIcon, HideIcon, LoadingIcon, ShowIcon } from '@/components/ui/icons';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { getChatGPTSubscription, type ChatGPTSubscriptionStatus, createKey, patchKey, modelModality, previewModels, revealKey, type KeyCreatePayload, type KeyModel, type ModelCategory, type ModelInputModality, type ModelModality, type ModelsPreview, type RemoteModel } from '@/api/keys';
+import { createJimengProvider, getChatGPTSubscription, type ChatGPTSubscriptionStatus, createKey, patchKey, modelModality, previewModels, revealKey, type KeyCreatePayload, type KeyModel, type ModelCategory, type ModelInputModality, type ModelModality, type ModelsPreview, type RemoteModel } from '@/api/keys';
 import { SwapIcon } from '@/components/ui/swap-icon';
 import { SwapLabel } from '@/components/ui/swap-label';
 import { Collapse } from '@/components/ui/collapse';
@@ -434,7 +434,13 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
     setConnectionTest(null);
   };
   const changeProvider = (nextProvider: string) => {
-    if (editing) return;
+    if (editing || saving) return;
+    if (nextProvider === 'jimeng_cli') {
+      setSaving(true);
+      void createJimengProvider().then(row => onCreated(row.alias))
+        .catch(e => setError(toIssue(e))).finally(() => setSaving(false));
+      return;
+    }
     const nextPreset = providerByValue(nextProvider);
     setActivePresetId(nextProvider);
     setProvider(nextPreset.value);
@@ -850,7 +856,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
         <div ref={formBodyRef} className="min-h-0 overflow-y-auto px-4 py-5 sm:px-6">
           {!editing && !presetId && <div className="mb-5 space-y-2">
             <Label htmlFor="key-provider" className={capLabelClass}>供应商选择</Label>
-            <Select value={activePresetId} disabled={fetching || testing || connecting} onValueChange={changeProvider}>
+            <Select value={activePresetId} disabled={saving || fetching || testing || connecting} onValueChange={changeProvider}>
               <SelectTrigger id="key-provider"><SelectValue /></SelectTrigger>
               <SelectContent>
                 {PROVIDER_PRESETS.map(p => <SelectItem key={p.id} value={p.id}>{p.kind === 'team' ? p.label : `${p.label} · ${KIND_LABELS[p.kind]}`}</SelectItem>)}

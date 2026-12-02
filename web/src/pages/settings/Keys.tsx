@@ -9,10 +9,11 @@ import { normalizeComfyUrl, useComfyStatuses } from '@/lib/useComfyStatus';
 import { fetchGatewayMembers } from '@/api/gateway';
 import { KEYS_CHANGED_EVENT } from '@/lib/announcements';
 import { openOnboarding } from '@/lib/onboardingGuide';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { KeyForm } from './KeyForm';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { errorText } from '@/lib/errorText';
-import { listKeys, deleteKey, patchKey } from '@/api/keys';
+import { createJimengProvider, listKeys, deleteKey, patchKey } from '@/api/keys';
 import { fetchKeyLastUsed } from '@/api/usage';
 import type { KeyCreatePayload } from '@/api/keys';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
@@ -143,6 +144,10 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
   };
   const openPreset = (preset: ProviderPreset) => {
     setEditingKey(null);
+    if (preset.id === 'jimeng_cli') {
+      void createJimengProvider().then(row => onSaved(row.alias)).catch(e => setError(errorText(e)));
+      return;
+    }
     setFormPreset({ preset, initial: presetInitial(preset) });
     setFormSession(session => session + 1);
     setShowForm(true);
@@ -200,6 +205,7 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
     failedTick={failedTicks[key.alias] ?? 0}
     animateHeight={animateRows}
     comfyStatus={key.provider === 'comfyui' && key.enabled !== false ? (comfyStatuses[normalizeComfyUrl(key.base_url)] ?? 'checking') : undefined}
+    onModels={models => setKeys(rows => rows.map(row => row.alias === key.alias ? { ...row, models } : row))}
     onToggle={enabled => { void toggleKey(key, enabled); }}
     onEdit={() => openEdit(key)} />;
 
@@ -334,7 +340,15 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
         </div>
       )}
 
-      {formView && (
+      {formView?.editing?.provider === 'jimeng_cli' ? (
+        <Dialog open={showForm} onOpenChange={open => { if (!open) closeForm(); }}>
+          <DialogContent>
+            <DialogHeader><DialogTitle>{formView.editing.alias}</DialogTitle></DialogHeader>
+            <ul>{formView.editing.models?.map(model => <li key={model.id}>{model.name || model.id}</li>)}</ul>
+            <DialogFooter><Button variant="outline" onClick={() => setDeleting({ row: formView.editing!, fromForm: true })}>删除供应商</Button></DialogFooter>
+          </DialogContent>
+        </Dialog>
+      ) : formView && (
         <KeyForm
           key={formView.session}
           open={showForm}

@@ -72,6 +72,17 @@ def group_plan(project_id, group_id, document=None):
             "op": "set_draft", "node_id": node_id, "mode": draft.mode, "model": draft.model,
             "alias": draft.alias, "params": canvas_allowed_draft_params(draft.mode, draft.params),
         }], individual_image_calls=draft.mode == "image" and not mj_grid)
+        from .canvas_runs import _resolve_key_and_model
+        try:
+            key, _, _ = _resolve_key_and_model(draft, consume_route=False)
+        except (KeyError, ValueError):
+            key = None
+        if key and key.provider == "jimeng_cli":
+            estimate["jimeng_cli"] = True
+            if dependencies[node_id]:
+                blocked.append({"node_id": node_id, "name": node.title,
+                                "reason": "请先生成上游节点，再确认即梦积分"})
+
         rows[node_id] = {"node_id": node_id, "name": node.title, "mode": draft.mode, **estimate}
 
     order = []
@@ -89,7 +100,7 @@ def group_plan(project_id, group_id, document=None):
     steps = [rows[node] for node in order]
     total = round(sum(row["estimate_cny"] or 0 for row in steps), 6)
     return {"order": order, "steps": steps, "total_cny": total,
-            "unpriced": sum(row["estimate_cny"] is None for row in steps),
+            "unpriced": sum(row["estimate_cny"] is None and not row.get("jimeng_cli") for row in steps),
             "blocked": blocked, "cycle": bool(remaining), "cycle_nodes": _cycle_members(remaining),
             "needs_confirmation": cost.needs_cost_confirmation(total)}
 

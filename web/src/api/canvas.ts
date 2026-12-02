@@ -520,6 +520,7 @@ export function submitCanvasRun(
   surfaceNodeId: string,
   expectedRevision: number,
   requestedCount: number,
+  jimengQuoteId?: string,
 ): Promise<CanvasRun> {
   return requestJson<CanvasRun>(
     `/api/canvas/projects/${encodeURIComponent(projectId)}/runs`,
@@ -531,6 +532,7 @@ export function submitCanvasRun(
         surface_node_id: surfaceNodeId,
         expected_revision: expectedRevision,
         requested_count: requestedCount,
+        ...(jimengQuoteId ? { jimeng_quote_id: jimengQuoteId } : {}),
       }),
     },
   );

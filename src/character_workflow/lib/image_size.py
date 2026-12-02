@@ -77,6 +77,9 @@ def normalize_image_size_params(key: KeySpec, model: str, params: dict[str, Any]
         # 自定义接口（ADR-0036）：比例 / 分辨率按模板声明原样交给执行器校验，不套内置尺寸规则。
         result.pop("size", None)
         return result
+    if key.provider == "jimeng_cli":
+        result.pop("size", None)
+        return result
     if key.provider == "comfyui":
         for field in ("size_mode", "size", "ratio", "resolution", "quality", "background"):
             result.pop(field, None)

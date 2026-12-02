@@ -11,6 +11,8 @@ import { availableDeclared, type ModelDeclared } from '@/schema/httpProtocols';
 /** 视频生成方式（UI 概念，决定开放哪些上传槽）。
  * 文生视频不再是显式选项：首尾帧模式下不传任何帧 = 文生视频。
  */
+import { jimengCaps } from './jimengModelCaps';
+
 export type VideoMode = 'firstlast' | 'omni';
 
 /** 帧模式（wire 值）—— 必须与 jobs.ts::JobParams.frame_mode 和 volcengine_video._frame_role 对齐。
@@ -22,6 +24,8 @@ export type VideoFrameMode = 'auto' | 'first' | 'last' | 'firstlast';
 export type VideoQuality = 'std' | 'pro';
 
 export interface VideoControlCaps {
+  known?: boolean;
+  maxCount?: number;
   family: 'seedance' | 'happyhorse' | 'kling' | 'klingai' | 'vidu' | 'openrouter' | 'standard';
   /** 可用生成方式；只有一种时 VideoControls 隐藏该分区。 */
   modes: VideoMode[];
@@ -439,6 +443,13 @@ export function videoControlCaps(
 ): VideoControlCaps {
   const id = (modelId ?? '').toLowerCase();
   const p = protocol ?? '';
+  if (p === 'jimeng_cli') {
+    const spec = jimengCaps('video', modelId);
+    return { ...STANDARD_CAPS, known: !!spec, maxCount: 1, modes: spec?.multimodal === false ? ['firstlast'] : ['firstlast', 'omni'],
+      ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+      resolutions: spec?.resolutions ?? ['720p'], durations: durationRange(spec?.min_duration ?? 5, spec?.max_duration ?? 5),
+      maxFrames: spec?.max_frames === 1 ? 1 : 2, supportsReferenceVideo: false, supportsReferenceAudio: false };
+  }
   if (p === 'declarative') return declaredVideoCaps(declared);
   // 显式协议优先：custom 模型 id 不含族关键词也能定族；id 仍用于族内分代（seedance 2.0 vs 1.5pro 等）。
   if (p === 'seedance') return seedanceCaps(id);

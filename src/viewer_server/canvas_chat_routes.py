@@ -225,7 +225,8 @@ async def post_approvals(project_id: str, session_id: str,
     _resolving.add(key)
     try:
         session = await _call(runtime.resolve_approvals, project_id, session_id, decisions, items)
-        _schedule(project_id, session_id)
+        if session.status == "running":
+            _schedule(project_id, session_id)
     finally:
         _resolving.discard(key)
     return public_session(session)

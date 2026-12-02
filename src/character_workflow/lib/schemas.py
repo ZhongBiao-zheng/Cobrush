@@ -219,6 +219,9 @@ class JobParams(BaseModel):
     evolink_state: dict[str, Any] | None = None
     # 即梦智能超清的提交恢复状态（task_id / uncertain / terminal），只由 caller 写。
     jimeng_state: dict[str, Any] | None = None
+    jimeng_quote_id: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    jimeng_credits: int | None = Field(default=None, ge=0, exclude_if=lambda v: v is None)
+    jimeng_cli: dict[str, str | bool] | None = Field(default=None, exclude_if=lambda v: v is None)
     comfyui_resume: dict[str, str] | None = None
     # Canvas 多角度生成专用：结构化相机参数进入 Snapshot，caller 只消费最终 prompt。
     angle_horizontal: int | None = Field(default=None, ge=-60, le=60)
@@ -2192,6 +2195,7 @@ class CanvasAgentBatchItem(BaseModel):
     count: int = Field(ge=1)
     estimate_cny: float | None = None
     prompt: str | None = None
+    credits: int | None = Field(default=None, ge=0)
     references: list[CanvasAgentBatchItemReference] = Field(default_factory=list, max_length=4)
 
 
@@ -2323,6 +2327,7 @@ class CanvasMediaOperationResponse(BaseModel):
 
 
 class CanvasRunCreate(BaseModel):
+    jimeng_quote_id: str | None = None
     model_config = ConfigDict(extra="forbid")
     surface_node_id: str = Field(min_length=1, max_length=120)
     expected_revision: int = Field(ge=0)
@@ -3194,6 +3199,7 @@ class UsageRanking(BaseModel):
 
 class UsageTask(BaseModel):
     id: str
+    jimeng_credits: int | None = None
     cost_cny: float | None  # None = 未计价
     at: str
     kind: str

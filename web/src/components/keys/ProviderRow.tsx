@@ -1,3 +1,4 @@
+import { JimengCliStatus } from './JimengCliStatus';
 import { useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { ProviderBrandIcon } from '@/components/ProviderBrandIcon';
@@ -23,8 +24,9 @@ export function providerHost(row: KeyRow) {
   catch { return ''; }
 }
 
-export function ProviderRow({ row, overdue, pending, saved = false, failedTick = 0, animateHeight = false, comfyStatus, onEdit, onToggle }: {
-  row: KeyRow; overdue: boolean; pending: boolean; saved?: boolean;
+export function ProviderRow({ row, onModels, overdue, pending, saved = false, failedTick = 0, animateHeight = false, comfyStatus, onEdit, onToggle }: {
+  row: KeyRow;
+  onModels?: (models: NonNullable<KeyRow['models']>) => void; overdue: boolean; pending: boolean; saved?: boolean;
   /** 启停保存失败回滚时递增：只在触发失败的开关上局部微抖 250ms。 */
   failedTick?: number;
   /** 新增或删除行时启用高度展开/收起；高频搜索筛选时关掉，保持瞬切。 */
@@ -109,7 +111,7 @@ export function ProviderRow({ row, overdue, pending, saved = false, failedTick =
             {[showType ? rawType : '', host, `${row.models?.length ?? 0} 个${row.provider === 'comfyui' ? '工作流' : '模型'}`].filter(Boolean).join(' · ')}
           </span></Hint>
         </Button>
-        <div className="order-last flex w-full items-center justify-between gap-3 pl-11 text-xs sm:order-none sm:w-auto sm:pl-0">
+        {row.provider === 'jimeng_cli' ? <JimengCliStatus onModels={onModels} /> : <div className="order-last flex w-full items-center justify-between gap-3 pl-11 text-xs sm:order-none sm:w-auto sm:pl-0">
           <span className="flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
             <span aria-hidden className={`size-1.5 rounded-full bg-current transition-colors duration-150 ${tone}`} />
             <span key={status} className="content-swap-in">{status}</span>
@@ -118,7 +120,7 @@ export function ProviderRow({ row, overdue, pending, saved = false, failedTick =
             {!used ? '—' : today ? `今天 ${used.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`
               : used.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' })}
           </span></Hint>
-        </div>
+        </div>}
         <span ref={switchWrapRef} className="inline-flex">
           <Switch size="sm" checked={enabled} aria-label={`启用 ${row.alias}`} onCheckedChange={onToggle} />
         </span>

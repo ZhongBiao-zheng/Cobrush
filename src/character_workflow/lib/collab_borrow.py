@@ -172,6 +172,9 @@ def borrowed_execution(job):
 def resolve_channel(identifier: str, model_id: str):
     for key in read_keys_db().keys:
         if channel_id(key) == identifier:
+            if key.provider == "jimeng_cli":
+                from .jimeng_cli_errors import LOCAL_ONLY, LocalConfirmationRequired
+                raise LocalConfirmationRequired(LOCAL_ONLY)
             for model in key.models:
                 if model.id == model_id and eligible(key, model):
                     return key, model

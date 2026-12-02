@@ -1,3 +1,4 @@
+import { useJimengApproval } from '@/components/useJimengApproval';
 import { copySharedNodes, reproduceFrozen } from '@/api/collabTransfer';
 import { useRetained, useRetainedSession } from '@/components/ui/retained';
 import { RailHover } from '@/components/ui/rail-hover';
@@ -77,7 +78,7 @@ import { getCanvasUiPreferences, saveCanvasUiPreferences } from '@/api/canvasUi'
 import { listKeys, modelModality, type KeyView } from '@/api/keys';
 import { loadTokenDancePrices } from '@/api/usage';
 import { listModelRoutes, type ModelRoute } from '@/api/models';
-import { withAutoProvider } from '@/lib/modelRoutes';
+import { providerForAlias, resolveChannel, withAutoProvider } from '@/lib/modelRoutes';
 import { useCanvasGroupRuns } from '@/hooks/useCanvasGroupRuns';
 import { useCanvasJobSync } from '@/hooks/useCanvasJobSync';
 import { canvasEdgeTypes, fadeOutCanvasEdge } from '@/components/canvas/CanvasConnectionEdge';
@@ -606,6 +607,7 @@ function CanvasEditorInner({
   // 规范抽屉的会话号：每次打开加一作 key（重新读取）；关上后仍挂着，退场带着原内容播完。
   const [specsSession, setSpecsSession] = useState(0);
   const [projects, setProjects] = useState<CanvasProject[]>([]);
+  const { approve: approveCredits, dialog: creditDialog } = useJimengApproval();
   const [keys, setKeys] = useState<KeyView[]>([]);
   const [routes, setRoutes] = useState<ModelRoute[]>([]);
   // 生成节点选模型用的厂商列表 =「自动」+ 真实 KEY；局部编辑、分层、智能超清等单项工具仍只用真实 KEY。
@@ -4042,12 +4044,14 @@ function CanvasEditorInner({
       if (!stillWanted()) return { status: 'not_sent' };
       const dirtyAtSubmission = dirtyVersion.current;
       runSubmissionInFlight.current = true;
-      const run = await submitCanvasRun(
-        projectId,
-        nodeId,
-        serverRevision.current,
-        requestedCount,
-      );
+      const revision = serverRevision.current;
+      const submit = (quote?: string) => submitCanvasRun(projectId, nodeId, revision, requestedCount,
+        ...(quote ? [quote] : []));
+      const selected = resolveChannel(keys, providerForAlias(providers, draft.alias), draft.model);
+      const run = selected.key?.provider === 'jimeng_cli' ? await approveCredits([{
+        project_id: projectId, surface_node_id: nodeId, expected_revision: revision, requested_count: requestedCount,
+      }], ([id]) => stillWanted() ? submit(id) : Promise.resolve(null)) : await submit();
+      if (!run) return { status: 'not_sent' };
       mergeSubmittedRunDocument(run.document, run.job, dirtyAtSubmission);
       applyLocalJob(run.job);
       rememberGenerationDefault(draft);
@@ -4066,7 +4070,7 @@ function CanvasEditorInner({
         return next;
       });
     }
-  }, [annotationBridge, 
+  }, [annotationBridge, approveCredits, keys, providers,
     applyLocalJob,
     flushSave,
     lockedIn,
@@ -6890,6 +6894,7 @@ function CanvasEditorInner({
 
   return (
     <CanvasNodeContext.Provider value={contextValue}>
+      {creditDialog}
       {templateGroup && <TemplateNameDialog title="存为模板" initialName={templateGroup.title}
         onClose={() => setTemplateGroup(null)} onSave={async name => {
           await savePendingEdits();

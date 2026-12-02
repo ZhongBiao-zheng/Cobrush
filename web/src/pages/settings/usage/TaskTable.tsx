@@ -121,7 +121,9 @@ export function TaskTable(filters: Filters) {
       <td className={`${cell} whitespace-nowrap`}>{tag('kind', ['image_edit', 'layer_split'].includes(task.kind) ? 'image' : task.kind,
         kindLabels[['image_edit', 'layer_split'].includes(task.kind) ? 'image' : task.kind] ?? task.kind, <KindBadge kind={task.kind} />)}</td>
       <td className={`${cell} whitespace-nowrap text-right tabular-nums ${slow ? warning : 'text-muted-foreground'}`}>{duration(task.duration_s)}</td>
-      <td className={`${cell} whitespace-nowrap text-right tabular-nums ${task.cost_cny === null ? warning : ''}`}>{task.cost_cny === null
+      <td className={`${cell} whitespace-nowrap text-right tabular-nums ${task.cost_cny === null && !('jimeng_credits' in task) ? warning : ''}`}>{'jimeng_credits' in task
+        ? (task.jimeng_credits == null ? null : `${task.jimeng_credits} 积分`)
+        : task.cost_cny === null
         ? (scope !== 'team' && !gatewayAlias && task.alias && task.model
           // 本机供应商的未计价任务：直接打开那个供应商的表单，展开到该模型的单价框。
           ? <Hint label="去补单价"><Link href={`/settings/providers?edit=${encodeURIComponent(task.alias)}&price=${encodeURIComponent(task.model)}`}

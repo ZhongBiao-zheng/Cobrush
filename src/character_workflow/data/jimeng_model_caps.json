@@ -1,0 +1,249 @@
+{
+  "image": {
+    "Seedream 5.5": {
+      "resolutions": [
+        "1.5K",
+        "2K",
+        "3K"
+      ]
+    },
+    "Seedream 5.0 Pro": {
+      "resolutions": [
+        "1.5K",
+        "2K",
+        "4K"
+      ]
+    },
+    "Seedream 5.0 Flash": {
+      "resolutions": [
+        "1.5K",
+        "2K",
+        "4K"
+      ]
+    },
+    "Seedream 5.0 Lite": {
+      "resolutions": [
+        "2K",
+        "4K"
+      ]
+    },
+    "Seedream 4.7": {
+      "resolutions": [
+        "1K",
+        "2K",
+        "4K"
+      ]
+    },
+    "Seedream 4.5": {
+      "resolutions": [
+        "2K",
+        "4K"
+      ]
+    },
+    "即梦 ImageMax 1.0": {
+      "resolutions": [
+        "1K",
+        "2K",
+        "4K"
+      ]
+    },
+    "Anycook 1.0": {
+      "resolutions": [
+        "2K",
+        "4K"
+      ]
+    },
+    "图片模型 N-Pro": {
+      "resolutions": [
+        "1K",
+        "2K",
+        "4K"
+      ]
+    },
+    "图片模型 N-2.1": {
+      "resolutions": [
+        "1K",
+        "2K",
+        "4K"
+      ]
+    },
+    "图片模型 2.6 Pro": {
+      "resolutions": [
+        "1K",
+        "2K",
+        "4K"
+      ]
+    },
+    "图片模型 2.6 Flash": {
+      "resolutions": [
+        "1K",
+        "2K",
+        "4K"
+      ]
+    },
+    "图片模型 2.5 Pro": {
+      "resolutions": [
+        "1K",
+        "2K",
+        "4K"
+      ]
+    },
+    "图片模型 2.5 Flash": {
+      "resolutions": [
+        "1K",
+        "2K",
+        "4K"
+      ]
+    },
+    "图片模型 2": {
+      "resolutions": [
+        "1K",
+        "2K",
+        "4K"
+      ]
+    },
+    "图片美学模型 V8.2": {
+      "resolutions": [
+        "1K",
+        "2K"
+      ],
+      "min_count": 4
+    }
+  },
+  "video": {
+    "即梦 Seedance 2.5": {
+      "resolutions": [
+        "480p",
+        "720p",
+        "1080p",
+        "4k"
+      ],
+      "min_duration": 4,
+      "max_duration": 30,
+      "max_frames": 2,
+      "multimodal": true
+    },
+    "即梦 Seedance 2.5 Flash": {
+      "resolutions": [
+        "480p",
+        "720p"
+      ],
+      "min_duration": 4,
+      "max_duration": 30,
+      "max_frames": 2,
+      "multimodal": true
+    },
+    "即梦 Seedance 2.0 VIP": {
+      "resolutions": [
+        "480p",
+        "720p",
+        "1080p",
+        "4k"
+      ],
+      "min_duration": 4,
+      "max_duration": 15,
+      "max_frames": 2,
+      "multimodal": true
+    },
+    "即梦 Seedance 2.0 Fast VIP": {
+      "resolutions": [
+        "480p",
+        "720p"
+      ],
+      "min_duration": 4,
+      "max_duration": 15,
+      "max_frames": 2,
+      "multimodal": true
+    },
+    "即梦 Seedance 2.0 mini": {
+      "resolutions": [
+        "480p",
+        "720p"
+      ],
+      "min_duration": 4,
+      "max_duration": 15,
+      "max_frames": 2,
+      "multimodal": true
+    },
+    "即梦 Seedance 1.0 Fast": {
+      "resolutions": [
+        "720p",
+        "1080p"
+      ],
+      "min_duration": 5,
+      "max_duration": 10,
+      "max_frames": 1,
+      "multimodal": false
+    },
+    "Vidu Q3": {
+      "resolutions": [
+        "720p",
+        "1080p"
+      ],
+      "min_duration": 4,
+      "max_duration": 16,
+      "max_frames": 2,
+      "multimodal": true
+    },
+    "Vidu Q2": {
+      "resolutions": [
+        "720p",
+        "1080p"
+      ],
+      "min_duration": 4,
+      "max_duration": 10,
+      "max_frames": 2,
+      "multimodal": true
+    },
+    "HappyHorse 1.1": {
+      "resolutions": [
+        "720p",
+        "1080p"
+      ],
+      "min_duration": 4,
+      "max_duration": 15,
+      "max_frames": 1,
+      "multimodal": true
+    },
+    "HappyHorse 1.0": {
+      "resolutions": [
+        "720p",
+        "1080p"
+      ],
+      "min_duration": 4,
+      "max_duration": 15,
+      "max_frames": 1,
+      "multimodal": true
+    },
+    "Wan 3.0 Prime": {
+      "resolutions": [
+        "720p",
+        "1080p"
+      ],
+      "min_duration": 4,
+      "max_duration": 15,
+      "max_frames": 2,
+      "multimodal": true
+    },
+    "Wan 3.0": {
+      "resolutions": [
+        "720p",
+        "1080p"
+      ],
+      "min_duration": 4,
+      "max_duration": 15,
+      "max_frames": 2,
+      "multimodal": true
+    },
+    "影灵4.0": {
+      "resolutions": [
+        "720p",
+        "1080p"
+      ],
+      "min_duration": 4,
+      "max_duration": 30,
+      "max_frames": 2,
+      "multimodal": false
+    }
+  }
+}

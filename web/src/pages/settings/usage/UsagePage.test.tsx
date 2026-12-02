@@ -263,3 +263,13 @@ it('分页失败保留已有任务并允许重试', async () => {
   expect(screen.getByText('gpt-image-2')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: '加载更多' })).toBeEnabled();
 });
+
+it('即梦任务使用报价积分，旧记录缺报价时费用留空', async () => {
+  vi.mocked(fetchUsageTasks).mockResolvedValue({ rows: [
+    { ...task, jimeng_credits: 120 }, { ...task, id: 'older', jimeng_credits: null },
+  ], total: 2, next_offset: null });
+  render(<TaskTable {...filters} />);
+  const table = await screen.findByRole('table');
+  expect(within(table).getByText('120 积分')).toBeVisible();
+  expect(within(table).queryByText('未计价')).toBeNull();
+});

@@ -7,7 +7,7 @@
  */
 import { imageFamily, normalizedModelId } from '@/lib/modelFamily';
 
-export type Resolution = '512' | '1K' | '2K' | '4K';
+export type Resolution = '512' | '1K' | '1.5K' | '2K' | '3K' | '4K';
 
 // seedream 族像素下限（低于此值上游会拒或自动放大）。默认 3686400；
 // 分档 key 按归一 id（尾段 + lower + `_`/`.` 归一为 `-`）做子串匹配 ——
@@ -142,7 +142,7 @@ export function computeStudioPixelSize(
     const tier = resolution === '4K' ? '4K' : '2K';
     return SIZE_TABLE[tier][ratio] ?? SIZE_TABLE[tier]['1:1'];
   }
-  const base = { '512': 512, '1K': 1024, '2K': 2048, '4K': 4096 }[resolution];
+  const base = { '512': 512, '1K': 1024, '1.5K': 1536, '3K': 3072, '2K': 2048, '4K': 4096 }[resolution];
   if (ratio === '1:1') return { w: base, h: base };
   const [a, b] = ratio.split(':').map(Number);
   if (!a || !b) return { w: base, h: base };

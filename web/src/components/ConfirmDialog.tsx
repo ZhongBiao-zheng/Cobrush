@@ -1,4 +1,4 @@
-import { WarningIcon } from '@/components/ui/icons';
+import { LoadingIcon, WarningIcon } from '@/components/ui/icons';
 
 import {
   AlertDialog,
@@ -13,6 +13,9 @@ import {
 
 interface ConfirmDialogProps {
   open: boolean;
+  loading?: boolean;
+  disabled?: boolean;
+  cancelDisabled?: boolean;
   title: string;
   message: string;
   detail?: string;
@@ -25,7 +28,7 @@ interface ConfirmDialogProps {
 }
 
 export function ConfirmDialog({
-  open,
+  open, loading, disabled, cancelDisabled,
   title,
   message,
   detail,
@@ -46,7 +49,7 @@ export function ConfirmDialog({
           )}
           <AlertDialogHeader className="min-w-0 flex-1">
             <AlertDialogTitle>{title}</AlertDialogTitle>
-            <AlertDialogDescription>{message}</AlertDialogDescription>
+            <AlertDialogDescription>{loading && <LoadingIcon className="mr-2 inline animate-spin" size="sm" aria-hidden />}{message}</AlertDialogDescription>
             {detail && (
               <p className="break-all whitespace-pre-wrap font-mono text-xs text-muted-foreground">
                 {detail}
@@ -55,9 +58,10 @@ export function ConfirmDialog({
           </AlertDialogHeader>
         </div>
         <AlertDialogFooter>
-          <AlertDialogCancel>{cancelText}</AlertDialogCancel>
+          <AlertDialogCancel disabled={cancelDisabled}>{cancelText}</AlertDialogCancel>
           {/* 关闭由调用方的 open 决定：阻止 Action 自带的关闭，否则会在确认后再触发一次 onCancel。 */}
           <AlertDialogAction
+            disabled={disabled}
             destructive={variant === 'destructive'}
             onClick={event => { event.preventDefault(); onConfirm(); }}
           >

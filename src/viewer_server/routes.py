@@ -222,7 +222,7 @@ def post_prompt(job_id: str, patch: WebEditableJobPatch) -> dict:
     # 防与 Skill 进程的 update_job_status 互相覆盖。
     with job_lock(job_id):
         data = json.loads(p.read_text(encoding="utf-8"))
-        if data.get("namespace") == "canvas":
+        if data.get("namespace") == "canvas" or data.get("provider") == "jimeng_cli":
             raise HTTPException(403, detail="已冻结任务的快照和参数不能通过通用编辑接口修改")
         for field, value in patch.model_dump(exclude_unset=True).items():
             if field == "params" and isinstance(value, dict):
@@ -235,7 +235,7 @@ def post_prompt(job_id: str, patch: WebEditableJobPatch) -> dict:
                 for owned in (
                     "provider_task_protocol", "provider_task_ids", "video_submission_attempts",
                     "mask_image", "markup_image", "image_edit", "mj_submission_ids", "mj_submit_uncertain",
-                    "comfyui_resume", "evolink_state", "jimeng_state", "edit_inputs", "edit_prompt",
+                    "jimeng_quote_id", "jimeng_cli", "jimeng_credits", "comfyui_resume", "evolink_state", "jimeng_state", "edit_inputs", "edit_prompt",
                     "route_id", "route_order", "route_tried",
                     "gateway_idempotency_key", "gateway_request_fingerprint", "gateway_unconfirmed", "gateway_reattach_of", "gateway_cancel_pending",
                     "gateway_settlement", "gateway_charged_on",
@@ -1057,7 +1057,7 @@ class _KeyCreatePayload(BaseModel):
     base_url: str | None = None
     billing_group: str | None = None
     access_key: str = ""
-    auth_source: Literal["codex-cli"] | None = None
+    auth_source: Literal["codex-cli", "dreamina-cli"] | None = None
     secret_key: str | None = None
     capabilities: list[str] = []
     models: list[keys.ModelSpec] = []
@@ -1293,7 +1293,14 @@ def _provider_config_io(*, read_only: bool = False):
 @router.post("/keys", status_code=201)
 def create_key(payload: _KeyCreatePayload) -> dict:
     from datetime import datetime, timezone
-    if payload.provider not in {"chatgpt", "comfyui"} and not payload.access_key.strip():
+    if payload.provider == "jimeng_cli":
+        if (payload.auth_source != "dreamina-cli" or payload.access_key or payload.secret_key
+                or payload.base_url or payload.billing_group or payload.models):
+            raise HTTPException(422, "即梦 CLI 读取本机登录，模型通过刷新获取")
+        payload.modalities = ["image", "video"]
+    elif payload.auth_source == "dreamina-cli":
+        raise HTTPException(422, "只有即梦 CLI 可使用即梦登录")
+    if payload.provider not in {"chatgpt", "comfyui", "jimeng_cli"} and not payload.access_key.strip():
         raise HTTPException(422, "供应商密钥不能为空")
     if payload.provider == "comfyui" and payload.models:
         raise HTTPException(422, "请通过工作流导入添加 ComfyUI 模型")
@@ -1324,6 +1331,8 @@ def create_key(payload: _KeyCreatePayload) -> dict:
     try:
         with _provider_config_io():
             keys.add_key(spec)
+    except keys.DuplicateJimengCliError as error:
+        raise HTTPException(422, str(error)) from None
     except keys.DuplicateAliasError:
         raise HTTPException(
             409, f"名称「{payload.alias}」已被另一个供应商使用：换个名称，或直接编辑那一个"
@@ -1340,6 +1349,10 @@ def patch_key_endpoint(alias: str, payload: _KeyPatchPayload) -> dict:
     patch_data = {k: v for k, v in payload.model_dump().items() if v is not None}
     with _provider_config_io():
         stored = keys.find_by_alias(alias)
+    if stored and stored.provider == "jimeng_cli" and payload.model_fields_set.intersection(
+        {"access_key", "secret_key", "base_url", "billing_group", "models"}
+    ):
+        raise HTTPException(422, "即梦 CLI 读取本机登录，模型通过刷新获取")
     if stored and stored.provider == "comfyui" and "models" in patch_data:
         raise HTTPException(422, "请通过工作流编辑修改 ComfyUI 模型")
     if stored and payload.models is not None:
@@ -1404,6 +1417,57 @@ def _jimeng_key_status() -> dict:
     key_id = creds.access_key_id
     hint = f"{key_id[:4]}…{key_id[-4:]}" if len(key_id) > 10 else "已填写"
     return {"configured": True, "access_key_id_hint": hint}
+
+
+@router.get("/jimeng-cli/status")
+def jimeng_cli_status(refresh: bool = False):
+    from character_workflow.lib import jimeng_cli
+    return jimeng_cli.status(refresh)
+
+
+@router.post("/jimeng-cli/login")
+def start_jimeng_login():
+    from character_workflow.lib import jimeng_cli
+    return jimeng_cli.login()
+
+
+@router.get("/jimeng-cli/login")
+def get_jimeng_login():
+    from character_workflow.lib import jimeng_cli
+    return jimeng_cli.login_state()
+
+
+@router.delete("/jimeng-cli/login")
+def cancel_jimeng_login():
+    from character_workflow.lib import jimeng_cli
+    return jimeng_cli.cancel_login()
+
+
+@router.get("/jimeng-cli/models")
+def get_jimeng_models(refresh: bool = False):
+    from character_workflow.lib import jimeng_cli, jimeng_cli_contract as contract
+    key = next((k for k in keys.read_keys_db().keys if k.provider == "jimeng_cli"), None)
+    if not key:
+        raise HTTPException(404, "请先添加即梦 CLI 供应商")
+    if refresh:
+        models = []
+        try:
+            for kind in ("image", "video"):
+                payload = jimeng_cli.run(["model", "ls", "--type", kind], timeout=30).checked()
+                models.extend(keys.ModelSpec(**m, protocol="jimeng_cli")
+                              for m in contract.models(payload, kind))
+        except (ValueError, TimeoutError) as error:
+            raise HTTPException(502, str(error)) from None
+        with keys.keys_lock():
+            db = keys.read_keys_db()
+            current = next((k for k in db.keys if k.provider == "jimeng_cli" and
+                            (k.alias, k.created_at) == (key.alias, key.created_at)), None)
+            if not current:
+                raise HTTPException(409, "供应商已变更，请重试")
+            current.models = models
+            keys.write_keys_db(db)
+            key = current
+    return {"models": key.models}
 
 
 @router.get("/tool-keys/jimeng")
@@ -2353,9 +2417,10 @@ class _StudioJobCreate(BaseModel):
     client_request_id: str | None = Field(default=None, pattern=_STUDIO_REQUEST_ID_PATTERN)
 
 
-def _create_user_job(
+def _prepare_user_job(
     body: _StudioJobCreate,
     *,
+    consume_route: bool = True,
     namespace: Literal["studio"],
     job_id: str | None = None,
     studio_agent_session_id: str | None = None,
@@ -2386,6 +2451,8 @@ def _create_user_job(
     params.mj_submit_uncertain = None
     params.evolink_state = None
     params.jimeng_state = None
+    params.jimeng_cli = None
+    params.jimeng_credits = None
     params.comfyui_resume = None
     params.edit_inputs = None
     params.edit_prompt = None
@@ -2411,7 +2478,7 @@ def _create_user_job(
         try:
             key_row, model_spec = model_routes.resolve_auto(
                 body.kind.value, body.model, params=params.model_dump(exclude_none=True),
-                route_order=route_order,
+                route_order=route_order, consume=consume_route,
             )
         except (model_routes.NoSuchRouteError, model_routes.InsufficientBalanceError) as error:
             raise HTTPException(status_code=422, detail=str(error)) from None
@@ -2480,7 +2547,69 @@ def _create_user_job(
         alias=alias,
         provider=key_row.provider,
     )
+    return job
+
+
+def _create_user_job(body, **kwargs):
+    from character_workflow.lib.jimeng_quotes import claim, QuoteError
+    job = _prepare_user_job(body, **kwargs)
+    try:
+        claim(job)
+    except QuoteError as e:
+        raise HTTPException(e.status, {"code": e.code, "message": str(e)}) from None
     return save_job(job)
+
+
+class _CanvasQuote(CanvasRunCreate):
+    project_id: str
+
+
+@router.post("/jimeng-cli/quotes")
+def quote_jimeng(body: _CanvasQuote | _StudioJobCreate):
+    from character_workflow.lib import jimeng_quotes
+    from character_workflow.lib.canvas_projects import read_canvas_document
+    from character_workflow.lib.canvas_runs import prepare_canvas_generation
+    from character_workflow.lib.library_subjects import expand
+
+    try:
+        if isinstance(body, _StudioJobCreate):
+            job = _prepare_user_job(body, namespace="studio", consume_route=False)
+            if job.provider != "jimeng_cli":
+                raise ValueError("所选模型未使用即梦 CLI")
+            return jimeng_quotes.create(job.alias, job.model, job.kind.value, job.prompt, job.params)
+        doc = read_canvas_document(body.project_id)
+        if doc.revision != body.expected_revision:
+            raise HTTPException(409, "画布已更新，请重试")
+        surface = next((node for node in doc.nodes if node.id == body.surface_node_id), None)
+        if not surface:
+            raise HTTPException(404, "找不到这个生成节点")
+        p = prepare_canvas_generation(body.project_id, doc, surface, body.requested_count)
+        if p.key.provider != "jimeng_cli":
+            raise ValueError("所选模型未使用即梦 CLI")
+        prompt = expand(p.final_prompt, p.job_params, p.model.id, mode=p.kind.value)
+        return jimeng_quotes.create(p.key.alias, p.model.id, p.kind.value, prompt, p.job_params)
+    except (ValueError, TimeoutError) as error:
+        raise HTTPException(422, str(error)) from None
+
+
+@router.post("/jimeng-cli/quotes/{quote_id}/refresh")
+def refresh_jimeng_quote(quote_id: str):
+    from character_workflow.lib import jimeng_quotes
+    try:
+        return jimeng_quotes.refresh(quote_id)
+    except jimeng_quotes.QuoteError as error:
+        raise HTTPException(error.status, {"code": error.code, "message": str(error)}) from None
+    except (ValueError, TimeoutError) as error:
+        raise HTTPException(422, str(error)) from None
+
+
+@router.delete("/jimeng-cli/quotes/{quote_id}", status_code=204)
+def delete_jimeng_quote(quote_id: str):
+    from character_workflow.lib import jimeng_quotes
+    try:
+        jimeng_quotes.delete(quote_id)
+    except jimeng_quotes.QuoteError:
+        pass
 
 
 @router.get("/canvas/projects", response_model=CanvasProjectList)
@@ -3963,13 +4092,17 @@ def post_canvas_run(
 ) -> CanvasRunResponse:
     from character_workflow.lib.canvas_runs import CanvasRunCommandError, submit_canvas_run
 
+    from character_workflow.lib.jimeng_quotes import QuoteError
     try:
         job, document = submit_canvas_run(
             project_id,
             payload.surface_node_id,
             payload.expected_revision,
             payload.requested_count,
+            **({"jimeng_quote_id": payload.jimeng_quote_id} if payload.jimeng_quote_id else {}),
         )
+    except QuoteError as error:
+        raise HTTPException(error.status, {"code": error.code, "message": str(error)}) from None
     except KeyError:
         raise HTTPException(404, detail="找不到这个画布项目或生成节点") from None
     except CanvasDocumentError as error:

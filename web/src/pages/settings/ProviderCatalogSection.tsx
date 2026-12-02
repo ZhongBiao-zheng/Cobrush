@@ -29,6 +29,7 @@ const CUSTOM_PRESET = PROVIDER_PRESETS.find(preset => preset.id === 'custom')!;
 const SUBSCRIPTION_LOADING_DELAY_MS = 200;
 
 function presetHint(preset: ProviderPreset): string {
+  if (preset.id === 'jimeng_cli') return 'Dreamina';
   if (preset.value === 'atelier') return '模型由对方决定';
   if (preset.id === 'evolink') return 'Midjourney';
   return preset.modalities.map(modality => MODALITIES[modality] ?? modality).join(' · ');
@@ -91,7 +92,7 @@ export function ProviderCatalogSection({ keys, query, onSelect }: ProviderCatalo
     return remaining.filter(preset => {
       const modalities = preset.modalities.map(modality => MODALITIES[modality] ?? modality).join(' ');
       const groupTitle = GROUPS.find(group => group.kind === preset.kind)?.title ?? '';
-      return [preset.label, preset.id, modalities, groupTitle].join(' ').toLowerCase().includes(keyword);
+      return [preset.label, preset.id, presetHint(preset), modalities, groupTitle].join(' ').toLowerCase().includes(keyword);
     });
   }, [remaining, keyword]);
 

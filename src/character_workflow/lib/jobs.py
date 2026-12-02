@@ -508,6 +508,9 @@ def clone_job_for_retry(job_id: str) -> Job:
     （output_paths / error / params.actual_size / params.warnings），
     其余参数原样复制，并以 retry_of 指回原 job。"""
     src = read_job(job_id)
+    if src.provider == "jimeng_cli":
+        from .jimeng_quotes import QuoteError
+        raise QuoteError("missing")
     if src.status != JobStatus.FAILED:
         raise ValueError(
             f"job {job_id} is {src.status.value}, not failed —— 只有 failed job 可重试"
@@ -630,8 +633,13 @@ def has_resumable_comfyui_task(job: Job) -> bool:
             and state.get("prefix") == f"atelier/{job.job_id}")
 
 
+def has_resumable_jimeng_task(job: Job) -> bool:
+    return bool(job.provider == "jimeng_cli" and job.params.provider_task_ids and job.params.jimeng_quote_id
+                and not (job.params.jimeng_cli or {}).get("rejected"))
+
+
 def is_resumable_studio_job(job: Job) -> bool:
-    if has_resumable_comfyui_task(job):
+    if has_resumable_comfyui_task(job) or has_resumable_jimeng_task(job):
         return job.namespace == "studio" and job.status == JobStatus.PENDING
     if job.provider == "evolink":
         from .canvas_image_edits import has_resumable_mj_task

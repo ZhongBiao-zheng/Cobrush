@@ -81,6 +81,7 @@ def borrowed_run(project_id: str, request: Request, body: BorrowSubmission, back
 
 
 def _submit_borrowed(project_id, request, body, guest, doc, job_id):
+    from character_workflow.lib.jimeng_cli_errors import LocalConfirmationRequired
     try:
         key, _model = resolve_channel(body.channel_id, body.model)
         selection = BorrowedGeneration(channel=body.channel_id, model=body.model, prompt=body.prompt,
@@ -98,6 +99,8 @@ def _submit_borrowed(project_id, request, body, guest, doc, job_id):
         else:
             job, _doc = submit_canvas_run(project_id, node.id, body.expected_revision,
                                           body.requested_count, borrow=selection)
+    except LocalConfirmationRequired as error:
+        raise HTTPException(422, str(error)) from None
     except CanvasRunCommandError as error:
         raise HTTPException(422, detail={"code": error.code, "message": error.message}) from error
     except (KeyError, ValueError) as error:

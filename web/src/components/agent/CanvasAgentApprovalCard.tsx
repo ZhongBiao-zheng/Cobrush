@@ -86,7 +86,7 @@ function GenerationDetail({ item, unit, links }: { item: CanvasAgentBatchItem; u
     event.stopPropagation();
   };
   const facts = [item.model ?? '读不到生成配置', `${item.count} ${unit}`,
-    item.estimate_cny === null ? '未计价' : `预计 ${formatGenerationCost(item.estimate_cny)}`];
+    item.credits != null ? `将消耗 ${item.credits} 积分` : item.estimate_cny === null ? '未计价' : `预计 ${formatGenerationCost(item.estimate_cny)}`];
   return <span className="flex min-w-0 flex-1 flex-col gap-1 break-words text-muted-foreground">
     {links ? <span>
       <Hint label="在画布上定位"><Button variant="link" size="sm" className="h-auto p-0 align-baseline text-xs font-medium text-foreground"
@@ -118,10 +118,14 @@ function BatchItems({ data, selected, disabled, onToggle, unit, links }: {
   const chosen = data.items.filter(item => selected.has(item.index));
   const priced = chosen.filter(item => item.estimate_cny !== null);
   const total = priced.reduce((sum, item) => sum + (item.estimate_cny ?? 0), 0);
-  const unpriced = chosen.length - priced.length;
-  const footer = priced.length === 0
-    ? (chosen.length === 0 ? '没有勾选任何项' : '合计未计价')
-    : `合计预计 ${formatGenerationCost(total)}${unpriced ? `（${unpriced} 项未计价）` : ''}`;
+  const creditRows = chosen.filter(item => item.credits != null);
+  const creditTotal = creditRows.reduce((n, item) => n + (item.credits ?? 0), 0);
+  const unpriced = chosen.length - priced.length - creditRows.length;
+  const amount = creditRows.length ? ` · ${creditTotal} 积分` : '';
+  const footer = creditRows.length === chosen.length && creditRows.length > 0
+    ? `${creditRows.length} 条，共 ${creditTotal} 积分` : priced.length === 0
+    ? (chosen.length === 0 ? '没有勾选任何项' : '合计未计价' + amount)
+    : `合计预计 ${formatGenerationCost(total)}${amount}${unpriced ? `（${unpriced} 项未计价）` : ''}`;
   return <>
     <p className="mt-0.5 text-muted-foreground">
       {`批量生成 ${data.items.length} 项，共 ${data.items.reduce((sum, item) => sum + item.count, 0)} ${unit}`}
@@ -209,6 +213,7 @@ export function CanvasAgentApprovalCard({ approvals, labels, disabled, onDecide,
   const [choice, setChoice] = useState<'run' | 'cancel' | null>(null);
   const runRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const quoteRevision = approvals.map(item => item.summary).join("\n");
   const batchIds = approvals.filter(item => item.tool === BATCH_TOOL).map(item => item.call_id).join(',');
   useEffect(() => {
     let alive = true;
@@ -219,7 +224,7 @@ export function CanvasAgentApprovalCard({ approvals, labels, disabled, onDecide,
       }).catch(() => undefined);  // 拿不到就保持整段摘要
     }
     return () => { alive = false; };
-  }, [batchIds]);
+  }, [batchIds, quoteRevision]);
   // 单次生成的结构化说明：只用于显示，勾选仍按整条调用。
   const [previews, setPreviews] = useState<Map<string, CanvasAgentBatchItems>>(() => new Map());
   const previewLoader = useRef(loadGenerationPreview);
@@ -233,7 +238,7 @@ export function CanvasAgentApprovalCard({ approvals, labels, disabled, onDecide,
       }).catch(() => undefined);  // 拿不到就保持整段摘要
     }
     return () => { alive = false; };
-  }, [singleIds]);
+  }, [singleIds, quoteRevision]);
 
   // 明细到达前用户可能已拒绝整条调用；逐项选择第一次编辑前沿用当前整条选择。
   function selectedItems(callId: string) {

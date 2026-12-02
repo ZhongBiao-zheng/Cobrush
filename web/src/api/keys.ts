@@ -1,3 +1,4 @@
+import { rememberJimengModels } from '@/lib/jimengModelCaps';
 import { ApiError, request, requestJson } from './http';
 import type { ModelRouteMember } from './models';
 import type { ModelDeclared } from '@/schema/httpProtocols';
@@ -10,7 +11,7 @@ export interface KeyView {
   enabled?: boolean;
   is_default?: boolean;
   provider: string;
-  auth_source?: 'codex-cli' | null;
+  auth_source?: 'codex-cli' | 'dreamina-cli' | null;
   base_url: string | null;
   billing_group?: string | null;
   access_key: string; // masked
@@ -33,7 +34,7 @@ export interface KeyCreatePayload {
   alias: string;
   enabled?: boolean;
   provider: string;
-  auth_source?: 'codex-cli' | null;
+  auth_source?: 'codex-cli' | 'dreamina-cli' | null;
   base_url?: string | null;
   billing_group?: string | null;
   access_key: string;
@@ -111,7 +112,14 @@ export function modelModality(
 }
 
 export async function listKeys(): Promise<{ keys: KeyView[] }> {
-  return requestJson<{ keys: KeyView[] }>('/api/keys', '读取供应商列表');
+  const data = await requestJson<{ keys: KeyView[] }>('/api/keys', '读取供应商列表');
+  rememberJimengModels(data.keys);
+  return data;
+}
+
+export function createJimengProvider() {
+  return createKey({ alias: '即梦 CLI', provider: 'jimeng_cli', auth_source: 'dreamina-cli',
+    access_key: '', capabilities: [], modalities: ['image', 'video'] });
 }
 
 export async function createKey(payload: KeyCreatePayload): Promise<{ alias: string }> {

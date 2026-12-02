@@ -1,5 +1,6 @@
+import { useJimengApproval } from '@/components/useJimengApproval';
 import { Handle, NodeResizer, Position } from '@xyflow/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { planGroupRun, startGroupRun, updateGroupRun, type GroupPlan } from '@/api/canvasGroupRuns';
 import { CanvasGroupRunDialog } from './CanvasGroupRunDialog';
 import { CanvasNodeFlash } from './canvasNodeAttention';
@@ -19,6 +20,9 @@ import { Hint } from '@/components/ui/tooltip';
 export function CanvasGroupFrame({ node, context, selected, lock }: {
   node: CanvasGroupNode; context: CanvasNodeContextValue; selected: boolean; lock?: CanvasNodeLockView;
 }) {
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const { approve, dialog } = useJimengApproval();
   const [plan, setPlan] = useState<GroupPlan | null>(null);
   const [pending, setPending] = useState<'plan' | 'start' | 'resume' | 'cancel' | null>(null);
   const busy = pending !== null;
@@ -38,7 +42,18 @@ export function CanvasGroupFrame({ node, context, selected, lock }: {
         return;
       }
       if (action === 'start' && plan) {
-        await startGroupRun(context.projectId, node.id, plan);
+        const steps = plan.steps.filter(s => s.jimeng_cli);
+        if (steps.length) {
+          const result = await approve(steps.map(s => ({
+            project_id: context.projectId, surface_node_id: s.node_id,
+            expected_revision: plan.revision, requested_count: s.count,
+          })), ids => startGroupRun(context.projectId, node.id, plan, {
+            jimeng_quotes: Object.fromEntries(steps.map((s, i) => [s.node_id, ids[i]])),
+          }));
+          if (mounted.current && !result && steps.length < plan.steps.length) {
+            await startGroupRun(context.projectId, node.id, plan, { skip_jimeng: true });
+          }
+        } else await startGroupRun(context.projectId, node.id, plan);
         setPlan(null);
       } else if (run && (action === 'resume' || action === 'cancel')) {
         await updateGroupRun(context.projectId, run.run_id, action);
@@ -65,6 +80,7 @@ export function CanvasGroupFrame({ node, context, selected, lock }: {
     data-selected={selected ? 'true' : 'false'}>
     {/* 分组的框由画师决定，不再跟着成员长。改框只改框：框外的成员会被摘掉，但把框拉大盖住
         的节点不会被吞进来（要吞得去碰那个节点），见 normalizeCanvasGroups。 */}
+    {dialog}
     <CanvasNodeFlash nodeId={node.id} fast />
     <NodeResizer
       isVisible={selected && !lock?.frozen && !context.multiSelectionActive}

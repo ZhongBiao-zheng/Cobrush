@@ -621,6 +621,7 @@ export interface CanvasAgentBatchItemReference {
 
 /** 生成确认卡的一项（服务端现算，不落盘）；estimate_cny 为 null = 未计价。画布单次生成也按一项返回。 */
 export interface CanvasAgentBatchItem {
+  credits?: number | null;
   index: number;
   node_id: string;
   title: string;

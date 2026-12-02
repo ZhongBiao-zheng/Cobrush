@@ -205,7 +205,7 @@ def studio_models(scope, kind):
     # 自动路由按协议分组，声明式还按模板分组，路由的能力与其成员一致。
     return [
         row
-        if row["protocol"] == "declarative"
+        if row["protocol"] in {"declarative", "jimeng_cli"}
         else {**row, "capabilities": {**row["capabilities"], "count": {"min": 1, "max": 4}}}
         for row in rows
     ]
@@ -255,15 +255,16 @@ def estimate_rows(items, sid, scope=None):
     models = check_models(items, scope)
     rows = []
     for index, item in enumerate(items):
-        params = item.parameters(sid, model_row(models, item))
+        model = model_row(models, item) or {}
+        params = item.parameters(sid, model)
         amount = item_estimate(item, params)
         prompt = " ".join(runtime.redact(item.prompt).split())
         rows.append(
             {
                 "index": index,
+                "provider": model.get("provider"),
                 "title": prompt[:40] + ("…" if len(prompt) > 40 else ""),
-                "model": models[item.kind].get((item.alias, item.model), {}).get("name")
-                or item.model,
+                "model": model.get("name") or item.model,
                 "count": item.count,
                 "estimate_cny": amount,
             }
@@ -366,7 +367,7 @@ def submission_job_id(workspace, call_id, index, item, params):
             item.alias,
             item.model,
             item.prompt,
-            params,
+            {k: v for k, v in params.items() if k != "jimeng_quote_id"},
         ],
         sort_keys=True,
         separators=(",", ":"),
@@ -717,7 +718,31 @@ class StudioWorkspace:
             )
         return self.describe_tool(tool, args)
 
+    def credit_quotes(self, name, args, session):
+        from . import jimeng_quotes
+        from .keys import find_by_alias
+        from .image_size import normalize_image_size_params
+        from .library_subjects import expand
+        items = items_for(name, args)
+        duplicates = self.repair.duplicates(name, args) if self.repair.active else {}
+        quotes = {}
+        for i, item in enumerate(items):
+            if i in duplicates or item.alias is None:
+                continue
+            key = find_by_alias(item.alias)
+            if key is None or key.provider != "jimeng_cli":
+                continue
+            models = check_models([item], runtime.ModelScope.of(session))
+            params = item.parameters(self.session_id, model_row(models, item))
+            if item.kind == "image":
+                params = normalize_image_size_params(key, item.model, params)
+            frozen = JobParams(**params)
+            prompt = expand(item.prompt, frozen, item.model, mode=item.kind)
+            quotes[str(i)] = jimeng_quotes.create(key.alias, item.model, item.kind, prompt, frozen)
+        return quotes
+
     def execute_approved(self, session, approval, created, rejected):
+        self.approved_credits = {approval.call_id: runtime._approval_credits(approval)}
         return (
             self.invoke_sync(
                 approval.tool,
@@ -759,6 +784,8 @@ class StudioWorkspace:
                 elif index not in rejected:
                     try:
                         prices[index] = item_estimate(item, prepared[index])
+                        if quote := getattr(self, "approved_credits", {}).get(call_id, {}).get(str(index)):
+                            prepared[index]["jimeng_quote_id"] = quote["quote_id"]
                         jid = submit(self, item, prepared[index], call_id, index)
                         row.update(status="submitted", job_id=jid, submitted_estimate_cny=prices[index])
                     except Exception as error:
@@ -994,6 +1021,8 @@ class StudioWorkspace:
                 except (OSError, ValueError, TypeError, LookupError) as error:
                     invalid_calls[call_id] = tool_error(error)
                     return False
+                if any(row.get("provider") == "jimeng_cli" for i, row in enumerate(rows) if i not in duplicates):
+                    return True
                 return ctx.context.permission_mode != "auto" or ctx.context.spend.requires_approval(
                     call_id, [row["estimate_cny"] for i, row in enumerate(rows) if i not in duplicates]
                 )

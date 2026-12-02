@@ -3182,3 +3182,42 @@ it('merges group run steps without offering 撤销本轮 while preserving extern
   await screen.findByRole('button', {name: 'flow-node-extra'});
   expect(undo).toHaveBeenCalledOnce();
 });
+
+it.each([false, true])('即梦画布确认后提交当前节点报价 group=%s', async group => {
+  const cli = await import('@/api/jimengCli');
+  const groups = await import('@/api/canvasGroupRuns');
+  const quote = vi.spyOn(cli, 'quoteGeneration').mockImplementation(async body => ({
+    quote_id: 'quote-' + (body as { surface_node_id: string }).surface_node_id,
+    credits: 4, balance: 20, quoted_at: Date.now() / 1000,
+  }));
+  const order = ['first', 'second'];
+  const plan = { quote_id: 'group-plan', order, steps: order.map(node_id => ({
+    node_id, name: node_id, jimeng_cli: true, count: 1, estimate_cny: null, model: 'img',
+  })), total_cny: 0, cycle: false, blocked: [], unpriced: 0, needs_confirmation: false, revision: 7 };
+  const readPlan = vi.spyOn(groups, 'planGroupRun').mockResolvedValue(plan);
+  const start = vi.spyOn(groups, 'startGroupRun').mockResolvedValue({ group_id: 'group', run_id: 'run', steps: [], status: 'running' });
+  onTestFinished(() => { quote.mockRestore(); readPlan.mockRestore(); start.mockRestore(); });
+  vi.mocked(listKeys).mockResolvedValue({ keys: [{ alias: 'local', provider: 'jimeng_cli', access_key: '',
+    secret_key: null, capabilities: [], base_url: null, notes: '', created_at: '',
+    models: [{ id: 'img', name: 'Seedream 5.5', protocol: 'jimeng_cli', modality: 'image' }] }] });
+  const members = order.map(id => imageNode(id, id, { ...imageDraft, prompt: '猫', alias: 'local', model: 'img' }));
+  vi.mocked(getCanvasDocument).mockResolvedValue(documentWith({ nodes: [...members, {
+    id: 'group', type: 'group', title: '分组', position: { x: 0, y: 0 }, size: { width: 700, height: 500 },
+    z_index: 0, data: { member_node_ids: order },
+  }] }));
+  vi.mocked(submitCanvasRun).mockRejectedValueOnce(new Error('已收到测试提交'));
+  render(<CanvasEditor projectId="canvas-one" onBack={vi.fn()} onSwitchProject={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'flow-node-' + (group ? 'group' : 'first') }));
+  if (group) {
+    fireEvent.click(await screen.findByRole('button', { name: '整体执行' }));
+    fireEvent.click(await screen.findByRole('button', { name: '开始执行' }));
+  } else fireEvent.click(await screen.findByRole('button', { name: '生成' }));
+  const modal = await screen.findByRole('alertdialog');
+  expect(await within(modal).findByText(group ? '2 个节点，共 8 积分' : '将消耗 4 积分')).toBeVisible();
+  expect(start).not.toHaveBeenCalled();
+  expect(submitCanvasRun).not.toHaveBeenCalled();
+  fireEvent.click(within(modal).getByRole('button', { name: '生成' }));
+  if (group) await waitFor(() => expect(start).toHaveBeenCalledWith('canvas-one', 'group', plan,
+    { jimeng_quotes: { first: 'quote-first', second: 'quote-second' } }));
+  else await waitFor(() => expect(submitCanvasRun).toHaveBeenCalledWith('canvas-one', 'first', 7, 1, 'quote-first'));
+});

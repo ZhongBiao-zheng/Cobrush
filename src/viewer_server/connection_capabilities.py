@@ -70,6 +70,14 @@ DELETE /api/canvas/projects/{project_id}/plugin-grants/{plugin_id}
 POST /api/keys
 PATCH /api/keys/{alias}
 DELETE /api/keys/{alias}
+POST /api/jimeng-cli/quotes
+POST /api/jimeng-cli/quotes/{quote_id}/refresh
+DELETE /api/jimeng-cli/quotes/{quote_id}
+GET /api/jimeng-cli/status
+POST /api/jimeng-cli/login
+GET /api/jimeng-cli/login
+DELETE /api/jimeng-cli/login
+GET /api/jimeng-cli/models
 GET /api/tool-keys/jimeng
 PUT /api/tool-keys/jimeng
 DELETE /api/tool-keys/jimeng
@@ -336,6 +344,8 @@ LOCAL_MANAGEMENT = frozenset({
     # 上传供应商图标往数据目录写文件，属于供应商管理，只给本机页面。
     "/api/provider-icons", "/api/provider-icons/fetch",
     "/api/subscriptions/chatgpt",
+    "/api/jimeng-cli/quotes", "/api/jimeng-cli/quotes/{quote_id}/refresh", "/api/jimeng-cli/quotes/{quote_id}",
+    "/api/jimeng-cli/status", "/api/jimeng-cli/login", "/api/jimeng-cli/models",
     "/api/comfyui/connection", "/api/comfyui/{alias}/workflows",
     "/api/comfyui/{alias}/inspect", "/api/comfyui/{alias}/workflows/{identifier}",
     # 自定义接口模板决定密钥发往哪个路径、怎么发（ADR-0036），只给本机页面。

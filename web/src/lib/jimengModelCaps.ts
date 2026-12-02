@@ -1,0 +1,22 @@
+import table from '../../../src/character_workflow/data/jimeng_model_caps.json';
+import type { KeyView } from '@/api/keys';
+
+const names = new Map<string, string>();
+export function rememberJimengModels(keys: KeyView[]) {
+  names.clear();
+  for (const key of keys) if (key.provider === 'jimeng_cli') {
+    for (const model of key.models) names.set(model.id, model.name);
+  }
+}
+interface Caps {
+  resolutions: string[];
+  min_count?: number;
+  max_frames?: number;
+  multimodal?: boolean;
+  min_duration?: number;
+  max_duration?: number;
+}
+export function jimengCaps(kind: 'image' | 'video', id?: string | null): Caps | undefined {
+  const name = names.get(id ?? '');
+  return name ? (table[kind] as Record<string, Caps>)[name] : undefined;
+}

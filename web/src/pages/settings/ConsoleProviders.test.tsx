@@ -209,3 +209,27 @@ it('供应商列表探测已启用的 ComfyUI 并在切回窗口时静默刷新�
   await screen.findByText('运行中');
   expect(comfyui.checkComfyUI).toHaveBeenCalledTimes(2);
 });
+
+it('即梦供应商安装与授权后原位显示连接状态与返回的模型数', async () => {
+  const cli = await import('@/api/jimengCli');
+  const row = { alias: '本机即梦', provider: 'jimeng_cli', access_key: '', secret_key: null, base_url: null,
+    capabilities: [], models: [], notes: '', created_at: '' };
+  const initial = { installed: false, logged_in: false, version: null, account: null, error: null };
+  vi.spyOn(keys, 'listKeys').mockResolvedValueOnce({ keys: [row] });
+  const status = vi.spyOn(cli, 'cliStatus').mockResolvedValueOnce(initial)
+    .mockResolvedValueOnce({ ...initial, installed: true })
+    .mockResolvedValue({ ...initial, installed: true, logged_in: true, account: { membership: 'VIP', credits: 120 } });
+  const login = vi.spyOn(cli, 'cliLogin').mockResolvedValueOnce({ state: 'idle' }).mockResolvedValue({ state: 'logged_in' });
+  const models = vi.spyOn(cli, 'refreshModels').mockResolvedValue({ models: [{ id: 'i', name: '图片' }, { id: 'v', name: '视频' }] });
+  try {
+    render(<KeysPage embedded />);
+    const list = await screen.findByRole('list', { name: '供应商列表' });
+    expect(within(list).getByText('0 个模型', { exact: false })).toBeVisible();
+    fireEvent.click(await within(list).findByRole('button', { name: '安装方法' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '重新检测' }));
+    fireEvent.click(await within(list).findByRole('button', { name: '授权登录' }));
+    expect(await within(list).findByText('VIP · 120 积分')).toBeVisible();
+    expect(await within(list).findByText('2 个模型', { exact: false })).toBeVisible();
+    expect(models).toHaveBeenCalledOnce();
+  } finally { status.mockRestore(); login.mockRestore(); models.mockRestore(); }
+});

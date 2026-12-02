@@ -343,6 +343,9 @@ def submit(
                               consume=False)
         if picked is None:
             raise GatewayRequestError(503, "网关没有可用的供应商")
+        if picked[0].provider == "jimeng_cli":
+            from .jimeng_cli_errors import LOCAL_ONLY
+            raise GatewayRequestError(422, LOCAL_ONLY)
         inputs = picked[1].workflow_inputs
         if not prompt.strip() and kind != "layer_split" and not (
             inputs is not None and not any(item.type == "prompt" for item in inputs)
@@ -355,6 +358,9 @@ def submit(
                               freeze_order=route_order, consume=True)
         if picked is None:
             raise GatewayRequestError(503, "网关没有可用的供应商")
+        if picked[0].provider == "jimeng_cli":
+            from .jimeng_cli_errors import LOCAL_ONLY
+            raise GatewayRequestError(422, LOCAL_ONLY)
         task_id = uuid.uuid4().hex
         stored = {}
         for group, uploads in files.items():
@@ -800,7 +806,8 @@ def _pick_member(
         return None
     needs_tools = modality == "text" and params and params.get("tools")
     excluded = [m.alias for m in route.members
-                if m.provider == GATEWAY_PROVIDER or not gateway_access.member_in_scope(owner, m)
+                if m.provider == GATEWAY_PROVIDER or (tried and m.provider == "jimeng_cli")
+                or not gateway_access.member_in_scope(owner, m)
                 or not gateway_access.member_relayable(modality, m, wire_protocol)
                 or (needs_tools and detect.agent_tools_unverified(*model_routes._member_key_and_model(m)))]
     if len(excluded) == len(route.members):
