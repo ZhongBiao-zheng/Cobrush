@@ -298,8 +298,53 @@ def read_keys_db() -> KeysDB:
         raise KeysConfigError(invalid_structure) from None
     if db.version != 1:
         raise KeysConfigError(invalid_structure)
+    _merge_jimeng_cli_provider(db)
     _backfill_model_protocols(db)
     return db
+
+
+# 即梦 CLI 供应商不写进 keys.json：5.150.2 及更早版本的 Provider 枚举不认 jimeng_cli，
+# 读到会让整份 keys.json 校验失败、所有供应商消失（客户端起不来会自动回到上一版）。
+# 它单独存在这个文件里，旧版本根本不读；新版本读 keys.json 后把它合并回列表。
+def jimeng_cli_provider_file() -> Path:
+    return data_root.config_dir() / "jimeng-cli-provider.json"
+
+
+def _merge_jimeng_cli_provider(db: KeysDB) -> None:
+    path = jimeng_cli_provider_file()
+    if not path.is_file():
+        return
+    try:
+        raw = json.loads(read_text_with_retry(path))
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError):
+        logging.getLogger(__name__).warning("即梦 CLI 供应商记录无法读取，已忽略")
+        return
+    row = raw.get("provider") if isinstance(raw, dict) else None
+    holder = {"keys": [row]}
+    _migrate_legacy_providers(holder)
+    if not holder["keys"]:
+        return
+    try:
+        spec = KeySpec.model_validate(holder["keys"][0])
+    except ValidationError:
+        logging.getLogger(__name__).warning("即梦 CLI 供应商记录无法识别，已忽略")
+        return
+    if spec.provider != "jimeng_cli" or any(
+            k.provider == "jimeng_cli" or k.alias == spec.alias for k in db.keys):
+        return
+    index = raw.get("index")
+    position = index if isinstance(index, int) and 0 <= index <= len(db.keys) else len(db.keys)
+    db.keys.insert(position, spec)
+
+
+def _write_jimeng_cli_provider(spec: KeySpec | None, index: int) -> None:
+    path = jimeng_cli_provider_file()
+    if spec is None:
+        path.unlink(missing_ok=True)
+        return
+    atomic_write_json(path, {"provider": spec.model_dump(), "index": index})
 
 
 def _migrate_legacy_providers(raw: object) -> None:
@@ -394,13 +439,16 @@ def keys_lock():
 def write_keys_db(db: KeysDB) -> None:
     path = data_root.keys_file()
     path.parent.mkdir(parents=True, exist_ok=True)
+    cli = next(((i, k) for i, k in enumerate(db.keys) if k.provider == "jimeng_cli"), None)
+    _write_jimeng_cli_provider(cli[1] if cli else None, cli[0] if cli else 0)
+    stored = db.model_copy(update={"keys": [k for k in db.keys if k.provider != "jimeng_cli"]})
     # mkstemp 创建时即为 0600，原子替换让不持锁的模型目录读取也只看到完整配置。
     fd, temporary = tempfile.mkstemp(prefix="keys.", suffix=".tmp", dir=path.parent)
     tmp = Path(temporary)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             _restrict_permissions(tmp)
-            stream.write(json.dumps(db.model_dump(), ensure_ascii=False, indent=2))
+            stream.write(json.dumps(stored.model_dump(), ensure_ascii=False, indent=2))
             stream.flush()
             os.fsync(stream.fileno())
         try:

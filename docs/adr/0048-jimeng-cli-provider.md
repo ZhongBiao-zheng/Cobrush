@@ -12,4 +12,4 @@ status: accepted
 
 取消报价只删除本地未认领记录。即梦草稿不会扣费，删除远端节点需要单独的三步批准。Cobrush 保留远端草稿，用户可在即梦「Cobrush」画布中管理。MCP、局域网网关与借用渠道在本版没有积分确认界面，拒绝即梦模型提交。
 
-回滚到旧版本前先删除即梦 CLI 供应商。旧版本无法识别该供应商枚举，保留这条记录会使整份 keys.json 加载失败。
+即梦 CLI 供应商记录不写进 `keys.json`，单独存 `.config/jimeng-cli-provider.json`（`{provider: KeySpec, index}`），新版本读 `keys.json` 后合并回列表、写入时再拆出。原因：5.150.2 及更早版本的供应商枚举不认 `jimeng_cli`，写进 `keys.json` 会让整份文件校验失败、所有供应商消失；客户端新版起不来会自动回到上一版，这个风险用户无法预知。2026-12-02 用 v5.150.2 的 `read_keys_db` / `find_by_alias` / `list_jobs` 实测读新写出的数据：其他供应商照常读出，即梦 CLI 不出现，两条即梦 Job 照常列出。此前开发构建写进 `keys.json` 的即梦行，读取时照常合并，下一次写入自动移出。

@@ -1775,6 +1775,8 @@ params.subjects 记录本次主体的 id、名称、revision 和实际选中的 
 
 本机供应商使用 `provider=jimeng_cli`、`auth_source=dreamina-cli`。每台主机可添加一个。模型目录取自本机登录账号。以下接口使用本地会话 cookie。
 
+这条供应商记录不写进 `.config/keys.json`，存在 `.config/jimeng-cli-provider.json`（`{provider, index}`），`read_keys_db` 合并、`write_keys_db` 拆出；`/api/keys` 返回的列表里照常包含它。5.150.2 及更早版本的供应商枚举不认 `jimeng_cli`，写进 keys.json 会让旧版整份读失败（ADR-0048）。
+
 | 方法及路径 | 请求及返回 |
 |---|---|
 | GET `/api/jimeng-cli/status` | 返回 `installed, executable, version, logged_in, account, space, error`。登录后 account 包含 `membership, credits, credits_expiring`。缓存 5 分钟，`?refresh=1` 强制检测。 |

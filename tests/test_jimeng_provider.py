@@ -17,9 +17,9 @@ def test_models_and_write_boundary(fake, supplier):
         routes.patch_key_endpoint("local", routes._KeyPatchPayload(base_url="https://example.test"))
     with pytest.raises(HTTPException):
         routes.create_key(bad.model_copy(update={"access_key": ""}))
-    path = data_root.keys_file()
+    path = keys.jimeng_cli_provider_file()
     db = json.loads(path.read_text())
-    db["keys"][0].update(access_key=123, auth_source="obsolete", base_url={})
+    db["provider"].update(access_key=123, auth_source="obsolete", base_url={})
     path.write_text(json.dumps(db))
     assert keys.read_keys_db().keys[0].access_key == ""
     fake(**{"model ls": [{"data": {"models": [{"id": "actual-image-id", "name": "Seedream 5.5"}]}},
@@ -58,9 +58,9 @@ def test_external_channels(supplier, monkeypatch):
 def test_invalid_cli_record_keeps_other_providers(supplier):
     other = keys.KeySpec(alias="normal", provider="openai", created_at="now")
     keys.add_key(other)
-    path = data_root.keys_file()
+    path = keys.jimeng_cli_provider_file()
     db = json.loads(path.read_text())
-    db["keys"][0]["alias"] = {"invalid": True}
+    db["provider"]["alias"] = {"invalid": True}
     path.write_text(json.dumps(db))
     assert [key.alias for key in keys.read_keys_db().keys] == ["normal"]
 
@@ -74,3 +74,28 @@ def test_routes_only_offer_direct_cli_selection(supplier):
     with pytest.raises(model_routes.InvalidRouteOrderError):
         model_routes.set_route_order("image", route.id, ["local", "regular"])
     assert model_routes.resolve_auto("image", route.id)[0].alias == "regular"
+
+
+def test_keys_json_stays_readable_by_previous_version(supplier):
+    """5.150.2 的 Provider 枚举不认 jimeng_cli：keys.json 里不能出现它，记录单独存放。"""
+    other = keys.KeySpec(alias="other", provider="openai", access_key="dummy", created_at="2026-12-02T00:00:00Z",
+                         models=[keys.ModelSpec(id="gpt-image-2", name="GPT Image", modality="image")])
+    with keys.keys_lock():
+        db = keys.read_keys_db()
+        db.keys.insert(0, other)
+        keys.write_keys_db(db)
+    stored = json.loads(data_root.keys_file().read_text())
+    assert "jimeng_cli" not in json.dumps(stored) and "dreamina-cli" not in json.dumps(stored)
+    assert [row["alias"] for row in stored["keys"]] == ["other"]
+    assert [k.alias for k in keys.read_keys_db().keys] == ["other", supplier.alias]
+    with keys.keys_lock():
+        db = keys.read_keys_db()
+        db.keys = [k for k in db.keys if k.provider != "jimeng_cli"]
+        keys.write_keys_db(db)
+    assert not keys.jimeng_cli_provider_file().exists()
+    assert [k.alias for k in keys.read_keys_db().keys] == ["other"]
+
+
+def test_broken_side_file_does_not_hide_other_providers(supplier):
+    keys.jimeng_cli_provider_file().write_text("{not json")
+    assert all(k.provider != "jimeng_cli" for k in keys.read_keys_db().keys)
