@@ -483,16 +483,19 @@ class BundleDownloader:
         用不上分层时返回 None，由调用方改下整包：本机没有带清单的版本（分层更新之前装的）、
         这一版没发代码层包、python 层变了（本机没有相同清单的版本）、本机那份与清单不符。"""
         donors = self._donors(version)
-        if not donors:
+        full = self.updates / asset_name(version, _platform_name())
+        # 已经开始（或下完）这一版的整包：上次已判定代码层用不上，接着下整包，不再先下代码层。
+        if not donors or full.is_file() or full.with_name(full.name + PART_SUFFIX).is_file():
             return None
         try:
             archive = self._download(version, asset_name(version, _platform_name(), layer="app"))
         except ReleaseMissing:
             return None
-        extract_version(archive, staging, version)
         try:
+            extract_version(archive, staging, version)
             manifest = (staging / python_layer.MANIFEST).read_bytes()
-        except OSError:
+        except (OSError, EOFError, ValueError, tarfile.TarError, zipfile.BadZipFile):
+            # 代码层包解不开（校验通过但内容不对）：不卡在这里反复失败，改下整包。
             manifest = None
         if manifest is not None and not (staging / "python").exists():
             wanted = python_layer.digest(manifest)
@@ -500,11 +503,13 @@ class BundleDownloader:
                 if key != wanted:
                     continue
                 try:
-                    python_layer.copy_layer(manifest, donor, staging)
+                    python_layer.copy_layer(manifest, donor, staging, self.cancel.is_set)
                     return archive
+                except InterruptedError:
+                    raise DownloadCancelled from None  # 代码层包留着，下次直接用
                 except (python_layer.LayerMismatch, OSError):
                     shutil.rmtree(staging / "python", ignore_errors=True)
-        shutil.rmtree(staging)
+        shutil.rmtree(staging, ignore_errors=True)
         archive.unlink(missing_ok=True)
         return None
 
@@ -578,6 +583,8 @@ class BundleDownloader:
             if archive is None:
                 archive = self._stage_full(version, staging)
             size = archive.stat().st_size
+            if self.cancel.is_set():
+                raise DownloadCancelled
             try:
                 probe_version(staging, version)
             except (OSError, ValueError, subprocess.SubprocessError):

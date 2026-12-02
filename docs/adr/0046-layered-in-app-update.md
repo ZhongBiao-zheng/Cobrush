@@ -13,12 +13,12 @@ status: accepted
 
 ## 决定
 
-- **python 层可复现**：解释器与依赖装在与版本号无关的固定目录再移进版本目录；`uv export --no-header`；`build_release.py` 写死 `PYTHON_VERSION`，`release.yml` 与 `desktop-ci.yml` 锁定 uv 版本。同一份依赖、不同版本号的两次构建 python 目录逐字节一致（本机实测）。
-- **层的身份是文件清单**：每个版本目录带 `python-layer.json`，列出 `python/` 下每个文件的路径、sha256、大小、可执行位与符号链接目标，按路径排序、固定格式写出（`src/viewer_server/python_layer.py`，构建与下载共用）。清单字节的 sha256 就是这一层的键。运行时生成的字节码不在清单里。
+- **python 层可复现**：解释器与依赖装在与版本号无关的固定目录再移进版本目录；`uv export --no-header`；`build_release.py` 写死 `PYTHON_VERSION`，`release.yml` 与 `desktop-ci.yml` 锁定 uv 版本。同一份依赖、不同版本号、同一构建目录的两次构建 python 目录逐字节一致（本机实测）。命令行脚本的 shebang 仍写构建目录，所以 python 层只在构建目录不变时稳定：发布流水线固定用 `release-build/`，GitHub 换 runner 工作目录会让用户多下一次整包，不会出错。
+- **层的身份是文件清单**：每个版本目录带 `python-layer.json`，列出 `python/` 下每个文件的路径、sha256、大小、可执行位与符号链接目标，按路径排序、固定格式写出（`src/viewer_server/python_layer.py`，构建与下载共用）。清单字节的 sha256 就是这一层的键。`__pycache__` 里的字节码不进清单：运行时会写新的，也会重写随包的几个，登记进去会让启动过的版本再也对不上。
 - **发布只多一种产物**：每个平台在整包之外多发一个代码层包 `GameAtelier-<版本>-<平台>-app.<扩展名>` 与 `.sha256`（与整包同样的 `GameAtelier/versions/<版本>/` 前缀，不含 `python/`，含 `python-layer.json`）。不单独发 python 层包：python 层变化时下整包与下「代码层 + python 层」大小几乎相同，少一种产物、不用跨版本找历史 python 层。
 - **客户端组装**（`bundle_download.py`）：本机有带清单的版本时先下代码层包，解进 staging；在本机版本目录（正在用的排前）里找清单字节相同的一个，按清单逐个文件复制并校验成 `staging/python`。之后与整包相同：启动探测、整体换入 `versions/<版本>`，切换与回滚不变。版本目录始终完整自包含，不共享文件，不用硬链接。
 - **退回整包**：本机没有任何带清单的版本（分层更新之前装的）时直接下整包，不先下代码层；这一版没有代码层包（所有来源 404）、python 层变了、本机那份与清单不符时删掉代码层、改下整包。组装出的版本探测失败时先用整包再试一次，整包也起不来才拉黑。
-- **旧客户端与外壳不受影响**：整包的命名与 `.sha256` 不变，内容只多一个 `python-layer.json`；外壳首次启动仍下整包。`state.json` 的 `layer`（`app` / `full`）记录这次走了哪条路，供排障。
+- **旧客户端与外壳不受影响**：整包的命名与 `.sha256` 不变，内容只多一个 `python-layer.json`；外壳首次启动仍下整包。准备好新版的那一次检查在 `state.json` 写 `layer`（`app` / `full`），记录走了哪条路，供排障；之后的检查不再保留。
 
 ## 下载量
 

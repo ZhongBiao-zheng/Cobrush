@@ -118,7 +118,8 @@ def write_app_layer(folder: Path, version: str, archive: Path) -> None:
 
 def install_python(output: Path, requirements: Path) -> Path:
     """解释器与依赖装在与版本号无关的固定目录：pip 生成的命令行脚本 shebang 和 dist-info/RECORD 会写进
-    安装路径，路径带版本号时 python 层每版都不同（.scratch/layered-update 有排查记录）。"""
+    安装路径，路径带版本号时 python 层每版都不同（ADR-0046）。shebang 仍写 <output>，所以发布流水线的
+    输出目录要保持不变，换目录等于换一份 python 层。"""
     # uv downloads python-build-standalone; pin the interpreter, never copy a local venv.
     subprocess.run(["uv", "python", "install", PYTHON_VERSION, "--no-bin"], check=True)
     executable = Path(subprocess.check_output(

@@ -39,6 +39,8 @@ def _payload(folder: Path, version: str, *, python_extra: bytes = b"") -> Path:
     (payload / "python/lib").mkdir(parents=True, exist_ok=True)
     (payload / "python/lib/site.py").write_bytes(b"# site\n" + python_extra)
     (payload / "python/lib/big.bin").write_bytes(BIG)
+    (payload / "python/lib/__pycache__").mkdir()
+    (payload / "python/lib/__pycache__/site.cpython-311.pyc").write_bytes(b"shipped cache")
     if os.name != "nt":
         os.symlink("site.py", payload / "python/lib/alias.py")
     (payload / python_layer.MANIFEST).write_bytes(python_layer.build_manifest(payload))
@@ -120,17 +122,19 @@ def _leftovers(root: Path) -> list[str]:
 def test_same_python_layer_downloads_only_the_app_layer(layered):
     root, publish, hits, files = layered
     released = publish()
-    # 运行时写进旧版本 python 目录的字节码不在清单里，不跟着复制。
-    cache = root / "versions" / OLD / "python/lib/__pycache__/site.cpython-311.pyc"
-    cache.parent.mkdir()
-    cache.write_bytes(b"runtime cache")
+    # 旧版本启动过：随包的字节码被重写、还多出新的。字节码不在清单里，不影响复用，也不跟着复制。
+    cache = root / "versions" / OLD / "python/lib/__pycache__"
+    (cache / "site.cpython-311.pyc").write_bytes(b"rewritten at runtime")
+    (cache / "other.cpython-311.pyc").write_bytes(b"runtime cache")
 
     result = download.BundleDownloader(root, OLD).check()
 
     assert result["status"] == "ready" and result["to"] == NEW and result["layer"] == "app"
     assert _archives(hits) == [APP]
     assert result["bytes"] == (files / APP).stat().st_size
-    assert _tree(root / "versions" / NEW) == _tree(released)
+    assembled = _tree(root / "versions" / NEW)
+    assert not [name for name in assembled if "__pycache__" in name]
+    assert assembled == {k: v for k, v in _tree(released).items() if "__pycache__" not in k}
     if os.name != "nt":
         assert (root / "versions" / NEW / "python" / EXECUTABLE).stat().st_mode & 0o111
     assert _leftovers(root) == []
@@ -254,3 +258,50 @@ def test_manifest_is_independent_of_location_and_mtime(tmp_path):
     shutil.copytree(first, second, symlinks=True)
     os.utime(second / "python/lib/site.py", (0, 0))
     assert python_layer.build_manifest(first) == python_layer.build_manifest(second)
+
+
+def test_app_layer_that_cannot_be_unpacked_falls_back_to_the_full_bundle(layered):
+    root, publish, hits, files = layered
+    released = publish()
+    broken = files / APP
+    broken.write_bytes(b"not an archive")
+    broken.with_name(APP + ".sha256").write_text(
+        hashlib.sha256(b"not an archive").hexdigest(), encoding="ascii")
+
+    result = download.BundleDownloader(root, OLD).check()
+
+    assert result["status"] == "ready" and result["layer"] == "full"
+    assert _archives(hits) == [APP, FULL]
+    assert _tree(root / "versions" / NEW) == _tree(released)
+    assert _leftovers(root) == []
+
+
+def test_full_bundle_already_started_is_resumed_without_the_app_layer_again(layered):
+    """python 层变了、改下整包时中断：下一轮直接续传整包，不再先下一遍代码层。"""
+    root, publish, hits, files = layered
+    publish(python_extra=b"# new dependency\n")
+    data = (files / FULL).read_bytes()
+    (root / "updates" / (FULL + ".part")).write_bytes(data[:1000])
+
+    result = download.BundleDownloader(root, OLD).check()
+
+    assert result["status"] == "ready" and result["layer"] == "full"
+    assert _archives(hits) == [FULL]
+
+
+def test_cancel_while_copying_python_keeps_the_app_layer(layered, monkeypatch):
+    root, publish, hits, files = layered
+    publish()
+    updater = download.BundleDownloader(root, OLD)
+    original = python_layer.copy_layer
+
+    def cancel_midway(manifest, donor, target, cancelled):
+        updater.cancel.set()
+        return original(manifest, donor, target, cancelled)
+    monkeypatch.setattr(python_layer, "copy_layer", cancel_midway)
+
+    updater.check()
+
+    assert not (root / "versions" / NEW).exists()
+    assert (root / "updates" / APP).is_file()
+    assert not list((root / "updates").glob("*.staging"))

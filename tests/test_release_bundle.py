@@ -140,7 +140,14 @@ def test_app_layer_and_local_python_assemble_the_released_version(tmp_path, monk
     root = tmp_path / "installation"
     (root / "updates").mkdir(parents=True)
     # 本机旧版本：同一次构建的 python 层，放在一个更旧的版本号下。
-    download.extract_version(archive, root / "versions/5.0.0", version)
+    donor = download.extract_version(archive, root / "versions/5.0.0", version)
+    # 旧版本像用户机器上那样启动过（会写字节码，也会重写随包的几个 pyc），不能因此失去复用资格。
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONDONTWRITEBYTECODE"}
+    subprocess.run([str(donor / "python" / ("python.exe" if os.name == "nt" else "bin/python3")), "-c",
+                    "import viewer_server.server"],
+                   env={**env, "PYTHONPATH": str(donor / "app/src"), "PYTHONUTF8": "1",
+                        "GAME_ATELIER_DATA_ROOT": str(tmp_path / "data"),
+                        "GAME_ATELIER_NO_UPDATE_CHECK": "1"}, check=True, timeout=120)
     for pointer in ("current", "last-good"):
         (root / pointer).write_text("5.0.0", encoding="utf-8")
     hits = []
@@ -180,10 +187,14 @@ def test_app_layer_and_local_python_assemble_the_released_version(tmp_path, monk
           f"{archive.stat().st_size / 1024**2:.1f} MiB, ready in {elapsed:.1f}s")
 
     def tree(folder: Path) -> dict:
+        # 字节码是缓存：旧版本启动时写过，新版本探测时也会写，比较发布内容时略过。
         return {path.relative_to(folder).as_posix():
                 (os.readlink(path) if path.is_symlink() else hashlib.sha256(path.read_bytes()).hexdigest())
-                for path in folder.rglob("*") if path.is_symlink() or path.is_file()}
-    assert tree(root / "versions" / version) == tree(root / "versions/5.0.0")
+                for path in folder.rglob("*") if (path.is_symlink() or path.is_file())
+                and "__pycache__" not in path.relative_to(folder).parts}
+    released = tmp_path / "released"
+    download.extract_version(archive, released, version)
+    assert tree(root / "versions" / version) == tree(released)
 
 
 @pytest.fixture

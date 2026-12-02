@@ -4,7 +4,8 @@
 以及符号链接的目标，按路径排序后以固定格式写出。清单的 sha256 就是这一层的身份：两个版本的清单字节相同，
 python 层就相同，应用内更新只需下载代码层，再从本机已装版本按清单复制 python 目录（逐个校验）。
 
-运行时 Python 会往 `python/lib/**/__pycache__` 写字节码，它们不在清单里，复制时自然跳过。
+`__pycache__` 里的字节码不进清单：运行时 Python 会往里写新的、也会重写随包的那几个（源文件 mtime
+与 pyc 头部记录不一致时），登记进清单会让启动过一次的版本再也对不上。复制时自然跳过，新版首次运行时重新生成。
 构建脚本（scripts/build_release.py）与下载器（bundle_download.py）共用这个模块；只用标准库。
 """
 from __future__ import annotations
@@ -24,6 +25,10 @@ class LayerMismatch(ValueError):
     """本机这份 python 目录与清单不符（缺文件、内容被改过、链接不对）。"""
 
 
+def _cache(relative: str) -> bool:
+    return "__pycache__" in relative.split("/")
+
+
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as source:
@@ -37,9 +42,12 @@ def build_manifest(payload: Path) -> bytes:
     files: list[list] = []
     links: list[list] = []
     for folder, dirnames, filenames in os.walk(payload / "python", followlinks=False):
+        dirnames[:] = [name for name in dirnames if name != "__pycache__" or Path(folder, name).is_symlink()]
         for name in [*dirnames, *filenames]:
             path = Path(folder) / name
             relative = path.relative_to(payload).as_posix()
+            if _cache(relative):
+                continue
             if path.is_symlink():
                 links.append([relative, os.readlink(path).replace("\\", "/")])
             elif name in filenames and path.is_file():
@@ -82,7 +90,8 @@ def _copy_file(entry, donor: Path, target: Path) -> None:
     name, expected, size, executable = entry
     relative = _relative(name)
     source = donor / relative
-    if source.is_symlink() or not source.is_file():
+    if (source.is_symlink() or not source.is_file()
+            or not source.resolve().is_relative_to((donor / "python").resolve())):
         raise LayerMismatch(f"本机 python 目录缺少 {name}。")
     destination = target / relative
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -119,12 +128,14 @@ def _copy_link(entry, donor: Path, target: Path) -> None:
     os.symlink(link, destination)
 
 
-def copy_layer(manifest: bytes, donor: Path, target: Path) -> None:
+def copy_layer(manifest: bytes, donor: Path, target: Path, cancelled=lambda: False) -> None:
     """按清单把 `donor/python` 复制成 `target/python`，边复制边校验。任何一项不符就抛 LayerMismatch，
-    已复制的部分由调用方删掉。`target/python` 不能已存在。"""
+    `cancelled()` 为真时抛 InterruptedError；已复制的部分由调用方删掉。`target/python` 不能已存在。"""
     body = _parse(manifest)
     (target / "python").mkdir(parents=True, exist_ok=False)
     for entry in body["files"]:
+        if cancelled():
+            raise InterruptedError
         _copy_file(entry, donor, target)
     for entry in body["links"]:
         _copy_link(entry, donor, target)
