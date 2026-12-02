@@ -14,6 +14,9 @@ import { audioCapsOf } from '@/lib/audioCaps';
 import { Button } from '@/components/ui/button';
 import { useScrollFade } from '@/components/ui/scroll-fade';
 import { prefersReducedMotion } from '@/lib/motion';
+import { Hint } from '@/components/ui/tooltip';
+import { VIP_ONLY_HINT, jimengModelVipOnly, useJimengVip } from '@/lib/jimengVip';
+import { cn } from '@/lib/utils';
 
 export function ModelPickerList({ choices, selected, initialKind, sections = false, params = {}, onSelect }: {
   choices: ModelPickerChoice[];
@@ -51,6 +54,7 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
   }
   useLayoutEffect(() => { if (sections && initialKind) goTo(initialKind, false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const flat = groups.flatMap(group => group.choices);
+  const isVip = useJimengVip(flat.some(choice => routeChannel(choice.key, choice.model).key.provider === 'jimeng_cli'));
   return <div className="flex min-h-0 flex-1 flex-col gap-2">
     {tabs && <Tabs activationMode="manual" value={active} onValueChange={value => goTo(value as ModelModality)}>
       <TabsList aria-label="模型类型" className="grid w-full shrink-0 grid-cols-2">
@@ -94,6 +98,7 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
           const local = choice.model.workflow_inputs != null;
           const { key: channel, model: channelModel } = routeChannel(choice.key, choice.model);
           const jimeng = channel.provider === 'jimeng_cli';
+          const vipOnly = jimeng && jimengModelVipOnly(isVip, group.kind, channelModel.id);
           const subscription = channel.provider === 'chatgpt';
           // 自定义接口（ADR-0036）：名字常与内置模型相同，标出供应商与「自定义」；目录简介描述的是内置模型，不显示。
           const custom = choice.model.declared != null;
@@ -104,11 +109,12 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
           // 音频是单价：语音按千字、音乐按首。
           const costUnit = group.kind !== 'audio' ? ''
             : audioCapsOf(channelModel.id, channel.provider, channelModel.protocol, channelModel.declared)?.family === 'music' ? '/首' : '/千字';
-          return <Button variant="bare" key={id} type="button" role="option" aria-selected={selected === id}
-            aria-label={modelDisplayName(choice.model)}
+          const option = <Button variant="bare" key={id} type="button" role="option" aria-selected={selected === id}
+            aria-label={modelDisplayName(choice.model)} aria-disabled={vipOnly || undefined}
             tabIndex={selected === id || (!flat.some(item => `${item.key.alias}:${item.model.id}` === selected) && flat[0] === choice) ? 0 : -1}
-            onClick={() => onSelect(choice)}
-            className="flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left transition-colors duration-150 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary aria-selected:bg-secondary aria-selected:ring-1 aria-selected:ring-inset aria-selected:ring-primary/60">
+            onClick={() => { if (!vipOnly) onSelect(choice); }}
+            className={cn('flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left transition-colors duration-150 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary aria-selected:bg-secondary aria-selected:ring-1 aria-selected:ring-inset aria-selected:ring-primary/60',
+              vipOnly && 'cursor-not-allowed opacity-50 hover:bg-transparent')}>
             <span className={selected === id ? 'text-foreground' : 'text-muted-foreground'}>{local ? <WorkflowIcon size="lg" aria-hidden /> : <ModelBrandIcon brand={modelBrand(choice.model.id)} size="lg" />}</span>
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-medium">{modelDisplayName(choice.model)}</span>
@@ -120,6 +126,7 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
               </span>}
             </span>
           </Button>;
+          return vipOnly ? <Hint key={id} label={VIP_ONLY_HINT}>{option}</Hint> : option;
         })}
       </section>)}
       {!flat.length && <p className="px-3 py-2 text-sm text-muted-foreground">暂无可用模型</p>}

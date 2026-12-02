@@ -46,6 +46,8 @@ export function supportsTransparentBackground(modelId?: string | null): boolean 
 
 export interface ImageControlCaps {
   family: ImageFamily;
+  /** 即梦 CLI：需要会员的分辨率；非会员时选择器置灰。 */
+  vipResolutions?: readonly string[];
   minCount?: number;
   known?: boolean;
   maxCount?: number;
@@ -131,7 +133,7 @@ export function imageControlCaps(
       ratios: spec ? (spec.ratios ?? ['1:1', '3:4', '16:9', '4:3', '9:16', '2:3', '3:2', '21:9']) : ['1:1'],
       resolutions: (spec?.resolutions ?? ['2K']) as Resolution[], showResolution: true,
       showCustomSize: false, showAutoSize: false, qualities: null, sizeKind: 'ratio',
-      complexities: null, gifOutput: false, transparentBackground: false };
+      complexities: null, gifOutput: false, transparentBackground: false, vipResolutions: spec?.vip_resolutions };
   }
   if (provider === 'chatgpt') return {
     family, maxCount: 1, maxRefImages: 1, ratios: [], resolutions: [], showResolution: false,

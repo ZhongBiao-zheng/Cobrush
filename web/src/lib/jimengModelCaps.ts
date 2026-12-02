@@ -17,6 +17,8 @@ interface Caps {
   multimodal?: boolean;
   min_duration?: number;
   max_duration?: number;
+  /** 需要即梦会员的分辨率（model ls 的 vipResolutions）。 */
+  vip_resolutions?: string[];
 }
 export function jimengCaps(kind: 'image' | 'video', id?: string | null): Caps | undefined {
   const name = names.get(id ?? '');

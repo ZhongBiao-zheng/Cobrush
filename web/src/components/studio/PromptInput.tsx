@@ -1,4 +1,5 @@
 import { ControlButton } from './ControlButton';
+import { useVipResolutionFallback } from '@/lib/jimengVip';
 import { WorkflowParameters } from './WorkflowParameters';
 import { compatibleWorkflowValues, workflowReferenceError } from '@/lib/workflowInputs';
 import { ProviderBrandIcon } from '@/components/ProviderBrandIcon';
@@ -698,6 +699,8 @@ export function PromptInput({
   // 能力四项按模型族判（provider 只决定端点/协议，openrouter 另外改 size 语义）；「自动」取成员交集。
   const size = sizeContext(providers, provider, selectedModel?.id ?? '');
   const caps = size.caps;
+  useVipResolutionFallback(isVideo ? undefined : caps.vipResolutions, caps.resolutions.map(String),
+    sizeParams.resolution, resolution => onSizeParamsChange?.({ resolution, size: undefined }));
   const sizeModelRef = useRef<string | null>(null);
   useEffect(() => {
     if (isVideo || !selectedModel || !provider) {

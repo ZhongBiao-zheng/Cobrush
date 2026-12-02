@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { CopyIcon } from '@/components/ui/icons';
 import { KEYS_CHANGED_EVENT } from '@/lib/announcements';
 import { errorText } from '@/lib/errorText';
+import { rememberJimengVip } from '@/lib/jimengVip';
 
 const installCommands = navigator.userAgent.includes('Windows') ? [
   ['PowerShell', 'irm https://jimeng.jianying.com/canvas-cli/install.ps1 | iex'],
@@ -31,6 +32,7 @@ export function JimengCliStatus({ onModels }: { onModels?: (models: KeyModel[]) 
     try {
       const next = await cliStatus(true);
       setStatus(next);
+      rememberJimengVip(next.logged_in ? next.account?.is_vip : null);
       if (authorized || next.logged_in) {
         const { models } = await refreshModels();
         onModels?.(models);
@@ -43,7 +45,7 @@ export function JimengCliStatus({ onModels }: { onModels?: (models: KeyModel[]) 
   useEffect(() => {
     let active = true;
     void Promise.all([cliStatus(), cliLogin()]).then(([next, current]) => {
-      if (active) { setStatus(next); setLogin(current); }
+      if (active) { setStatus(next); setLogin(current); rememberJimengVip(next.logged_in ? next.account?.is_vip : null); }
     }).catch(e => { if (active) setError(errorText(e)); });
     return () => { active = false; };
   }, []);

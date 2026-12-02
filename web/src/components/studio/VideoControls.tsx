@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { HelpIcon, MuteIcon, VideoIcon, VolumeIcon } from '@/components/ui/icons';
 import {
   VIDEO_MODE_LABELS,
@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Segmented, SegmentedItem } from '@/components/ui/segmented';
 import { Slider, SliderMarks } from '@/components/ui/slider';
 import { NumberInput } from '@/components/ui/number-input';
+import { VIP_ONLY_HINT, firstUnlocked, useJimengVip, vipLocked } from '@/lib/jimengVip';
 
 interface Props extends ToolbarPopoverMenuProps {
   caps: VideoControlCaps;
@@ -71,6 +72,11 @@ export function VideoControls({
 }: Props) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const isVip = useJimengVip(Boolean(caps.vipResolutions?.length));
+  // 非会员停在会员清晰度上：换到第一个不需要会员的档。
+  const fallbackResolution = vipLocked(isVip, caps.vipResolutions, resolution)
+    ? firstUnlocked(isVip, caps.resolutions, caps.vipResolutions) : undefined;
+  useEffect(() => { if (fallbackResolution) onResolutionChange(fallbackResolution); }, [fallbackResolution, onResolutionChange]);
   const effectiveQuality = quality ?? caps.qualities?.[0];
   const durationRange = durationRangeOf(caps.durations);
   const fixedSeed = seed != null && seed >= 0;
@@ -153,11 +159,17 @@ export function VideoControls({
             {caps.resolutions.length > 0 && (
               <Section title="清晰度">
                 <Segmented aria-label="选择清晰度" className="grid h-9 auto-cols-fr grid-flow-col rounded-lg bg-popover p-0.5">
-                  {caps.resolutions.map((item) => (
-                    <SegmentedItem key={item} value={String(item)} selected={resolution === item} onSelect={() => onResolutionChange(item)}>
-                      {item}
-                    </SegmentedItem>
-                  ))}
+                  {caps.resolutions.map((item) => {
+                    const locked = vipLocked(isVip, caps.vipResolutions, item);
+                    const option = (
+                      <SegmentedItem key={item} value={String(item)} selected={resolution === item} aria-disabled={locked || undefined}
+                        onSelect={() => { if (!locked) onResolutionChange(item); }}
+                        className={cn(locked && 'cursor-not-allowed text-subtle-foreground opacity-50 hover:bg-transparent')}>
+                        {item}
+                      </SegmentedItem>
+                    );
+                    return locked ? <Hint key={item} label={VIP_ONLY_HINT}>{option}</Hint> : option;
+                  })}
                 </Segmented>
               </Section>
             )}

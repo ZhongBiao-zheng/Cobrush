@@ -7,6 +7,10 @@ import { RatioIcon } from './RatioIcon';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Segmented, SegmentedItem } from '@/components/ui/segmented';
+import { Hint } from '@/components/ui/tooltip';
+import { VIP_ONLY_HINT, firstUnlocked, useJimengVip, vipLocked } from '@/lib/jimengVip';
+import { cn } from '@/lib/utils';
+import { useEffect } from 'react';
 
 export function ImageSizeFields({ caps, model, baseUrl, params, onPatch }: {
   caps: ImageControlCaps;
@@ -25,6 +29,13 @@ export function ImageSizeFields({ caps, model, baseUrl, params, onPatch }: {
   const [width = '', height = ''] = size.split('x');
   const error = imageSizeError(params, model);
   const options = [...(caps.showAutoSize ? ['auto'] : []), ...caps.ratios, ...(caps.showCustomSize ? ['custom'] : [])];
+  const isVip = useJimengVip(Boolean(caps.vipResolutions?.length));
+  // 非会员还停在会员分辨率上（例如默认档或之前选过）：换到第一个不需要会员的档。
+  const fallbackResolution = params.resolution != null && vipLocked(isVip, caps.vipResolutions, String(params.resolution))
+    ? firstUnlocked(isVip, caps.resolutions.map(String), caps.vipResolutions) : undefined;
+  useEffect(() => {
+    if (fallbackResolution) onPatch({ resolution: fallbackResolution as Resolution, size: undefined });
+  }, [fallbackResolution, onPatch]);
 
   function select(value: string) {
     if (value === 'auto') onPatch({ size_mode: 'auto', size: 'auto' });
@@ -64,7 +75,17 @@ export function ImageSizeFields({ caps, model, baseUrl, params, onPatch }: {
         <section>
           <div className="mb-1 px-1 text-xs text-muted-foreground">分辨率</div>
           <Segmented aria-label="选择图片分辨率" className="flex rounded-lg bg-popover p-1">
-            {[...(providerResolution ? ['default'] : []), ...caps.resolutions].map(value => <SegmentedItem key={value} value={String(value)} selected={selectedResolution === value} onSelect={() => onPatch({ resolution: value === 'default' ? undefined : value, size: undefined })} className="h-8 flex-1 rounded-md text-xs transition-colors hover:bg-secondary/60">{value === 'default' ? '默认' : value}</SegmentedItem>)}
+            {[...(providerResolution ? ['default'] : []), ...caps.resolutions].map(value => {
+              const locked = vipLocked(isVip, caps.vipResolutions, String(value));
+              const item = <SegmentedItem key={value} value={String(value)} selected={selectedResolution === value}
+                aria-disabled={locked || undefined}
+                onSelect={() => { if (!locked) onPatch({ resolution: value === 'default' ? undefined : value, size: undefined }); }}
+                className={cn('h-8 flex-1 rounded-md text-xs transition-colors hover:bg-secondary/60',
+                  locked && 'cursor-not-allowed text-subtle-foreground opacity-50 hover:bg-transparent')}>
+                {value === 'default' ? '默认' : value}
+              </SegmentedItem>;
+              return locked ? <Hint key={value} label={VIP_ONLY_HINT}>{item}</Hint> : item;
+            })}
           </Segmented>
         </section>
       )}

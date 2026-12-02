@@ -7,7 +7,7 @@ export interface CliStatus {
   installed: boolean;
   logged_in: boolean;
   version: string | null;
-  account: { membership: string; credits: number } | null;
+  account: { membership: string; credits: number; is_vip?: boolean | null } | null;
   error: string | null;
   /** install：CLI 自己要求更新，动作给「安装方法」；其余错误给「重试」。 */
   error_action?: 'install' | null;

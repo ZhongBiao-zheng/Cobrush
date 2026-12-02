@@ -377,7 +377,7 @@ def test_non_member_is_stopped_before_creating_node(fake, supplier, monkeypatch)
     monkeypatch.setattr(jimeng_cli, "cached_account", lambda: {"is_vip": False, "credits": 40})
     with pytest.raises(HTTPException) as denied:
         routes.quote_jimeng(body(resolution="3K"))
-    assert "所选分辨率需要即梦会员，可改用 1.5K" in str(denied.value.detail)
+    assert "需要即梦会员，可改用 1.5K" in str(denied.value.detail)
     assert not (data_root.config_dir() / "jimeng-cli.json").exists()  # 没发任何 CLI 命令
     quote = routes.quote_jimeng(body())
     create, = matching(calls, "node", "create")

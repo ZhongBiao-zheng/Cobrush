@@ -25,6 +25,8 @@ export type VideoQuality = 'std' | 'pro';
 
 export interface VideoControlCaps {
   known?: boolean;
+  /** 即梦 CLI：需要会员的清晰度；非会员时选择器置灰。 */
+  vipResolutions?: readonly string[];
   maxCount?: number;
   family: 'seedance' | 'happyhorse' | 'kling' | 'klingai' | 'vidu' | 'openrouter' | 'standard';
   /** 可用生成方式；只有一种时 VideoControls 隐藏该分区。 */
@@ -448,7 +450,8 @@ export function videoControlCaps(
     return { ...STANDARD_CAPS, known: !!spec, maxCount: 1, modes: spec?.multimodal === false ? ['firstlast'] : ['firstlast', 'omni'],
       ratios: spec?.ratios ?? ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
       resolutions: spec?.resolutions ?? ['720p'], durations: durationRange(spec?.min_duration ?? 5, spec?.max_duration ?? 5),
-      maxFrames: spec?.max_frames === 1 ? 1 : 2, supportsReferenceVideo: false, supportsReferenceAudio: false };
+      maxFrames: spec?.max_frames === 1 ? 1 : 2, supportsReferenceVideo: false, supportsReferenceAudio: false,
+      vipResolutions: spec?.vip_resolutions };
   }
   if (p === 'declarative') return declaredVideoCaps(declared);
   // 显式协议优先：custom 模型 id 不含族关键词也能定族；id 仍用于族内分代（seedance 2.0 vs 1.5pro 等）。

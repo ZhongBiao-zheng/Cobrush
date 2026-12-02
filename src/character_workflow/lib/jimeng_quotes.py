@@ -113,7 +113,7 @@ def _plan(alias, model, kind, prompt, params, refs):
     if account and account.get("is_vip") is False and resolution in caps.get("vip_resolutions", ()):
         # 非会员选了会员分辨率：在建即梦节点之前就挡下（真机会在 node create 被拒，白等 5 秒）。
         free = [r for r in caps["resolutions"] if r not in caps["vip_resolutions"]]
-        raise ValueError(f"所选分辨率需要即梦会员，可改用 {' / '.join(free)}" if free else VIP_MODEL)
+        raise ValueError(f"需要即梦会员，可改用 {' / '.join(free)}" if free else VIP_MODEL)
     if kind == "image":
         mode = "i2i" if refs else "t2i"
     elif not refs:
