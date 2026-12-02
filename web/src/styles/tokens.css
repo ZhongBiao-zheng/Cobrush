@@ -260,7 +260,9 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 0.12em;
+    /* 眼宽与间距取整像素：两只眼落在同一个亚像素相位上。否则 1 倍屏（Windows 100% 缩放）上
+       约 5px 宽的眼睛会有一只多出一列抗锯齿灰边，看起来左右眼一大一小。 */
+    gap: round(0.12em, 1px);
     transform-origin: 50% 50%;
     backface-visibility: hidden;
     pointer-events: none;
@@ -268,8 +270,8 @@
   .home-mascot-eye {
     position: relative;
     display: block;
-    width: 0.15em;
-    height: 0.28em;
+    width: round(0.15em, 1px);
+    height: round(0.28em, 1px);
     transition: translate var(--motion-base) var(--ease-atelier-out), rotate var(--motion-base) var(--ease-atelier-out);
   }
   /* 倾听（打字时）：照 zongzhu-bot 的 Listening——眼宽 82/76、高度在 134–146/150 之间两眼交替起伏（0.9Hz）、
