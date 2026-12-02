@@ -157,7 +157,7 @@ uv run python src/viewer_server/server.py open-browser
   |---|---|
   | 小改动（单功能、几个文件） | 相关 pytest 文件 + 相关 vitest + `ruff` / `pnpm lint`；改了 `web/src` 再 `make build` 并提交 `web/dist` |
   | 改 schema、持久化字段、公共 lib、跨模块 | 全量 pytest + 全量 vitest，加上一行的 lint 与构建 |
-  | 补丁版发版（x.y.Z） | 更新日志相关 vitest + `make build`；代码推 `main` 时已过三平台 CI，发版提交再由 CI 把关 |
+  | 补丁版发版（x.y.Z） | 更新日志相关 vitest + `make build`；代码先推 `main` 等三平台 CI 绿，再做发版提交（快速通道认代码提交的 CI，发版提交由流水线当场查，ADR-0047） |
   | 功能版发版（x.Y.0）、合并大分支 | 完整 `make verify` |
 
   同一会话连续几个小改动，攒到推送前验一次。小改动漏掉的问题由 `main` 上的三平台 CI 兜底，推送后看 CI 结果。
@@ -191,6 +191,7 @@ uv run python src/viewer_server/server.py open-browser
 - 版本号：只含修复和小改动的发补丁版（5.150.0 → 5.150.1），含新功能的发功能版（5.150.x → 5.151.0）。
 - 推 `v*` tag 属于对外发布。功能版必须获得飙哥针对本次发版的明确授权；补丁版由飙哥长期授权（2026-12-02），改动验收通过后 agent 可直接发，发完告知版本号与内容。普通开发、提交和推送不构成功能版的发布授权。
 - 发布流水线不重跑测试：确认 tag 提交在 main 上的三平台 CI 全部通过后才构建安装包、发布 GitHub Release、镜像到 CNB。纯文档提交不触发 CI，不能直接打 tag。
+- 补丁版快速通道（ADR-0047）：自上一版起只改了代码层（`src/`、`web/`、`skills/`、`plugins/`、`tests/`、文档）的补丁版，门禁认发版提交前那个代码提交的 CI，只在 Linux 上用上一版整包重打三平台程序包，不出安装包，约 6–8 分钟；动到依赖、打包、启动与更新、外壳、workflow 的自动走完整流程。run 摘要写明走了哪条路。代码和发版提交一起推时代码提交没有单独的 CI，门禁照旧等 tag 提交自己的。
 - 首次过渡例外：本次发布机制改造仍在 `dev` 实施，合入 `main` 与第一个 tag 分别等飙哥确认。过渡完成后 `dev` 冻结保留，不删除；其他既有未合并工作不自动吸收。详见 ADR-0029。
 
 ### Product features

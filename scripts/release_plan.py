@@ -1,0 +1,249 @@
+"""发布流水线的第一步：这次走完整流程还是补丁版快速通道，门禁认哪个提交的 CI（ADR-0047）。
+
+只用标准库，在 release.yml 的 plan job 里运行；结果写进 $GITHUB_OUTPUT，原因写进 $GITHUB_STEP_SUMMARY。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+REPO = Path(__file__).resolve().parent.parent
+PLUGIN = ".claude-plugin/plugin.json"
+# 发版提交只改这些：plugin.json 只许 version 变（另查），更新日志，重建的界面。
+RELEASE_FILES = (PLUGIN, "web/src/lib/changelog.ts")
+RELEASE_PREFIXES = ("web/dist/",)
+# 快速通道只复用上一版的 python 层与启动器、换代码层；这些之外的改动（依赖、打包、启动与更新、外壳、
+# 平台脚本、workflow、新加的顶层文件）都要三平台真机构建与冒烟。
+FAST_PREFIXES = ("src/", "web/", "skills/", "plugins/", "tests/", "docs/")
+FAST_FILES = (PLUGIN,)
+FAST_EXCLUDED = (
+    "src/viewer_server/bundle_download.py",
+    "src/viewer_server/python_layer.py",
+    "tests/test_release_bundle.py",
+)
+PLATFORMS = {"windows-x64": ".zip", "macos-arm64": ".tar.gz", "linux-x64": ".tar.gz"}
+VERSION = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
+
+
+def parse_version(text: str) -> tuple[int, int, int]:
+    match = VERSION.fullmatch(text.removeprefix("v"))
+    if not match:
+        raise ValueError(f"不是正式三段版本：{text}")
+    return tuple(int(part) for part in match.groups())
+
+
+def glob_regex(pattern: str) -> re.Pattern:
+    """GitHub 路径过滤语法：`**` 跨目录，`*` 与 `?` 不跨 `/`。"""
+    out = ""
+    index = 0
+    while index < len(pattern):
+        if pattern.startswith("**/", index):
+            out += "(?:.*/)?"
+            index += 3
+        elif pattern.startswith("**", index):
+            out += ".*"
+            index += 2
+        elif pattern[index] == "*":
+            out += "[^/]*"
+            index += 1
+        elif pattern[index] == "?":
+            out += "[^/]"
+            index += 1
+        else:
+            out += re.escape(pattern[index])
+            index += 1
+    return re.compile(out + r"\Z")
+
+
+def ci_path_patterns(workflow: str) -> list[str]:
+    """ci.yml 里 push 触发的 paths 列表（按出现顺序）。只认本仓库 ci.yml 的写法。"""
+    block = re.search(r"\n  push:\n(?:    .*\n)*?    paths:\n((?:      - .*\n|\s*#.*\n)+)", workflow)
+    if not block:
+        raise ValueError("ci.yml 里找不到 push.paths")
+    return [re.sub(r"^\s*- ['\"]?(.*?)['\"]?\s*$", r"\1", line)
+            for line in block.group(1).splitlines() if line.strip().startswith("- ")]
+
+
+def ci_runs_for(files: list[str], patterns: list[str]) -> bool:
+    """按 GitHub 的规则：一个文件取最后一条匹配它的规则，`!` 开头为排除；有一个文件被包含就会跑。"""
+    compiled = [(p.startswith("!"), glob_regex(p.removeprefix("!"))) for p in patterns]
+    for name in files:
+        included = False
+        for negative, regex in compiled:
+            if regex.match(name):
+                included = not negative
+        if included:
+            return True
+    return False
+
+
+def git(*args: str) -> str:
+    return subprocess.run(["git", *args], cwd=REPO, check=True, capture_output=True,
+                          text=True, encoding="utf-8").stdout
+
+
+def changed(base: str, head: str) -> list[str]:
+    return [line for line in git("diff", "--name-only", "--no-renames", base, head).splitlines() if line]
+
+
+def plugin_only_version_changed(base: str, head: str) -> bool:
+    def body(commit: str) -> dict:
+        data = json.loads(git("show", f"{commit}:{PLUGIN}"))
+        data.pop("version", None)
+        return data
+    return body(base) == body(head)
+
+
+def release_only(commit: str, ci_patterns: list[str]) -> bool:
+    """这个提交只改了发版文件，或者只改了 CI 本来就不跑的文档。"""
+    parent = commit + "^"
+    files = changed(parent, commit)
+    for name in files:
+        if name in RELEASE_FILES or name.startswith(RELEASE_PREFIXES):
+            continue
+        if not ci_runs_for([name], ci_patterns):
+            continue
+        return False
+    return PLUGIN not in files or plugin_only_version_changed(parent, commit)
+
+
+def code_commit(sha: str, ci_patterns: list[str]) -> str:
+    """从 sha 沿第一父提交往回走，跳过只改发版文件或纯文档的提交，返回第一个代码提交。"""
+    for commit in git("rev-list", "--first-parent", "--max-count=50", sha).split():
+        if len(git("rev-list", "--parents", "-n", "1", commit).split()) < 2:
+            return commit
+        if not release_only(commit, ci_patterns):
+            return commit
+    return sha
+
+
+def fast_blockers(files: list[str]) -> list[str]:
+    return [name for name in files
+            if name in FAST_EXCLUDED
+            or not (name in FAST_FILES or name.startswith(FAST_PREFIXES) or name.endswith(".md"))]
+
+
+def releases(repo: str) -> list[dict]:
+    out = subprocess.run(["gh", "api", f"repos/{repo}/releases?per_page=30"], check=True,
+                         capture_output=True, text=True, encoding="utf-8").stdout
+    return [item for item in json.loads(out) if not item["draft"] and not item["prerelease"]]
+
+
+def asset_names(release: dict) -> set[str]:
+    return {asset["name"] for asset in release.get("assets", [])}
+
+
+def full_archives(version: str) -> list[str]:
+    return [f"GameAtelier-{version}-{platform}{ext}" for platform, ext in PLATFORMS.items()]
+
+
+def latest(published: list[dict]) -> dict | None:
+    candidates = [r for r in published if VERSION.fullmatch(r["tag_name"].removeprefix("v"))]
+    return max(candidates, key=lambda r: parse_version(r["tag_name"]), default=None)
+
+
+def installer_release(published: list[dict]) -> dict | None:
+    """最近一个带桌面安装器（dmg 与 setup.exe）的版本：补丁版的说明指向它。"""
+    candidates = [r for r in published if VERSION.fullmatch(r["tag_name"].removeprefix("v"))
+                  and any(n.endswith(".dmg") for n in asset_names(r))
+                  and any(n.endswith("-setup.exe") for n in asset_names(r))]
+    return max(candidates, key=lambda r: parse_version(r["tag_name"]), default=None)
+
+
+def decide(*, sha: str, version: str, mode: str, event: str, published: list[dict]) -> dict:
+    """返回 mode、previous、ci_sha、installer_tag、installer_assets、reasons。"""
+    ci_patterns = ci_path_patterns((REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    patch = parse_version(version)[2] > 0
+    result = {"mode": "full", "previous": "", "ci_sha": sha, "installer_tag": "",
+              "installer_assets": "", "reasons": []}
+    reasons = result["reasons"]
+    if patch:
+        # 门禁只在补丁版放宽；功能版照旧等 tag 提交自己的 CI。
+        result["ci_sha"] = code_commit(sha, ci_patterns)
+    if mode == "full":
+        reasons.append("指定完整流程")
+        return result
+    if not patch and mode != "fast":
+        reasons.append(f"{version} 是功能版")
+        return result
+    previous = latest(published)
+    if previous is None:
+        reasons.append("没有已发布的版本可复用")
+    else:
+        tag = previous["tag_name"]
+        result["previous"] = tag
+        older = parse_version(tag) < parse_version(version)
+        rebuild = event == "workflow_dispatch" and parse_version(tag) == parse_version(version)
+        if not (older or rebuild):
+            reasons.append(f"上一版 {tag} 不比 {version} 旧")
+        elif subprocess.run(["git", "merge-base", "--is-ancestor", tag, sha], cwd=REPO).returncode:
+            reasons.append(f"{tag} 不是本提交的祖先")
+        else:
+            missing = [n for n in full_archives(tag.removeprefix("v")) if n not in asset_names(previous)]
+            if missing:
+                reasons.append(f"{tag} 缺整包：{', '.join(missing)}")
+            blockers = fast_blockers(changed(tag, sha))
+            if blockers and mode != "fast":
+                shown = blockers[:20] + ([f"…共 {len(blockers)} 个"] if len(blockers) > 20 else [])
+                reasons.append(f"自 {tag} 起改了快速通道不覆盖的文件：{', '.join(shown)}")
+    installer = installer_release(published)
+    if installer is None:
+        reasons.append("找不到带桌面安装器的版本")
+    else:
+        result["installer_tag"] = installer["tag_name"]
+        result["installer_assets"] = " ".join(sorted(
+            n for n in asset_names(installer) if n.endswith((".dmg", "-setup.exe"))))
+    if not reasons:
+        result["mode"] = "fast"
+    return result
+
+
+def summary(version: str, result: dict) -> str:
+    fast = result["mode"] == "fast"
+    lines = [f"## {version}：{'补丁版快速通道' if fast else '完整流程'}"]
+    if fast:
+        lines.append(f"- 复用 {result['previous']} 的 python 层与启动器；首次安装指向 {result['installer_tag']}")
+    lines.append(f"- 门禁查 {result['ci_sha'][:12]} 的 CI")
+    lines += [f"- 不走快速通道：{reason}" for reason in result["reasons"]]
+    return "\n".join(lines) + "\n"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--sha", required=True)
+    parser.add_argument("--event", required=True)
+    parser.add_argument("--ref-name", default="")
+    parser.add_argument("--mode", default="auto")
+    parser.add_argument("--repo", required=True)
+    args = parser.parse_args()
+    mode = args.mode or "auto"
+    if mode not in ("auto", "full", "fast"):
+        parser.error(f"mode 只能是 auto / full / fast：{mode}")
+    version = json.loads((REPO / PLUGIN).read_text(encoding="utf-8"))["version"]
+    if args.event == "push" and args.ref_name != "v" + version:
+        print(f"::error::tag {args.ref_name} 与 plugin.json 版本 {version} 不一致")
+        return 1
+    result = decide(sha=args.sha, version=version, mode=mode, event=args.event,
+                    published=releases(args.repo))
+    text = summary(version, result)
+    print(text)
+    if mode == "fast" and result["mode"] != "fast":
+        print("::error::指定了快速通道但条件不满足：" + "；".join(result["reasons"]))
+        return 1
+    if path := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(path, "a", encoding="utf-8") as stream:
+            stream.write(text)
+    if path := os.environ.get("GITHUB_OUTPUT"):
+        with open(path, "a", encoding="utf-8") as stream:
+            for key in ("mode", "previous", "ci_sha", "installer_tag", "installer_assets"):
+                stream.write(f"{key}={result[key]}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

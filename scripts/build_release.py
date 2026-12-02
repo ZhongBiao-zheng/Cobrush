@@ -91,7 +91,7 @@ def write_launchers(folder: Path, *, windows: bool) -> None:
         launcher.chmod(0o755)
 
 
-def _checksum(archive: Path) -> None:
+def write_checksum(archive: Path) -> None:
     with archive.open("rb") as source:
         digest = hashlib.file_digest(source, "sha256").hexdigest()
     archive.with_name(archive.name + ".sha256").write_text(
@@ -113,7 +113,7 @@ def write_app_layer(folder: Path, version: str, archive: Path) -> None:
         with tarfile.open(archive, "w:gz") as target:
             for path in files:
                 target.add(path, path.relative_to(folder.parent).as_posix(), recursive=False)
-    _checksum(archive)
+    write_checksum(archive)
 
 
 def install_python(output: Path, requirements: Path) -> Path:
@@ -138,21 +138,18 @@ def install_python(output: Path, requirements: Path) -> Path:
     return target
 
 
-def build(output: Path, platform: str) -> Path:
-    version = json.loads((REPO / ".claude-plugin/plugin.json").read_text())["version"]
-    output = output.resolve()
-    folder = output / "GameAtelier"
-    payload = folder / "versions" / version
+def current_version() -> str:
+    return json.loads((REPO / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
+
+
+def write_code(payload: Path, version: str) -> None:
+    """版本目录里 python 以外的部分（代码层，不含 python-layer.json）。补丁版快速通道
+    （scripts/repack_release.py，ADR-0047）在 Linux 上用同一段代码给三个平台生成。"""
     payload.mkdir(parents=True, exist_ok=False)
-    (folder / "updates").mkdir()
-    for pointer in ("current", "last-good"):
-        (folder / pointer).write_text(version + "\n", encoding="utf-8")
-    requirements = payload / "requirements.txt"
     subprocess.run([
         "uv", "export", "--locked", "--no-dev", "--no-emit-project", "--no-header",
-        "--output-file", str(requirements),
+        "--output-file", str(payload / "requirements.txt"),
     ], cwd=REPO, check=True, stdout=subprocess.DEVNULL)
-    shutil.move(install_python(output, requirements), payload / "python")
     app = payload / "app"
     app.mkdir()
     for name in ("src", "web/dist", "scripts", "skills", ".claude-plugin", "plugins"):
@@ -165,6 +162,18 @@ def build(output: Path, platform: str) -> Path:
     (payload / "VERSION").write_text(version + "\n", encoding="utf-8")
     (payload / "DESKTOP_CONTRACT").write_text(f"{DESKTOP_CONTRACT}\n", encoding="utf-8")
     (payload / "BUILD_ID").write_text(build_id(payload) + "\n", encoding="utf-8")
+
+
+def build(output: Path, platform: str) -> Path:
+    version = current_version()
+    output = output.resolve()
+    folder = output / "GameAtelier"
+    payload = folder / "versions" / version
+    write_code(payload, version)
+    (folder / "updates").mkdir()
+    for pointer in ("current", "last-good"):
+        (folder / pointer).write_text(version + "\n", encoding="utf-8")
+    shutil.move(install_python(output, payload / "requirements.txt"), payload / "python")
     (payload / python_layer.MANIFEST).write_bytes(python_layer.build_manifest(payload))
     write_launchers(folder, windows=os.name == "nt")
     archive = Path(shutil.make_archive(
@@ -172,7 +181,7 @@ def build(output: Path, platform: str) -> Path:
         "zip" if os.name == "nt" else "gztar",
         root_dir=folder.parent, base_dir=folder.name,
     ))
-    _checksum(archive)
+    write_checksum(archive)
     app = output / RELEASE["app_asset"].format(
         version=version, platform=platform, ext=".zip" if os.name == "nt" else ".tar.gz")
     write_app_layer(folder, version, app)

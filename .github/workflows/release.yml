@@ -4,16 +4,46 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      mode:
+        description: auto 按版本号与改动范围判定；full 三平台完整构建；fast 补丁版快速通道（ADR-0047）
+        type: choice
+        options: [auto, full, fast]
+        default: auto
   workflow_call:
 
 permissions:
   contents: read
 
 jobs:
+  # 补丁版（x.y.Z）且自上一版起只改了代码层时走快速通道：复用上一版的 python 层与启动器，只在 Linux 上
+  # 重打三个平台的程序包，不出安装包；其余走完整流程（ADR-0047）。判定原因写在 run 摘要里。
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      previous: ${{ steps.plan.outputs.previous }}
+      ci_sha: ${{ steps.plan.outputs.ci_sha }}
+      installer_tag: ${{ steps.plan.outputs.installer_tag }}
+      installer_assets: ${{ steps.plan.outputs.installer_assets }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          python3 scripts/release_plan.py --sha "$GITHUB_SHA" --event "$GITHUB_EVENT_NAME" \
+            --ref-name "$GITHUB_REF_NAME" --mode "${MODE:-auto}" --repo "$GITHUB_REPOSITORY"
   # 发版不重跑测试：要求本提交已在 main 上跑过 CI 和 CI (Windows)，且每个 job 都成功。
   # Windows job 日常带 continue-on-error，run 结论恒为 success，所以逐个检查 job 结论。
   # make release 推完 main 立刻推 tag，CI 可能还没结束，这里等它跑完。
+  # 补丁版认发版提交之前那个代码提交的 CI（发版提交只改版本号、更新日志与 web/dist，由 release-checks
+  # 当场查）；那个提交没有单独跑过 CI（和发版提交一起推的）时，照旧等 tag 提交自己的。
   ci-passed:
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -23,8 +53,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
+          SHA: ${{ needs.plan.outputs.ci_sha }}
+          TAG_SHA: ${{ github.sha }}
         run: |
+          if [ "$SHA" != "$TAG_SHA" ]; then
+            for workflow in ci.yml ci-windows.yml; do
+              run=$(gh api "repos/$REPO/actions/workflows/$workflow/runs?head_sha=$SHA&branch=main&event=push&per_page=1" \
+                --jq '.workflow_runs[0].id // empty')
+              if [ -z "$run" ]; then
+                echo "::notice::代码提交 $SHA 没有单独的 $workflow 运行（与发版提交一起推送的），改为等 $TAG_SHA 自己的 CI。"
+                SHA="$TAG_SHA"
+                break
+              fi
+            done
+          fi
+          echo "门禁查 $SHA 的 CI"
           for workflow in ci.yml ci-windows.yml; do
             missing=0
             while :; do
@@ -55,7 +98,8 @@ jobs:
             echo "$workflow run $id: $jobs 个 job 全部成功"
           done
   build:
-    needs: ci-passed
+    needs: [plan, ci-passed]
+    if: needs.plan.outputs.mode == 'full'
     strategy:
       fail-fast: false
       matrix:
@@ -91,6 +135,114 @@ jobs:
             release-build/*.tar.gz
             release-build/*.sha256
           if-no-files-found: error
+  # 快速通道：三个 ubuntu job 并行，各自用上一版该平台的整包 + 当前代码重打整包与代码层包。python 文件
+  # 逐个对上一版的 python-layer.json；Linux 的产物照常跑打包冒烟，Windows / macOS 的在发布后由 post-smoke 补跑。
+  fast-build:
+    needs: plan
+    if: needs.plan.outputs.mode == 'fast'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            ext: .zip
+          - platform: macos-arm64
+            ext: .tar.gz
+          - platform: linux-x64
+            ext: .tar.gz
+    runs-on: ubuntu-22.04
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.12"
+      - name: Download the previous release's full archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ needs.plan.outputs.previous }}
+        run: |
+          asset="GameAtelier-${PREVIOUS#v}-${{ matrix.platform }}${{ matrix.ext }}"
+          gh release download "$PREVIOUS" --dir previous -p "$asset" -p "$asset.sha256"
+          (cd previous && sha256sum -c "$asset.sha256")
+          echo "PREVIOUS_ARCHIVE=previous/$asset" >> "$GITHUB_ENV"
+      - name: Repack with this commit's code
+        run: uv run --no-project python scripts/repack_release.py --previous "$PREVIOUS_ARCHIVE" --output release-build --platform ${{ matrix.platform }}
+      - name: Smoke relocated archive without system tools
+        if: matrix.platform == 'linux-x64'
+        shell: bash
+        run: |
+          export ATELIER_BUNDLE_ARCHIVE="$(find release-build -maxdepth 1 -type f -name '*.tar.gz' ! -name '*-app.*' | head -1)"
+          uv run pytest -v -s tests/test_release_bundle.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GameAtelier-${{ matrix.platform }}
+          path: |
+            release-build/*.zip
+            release-build/*.tar.gz
+            release-build/*.sha256
+          if-no-files-found: error
+  # 快速通道不等 tag 提交的 CI，发版提交改的东西在这里查：更新日志、构建产物与源码一致、插件清单。
+  release-checks:
+    needs: plan
+    if: needs.plan.outputs.mode == 'fast'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.1.2
+      - name: Install web deps
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+      - name: Changelog tests
+        working-directory: web
+        run: pnpm exec vitest run src/lib/changelog.test.ts src/components/ChangelogButton.test.tsx
+      - name: Committed web/dist matches a clean build
+        run: |
+          rm -rf web/dist
+          ( cd web && pnpm build )
+          if [ -n "$(git status --porcelain -- web/dist plugins/*/package)" ]; then
+            echo "::error::web/dist 或 plugins/*/package 与源码构建产物不一致，发版提交漏了重建。"
+            git status --porcelain -- web/dist plugins/*/package
+            exit 1
+          fi
+      - name: Plugin sanity check
+        run: python3 scripts/check_plugin.py
+  # 快速通道的 Windows / macOS 程序包发布前没有在真机上启动过：发布后用同一份产物补跑打包冒烟。
+  # 不挡发布与镜像；失败时整个 run 变红。
+  post-smoke:
+    needs: [plan, fast-build]
+    if: needs.plan.outputs.mode == 'fast'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            platform: windows-x64
+          - runner: macos-15
+            platform: macos-arm64
+    runs-on: ${{ matrix.runner }}
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: GameAtelier-${{ matrix.platform }}
+          path: release-build
+      - name: Smoke relocated archive without system tools
+        shell: bash
+        run: |
+          export ATELIER_BUNDLE_ARCHIVE="$(find release-build -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' \) ! -name '*-app.*' | head -1)"
+          uv run pytest -v -s tests/test_release_bundle.py
   # 桌面安装器不带运行包：记下对应平台压缩包的 sha256 与 BUILD_ID，首启从 Release 下载同一份字节
   # （与 publish 取同一个构建产物）。它失败不挡压缩包发布与 CNB 同步，但 job 失败照样让整个 run
   # 变红，不用 continue-on-error 盖住。
@@ -159,8 +311,12 @@ jobs:
             desktop-build/*-setup.exe.sha256
           if-no-files-found: error
   publish:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    if: >-
+      always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+      && needs.ci-passed.result == 'success'
+      && ((needs.plan.outputs.mode == 'full' && needs.build.result == 'success')
+      || (needs.plan.outputs.mode == 'fast' && needs.fast-build.result == 'success' && needs.release-checks.result == 'success'))
+    needs: [plan, ci-passed, build, fast-build, release-checks]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -168,15 +324,24 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
+          pattern: GameAtelier-*
           path: bundles
           merge-multiple: true
       - name: Publish approved tag
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
+          MODE: ${{ needs.plan.outputs.mode }}
+          INSTALLER_TAG: ${{ needs.plan.outputs.installer_tag }}
         run: |
           python -c 'import json, os; assert os.environ["RELEASE_TAG"] == "v" + json.load(open(".claude-plugin/plugin.json"))["version"]'
-          gh release create "$RELEASE_TAG" bundles/* --verify-tag --title "Cobrush $RELEASE_TAG" --notes-file docs/release-notes.md
+          # 补丁版不出安装包：说明最前面指向最近一个带安装包的版本。CNB 镜像的说明取自这里。
+          if [ "$MODE" = fast ]; then
+            printf '> 本版未附桌面安装器。首次安装请从 [Cobrush %s](%s/%s/releases/tag/%s) 下载，打开后应用内更新会升到本版。\n\n' \
+              "$INSTALLER_TAG" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$INSTALLER_TAG" > notes.md
+          fi
+          cat docs/release-notes.md >> notes.md
+          gh release create "$RELEASE_TAG" bundles/* --verify-tag --title "Cobrush $RELEASE_TAG" --notes-file notes.md
   publish-desktop:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [publish, desktop]
@@ -206,12 +371,14 @@ jobs:
   # 来源、逐个平台请求整包、代码层包与各自 .sha256 的第一个字节，缺任何一个就失败，提醒补同步（不下载整个文件）。
   release-assets:
     if: always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.publish.result == 'success'
-    needs: [publish, mirror]
+    needs: [plan, publish, mirror]
     runs-on: ubuntu-latest
     steps:
       - name: Every source serves every runtime archive and its checksum
         env:
           RELEASE_TAG: ${{ github.ref_name }}
+          INSTALLER_TAG: ${{ needs.plan.outputs.installer_tag }}
+          INSTALLER_ASSETS: ${{ needs.plan.outputs.mode == 'fast' && needs.plan.outputs.installer_assets || '' }}
         run: |
           version="${RELEASE_TAG#v}"
           missing=0
@@ -222,6 +389,11 @@ jobs:
                 url="$base/download/$RELEASE_TAG/$file"
                 if curl -fsSL --retry 3 -r 0-0 -o /dev/null "$url"; then echo "ok      $url"; else echo "MISSING $url"; missing=1; fi
               done
+            done
+            # 补丁版的说明把首次安装指向这一版的安装包。
+            for file in $INSTALLER_ASSETS; do
+              url="$base/download/$INSTALLER_TAG/$file"
+              if curl -fsSL --retry 3 -r 0-0 -o /dev/null "$url"; then echo "ok      $url"; else echo "MISSING $url"; missing=1; fi
             done
           done
           exit $missing
