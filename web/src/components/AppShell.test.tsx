@@ -264,6 +264,7 @@ describe('in-app update controls', () => {
     updateServer();
     await renderUpdater();
     expect(await hoverHint(screen.getByRole('button', { name: '更新' }))).toHaveTextContent('更新到 5.130.0');
+    expect(screen.getByText('当前 5.129.0')).toBeInTheDocument();
     expect(screen.getByText('5.130.0 已就绪')).toBeInTheDocument();
     expect(screen.queryByText(/正在下载/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '更新到 5.130.0' })).toBeEnabled();

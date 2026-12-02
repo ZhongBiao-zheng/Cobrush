@@ -221,7 +221,7 @@ export function UpdateSettings() {
   return <section ref={reveal} id="updates" aria-labelledby="updates-title" className="space-y-2">
     <h2 id="updates-title" className="px-1 text-xs font-normal text-muted-foreground">版本更新</h2>
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4.5 py-3.5">
-      <div className="space-y-1"><p className="text-sm">{state?.current}</p><p className={`text-xs tabular-nums ${!ready && !progress && (status === 'blocked' || status === 'error') ? 'text-destructive' : 'text-muted-foreground'}`}>{label}</p></div>
+      <div className="space-y-1"><p className="text-sm tabular-nums">当前 {state?.current}</p><p className={`text-xs tabular-nums ${!ready && !progress && (status === 'blocked' || status === 'error') ? 'text-destructive' : 'text-muted-foreground'}`}>{label}</p></div>
       {ready
         ? <Button size="sm" disabled={state?.maintenance} onClick={update.requestApply}>更新到 {ready}</Button>
         : <Button variant="outline" size="sm" disabled={checking || status === 'checking' || status === 'downloading' || state?.maintenance} onClick={() => void update.check()}>重新检查</Button>}
