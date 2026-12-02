@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # 补丁版快速发布：复用上一版 python 层，只在 Linux 上重打程序包
