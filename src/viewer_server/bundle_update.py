@@ -13,7 +13,7 @@ import threading
 import time
 
 from character_workflow.lib.atomic_io import atomic_write_json, atomic_write_text
-from character_workflow.lib.file_lock import try_file_lock
+from character_workflow.lib.file_lock import file_lock, try_file_lock
 from viewer_server.connection_status import probe_connection_status
 from viewer_server.pid import _is_alive, read_instance, read_pid, read_port
 
@@ -213,8 +213,11 @@ def _finish(root: Path, runtime: Path, pending: dict, status: str, reason: str =
 def _block(root: Path, version: str, reason: str) -> None:
     from viewer_server.bundle_download import block_version
     block_version(root, version, reason)
+    # 保留下载器确认过的最新版与丢弃记录：丢了 latest，删不掉的旧版本会重新成为候选。
+    previous = read_json(root / "updates/state.json")
+    kept = {key: previous[key] for key in ("latest", "discarded") if key in previous}
     atomic_write_json(root / "updates/state.json", {
-        "status": "blocked", "to": version, "version": version, "reason": reason,
+        "status": "blocked", "to": version, "version": version, "reason": reason, **kept,
     })
 
 
@@ -306,6 +309,23 @@ def _read_blocked(root: Path) -> dict:
     return value
 
 
+SELECT_LOCK = "updates/select.lock"
+
+
+def _latest(root: Path) -> str | None:
+    """下载器确认过的最新版。state.json 下载时反复原子替换，Windows 上会短暂读不到：重试着读，
+    读不出时宁可不提供任何版本，也不把比最新版旧的版本当成可切换。"""
+    from character_workflow.lib.atomic_io import read_text_with_retry
+    path = root / "updates/state.json"
+    try:
+        value = json.loads(read_text_with_retry(path)).get("latest")
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeError, ValueError, AttributeError):
+        raise ValueError("更新状态 state.json 读不出") from None
+    return value if isinstance(value, str) and VERSION.fullmatch(value) else None
+
+
 def downloaded_version(root: Path, old: str) -> str | None:
     """比 `old` 新、没被拉黑、目录完整的最新已下载版本。
 
@@ -314,8 +334,8 @@ def downloaded_version(root: Path, old: str) -> str | None:
     由下载器删掉，删不掉时也不会被切上去）。
     """
     blocked = _read_blocked(root)
-    latest = read_json(root / "updates/state.json").get("latest")
-    floor = latest if isinstance(latest, str) and VERSION.fullmatch(latest) else None
+    latest = _latest(root)
+    floor = latest
     try:
         names = [folder.name for folder in (root / "versions").iterdir()]
     except OSError:
@@ -364,33 +384,40 @@ def apply_downloaded(root: Path, runtime: Path) -> bool:
     if not old:
         _record_cold(root, "skipped", old, None, "last-good 无效")
         return False
+    # 选版本与登记事务在同一把锁里，与下载器丢弃旧版本目录互斥（见 SELECT_LOCK）。
     try:
-        to = downloaded_version(root, old)
-    except ValueError as exc:
-        _record_cold(root, "skipped", old, None, str(exc))
-        return False
-    if to is None:
-        _record_cold(root, "none", old, None)
-        return False
-    if pending_update(root):
-        _record_cold(root, "skipped", old, to, "有未完成的更新事务")
-        return False
-    pid = read_pid(runtime)
-    if pid is not None and _is_alive(pid):
-        _record_cold(root, "skipped", old, to, f"服务进程 {pid} 仍在运行")
-        return False
-    if update_running(runtime):
-        _record_cold(root, "skipped", old, to, "另一个更新正在执行")
-        return False
-    update_id = uuid.uuid4().hex
-    try:
-        atomic_write_json(root / "updates/pending.json", {
-            "update_id": update_id, "from": old, "to": to, "started_at": time.time(),
-            "from_instance": None, "service_mode": False,
-        }, durable=True)
+        with file_lock(root / SELECT_LOCK):
+            try:
+                to = downloaded_version(root, old)
+            except ValueError as exc:
+                _record_cold(root, "skipped", old, None, str(exc))
+                return False
+            if to is None:
+                _record_cold(root, "none", old, None)
+                return False
+            if pending_update(root):
+                _record_cold(root, "skipped", old, to, "有未完成的更新事务")
+                return False
+            pid = read_pid(runtime)
+            if pid is not None and _is_alive(pid):
+                _record_cold(root, "skipped", old, to, f"服务进程 {pid} 仍在运行")
+                return False
+            if update_running(runtime):
+                _record_cold(root, "skipped", old, to, "另一个更新正在执行")
+                return False
+            update_id = uuid.uuid4().hex
+            try:
+                atomic_write_json(root / "updates/pending.json", {
+                    "update_id": update_id, "from": old, "to": to, "started_at": time.time(),
+                    "from_instance": None, "service_mode": False,
+                }, durable=True)
+            except OSError as exc:
+                # 事务还没建立：照常启动已确认的版本。
+                _record_cold(root, "skipped", old, to, f"写不进更新事务：{exc}")
+                return False
     except OSError as exc:
-        # 事务还没建立：照常启动已确认的版本。
-        _record_cold(root, "skipped", old, to, f"写不进更新事务：{exc}")
+        # 锁文件建不了（只读安装目录等）：照常启动已确认的版本，原因落盘。
+        _record_cold(root, "skipped", old, None, f"拿不到选版本锁：{exc}")
         return False
     code = apply_update(root, runtime, to, update_id)
     if pending_update(root).get("update_id") == update_id and _pointer(root, "last-good") == old:

@@ -19,7 +19,7 @@ from starlette.responses import JSONResponse
 
 from character_workflow.lib import data_root, data_root_move
 from character_workflow.lib.atomic_io import atomic_write_json
-from character_workflow.lib.file_lock import try_file_lock
+from character_workflow.lib.file_lock import file_lock, try_file_lock
 
 WAIT_SECONDS = 600
 UPDATING_CODE = "updating"
@@ -303,23 +303,26 @@ class UpdateController:
             with try_file_lock(self.gate.runtime / "update.lock") as acquired:
                 if not acquired:
                     raise HTTPException(409, "正在更新")
-            # 下一版还在下载不妨碍先装已就绪的版本：重启前会让下载停在断点，新版启动后续传。
-            ready = self.ready_version()
-            if ready is None:
-                raise HTTPException(409, "新版尚未准备好")
-            if confirmed is not None and confirmed != ready:
-                # 确认框打开后后台又准备好了更新的版本：不替用户换版本，让界面按新状态重新确认。
-                raise HTTPException(409, "新版本已更新，请重新确认")
-            state = {"to": ready}
-            self.target = ready
-            self.update_id = uuid.uuid4().hex
-            self.cancelled = asyncio.Event()
-            self.restart_started_at = None
-            atomic_write_json(self.root / "updates/pending.json", {
-                "update_id": self.update_id, "from": self.current, "to": state["to"],
-                "started_at": time.time(), "phase": "waiting", "from_instance": self.instance_id,
-                "service_mode": os.environ.get("GAME_ATELIER_SERVICE") == "1",
-            })
+            from viewer_server.bundle_update import SELECT_LOCK
+            # 选版本与登记事务在同一把锁里：下载器丢弃旧版本目录时也拿这把锁，看到 pending.json
+            # 就不动目录，不会删掉用户刚点了「更新」的那个版本。
+            with file_lock(self.root / SELECT_LOCK):
+                ready = self.ready_version()
+                if ready is None:
+                    raise HTTPException(409, "新版尚未准备好")
+                if confirmed is not None and confirmed != ready:
+                    # 确认框打开后后台又准备好了更新的版本：不替用户换版本，让界面按新状态重新确认。
+                    raise HTTPException(409, "新版本已更新，请重新确认")
+                state = {"to": ready}
+                self.target = ready
+                self.update_id = uuid.uuid4().hex
+                self.cancelled = asyncio.Event()
+                self.restart_started_at = None
+                atomic_write_json(self.root / "updates/pending.json", {
+                    "update_id": self.update_id, "from": self.current, "to": state["to"],
+                    "started_at": time.time(), "phase": "waiting", "from_instance": self.instance_id,
+                    "service_mode": os.environ.get("GAME_ATELIER_SERVICE") == "1",
+                })
             atomic_write_json(self.gate.runtime / "maintenance", {"update_id": self.update_id})
             self.gate.maintenance = True
             self.phase = "waiting"

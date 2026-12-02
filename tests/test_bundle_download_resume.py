@@ -287,3 +287,82 @@ def test_ready_version_kept_while_the_newer_release_cannot_be_downloaded(feed):
     assert result["status"] == "error" and "5.129.1" in result["reason"]
     assert (root / "versions/5.128.5").is_dir()
     assert downloaded_version(root, "5.128.0") == "5.128.5"
+
+
+def test_source_reporting_an_older_latest_keeps_the_newer_download(feed, monkeypatch):
+    """镜像暂时回退、报了更旧的最新版：已经开始的更新版本断点和记录都不动。"""
+    root, _data, _options, _ranges = feed
+    newer = root / "updates" / "GameAtelier-5.130.0-linux-x64.tar.gz.part"
+    newer.write_bytes(b"x" * 100)
+    newer.with_name(newer.name + ".json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(download, "latest_version", lambda: "5.129.0")
+
+    result = download.BundleDownloader(root, "5.129.0").check()
+
+    assert result["status"] == "idle"
+    assert newer.exists() and newer.with_name(newer.name + ".json").exists()
+
+
+def test_latest_temporarily_missing_keeps_its_partial(feed):
+    root, data, _options, _ranges = feed
+    part = root / "updates" / (ASSET + ".part")
+    part.write_bytes(data[:1000])
+    (root.parent / "feed/download/v5.129.1" / (ASSET + ".sha256")).unlink()
+
+    result = download.BundleDownloader(root, "5.129.0").check()
+
+    assert result["status"] == "error" and "5.129.1" in result["reason"]
+    assert part.stat().st_size == 1000
+
+
+def test_orphan_part_record_of_an_old_version_is_cleaned(feed):
+    root, _data, _options, _ranges = feed
+    _older_install(root)
+    record = root / "updates" / "GameAtelier-5.128.5-linux-x64.tar.gz.part.json"
+    record.write_text("{}", encoding="utf-8")
+
+    result = download.BundleDownloader(root, "5.128.0").check()
+
+    assert result["status"] == "ready" and not record.exists()
+    assert [d["version"] for d in result["discarded"]] == ["5.128.5"]
+
+
+def test_newer_release_during_a_download_is_chased_in_the_same_check(tmp_path, monkeypatch):
+    monkeypatch.setattr(download, "_platform_name", lambda: "linux-x64")
+    (tmp_path / "updates").mkdir()
+    releases = iter(["5.129.1", "5.129.2", "5.129.2"])
+    monkeypatch.setattr(download, "latest_version", lambda: next(releases))
+    prepared = []
+
+    def prepare(self, latest, retry):
+        prepared.append(latest)
+        self._confirmed = latest
+        return self._state("ready", latest)
+    monkeypatch.setattr(download.BundleDownloader, "_prepare", prepare)
+
+    result = download.BundleDownloader(tmp_path, "5.129.0").check()
+
+    assert prepared == ["5.129.1", "5.129.2"]
+    assert result["to"] == "5.129.2"
+
+
+def test_unreadable_state_offers_no_version(feed):
+    """state.json 读不出时不知道最新版是哪个：宁可不提供，也不把可能过时的版本当成可切换。"""
+    from viewer_server.bundle_update import downloaded_version
+    root, _data, _options, _ranges = feed
+    _older_install(root)
+    _ready_version(root, "5.128.5")
+    (root / "updates/state.json").write_text("{not json", encoding="utf-8")
+    with pytest.raises(ValueError):
+        downloaded_version(root, "5.128.0")
+
+
+def test_blocking_a_failed_switch_keeps_the_confirmed_latest(tmp_path):
+    from viewer_server import bundle_update
+    (tmp_path / "updates").mkdir()
+    (tmp_path / "updates/state.json").write_text(json.dumps(
+        {"status": "ready", "latest": "5.129.1", "discarded": [{"version": "5.128.5"}]}), encoding="utf-8")
+    bundle_update._block(tmp_path, "5.129.1", "新版未能启动")
+    state = json.loads((tmp_path / "updates/state.json").read_text(encoding="utf-8"))
+    assert state["status"] == "blocked" and state["latest"] == "5.129.1"
+    assert state["discarded"] == [{"version": "5.128.5"}]

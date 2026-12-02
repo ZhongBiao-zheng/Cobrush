@@ -24,7 +24,7 @@ APP = f"GameAtelier-{NEW}-linux-x64-app.tar.gz"
 EXECUTABLE = "python.exe" if os.name == "nt" else "bin/python3"
 # 两个版本的 python 层内容相同（同一份随机字节），代码层不同。
 BIG = os.urandom(200_000)
-BOOKKEEPING = {"state.json", "download.lock", "blocked.lock", "blocked.json"}
+BOOKKEEPING = {"state.json", "download.lock", "blocked.lock", "blocked.json", "select.lock"}
 
 
 def _payload(folder: Path, version: str, *, python_extra: bytes = b"") -> Path:
@@ -305,3 +305,20 @@ def test_cancel_while_copying_python_keeps_the_app_layer(layered, monkeypatch):
     assert not (root / "versions" / NEW).exists()
     assert (root / "updates" / APP).is_file()
     assert not list((root / "updates").glob("*.staging"))
+
+
+def test_ready_older_version_still_serves_as_python_donor_before_it_is_removed(layered):
+    """当前版本的 python 层不同，只有已就绪的旧版与最新版相同：先从它复制，再把它删掉。"""
+    root, publish, hits, _ = layered
+    shutil.copytree(_payload(root.parent / "current", "5.128.0", python_extra=b"# older\n"),
+                    root / "versions/5.128.0", symlinks=True)
+    for pointer in ("current", "last-good"):
+        (root / pointer).write_text("5.128.0", encoding="utf-8")
+    publish()
+
+    result = download.BundleDownloader(root, "5.128.0").check()
+
+    assert result["status"] == "ready" and result["layer"] == "app"
+    assert _archives(hits) == [APP]
+    assert not (root / "versions" / OLD).exists()
+    assert [d["version"] for d in result["discarded"]] == [OLD]

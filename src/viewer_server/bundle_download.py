@@ -298,6 +298,7 @@ class BundleDownloader:
         self.cancel = threading.Event()
         self.latest: str | None = None
         self.discarded: list[dict] = []
+        self._confirmed: str | None = None
 
     def state(self) -> dict:
         return _read_json(self.updates / "state.json") or {
@@ -320,9 +321,13 @@ class BundleDownloader:
     def _partials(self, target_platform: str) -> dict[str, list[Path]]:
         """updates/ 里已下了一部分的版本 → 它的 .part 文件（整包、代码层包）。"""
         found: dict[str, list[Path]] = {}
-        for part in self.updates.glob("*" + PART_SUFFIX):
+        # 只有记录、没有字节的 .part.json（首个请求就失败）也算，丢弃时一起清掉。
+        candidates = {*self.updates.glob("*" + PART_SUFFIX),
+                      *(record.with_name(record.name.removesuffix(".json"))
+                        for record in self.updates.glob("*" + PART_SUFFIX + ".json"))}
+        for part in sorted(candidates):
             match = re.search(r"(\d+\.\d+\.\d+)", part.name)
-            if not (match and VERSION.fullmatch(match.group(1)) and part.is_file()):
+            if not (match and VERSION.fullmatch(match.group(1))):
                 continue
             names = {asset_name(match.group(1), target_platform, layer=layer) + PART_SUFFIX
                      for layer in ("full", "app")}
@@ -532,47 +537,62 @@ class BundleDownloader:
         except (OSError, ValueError):
             pass
 
-    def _drop_partials_except(self, keep: str | None, reason: str) -> None:
+    def _drop_partials(self, unwanted, reason: str) -> None:
         for version, parts in self._partials(_platform_name()).items():
-            if version == keep:
+            if not unwanted(version):
                 continue
             for part in parts:
                 self._drop_partial(part)
             self._note(version, "未下完的安装包", reason)
 
     def _confirm_latest(self, version: str) -> None:
-        """最新版的安装包能下载：丢掉其他版本的半截下载，以及已下好、比它旧的版本目录。"""
-        if self.latest == version:
+        """最新版的安装包能下载：先把它记进 state.json（「可更新」与冷启动从此不认更旧的版本），
+        再丢掉其他版本的半截下载。已下好的旧版本目录留到这轮检查结束再删（_discard_stale_versions），
+        分层更新可能正要从它复制 python 目录。"""
+        if self._confirmed == version:
             return
-        from viewer_server.bundle_update import version_key
+        self._confirmed = version
         self.latest = version
-        reason = f"已改下最新版 {version}"
-        self._drop_partials_except(version, reason)
-        if (self.updates / "pending.json").exists():
-            return  # 正在切换到某个已就绪版本：不动版本目录，下一次检查再清
+        self._state("downloading", version)
+        self._drop_partials(lambda v: v != version, f"已改下最新版 {version}")
+
+    def _discard_stale_versions(self) -> None:
+        """删掉比已确认最新版旧、比当前版本新的版本目录。正在切换（pending.json）时不动，下一轮再清；
+        与选版本、登记事务同一把锁（bundle_update.SELECT_LOCK）。"""
+        from viewer_server.bundle_update import SELECT_LOCK, version_key
+        latest = self.latest
+        if not latest:
+            return
+        reason = f"已改下最新版 {latest}"
         pointers = set()
         for name in ("current", "last-good", "previous"):
             try:
                 pointers.add((self.root / name).read_text(encoding="utf-8").strip())
             except (OSError, UnicodeError):
                 pass
-        try:
-            folders = list((self.root / "versions").iterdir())
-        except OSError:
-            folders = []
-        for folder in folders:
-            name = folder.name
-            if (not VERSION.fullmatch(name) or name in pointers or folder.is_symlink()
-                    or not version_key(self.current) < version_key(name) < version_key(version)):
-                continue
-            # 先整体挪出再删：中途退出也不会留下删了一半、看起来完整的版本目录。
-            aside = self.updates / f"{name}.discard"
+        moved = []
+        with file_lock(self.root / SELECT_LOCK):
+            if (self.updates / "pending.json").exists():
+                return
             try:
-                shutil.rmtree(aside, ignore_errors=True)
-                folder.replace(aside)
-            except OSError as error:
-                self._note(name, "已下好的版本", f"{reason}；删除失败（{error}），不再提供")
-                continue
+                folders = list((self.root / "versions").iterdir())
+            except OSError:
+                folders = []
+            for folder in folders:
+                name = folder.name
+                if (not VERSION.fullmatch(name) or name in pointers or folder.is_symlink()
+                        or not version_key(self.current) < version_key(name) < version_key(latest)):
+                    continue
+                # 先整体挪出再删：中途退出也不会留下删了一半、看起来完整的版本目录。
+                aside = self.updates / f"{name}.discard"
+                try:
+                    shutil.rmtree(aside, ignore_errors=True)
+                    folder.replace(aside)
+                except OSError as error:
+                    self._note(name, "已下好的版本", f"{reason}；暂时删不掉（{error}），不再提供，下次再删")
+                    continue
+                moved.append((name, aside))
+        for name, aside in moved:
             shutil.rmtree(aside, ignore_errors=True)
             self._note(name, "已下好的版本", reason)
 
@@ -588,6 +608,8 @@ class BundleDownloader:
                 self.discarded = [d for d in previous["discarded"] if isinstance(d, dict)][-10:]
             for aside in self.updates.glob("*.discard"):
                 shutil.rmtree(aside, ignore_errors=True)  # 上次删到一半退出留下的
+            from viewer_server.bundle_update import version_key
+            self._confirmed = None
             self._state("checking")
             try:
                 latest = latest_version()
@@ -595,10 +617,31 @@ class BundleDownloader:
                     raise ValueError("当前版本无效。")
             except (OSError, ValueError, http.client.HTTPException) as error:
                 return self._state("error", reason=str(error))
-            state = self._prepare(latest, retry_blocked)
-            if state["status"] == "missing":
-                state = self._state("error", latest, reason=f"新版 {latest} 的安装包暂时下载不到，稍后会再检查。")
-            return state
+            try:
+                # 慢速下载期间可能又发了新版：下完后再问一次，有更新的就接着追，最多三轮。
+                for _ in range(3):
+                    state = self._prepare(latest, retry_blocked)
+                    if state["status"] != "ready" or self.cancel.is_set() or self._confirmed is None:
+                        break  # 这轮没下载任何东西（已是最新或已就绪）：不用再问
+                    try:
+                        newer = latest_version()
+                    except (OSError, ValueError, http.client.HTTPException):
+                        break
+                    if version_key(newer) <= version_key(latest):
+                        break
+                    latest = newer
+                if state["status"] == "missing":
+                    state = self._state("error", latest,
+                                        reason=f"新版 {latest} 的安装包暂时下载不到，稍后会再检查。")
+            finally:
+                try:
+                    self._discard_stale_versions()
+                except OSError as error:
+                    self._note(self.latest or "", "已下好的版本", f"清理失败（{error}），下次再试")
+            return self.state() if state["status"] == "downloading" else self._state(
+                state["status"], state.get("to"), size=state.get("bytes", 0),
+                total=state.get("total", 0), reason=state.get("reason", ""),
+                layer=state.get("layer", ""))
 
     def _prepare(self, latest: str, retry_blocked: bool) -> dict:
         from viewer_server.bundle_update import downloaded_version
@@ -610,8 +653,9 @@ class BundleDownloader:
             blocked = _read_json(self.updates / "blocked.json")
             floor = max((v for v in (self.current, ready) if v), key=version_key)
             if version_key(latest) <= version_key(floor):
-                # 已是最新（或最新版已就绪）：其他版本的半截下载用不上了。
-                self._drop_partials_except(None, f"{floor} 已是最新")
+                # 已是最新（或最新版已就绪）：不比它新的半截下载用不上了。更新源暂时报了更旧的版本
+                # （镜像回退）时，不动比它新的断点和记录。
+                self._drop_partials(lambda v: version_key(v) <= version_key(floor), f"{floor} 已是最新")
                 return self._state("ready", ready) if ready else self._state("idle")
             version = latest
             if version in blocked and not retry_blocked:
@@ -671,8 +715,7 @@ class BundleDownloader:
         except DownloadCancelled:
             return self.state()
         except ReleaseMissing:
-            for part in self._partials(_platform_name()).get(version, []):
-                self._drop_partial(part)
+            # 最新版暂时下载不到（刚发布还没传完、镜像延迟）：断点留着，下次接着下。
             return self._state("missing", version)
         except (OSError, ValueError, http.client.HTTPException,
                 tarfile.TarError, zipfile.BadZipFile) as error:
