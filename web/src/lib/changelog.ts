@@ -32,6 +32,12 @@ export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = {
 
 /** 新版在前，最新日志必须覆盖插件当前版本。 */
 export const CHANGELOG: ChangelogEntry[] = [
+  { version: '5.150.0', date: '2026-12-02', headline: '更新变小变快，看得到进度；模型公告可以左右翻', changes: [
+    { kind: 'feat', text: '客户端更新只下载改动的代码，平时约 13 MB（原来约 130 MB）；装上这一版后的下一次更新开始生效。' },
+    { kind: 'feat', text: '下载新版时顶栏显示进度和剩余时间；断网或关掉客户端后会接着下，不再从头开始。' },
+    { kind: 'feat', text: '更新日志顶部的模型公告可以左右切换，版本更新单独列在下面。' },
+    { kind: 'fix', text: '首页小球在 Windows 上两只眼睛不再一大一小。' },
+  ] },
   { version: '5.149.0', date: '2026-12-02', headline: '客户端有了存储设置，外部工具单独成页，更新不再卡在旧版本', changes: [
     { kind: 'feat', text: '客户端新增「设置 → 存储」：查看和切换数据目录（可以把当前数据复制过去）、更改下载目录、查看占用并清理缓存。' },
     { kind: 'feat', text: '设置新增「外部工具」页，即梦智能超清的密钥移到这里（设置 → 外部工具）。' },
