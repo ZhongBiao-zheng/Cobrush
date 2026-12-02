@@ -38,7 +38,10 @@ def parse_version(text: str) -> tuple[int, int, int]:
 
 
 def glob_regex(pattern: str) -> re.Pattern:
-    """GitHub 路径过滤语法：`**` 跨目录，`*` 与 `?` 不跨 `/`。"""
+    """GitHub 路径过滤语法：`**` 跨目录，`*` 与 `?` 不跨 `/`。字符组、`+` 等没实现，ci.yml 用到时直接报错，
+    不按字面量误判（误判会让门禁借用更早的 CI）。"""
+    if any(char in pattern for char in "[]+"):
+        raise ValueError(f"ci.yml 的路径规则用了未支持的语法：{pattern}")
     out = ""
     index = 0
     while index < len(pattern):
@@ -145,10 +148,17 @@ def blocker_reasons(tag: str, blockers: list[str]) -> list[str]:
     return reasons
 
 
+def _gh(path: str):
+    return json.loads(subprocess.run(["gh", "api", path], check=True, capture_output=True,
+                                     text=True, encoding="utf-8").stdout)
+
+
 def releases(repo: str) -> list[dict]:
-    out = subprocess.run(["gh", "api", f"repos/{repo}/releases?per_page=30"], check=True,
-                         capture_output=True, text=True, encoding="utf-8").stdout
-    return [item for item in json.loads(out) if not item["draft"] and not item["prerelease"]]
+    """已发布的 Release，GitHub 标为 latest 的排第一（客户端查的就是它，版本号可能换过号段），其余按发布时间倒序。"""
+    latest_tag = _gh(f"repos/{repo}/releases/latest")["tag_name"]
+    published = [item for item in _gh(f"repos/{repo}/releases?per_page=100")
+                 if not item["draft"] and not item["prerelease"]]
+    return sorted(published, key=lambda r: r["tag_name"] != latest_tag)
 
 
 def asset_names(release: dict) -> set[str]:
@@ -160,16 +170,15 @@ def full_archives(version: str) -> list[str]:
 
 
 def latest(published: list[dict]) -> dict | None:
-    candidates = [r for r in published if VERSION.fullmatch(r["tag_name"].removeprefix("v"))]
-    return max(candidates, key=lambda r: parse_version(r["tag_name"]), default=None)
+    """published 已按 releases() 排好：第一个就是 GitHub 的 latest。"""
+    return published[0] if published else None
 
 
 def installer_release(published: list[dict]) -> dict | None:
     """最近一个带桌面安装器（dmg 与 setup.exe）的版本：补丁版的说明指向它。"""
-    candidates = [r for r in published if VERSION.fullmatch(r["tag_name"].removeprefix("v"))
-                  and any(n.endswith(".dmg") for n in asset_names(r))
-                  and any(n.endswith("-setup.exe") for n in asset_names(r))]
-    return max(candidates, key=lambda r: parse_version(r["tag_name"]), default=None)
+    return next((r for r in published
+                 if any(n.endswith(".dmg") for n in asset_names(r))
+                 and any(n.endswith("-setup.exe") for n in asset_names(r))), None)
 
 
 def decide(*, sha: str, version: str, mode: str, event: str, published: list[dict]) -> dict:
@@ -194,10 +203,9 @@ def decide(*, sha: str, version: str, mode: str, event: str, published: list[dic
     else:
         tag = previous["tag_name"]
         result["previous"] = tag
-        older = parse_version(tag) < parse_version(version)
-        rebuild = event == "workflow_dispatch" and parse_version(tag) == parse_version(version)
-        if not (older or rebuild):
-            reasons.append(f"规则「上一版必须更旧」：{tag} 不比 {version} 旧")
+        # 祖先关系就说明上一版更旧；不比版本号大小（号段可能换过，例如 5.150 → 0.5）。
+        if tag == "v" + version and event != "workflow_dispatch":
+            reasons.append(f"规则「上一版不能是本版」：{tag} 已发布")
         elif subprocess.run(["git", "merge-base", "--is-ancestor", tag, sha], cwd=REPO).returncode:
             reasons.append(f"规则「上一版必须是本提交的祖先」：{tag} 不是")
         else:

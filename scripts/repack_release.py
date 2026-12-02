@@ -122,6 +122,8 @@ def _repack_tar(previous: Path, archive: Path, stage: Path, version: str, manife
             if kind in ("pointer", "drop"):
                 continue
             entry = copy.copy(member)
+            # 长路径记在 PAX 头的 path / linkpath 里，写出时会盖掉改过的 name / linkname，删掉让它按新名字重写。
+            entry.pax_headers = {k: v for k, v in member.pax_headers.items() if k not in ("path", "linkpath")}
             data = None
             if kind == "python":
                 entry.name = prefix + relative

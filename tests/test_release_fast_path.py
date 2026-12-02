@@ -239,7 +239,34 @@ def test_previous_release_missing_an_archive_falls_back(history):
 
 
 def test_installer_link_points_to_the_newest_release_with_installers():
-    published = [_release("v5.139.0", installers=True), _release("v5.140.0", installers=True),
-                 _release("v5.140.1", installers=False)]
-    assert release_plan.installer_release(published)["tag_name"] == "v5.140.0"
-    assert release_plan.latest(published)["tag_name"] == "v5.140.1"
+    # releases() 的顺序：GitHub latest 在前，其余按发布时间倒序（号段可能换过，不按版本号大小排）。
+    published = [_release("v0.5.134", installers=False), _release("v5.150.2", installers=True),
+                 _release("v5.150.0", installers=True)]
+    assert release_plan.installer_release(published)["tag_name"] == "v5.150.2"
+    assert release_plan.latest(published)["tag_name"] == "v0.5.134"
+
+
+def test_unsupported_ci_path_syntax_fails_loudly():
+    with pytest.raises(ValueError):
+        release_plan.glob_regex("docs/*.jsx?[ab]")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the pipeline repacks on Linux")
+def test_tar_repack_renames_long_paths_stored_in_pax_headers(tmp_path, fake_code):
+    folder = _previous_tree(tmp_path / "old")
+    deep = folder / f"versions/{OLD}/python/lib/site-packages/{'x' * 90}"
+    deep.mkdir(parents=True)
+    (deep / "mod.so").write_bytes(b"binary")
+    (deep / "alias.so").symlink_to("mod.so")
+    payload = folder / f"versions/{OLD}"
+    (payload / python_layer.MANIFEST).write_bytes(python_layer.build_manifest(payload))
+    previous = tmp_path / f"GameAtelier-{OLD}-macos-arm64.tar.gz"
+    with tarfile.open(previous, "w:gz", format=tarfile.PAX_FORMAT) as out:
+        out.add(folder, folder.name)
+    with tarfile.open(previous) as old:
+        assert "path" in old.getmember(f"GameAtelier/versions/{OLD}/python/lib/site-packages/{'x' * 90}/mod.so").pax_headers
+    archive = repack_release.repack(previous, tmp_path / "out", "macos-arm64")
+    with tarfile.open(archive) as bundle:
+        assert not any(f"/{OLD}" in name for name in bundle.getnames())
+    staged = download.extract_version(archive, tmp_path / "staged", NEW)
+    assert (staged / f"python/lib/site-packages/{'x' * 90}/mod.so").read_bytes() == b"binary"

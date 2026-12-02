@@ -25,11 +25,13 @@ status: proposed
   - 于是 python 层的输入（`uv.lock`、`pyproject.toml`、`.python-version`、`scripts/build_release.py`、`release.yml` 里的 uv 版本）、启动与更新（`scripts/bootstrap.py`）、外壳与安装包（`desktop/**`、`scripts/build_desktop.py`）、平台脚本、`.gitattributes`、workflow 都自动走完整流程。新加的顶层文件默认也走完整流程。
 - 另外两条否决：P 缺任何一个平台的整包；重新导出的 `requirements.txt` 与 P 包里的不同。
 - 只按改动范围判定（不看版本号）做不到：同样只改 `src/` 的提交，可能是修复也可能是新功能，脚本分不出来；功能版还要借完整流程刷新安装包。
-- `workflow_dispatch` 有 `mode` 输入（`auto` / `full` / `fast`），可以强制走某一条。
+- `workflow_dispatch` 有 `mode` 输入（`auto` / `full` / `fast`），可以强制走某一条；tag 推送没有输入，仓库变量 `RELEASE_MODE=full` 让重跑的 tag 改走完整流程（快速通道因依赖导出与上一版不同而失败时的出口，正常不会出现：依赖、打包脚本、uv 版本的改动已被白名单挡在外面）。
+- 「上一版」取 GitHub 标为 latest 的那个（客户端查的也是它），只要求是本提交的祖先，不比版本号大小：版本号段可能换过（0.5.x 过渡）。
 
 ### 2. 门禁：发版提交认它前面那个代码提交的 CI
 
 - 补丁版：从 tag 提交沿第一父提交往回走，跳过「只改发版文件或 CI 不跑的纯文档」的提交，停在第一个改了别的东西的提交 C。发版文件是 `plugin.json`（只允许 `version` 字段变）、`web/src/lib/changelog.ts`、`web/dist/**`；纯文档按 `ci.yml` 自己的 `paths` 规则判（运行时读 ci.yml，不另抄一份）。
+- 借用 C 的 CI 时，tag 提交本身必须已在 main 上（GitHub compare 为 identical 或 behind），否则拒绝：防止从 main 分出去只改版本号直接推 tag。
 - C 在 main 上有 ci.yml 与 ci-windows.yml 运行时，按原规则逐 job 查（没跑完就等）；没有（代码和发版提交一起推的）就退回原规则，等 tag 提交自己的 CI。所以想要快，代码先推、CI 绿了再做发版提交。
 - 发版提交本身不再等 CI，但只要门禁认的不是 tag 提交（补丁版，不论走哪条打包路线），它改的东西就在流水线里当场查：一个 Linux job 跑更新日志相关 vitest、clean build 后比对 `web/dist`、`check_plugin.py`，约 2 分钟，与打包并行。
 - 功能版不变：等 tag 提交自己的 CI。
@@ -76,6 +78,19 @@ status: proposed
 ## 独立方案对比
 
 Gemini 按同样的事实独立出了一份方案（`.scratch/patch-fast-release/`，本地），主体一致（Linux 单机重打包、复用祖先提交 CI、不出安装包）。采纳：改动范围用白名单而非黑名单；Windows / macOS 发布后补跑真机冒烟；CNB 说明链 CNB 域名；补丁版校验被引用的安装包仍可下载。未采纳：构建与发布并成一个 job 省产物中转（约 1 分钟，换来写权限落在跑构建的 job 上）；README 直链安装包（每个功能版都要改 README）；在 `make release` 里写 `[full-release]` 提交标记（`workflow_dispatch mode=full` 已够用）。
+
+## 审查
+
+Codex 只读审查（`.scratch/patch-fast-release/codex-review.md`，本地）的结论逐条复现后处理：
+
+- tar 长路径存在 PAX 头的 `path` 里，只改 `TarInfo.name` 会被它盖回旧版本目录（5.150.0 macOS 整包里 3845 个文件是这样）：复制时去掉 `path` / `linkpath`，加了长路径回归测试，去掉修复时测试失败。
+- 补丁版退回完整流程时门禁仍认代码提交，发版提交没人查：`release-checks` 改为只要门禁没认 tag 提交就跑，`publish` 要求它成功。
+- `publish-desktop` 的隐式 `success()` 会因为 fast-build 被跳过而跳过，功能版安装包不上传：改为显式 `always()` 加结果判断。
+- Windows 上写的 `.sha256` 是 CRLF，Ubuntu 22.04 的 `sha256sum -c` 校验失败：下载后去掉 `\r` 再校验；`write_checksum` 改为固定写 LF。
+- tag 提交不在 main 上也能借祖先的 CI：加 compare 检查。
+- 「上一版」按版本号取最大会在 0.5.x 换号段后选错：改用 GitHub latest，祖先关系代替版本比较；安装包版本按发布时间找，查 100 条。
+- 路径规则用到字符组、`+` 时本地匹配会误判：遇到直接报错。
+- 未改：直接手动运行 `sync-cnb.yml` 会推 CNB，这个入口在本次之前就有，用于补同步，不在本方案范围。
 
 ## 代价
 
