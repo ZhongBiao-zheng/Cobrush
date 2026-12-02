@@ -33,3 +33,12 @@ status: accepted
 - 每个版本多存三个约 13 MiB 的产物（GitHub 与 CNB 各一份）。
 - 换 uv 版本、改 `PYTHON_VERSION` 或依赖都会让所有用户下一次更新重新下载整包；锁定版本就是为了让这件事只在有意升级时发生。
 - 组装要读一遍本机约 380 MB 的 python 目录（macOS 本机含启动探测共 3.6 秒）。
+
+## 补充：现场编译的扩展（2026-12-02）
+
+5.151.0 的 Windows python 层和 5.150.2 不同，依赖与解释器版本都没变，Windows 用户退回下载整包。两份清单 10883 个文件里只差 `crcmod`（`oss2` 的依赖，Windows 上没有现成 wheel，每次在 runner 上编译）的 `.pyd` 与 RECORD；两次独立编译的 `.pyd` 只差 PE 头和调试目录里的两处时间戳。前几版碰巧都复用了 uv 缓存里同一份编译产物，这一版缓存键换了一份。
+
+- `build_release.py` 在 Windows 上给编译器和链接器加 `/Brepro`（`CL` / `LINK` 环境变量），去掉时间戳；windows-latest 上两次独立编译逐字节相同。编译器版本变了仍会变，属于少见的有意变化。
+- `release.yml` 完整构建的 uv 缓存只跟 `uv.lock` 变（`cache-dependency-glob: uv.lock`）。
+- 完整构建后 `scripts/check_python_layer.py` 拿本次清单和上一个正式版同平台的代码层包比：`uv.lock` 与 `PYTHON_VERSION` 都没变而摘要变了，打 warning、写进 run 摘要并列出变化的文件，不挡发布。
+- 加上 `/Brepro` 后第一次完整构建的 Windows python 层会再变一次（时间戳归零），Windows 用户那一次更新仍下整包，之后稳定。

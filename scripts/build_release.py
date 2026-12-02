@@ -129,12 +129,19 @@ def install_python(output: Path, requirements: Path) -> Path:
     target = output / "python-build" / "python"
     shutil.copytree(runtime, target, symlinks=True)
     python = target / ("python.exe" if os.name == "nt" else "bin/python3")
+    env = dict(os.environ)
+    if os.name == "nt":
+        # 没有现成 wheel、在本机现场编译的扩展（如 oss2 依赖的 crcmod），MSVC 默认把编译时间写进 PE 头，
+        # 每编一次字节都不同，python 层随之变化，用户更新就会退回下载整包。/Brepro 去掉时间戳，
+        # 同一份源码与编译器编出相同的字节（2026-12-02 在 windows-latest 上两次独立编译实测一致）。
+        for name in ("CL", "LINK"):
+            env[name] = f"{env.get(name, '')} /Brepro".strip()
     subprocess.run([
         # 仅修改已复制进包的解释器；uv 的受管解释器原件保持不动。
         "uv", "pip", "install", "--python", str(python), "--break-system-packages",
         "--require-hashes",
         "-r", str(requirements),
-    ], cwd=REPO, check=True)
+    ], cwd=REPO, check=True, env=env)
     return target
 
 

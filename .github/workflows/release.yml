@@ -124,11 +124,19 @@ jobs:
       - uses: actions/checkout@v4
       # uv 版本决定解释器的具体构建（scripts/build_release.py 的 PYTHON_VERSION 同时写死补丁版本）。
       # 换 uv 版本可能让 python 层变化，用户下一次更新就要重新下载整包，升级时有意为之。
+      # uv 缓存里有现场编译出的 wheel（如 Windows 上的 crcmod）。缓存只跟 uv.lock 变：依赖不变就复用同一份，
+      # 不因无关文件换缓存键而换一份编译产物（ADR-0046）。
       - uses: astral-sh/setup-uv@v6
         with:
           version: "0.13.12"
+          cache-dependency-glob: uv.lock
       - name: Build from locked dependencies and committed UI
         run: uv run --no-project python scripts/build_release.py --output release-build --platform ${{ matrix.platform }}
+      # 依赖没变而 python 层变了，用户这次更新会退回下载整包：报 warning 并写进 run 摘要，不挡发布。
+      - name: Compare python layer with previous release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-project python scripts/check_python_layer.py --output release-build --platform ${{ matrix.platform }}
       - name: Smoke relocated archive without system tools
         shell: bash
         run: |
