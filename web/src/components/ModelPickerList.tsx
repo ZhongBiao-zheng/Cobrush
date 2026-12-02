@@ -99,6 +99,8 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
           const { key: channel, model: channelModel } = routeChannel(choice.key, choice.model);
           const jimeng = channel.provider === 'jimeng_cli';
           const vipOnly = jimeng && jimengModelVipOnly(isVip, group.kind, channelModel.id);
+          // 不可选时图标与文字置灰，「需会员」标签保持正常对比度：不悬停也能看出原因。
+          const dim = vipOnly ? 'opacity-50' : undefined;
           const subscription = channel.provider === 'chatgpt';
           // 自定义接口（ADR-0036）：名字常与内置模型相同，标出供应商与「自定义」；目录简介描述的是内置模型，不显示。
           const custom = choice.model.declared != null;
@@ -114,14 +116,14 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
             tabIndex={selected === id || (!flat.some(item => `${item.key.alias}:${item.model.id}` === selected) && flat[0] === choice) ? 0 : -1}
             onClick={() => { if (!vipOnly) onSelect(choice); }}
             className={cn('flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left transition-colors duration-150 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary aria-selected:bg-secondary aria-selected:ring-1 aria-selected:ring-inset aria-selected:ring-primary/60',
-              vipOnly && 'cursor-not-allowed opacity-50 hover:bg-transparent')}>
-            <span className={selected === id ? 'text-foreground' : 'text-muted-foreground'}>{local ? <WorkflowIcon size="lg" aria-hidden /> : <ModelBrandIcon brand={modelBrand(choice.model.id)} size="lg" />}</span>
+              vipOnly && 'cursor-not-allowed hover:bg-transparent')}>
+            <span className={cn(selected === id ? 'text-foreground' : 'text-muted-foreground', dim)}>{local ? <WorkflowIcon size="lg" aria-hidden /> : <ModelBrandIcon brand={modelBrand(choice.model.id)} size="lg" />}</span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium">{modelDisplayName(choice.model)}</span>
-              {custom && <span className="mt-1 block truncate text-xs text-muted-foreground">自定义 · {channel.alias}</span>}
-              {entry && !subscription && <span className="mt-1 block line-clamp-2 text-xs text-muted-foreground">{entry.description}</span>}
+              <span className={cn('block truncate text-sm font-medium', dim)}>{modelDisplayName(choice.model)}</span>
+              {custom && <span className={cn('mt-1 block truncate text-xs text-muted-foreground', dim)}>自定义 · {channel.alias}</span>}
+              {entry && !subscription && <span className={cn('mt-1 block line-clamp-2 text-xs text-muted-foreground', dim)}>{entry.description}</span>}
               {(seconds != null || cost != null || jimeng || subscription || local || custom) && <span className="mt-2 flex justify-between gap-2 text-xs tabular-nums text-muted-foreground">
-                {seconds != null && <MetaTag>{formatModelDuration(seconds)}</MetaTag>}
+                {seconds != null && <MetaTag className={dim}>{formatModelDuration(seconds)}</MetaTag>}
                 {jimeng ? <MetaTag className="ml-auto">{vipOnly ? '需会员' : '即梦积分'}</MetaTag> : local ? <MetaTag className="ml-auto">本机</MetaTag> : subscription ? <MetaTag className="ml-auto">订阅</MetaTag> : custom && cost == null ? <MetaTag className="ml-auto">未计价</MetaTag> : cost != null && <MetaTag className="ml-auto">{formatGenerationCost(cost)}{costUnit}</MetaTag>}
               </span>}
             </span>
