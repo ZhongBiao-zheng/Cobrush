@@ -1,3 +1,4 @@
+import { Button } from '@/components/ui/button';
 import { LoadingIcon, WarningIcon } from '@/components/ui/icons';
 
 import {
@@ -15,6 +16,8 @@ interface ConfirmDialogProps {
   open: boolean;
   loading?: boolean;
   disabled?: boolean;
+  /** 条件不满足、点了也不会执行（如积分不足）：确认按钮换成禁用的次级按钮，不再显示主色。 */
+  unavailable?: boolean;
   cancelDisabled?: boolean;
   title: string;
   message: string;
@@ -28,7 +31,7 @@ interface ConfirmDialogProps {
 }
 
 export function ConfirmDialog({
-  open, loading, disabled, cancelDisabled,
+  open, loading, disabled, unavailable, cancelDisabled,
   title,
   message,
   detail,
@@ -60,13 +63,17 @@ export function ConfirmDialog({
         <AlertDialogFooter>
           <AlertDialogCancel disabled={cancelDisabled}>{cancelText}</AlertDialogCancel>
           {/* 关闭由调用方的 open 决定：阻止 Action 自带的关闭，否则会在确认后再触发一次 onCancel。 */}
-          <AlertDialogAction
-            disabled={disabled}
-            destructive={variant === 'destructive'}
-            onClick={event => { event.preventDefault(); onConfirm(); }}
-          >
-            {confirmText}
-          </AlertDialogAction>
+          {unavailable ? (
+            <Button type="button" variant="secondary" size="sm" disabled>{confirmText}</Button>
+          ) : (
+            <AlertDialogAction
+              disabled={disabled}
+              destructive={variant === 'destructive'}
+              onClick={event => { event.preventDefault(); onConfirm(); }}
+            >
+              {confirmText}
+            </AlertDialogAction>
+          )}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

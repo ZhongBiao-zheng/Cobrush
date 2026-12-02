@@ -36,6 +36,8 @@ const masks: Record<string, string> = { tokendance, tuzi, 'openai-hk': openaiHk,
 const PRESET_BRANDS: Record<string, ProviderBrand> = {
   openai: 'openai', chatgpt: 'openai', anthropic: 'anthropic', seedream: 'volcengine', openrouter: 'openrouter',
   gemini: 'gemini', deepseek: 'deepseek', kimi: 'moonshot', zhipu: 'zhipu', qwen: 'alibaba', siliconflow: 'siliconcloud',
+  // 即梦是字节跳动的产品；同 Seedream 用厂商品牌（火山引擎）的做法。
+  jimeng_cli: 'bytedance',
 };
 
 /** 名称首字母：拉丁字母转大写，中文取第一个字。 */

@@ -122,7 +122,7 @@ export function useJimengApproval() {
   const insufficient = balance != null && total > balance;
   const dialog = view && <ConfirmDialog open title="消耗即梦积分" message={view.message}
     detail={balance == null ? undefined : (insufficient ? '积分不足，' : '') + '当前余额 ' + balance + ' 积分'}
-    loading={view.busy} disabled={view.busy || insufficient} cancelDisabled={view.submitting}
+    loading={view.busy} disabled={view.busy} unavailable={!view.busy && insufficient} cancelDisabled={view.submitting}
     confirmText={!view.busy && view.retry ? '重试' : '生成'} onConfirm={view.confirm} onCancel={view.cancel} />;
   return { approve, beginPreparation, dialog };
 }
