@@ -11,12 +11,27 @@ args = sys.argv[1:]
 scenario = json.loads(Path(os.environ["DREAMINA_FAKE_SCRIPT"]).read_text("utf-8"))
 log = Path(os.environ["DREAMINA_FAKE_LOG"])
 key = next((name for name in scenario if args[:len(name.split())] == name.split()), None)
-history = [json.loads(line) for line in log.read_text("utf-8").splitlines()] if log.exists() else []
 public = args[:]
 if "--device-code" in public:
     public[public.index("--device-code") + 1] = "[redacted]"
-with log.open("a", encoding="utf-8") as stream:
-    print(json.dumps(public), file=stream)
+# 批量报价等流程会并发起多个 CLI 进程：读历史与追加日志要在同一把跨进程锁里，否则可能读到别的进程
+# 写了一半的行（Windows 上进程启动慢、时间窗口重叠更多，CI 偶发「读不懂即梦 CLI 返回的数据」）。
+lock = log.with_name(log.name + ".lock")
+deadline = time.monotonic() + 30
+while True:
+    try:
+        lock.mkdir()
+        break
+    except FileExistsError:
+        if time.monotonic() > deadline:
+            raise
+        time.sleep(0.01)
+try:
+    history = [json.loads(line) for line in log.read_text("utf-8").splitlines()] if log.exists() else []
+    with log.open("a", encoding="utf-8") as stream:
+        print(json.dumps(public), file=stream)
+finally:
+    lock.rmdir()
 assert key is not None, args[0]
 steps = scenario[key]
 index = sum(entry[:len(key.split())] == key.split() for entry in history)
