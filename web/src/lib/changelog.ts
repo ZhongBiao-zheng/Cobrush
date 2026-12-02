@@ -32,7 +32,7 @@ export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = {
 
 /** 新版在前，最新日志必须覆盖插件当前版本。 */
 export const CHANGELOG: ChangelogEntry[] = [
-  { version: '5.150.1', date: '2026-12-02', headline: '更新直接到最新版，小球眨眼更干净', changes: [
+  { version: '5.150.2', date: '2026-12-02', headline: '更新直接到最新版，小球眨眼更干净', changes: [
     { kind: 'feat', text: '下载更新时如果又出了新版，直接改下最新版，不再一版一版地升；设置里只显示当前版本和最新版的状态。' },
     { kind: 'fix', text: '首页小球在 Windows 上眨眼时，左眼边上不再留一条竖线。' },
   ] },
