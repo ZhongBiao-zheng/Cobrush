@@ -94,6 +94,19 @@ describe('即梦供应商', () => {
 });
 
 describe('即梦积分确认', () => {
+  it('报价超过 3 秒给出预计时间', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(api.quoteGeneration).mockReturnValue(new Promise(() => {}));
+      render(<Generate />);
+      fireEvent.click(screen.getByText('开始'));
+      expect(screen.getByText('正在报价…')).toBeInTheDocument();
+      await act(async () => { vi.advanceTimersByTime(3000); });
+      expect(screen.getByText('正在向即梦报价，通常需要 10 秒左右')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('先显示报价中，确认后提交同一报价', async () => {
     let done!: (q: api.Quote) => void;
     vi.mocked(api.quoteGeneration).mockReturnValue(new Promise(resolve => { done = resolve; }));

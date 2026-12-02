@@ -20,7 +20,8 @@ MP4 = base64.b64encode(b"\0\0\0\x10ftypisom").decode()
 
 
 def scenario(kind="image", **overrides):
-    return {"canvas create": [{"data": {"project": {"projectId": "P"}}}],
+    return {"version": [{"data": {"version": "1.5.1"}}],
+            "canvas create": [{"data": {"project": {"projectId": "P"}}}],
             "resource upload": [{"data": {"resourceId": "R1"}}, {"data": {"resourceId": "R2"}}],
             "node create": [{"data": {"node": {"nodeId": "N"}}}],
             "node quote": [{"data": {"totalMaxCredits": 4, "draftVersion": 1, "items": [{"nodeId": "N", "maxCredits": 4}]}}],
@@ -110,9 +111,11 @@ def test_cancel_quote_and_unknown_price(fake, supplier):
     quote = routes.quote_jimeng(body())
     assert quote["credits"] == 0
     before_delete = calls()
-    assert [cmd[:2] for cmd in before_delete] == [
-        ["canvas", "create"], ["node", "create"], ["node", "quote"], ["auth", "account"]]
-    assert "--run" not in before_delete[1]
+    # 余额查询和建节点、报价并行，顺序不定；其余命令按顺序各一次。
+    assert [cmd[:2] for cmd in before_delete if cmd[0] not in ("auth", "version")] == [
+        ["canvas", "create"], ["node", "create"], ["node", "quote"]]
+    assert len(matching(calls, "auth", "account")) == 1
+    assert "--run" not in matching(calls, "node", "create")[0]
     routes.delete_jimeng_quote(quote["quote_id"])
     assert calls() == before_delete
     assert not quotes._path(quote["quote_id"]).exists()
@@ -350,3 +353,33 @@ def test_completed_operation_validates_present_fields(fake, supplier, receipt, m
     with pytest.raises(job_runner.JobRunnerError, match=message):
         job_runner.run_job(job.job_id)
     assert len(matching(calls, "node", "run")) == 1
+
+
+# 真机 1.5.1：非会员选 Seedream 5.5 / 2K，node create 退出码 1，错误 JSON 在 stderr，code 为整数 10000。
+VIP_DENIED = {"exit": 1, "stderr": True, "payload": {"schemaVersion": "2", "ok": False, "error": {
+    "code": 10000, "message": "Permission is denied for this request.", "reason": "generation_vip_required",
+    "diagnostics": [{"detail": "The selected resolution requires VIP membership."}]}, "meta": {"requestId": "r"}}}
+
+
+def test_error_written_to_stderr_is_translated_and_logged(fake, supplier, caplog):
+    calls = fake(**scenario(**{"node create": [VIP_DENIED]}))
+    with pytest.raises(HTTPException) as denied:
+        routes.quote_jimeng(body())
+    assert "所选分辨率需要即梦会员" in str(denied.value.detail)
+    assert "node create 退出码 1" in caplog.text and "error.code=10000（int）" in caplog.text
+    assert "generation_vip_required" in caplog.text and "测试" not in caplog.text
+    assert not matching(calls, "node", "quote")
+
+
+def test_non_member_is_stopped_before_creating_node(fake, supplier, monkeypatch):
+    from character_workflow.lib import jimeng_cli
+    calls = fake(**scenario())
+    monkeypatch.setattr(jimeng_cli, "cached_account", lambda: {"is_vip": False, "credits": 40})
+    with pytest.raises(HTTPException) as denied:
+        routes.quote_jimeng(body(resolution="3K"))
+    assert "所选分辨率需要即梦会员，可改用 1.5K" in str(denied.value.detail)
+    assert not (data_root.config_dir() / "jimeng-cli.json").exists()  # 没发任何 CLI 命令
+    quote = routes.quote_jimeng(body())
+    create, = matching(calls, "node", "create")
+    assert create[create.index("--resolution") + 1] == "1.5K"
+    assert quote["balance"] == 40 and not matching(calls, "auth", "account")

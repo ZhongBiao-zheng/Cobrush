@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import tempfile
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -14,7 +15,7 @@ from uuid import uuid4
 from . import data_root, jimeng_cli as cli, jimeng_cli_contract as contract
 from .atomic_io import atomic_write_json
 from .file_lock import file_lock
-from .jimeng_cli_errors import LOCAL_ONLY
+from .jimeng_cli_errors import LOCAL_ONLY, VIP_MODEL
 
 TTL = 600
 MESSAGES = {
@@ -102,9 +103,17 @@ def _plan(alias, model, kind, prompt, params, refs):
         raise ValueError("当前即梦模型不支持这个生成数量")
     ratio = params.ratio or caps["ratios"][0]
     default = "2K" if kind == "image" else "720p"
-    resolution = params.resolution or (default if default in caps["resolutions"] else caps["resolutions"][0])
+    account = cli.cached_account()
+    allowed = caps["resolutions"]
+    if account and account.get("is_vip") is False:
+        allowed = [r for r in allowed if r not in caps.get("vip_resolutions", ())] or allowed
+    resolution = params.resolution or (default if default in allowed else allowed[0])
     if ratio not in caps["ratios"] or resolution not in caps["resolutions"]:
         raise ValueError("当前即梦模型不支持这个比例或分辨率")
+    if account and account.get("is_vip") is False and resolution in caps.get("vip_resolutions", ()):
+        # 非会员选了会员分辨率：在建即梦节点之前就挡下（真机会在 node create 被拒，白等 5 秒）。
+        free = [r for r in caps["resolutions"] if r not in caps["vip_resolutions"]]
+        raise ValueError(f"所选分辨率需要即梦会员，可改用 {' / '.join(free)}" if free else VIP_MODEL)
     if kind == "image":
         mode = "i2i" if refs else "t2i"
     elif not refs:
@@ -128,15 +137,30 @@ def _digest(plan):
     return hashlib.sha256(json.dumps(plan, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def _price(row):
+def _balance_later():
+    """余额：状态缓存新鲜就直接用；否则和建节点、报价并行去查（每条 CLI 命令要 4–5 秒）。"""
+    cached = cli.cached_account()
+    if cached is not None:
+        return lambda: cached.get("credits")
+    box = {}
+
+    def fetch():
+        # 走状态刷新：顺带把会员状态写进缓存，下一次报价就能在本地挡下会员分辨率。
+        account = cli.status(refresh=True).get("account") or {}
+        box["credits"] = account.get("credits")
+    worker = threading.Thread(target=fetch, daemon=True)
+    worker.start()
+
+    def result():
+        worker.join(timeout=30)
+        return box.get("credits")
+    return result
+
+
+def _price(row, balance):
     payload = _call(["node", "quote", "--project-id", row["project_id"], "--node-id", row["node_id"]])
     row.update(credits=contract.credits(payload), quoted_at=time.time())
-    try:
-        account, _ = contract.account(_call(["auth", "account"]))
-        balance = account["credits"]
-    except (contract.CliError, TimeoutError):
-        balance = None
-    row["balance"] = balance
+    row["balance"] = balance()
     return {k: row[k] for k in ("quote_id", "credits", "quoted_at", "balance")}
 
 
@@ -154,6 +178,7 @@ def create(alias, model, kind, prompt, params):
                 raise ValueError("无法读取即梦参考图，请重新选择") from None
             refs.append(path)
         plan = _plan(alias, model, kind, prompt, params, refs)
+        balance = _balance_later()
         project = _project()
         for attempt in range(2):
             try:
@@ -171,7 +196,7 @@ def create(alias, model, kind, prompt, params):
                 node = contract.node_id(_call(args))
                 row = dict(quote_id=uuid4().hex, project_id=project, node_id=node,
                            resource_ids=resources, params_digest=_digest(plan), job_id=None)
-                public = _price(row)
+                public = _price(row, balance)
                 atomic_write_json(_path(row["quote_id"]), row, durable=True)
                 return public
             except contract.CliError as error:
@@ -188,7 +213,7 @@ def refresh(identifier, *, since=None):
     observed = row["quoted_at"]
     if since is not None and observed > since and time.time() - observed <= TTL:
         return {k: row.get(k) for k in ("quote_id", "credits", "quoted_at", "balance")}
-    public = _price(row)
+    public = _price(row, _balance_later())
     with _lock(path):
         current = _read(path)
         if current["job_id"] or current.get("confirmed_at"):

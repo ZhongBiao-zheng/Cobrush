@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import os
 import shutil
@@ -40,11 +41,18 @@ class CliResult:
     exit_code: int
     payload: dict | None
     stderr_tail: str
+    command: str = ""
 
     def checked(self):
         if self.payload and self.payload.get("schemaVersion", "2") != "2":
-            raise contract.unreadable(f"schemaVersion={self.payload.get('schemaVersion')!r}")
+            raise contract.unreadable(f"{self.command} schemaVersion={self.payload.get('schemaVersion')!r}")
         if self.exit_code or self.payload is None or self.payload.get("ok") is False:
+            error = contract.obj(contract.obj(self.payload).get("error"))
+            code = error.get("code")
+            # 只记子命令、退出码、错误码的原样类型与值、reason：不含提示词、身份与 token。
+            logging.getLogger(__name__).warning(
+                "即梦 CLI 失败：%s 退出码 %s，error.code=%r（%s），reason=%r", self.command,
+                self.exit_code, code, type(code).__name__, error.get("reason"))
             raise errors.translated(self.exit_code, self.payload)
         return self.payload
 
@@ -86,13 +94,19 @@ def _once(args, deadline, should_cancel):
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.communicate()
-    try:
-        payload = json.loads(stdout.decode("utf-8", errors="replace"))
-    except ValueError:
-        payload = None
+    # CLI 1.5.1 失败时 stdout 为空，错误 JSON 写在 stderr（真机实测 node create 退出码 1）。
+    payload = None
+    for stream in (stdout, stderr):
+        try:
+            candidate = json.loads(stream.decode("utf-8", errors="replace"))
+        except ValueError:
+            continue
+        if isinstance(candidate, dict):
+            payload = candidate
+            break
     # Login diagnostics can echo the device challenge. Never retain those bytes.
     tail = "" if args[0] == "auth" else stderr[-2048:].decode("utf-8", errors="replace")
-    return CliResult(proc.returncode, payload if isinstance(payload, dict) else None, tail)
+    return CliResult(proc.returncode, payload, tail, " ".join(args[:2]))
 
 
 _RETRYABLE = {("auth", "account"), ("model", "ls"), ("operation", "wait"),
@@ -146,6 +160,14 @@ def status(refresh=False):
                     value["error"] = message or "检测即梦 CLI 超时"
         _cache = time.monotonic() + 300, value
         return value.copy()
+
+
+def cached_account():
+    """状态缓存里的账号（不发 CLI 请求）；缓存过期或未登录返回 None。"""
+    with _cache_lock:
+        if _cache and time.monotonic() < _cache[0] and _cache[1].get("logged_in"):
+            return dict(_cache[1]["account"] or {})
+    return None
 
 
 _login_lock = threading.Lock()

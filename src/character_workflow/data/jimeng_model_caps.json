@@ -17,7 +17,11 @@
         "21:9"
       ],
       "min_count": 1,
-      "max_count": 8
+      "max_count": 8,
+      "vip_resolutions": [
+        "2K",
+        "3K"
+      ]
     },
     "Seedream 5.0 Pro": {
       "resolutions": [
@@ -37,7 +41,12 @@
         "21:9"
       ],
       "min_count": 1,
-      "max_count": 4
+      "max_count": 4,
+      "vip_resolutions": [
+        "1.5K",
+        "2K",
+        "4K"
+      ]
     },
     "Seedream 5.0 Flash": {
       "resolutions": [
@@ -56,7 +65,10 @@
         "21:9"
       ],
       "min_count": 1,
-      "max_count": 4
+      "max_count": 4,
+      "vip_resolutions": [
+        "4K"
+      ]
     },
     "Seedream 5.0 Lite": {
       "resolutions": [
@@ -74,7 +86,10 @@
         "21:9"
       ],
       "min_count": 1,
-      "max_count": 8
+      "max_count": 8,
+      "vip_resolutions": [
+        "4K"
+      ]
     },
     "Seedream 4.7": {
       "resolutions": [
@@ -93,7 +108,10 @@
         "21:9"
       ],
       "min_count": 1,
-      "max_count": 8
+      "max_count": 8,
+      "vip_resolutions": [
+        "4K"
+      ]
     },
     "Seedream 4.5": {
       "resolutions": [
@@ -111,7 +129,10 @@
         "21:9"
       ],
       "min_count": 1,
-      "max_count": 8
+      "max_count": 8,
+      "vip_resolutions": [
+        "4K"
+      ]
     },
     "即梦 ImageMax 1.0": {
       "resolutions": [
@@ -130,7 +151,12 @@
         "21:9"
       ],
       "min_count": 1,
-      "max_count": 4
+      "max_count": 4,
+      "vip_resolutions": [
+        "1K",
+        "2K",
+        "4K"
+      ]
     },
     "Anycook 1.0": {
       "resolutions": [
@@ -148,7 +174,10 @@
         "21:9"
       ],
       "min_count": 1,
-      "max_count": 8
+      "max_count": 8,
+      "vip_resolutions": [
+        "4K"
+      ]
     },
     "图片模型 N-Pro": {
       "resolutions": [
@@ -260,7 +289,11 @@
         "3:1"
       ],
       "min_count": 4,
-      "max_count": 4
+      "max_count": 4,
+      "vip_resolutions": [
+        "1K",
+        "2K"
+      ]
     }
   },
   "video": {
@@ -282,7 +315,13 @@
       "min_duration": 4,
       "max_duration": 30,
       "max_frames": 2,
-      "multimodal": true
+      "multimodal": true,
+      "vip_resolutions": [
+        "480p",
+        "720p",
+        "1080p",
+        "4k"
+      ]
     },
     "即梦 Seedance 2.5 Flash": {
       "resolutions": [
@@ -300,7 +339,11 @@
       "min_duration": 4,
       "max_duration": 30,
       "max_frames": 2,
-      "multimodal": true
+      "multimodal": true,
+      "vip_resolutions": [
+        "480p",
+        "720p"
+      ]
     },
     "即梦 Seedance 2.0 VIP": {
       "resolutions": [
@@ -320,7 +363,13 @@
       "min_duration": 4,
       "max_duration": 15,
       "max_frames": 2,
-      "multimodal": true
+      "multimodal": true,
+      "vip_resolutions": [
+        "480p",
+        "720p",
+        "1080p",
+        "4k"
+      ]
     },
     "即梦 Seedance 2.0 Fast VIP": {
       "resolutions": [
@@ -338,7 +387,11 @@
       "min_duration": 4,
       "max_duration": 15,
       "max_frames": 2,
-      "multimodal": true
+      "multimodal": true,
+      "vip_resolutions": [
+        "480p",
+        "720p"
+      ]
     },
     "即梦 Seedance 2.0 mini": {
       "resolutions": [
@@ -356,7 +409,11 @@
       "min_duration": 4,
       "max_duration": 15,
       "max_frames": 2,
-      "multimodal": true
+      "multimodal": true,
+      "vip_resolutions": [
+        "480p",
+        "720p"
+      ]
     },
     "即梦 Seedance 1.0 Fast": {
       "resolutions": [
@@ -374,7 +431,10 @@
       "min_duration": 5,
       "max_duration": 10,
       "max_frames": 2,
-      "multimodal": false
+      "multimodal": false,
+      "vip_resolutions": [
+        "1080p"
+      ]
     },
     "Vidu Q3": {
       "resolutions": [
@@ -391,7 +451,11 @@
       "min_duration": 4,
       "max_duration": 16,
       "max_frames": 2,
-      "multimodal": true
+      "multimodal": true,
+      "vip_resolutions": [
+        "720p",
+        "1080p"
+      ]
     },
     "Vidu Q2": {
       "resolutions": [
@@ -408,7 +472,11 @@
       "min_duration": 4,
       "max_duration": 10,
       "max_frames": 2,
-      "multimodal": true
+      "multimodal": true,
+      "vip_resolutions": [
+        "720p",
+        "1080p"
+      ]
     },
     "HappyHorse 1.1": {
       "resolutions": [
@@ -429,7 +497,11 @@
       "min_duration": 4,
       "max_duration": 15,
       "max_frames": 2,
-      "multimodal": true
+      "multimodal": true,
+      "vip_resolutions": [
+        "720P",
+        "1080P"
+      ]
     },
     "HappyHorse 1.0": {
       "resolutions": [
@@ -450,7 +522,11 @@
       "min_duration": 4,
       "max_duration": 15,
       "max_frames": 2,
-      "multimodal": true
+      "multimodal": true,
+      "vip_resolutions": [
+        "720P",
+        "1080P"
+      ]
     },
     "Wan 3.0 Prime": {
       "resolutions": [
@@ -468,7 +544,11 @@
       "min_duration": 4,
       "max_duration": 15,
       "max_frames": 2,
-      "multimodal": true
+      "multimodal": true,
+      "vip_resolutions": [
+        "720P",
+        "1080P"
+      ]
     },
     "Wan 3.0": {
       "resolutions": [
@@ -485,7 +565,11 @@
       "min_duration": 4,
       "max_duration": 15,
       "max_frames": 2,
-      "multimodal": true
+      "multimodal": true,
+      "vip_resolutions": [
+        "720P",
+        "1080P"
+      ]
     },
     "影灵4.0": {
       "resolutions": [
@@ -501,7 +585,11 @@
       "min_duration": 4,
       "max_duration": 30,
       "max_frames": 2,
-      "multimodal": false
+      "multimodal": false,
+      "vip_resolutions": [
+        "720P",
+        "1080P"
+      ]
     }
   }
 }

@@ -169,9 +169,29 @@ def translated(exit_code, payload):
         return contract.CliError(contract.UPDATE, code)
     if exit_code == 11 or code in (3, 10001, 40013):
         return contract.CliError(NOT_LOGGED_IN, code)
+    vip = vip_message(payload)
+    if vip:
+        return contract.CliError(vip, code)
     if type(code) is not int:
         return contract.unreadable(f"错误回执没有数值 code（退出码 {exit_code}）")
     return service_error(code, contract.request_id(payload))
+
+
+VIP_RESOLUTION = "所选分辨率需要即梦会员，换一档分辨率或开通会员"
+VIP_MODEL = "所选模型需要即梦会员"
+VIP_ACCOUNT = "当前即梦账号暂不满足使用条件"
+
+
+def vip_message(payload):
+    """会员拒绝按结构化 reason 判断（Skill membership-prompt.md），诊断文字只用来区分模型和分辨率。"""
+    error = contract.obj(contract.obj(payload).get("error"))
+    reason = error.get("reason")
+    if reason == "vip_membership_required":
+        return VIP_ACCOUNT
+    if reason != "generation_vip_required":
+        return None
+    details = " ".join(str(contract.obj(row).get("detail", "")) for row in error.get("diagnostics") or [])
+    return VIP_RESOLUTION if "resolution" in details.lower() else VIP_MODEL
 
 
 def service_error(code, request_id=None):

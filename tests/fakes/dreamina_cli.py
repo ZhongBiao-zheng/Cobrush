@@ -39,5 +39,6 @@ if step.get("echo_device"):
     print(secret, file=sys.stderr)
     payload["error"]["message"] = secret
     payload["meta"] = {"requestId": secret}
-print(json.dumps(payload))
+# CLI 1.5.1 真机：失败时 stdout 为空，错误 JSON 写在 stderr。
+print(json.dumps(payload), file=sys.stderr if step.get("stderr") else sys.stdout)
 sys.exit(step.get("exit", 0))

@@ -89,8 +89,9 @@ def account(payload):
     level = info.get("vipLevel")
     membership = (level if isinstance(level, str) and level.strip()
                   else "会员" if info.get("isVip") is True else "非会员" if info.get("isVip") is False else "")
-    return {"membership": membership, "credits": credit_number(available),
-            "credits_expiring": expiring}, None
+    vip = info.get("isVip")
+    return {"membership": membership, "credits": credit_number(available), "credits_expiring": expiring,
+            "is_vip": vip if isinstance(vip, bool) else None}, None
 
 
 def login_status(payload):

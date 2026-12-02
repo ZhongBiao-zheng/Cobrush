@@ -14,6 +14,10 @@ interface Approval {
   cancel: () => void;
 }
 
+const QUOTING = '正在报价…';
+const SLOW_QUOTING = '正在向即梦报价，通常需要 10 秒左右';
+const SLOW_QUOTE_MS = 3000;
+
 export function useJimengApproval() {
   const active = useRef<Approval | null>(null);
   const [view, setView] = useState<Approval | null>(null);
@@ -29,7 +33,7 @@ export function useJimengApproval() {
       return true;
     };
     const preparing: Approval = {
-      quotes: [], message: '正在报价…', busy: true, submitting: false, retry: false,
+      quotes: [], message: QUOTING, busy: true, submitting: false, retry: false,
       confirm: () => {}, cancel: finish,
     };
     active.current = preparing;
@@ -41,7 +45,7 @@ export function useJimengApproval() {
     if (active.current) return Promise.reject(new Error('请先完成当前积分确认'));
     return new Promise((resolve, reject) => {
       const current: Approval = {
-        quotes: [], message: '正在报价…', busy: true, submitting: false, retry: false,
+        quotes: [], message: QUOTING, busy: true, submitting: false, retry: false,
         confirm: () => {}, cancel: () => {
           if (!alive() || current.submitting) return;
           close();
@@ -69,7 +73,7 @@ export function useJimengApproval() {
       };
       async function price() {
         current.busy = true;
-        current.message = '正在报价…';
+        current.message = QUOTING;
         update();
         discard(current.quotes);
         current.quotes = [];
@@ -117,10 +121,19 @@ export function useJimengApproval() {
       void price();
     });
   }, []);
+  // 报价要建即梦节点再报价，两次往返实测各 4–5 秒：超过 3 秒给出具体预期，不只转圈。
+  const quoting = Boolean(view?.busy && view.message === QUOTING);
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    if (!quoting) return;
+    const timer = window.setTimeout(() => setSlow(true), SLOW_QUOTE_MS);
+    return () => window.clearTimeout(timer);
+  }, [quoting]);
   const total = view?.quotes.reduce((n, q) => n + q.credits, 0) ?? 0;
   const balance = view && !view.retry && !view.busy ? available(view.quotes) : null;
   const insufficient = balance != null && total > balance;
-  const dialog = view && <ConfirmDialog open title="消耗即梦积分" message={view.message}
+  const dialog = view && <ConfirmDialog open title="消耗即梦积分" message={quoting && slow ? SLOW_QUOTING : view.message}
     detail={balance == null ? undefined : (insufficient ? '积分不足，' : '') + '当前余额 ' + balance + ' 积分'}
     loading={view.busy} disabled={view.busy} unavailable={!view.busy && insufficient} cancelDisabled={view.submitting}
     confirmText={!view.busy && view.retry ? '重试' : '生成'} onConfirm={view.confirm} onCancel={view.cancel} />;

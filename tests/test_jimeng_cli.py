@@ -58,7 +58,8 @@ def test_status_reads_real_account_shape(fake, credits):
     fake(version=[{"data": {"version": "1.5.1"}}], **{"auth account": [{"payload": account}]})
     status = cli.status(True)
     assert status["logged_in"] and status["error"] is None
-    assert status["account"] == {"membership": "非会员", "credits": 40, "credits_expiring": "2026-12-02T15:59:59Z"}
+    assert status["account"] == {"membership": "非会员", "credits": 40, "credits_expiring": "2026-12-02T15:59:59Z",
+                                 "is_vip": False}
 
 
 def test_unreadable_reply_is_not_reported_as_update(fake, caplog):
