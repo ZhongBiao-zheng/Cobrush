@@ -31,7 +31,7 @@ status: proposed
 
 - 补丁版：从 tag 提交沿第一父提交往回走，跳过「只改发版文件或 CI 不跑的纯文档」的提交，停在第一个改了别的东西的提交 C。发版文件是 `plugin.json`（只允许 `version` 字段变）、`web/src/lib/changelog.ts`、`web/dist/**`；纯文档按 `ci.yml` 自己的 `paths` 规则判（运行时读 ci.yml，不另抄一份）。
 - C 在 main 上有 ci.yml 与 ci-windows.yml 运行时，按原规则逐 job 查（没跑完就等）；没有（代码和发版提交一起推的）就退回原规则，等 tag 提交自己的 CI。所以想要快，代码先推、CI 绿了再做发版提交。
-- 发版提交本身不再等 CI，但它改的东西在快速通道里当场查：一个 Linux job 跑更新日志相关 vitest、clean build 后比对 `web/dist`、`check_plugin.py`，约 2 分钟，与打包并行。
+- 发版提交本身不再等 CI，但只要门禁认的不是 tag 提交（补丁版，不论走哪条打包路线），它改的东西就在流水线里当场查：一个 Linux job 跑更新日志相关 vitest、clean build 后比对 `web/dist`、`check_plugin.py`，约 2 分钟，与打包并行。
 - 功能版不变：等 tag 提交自己的 CI。
 
 ### 3. 打包：上一版整包 + 新代码层，在 Linux 上重打

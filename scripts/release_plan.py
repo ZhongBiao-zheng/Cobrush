@@ -128,6 +128,23 @@ def fast_blockers(files: list[str]) -> list[str]:
             or not (name in FAST_FILES or name.startswith(FAST_PREFIXES) or name.endswith(".md"))]
 
 
+def _shown(names: list[str]) -> str:
+    return ", ".join(names[:20]) + (f" …共 {len(names)} 个" if len(names) > 20 else "")
+
+
+def blocker_reasons(tag: str, blockers: list[str]) -> list[str]:
+    """按规则分开写：白名单里专门排除的（更新与分层清单），和白名单之外的。"""
+    excluded = [name for name in blockers if name in FAST_EXCLUDED]
+    outside = [name for name in blockers if name not in FAST_EXCLUDED]
+    reasons = []
+    if excluded:
+        reasons.append(f"规则「应用内更新与分层清单要三平台真机冒烟」：自 {tag} 起改了 {_shown(excluded)}")
+    if outside:
+        reasons.append("规则「只改 src/ web/ skills/ plugins/ tests/ docs/、*.md 与 plugin.json 才走快速通道」："
+                       f"自 {tag} 起改了 {_shown(outside)}")
+    return reasons
+
+
 def releases(repo: str) -> list[dict]:
     out = subprocess.run(["gh", "api", f"repos/{repo}/releases?per_page=30"], check=True,
                          capture_output=True, text=True, encoding="utf-8").stdout
@@ -166,34 +183,32 @@ def decide(*, sha: str, version: str, mode: str, event: str, published: list[dic
         # 门禁只在补丁版放宽；功能版照旧等 tag 提交自己的 CI。
         result["ci_sha"] = code_commit(sha, ci_patterns)
     if mode == "full":
-        reasons.append("指定完整流程")
+        reasons.append("规则「dispatch 指定 mode=full」")
         return result
     if not patch and mode != "fast":
-        reasons.append(f"{version} 是功能版")
+        reasons.append(f"规则「功能版（x.Y.0）走完整流程」：{version}")
         return result
     previous = latest(published)
     if previous is None:
-        reasons.append("没有已发布的版本可复用")
+        reasons.append("规则「要有上一版可复用」：没有已发布的版本")
     else:
         tag = previous["tag_name"]
         result["previous"] = tag
         older = parse_version(tag) < parse_version(version)
         rebuild = event == "workflow_dispatch" and parse_version(tag) == parse_version(version)
         if not (older or rebuild):
-            reasons.append(f"上一版 {tag} 不比 {version} 旧")
+            reasons.append(f"规则「上一版必须更旧」：{tag} 不比 {version} 旧")
         elif subprocess.run(["git", "merge-base", "--is-ancestor", tag, sha], cwd=REPO).returncode:
-            reasons.append(f"{tag} 不是本提交的祖先")
+            reasons.append(f"规则「上一版必须是本提交的祖先」：{tag} 不是")
         else:
             missing = [n for n in full_archives(tag.removeprefix("v")) if n not in asset_names(previous)]
             if missing:
-                reasons.append(f"{tag} 缺整包：{', '.join(missing)}")
-            blockers = fast_blockers(changed(tag, sha))
-            if blockers and mode != "fast":
-                shown = blockers[:20] + ([f"…共 {len(blockers)} 个"] if len(blockers) > 20 else [])
-                reasons.append(f"自 {tag} 起改了快速通道不覆盖的文件：{', '.join(shown)}")
+                reasons.append(f"规则「上一版三平台整包齐全」：{tag} 缺 {', '.join(missing)}")
+            if mode != "fast":
+                reasons += blocker_reasons(tag, fast_blockers(changed(tag, sha)))
     installer = installer_release(published)
     if installer is None:
-        reasons.append("找不到带桌面安装器的版本")
+        reasons.append("规则「首次安装要能指向带安装包的版本」：找不到带 dmg 与 setup.exe 的版本")
     else:
         result["installer_tag"] = installer["tag_name"]
         result["installer_assets"] = " ".join(sorted(

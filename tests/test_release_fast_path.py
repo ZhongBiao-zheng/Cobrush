@@ -235,7 +235,7 @@ def test_previous_release_missing_an_archive_falls_back(history):
     previous = _release(f"v{OLD}", installers=True)
     previous["assets"] = previous["assets"][1:]
     result = _decide(_release_commits(repo, plugin), published=[previous])
-    assert result["mode"] == "full" and "缺整包" in "".join(result["reasons"])
+    assert result["mode"] == "full" and "整包齐全" in "".join(result["reasons"])
 
 
 def test_installer_link_points_to_the_newest_release_with_installers():

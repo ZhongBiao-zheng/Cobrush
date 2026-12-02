@@ -183,10 +183,11 @@ jobs:
             release-build/*.tar.gz
             release-build/*.sha256
           if-no-files-found: error
-  # 快速通道不等 tag 提交的 CI，发版提交改的东西在这里查：更新日志、构建产物与源码一致、插件清单。
+  # 补丁版门禁认的是发版提交之前的代码提交（不论走哪条打包路线），发版提交改的东西在这里查：
+  # 更新日志、构建产物与源码一致、插件清单。
   release-checks:
     needs: plan
-    if: needs.plan.outputs.mode == 'fast'
+    if: needs.plan.outputs.ci_sha != github.sha
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -314,8 +315,9 @@ jobs:
     if: >-
       always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
       && needs.ci-passed.result == 'success'
+      && (needs.release-checks.result == 'success' || (needs.release-checks.result == 'skipped' && needs.plan.outputs.ci_sha == github.sha))
       && ((needs.plan.outputs.mode == 'full' && needs.build.result == 'success')
-      || (needs.plan.outputs.mode == 'fast' && needs.fast-build.result == 'success' && needs.release-checks.result == 'success'))
+      || (needs.plan.outputs.mode == 'fast' && needs.fast-build.result == 'success'))
     needs: [plan, ci-passed, build, fast-build, release-checks]
     runs-on: ubuntu-latest
     permissions:
