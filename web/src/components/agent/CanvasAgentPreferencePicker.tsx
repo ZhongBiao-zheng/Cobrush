@@ -5,7 +5,7 @@ import { ModelBrandIcon } from '@/components/ModelBrandIcon';
 import { ProviderBrandIcon } from '@/components/ProviderBrandIcon';
 import { ToolbarPopover } from '@/components/studio/ToolbarPopover';
 import { modelBrand } from '@/lib/modelCatalog';
-import { providerLabel } from '@/lib/providerLabels';
+import { keyName, providerLabel } from '@/lib/providerLabels';
 import { cn } from '@/lib/utils';
 import type {
   CanvasAgentCreationMode, CanvasAgentGenerationModel, CanvasAgentModelRef,
@@ -128,13 +128,14 @@ export function CanvasAgentPreferencePicker({ models, mode, auto, preferred, tri
           {groups.map(([groupAlias, items]) => {
             const head = items[0];
             const isAutoGroup = head?.alias === null;
-            const groupLabel = isAutoGroup ? '智能路由' : (head?.provider ? providerLabel(head.provider, groupAlias) : groupAlias);
+            const shownName = keyName({ alias: groupAlias, display_name: head?.display_name });
+            const groupLabel = isAutoGroup ? '智能路由' : (head?.provider ? providerLabel(head.provider, shownName) : shownName);
             return (
-              <div key={groupAlias} role="group" aria-label={groupAlias} className="flex flex-col gap-0.5 pb-1">
+              <div key={groupAlias} role="group" aria-label={shownName} className="flex flex-col gap-0.5 pb-1">
                 <div className="flex items-center gap-1.5 px-2.5 pb-1 pt-2 text-xs text-muted-foreground">
                   <ProviderBrandIcon provider={isAutoGroup ? { provider: 'auto' } : { provider: head?.provider ?? undefined, base_url: head?.base_url, alias: groupAlias, icon: head?.icon }} size="sm" />
                   <span className="truncate">{groupLabel}</span>
-                  {!isAutoGroup && groupLabel !== groupAlias && <span className="truncate text-subtle-foreground">· {groupAlias}</span>}
+                  {!isAutoGroup && groupLabel !== shownName && <span className="truncate text-subtle-foreground">· {shownName}</span>}
                 </div>
                 {items.map(item => {
                   const checked = !auto && isChosen(item);

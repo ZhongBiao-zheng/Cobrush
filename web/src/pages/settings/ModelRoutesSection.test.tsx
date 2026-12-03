@@ -44,6 +44,18 @@ describe('ModelRoutesSection', () => {
     expect(within(order).getAllByRole('listitem')[0]).toHaveTextContent('1HK');
   });
 
+  it('成员按显示名展示，排序仍按 alias 提交', async () => {
+    const named = { ...member('HK'), display_name: '港区' };
+    vi.mocked(listModelRoutes).mockResolvedValue([{ ...shared, members: [member('Tuzi'), named] }, { ...single, members: [named] }]);
+    vi.mocked(setModelRouteOrder).mockResolvedValue({ ...shared, candidate_alias: 'HK', members: [named, member('Tuzi')] });
+    render(<ModelRoutesSection reloadToken={0} />);
+    const order = await screen.findByRole('list', { name: 'gpt-image-2 的供应商顺序' });
+    expect(within(order).getAllByRole('listitem')[1]).toHaveTextContent('2港区');
+    fireEvent.click(screen.getByLabelText('把 港区 提前'));
+    expect(setModelRouteOrder).toHaveBeenCalledWith('image', 'gpt-image-2', ['HK', 'Tuzi']);
+    await screen.findByText('当前走 港区');
+  });
+
   it('只有单家模型仍可展开，模态标签切换列表与数量', async () => {
     vi.mocked(listModelRoutes).mockResolvedValue([single, { ...shared, id: 'veo', name: 'Veo', modality: 'video' }]);
     render(<ModelRoutesSection reloadToken={0} />);

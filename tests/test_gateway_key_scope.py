@@ -127,11 +127,13 @@ def test_same_provider_twice_is_rejected():
 
 
 def test_options_group_models_under_providers_and_list_disabled_ones():
-    keys.patch_key("B", {"enabled": False})
+    keys.patch_key("B", {"enabled": False, "display_name": "乙站"})
+    keys.patch_key("A", {"display_name": "甲站"})
     options = _admin().get("/api/gateway/options").json()
     by_alias = {item["alias"]: item for item in options["providers"]}
     assert "Hub" not in by_alias  # 局域网 Atelier 不经网关转发
     assert by_alias["A"]["enabled"] is True
+    assert by_alias["A"]["display_name"] == "甲站" and by_alias["B"]["display_name"] == "乙站"
     assert [model["id"] for model in by_alias["A"]["models"]] == ["gpt-image-2"]
     assert by_alias["A"]["models"][0]["route_id"] == "gpt-image-2"
     assert by_alias["B"]["enabled"] is False and by_alias["B"]["models"][0]["id"] == "gpt-image-2"

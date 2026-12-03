@@ -667,6 +667,7 @@ export interface CanvasAgentChatModel {
 
 export interface CanvasAgentGenerationModel extends CanvasAgentModelRef {
   provider?: string | null;
+  display_name?: string | null;
   base_url?: string | null;
   icon?: string | null;
   name: string;

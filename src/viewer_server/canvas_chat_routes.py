@@ -125,6 +125,7 @@ def _generation_models() -> dict:
                 "provider": row.get("provider") or (key.provider if key else None),
                 "base_url": key.base_url if key else None,
                 "icon": key.icon if key else None,
+                **({"display_name": key.display_name} if key and key.display_name else {}),
                 "model": row["model"],
                 "name": row["name"],
                 "kind": kind,

@@ -347,7 +347,7 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
         <Dialog open={showForm} onOpenChange={open => { if (!open) closeForm(); }}>
           {/* 唯一的按钮是「删除供应商」：初始焦点放在弹窗本身，回车不会误删 */}
           <DialogContent onOpenAutoFocus={event => { event.preventDefault(); (event.currentTarget as HTMLElement).focus(); }}>
-            <DialogHeader><DialogTitle>{formView.editing.alias}</DialogTitle></DialogHeader>
+            <DialogHeader><DialogTitle>{keyName(formView.editing)}</DialogTitle></DialogHeader>
             <ul>{formView.editing.models?.map(model => <li key={model.id}>{model.name || model.id}</li>)}</ul>
             <DialogFooter><Button variant="outline" onClick={() => setDeleting({ row: formView.editing!, fromForm: true })}>删除供应商</Button></DialogFooter>
           </DialogContent>

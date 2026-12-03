@@ -14,6 +14,7 @@ import { Disclosure } from '@/components/ui/disclosure';
 import { useRetained } from '@/components/ui/retained';
 import { MOTION_SPRING } from '@/lib/motion';
 import { errorText } from '@/lib/errorText';
+import { keyName } from '@/lib/providerLabels';
 
 const MODALITY_LABELS: Record<ModelRoute['modality'], string> = {
   image: '图片', video: '视频', text: '文本', audio: '音频',
@@ -51,6 +52,8 @@ export function ModelRoutesSection({ reloadToken }: { reloadToken: number }) {
   const shared = visible.filter(route => route.members.length > 1);
   const single = visible.filter(route => route.members.length === 1);
   const overdue = status.members.filter(member => member.reason !== 'unavailable');
+  const memberNames = new Map(routes.flatMap(route => route.members.map(member => [member.alias, keyName(member)] as const)));
+  const nameOf = (alias: string) => memberNames.get(alias) ?? alias;
   const overdueAliases = [...new Set(overdue.map(member => member.alias))];
   const affected = new Set(overdue.flatMap(member => member.route_ids.map(id => `${member.modality}:${id}`))).size;
 
@@ -146,7 +149,7 @@ export function ModelRoutesSection({ reloadToken }: { reloadToken: number }) {
     <Collapse open={Boolean(error)}><p role="alert" className="text-sm text-destructive">{shownError}</p></Collapse>
     {overdue.length > 0 && <div role="status" className="flex flex-wrap items-center gap-2.5 rounded-md border border-destructive/35 bg-destructive/10 px-3.5 py-2.5 text-sm">
       <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-destructive" />
-      <span className="min-w-0 flex-1">{overdueAliases.join('、')} 欠费，已从 {affected} 条路由摘除</span>
+      <span className="min-w-0 flex-1">{overdueAliases.map(nameOf).join('、')} 欠费，已从 {affected} 条路由摘除</span>
       <Button variant="outline" size="sm" type="button" disabled={restoring || savingId !== null || ordering.size > 0} onClick={() => void restore(overdue)} className="shrink-0">全部恢复</Button>
     </div>}
     {loading ? <p role="status" className="text-sm text-muted-foreground">加载中…</p> : <>
@@ -173,23 +176,23 @@ export function ModelRoutesSection({ reloadToken }: { reloadToken: number }) {
                 <span className={`flex min-w-0 flex-wrap items-center gap-2 rounded-md border py-1 pl-1 pr-1.5 ${first ? 'border-primary/45 bg-primary/10' : 'border-border'} ${unavailable ? 'opacity-75' : ''}`}>
                   {route.mode === 'order' && <span className={`flex size-5 items-center justify-center rounded tabular-nums text-xs ${first ? 'bg-primary text-primary-foreground' : 'bg-secondary text-muted-foreground'}`}>{index + 1}</span>}
                   {route.mode === 'cheap' && <span className="pl-1 tabular-nums text-xs text-muted-foreground">{member.estimate_cny == null ? '未计价' : `≈${formatGenerationCost(member.estimate_cny)}`}</span>}
-                  <span className="break-all text-sm">{member.alias}</span>
+                  <span className="break-all text-sm">{keyName(member)}</span>
                   {unavailable && <span className="flex flex-wrap items-center gap-2 text-xs text-destructive">
                     {unavailable.reason === 'unavailable' ? '暂时不可用' : `欠费已摘除 · ${date(unavailable.since)}`}
                     {unavailable.reason !== 'unavailable' && <Button variant="bare" type="button" disabled={restoring || savingId !== null || ordering.size > 0} onClick={() => void restore([unavailable])} className="rounded border border-border px-2 py-0.5 text-xs text-foreground disabled:opacity-50">恢复</Button>}
                   </span>}
-                  {route.mode === 'order' && index > 0 && <Button variant="bare" type="button" aria-label={`把 ${member.alias} 提前`} disabled={savingId !== null || restoring}
+                  {route.mode === 'order' && index > 0 && <Button variant="bare" type="button" aria-label={`把 ${keyName(member)} 提前`} disabled={savingId !== null || restoring}
                     onClick={() => void moveEarlier(route, index)} className="rounded p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50"><ChevronLeftIcon size="sm" aria-hidden /></Button>}
                 </span>
               </motion.li>;
             })}
           </ol>
-          <span className="text-xs text-muted-foreground">{route.candidate_alias ? `${route.mode === 'round_robin' ? '下一次走' : '当前走'} ${route.candidate_alias}` : '全部不可用'}</span>
+          <span className="text-xs text-muted-foreground">{route.candidate_alias ? `${route.mode === 'round_robin' ? '下一次走' : '当前走'} ${nameOf(route.candidate_alias)}` : '全部不可用'}</span>
         </div>)}
       </div>}
       {single.length > 0 && <Disclosure summary={`只有一家供应商的模型 · ${single.length}`} className="rounded-lg border border-border px-4 py-3" triggerClassName="w-full text-sm">
         <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm text-muted-foreground">
-          {single.map(route => <li key={routeKey(route)}><span>{route.name}</span><span className="ml-2 text-xs">{route.members[0].alias}</span></li>)}
+          {single.map(route => <li key={routeKey(route)}><span>{route.name}</span><span className="ml-2 text-xs">{keyName(route.members[0])}</span></li>)}
         </ul>
       </Disclosure>}
       {visible.length === 0 && !error && <p className="text-sm text-muted-foreground">暂无{MODALITY_LABELS[modality]}模型</p>}

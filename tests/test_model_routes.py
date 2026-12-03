@@ -103,17 +103,21 @@ def client(isolated_data_root):
 
 def test_models_api_lists_routes_and_reorders(client):
     _seed()
+    keys.patch_key("HK", {"display_name": "港区"})
     body = client.get("/api/models").json()
     gpt = next(row for row in body["models"] if row["id"] == "gpt-image-2")
     assert [m["alias"] for m in gpt["members"]] == ["Tuzi", "HK", "OpenRouter"]
     assert gpt["members"][0]["billing_group"] == "default"
     assert all("access_key" not in m for row in body["models"] for m in row["members"])
+    # 显示名只在改过名时出现；成员身份仍是 alias。
+    assert gpt["members"][1]["display_name"] == "港区" and "display_name" not in gpt["members"][0]
 
     response = client.put("/api/models/order", json={
         "modality": "image", "id": "gpt-image-2", "aliases": ["OpenRouter", "Tuzi", "HK"],
     })
     assert response.status_code == 200, response.text
     assert [m["alias"] for m in response.json()["members"]] == ["OpenRouter", "Tuzi", "HK"]
+    assert response.json()["members"][2]["display_name"] == "港区"
 
     assert client.put("/api/models/order", json={
         "modality": "image", "id": "gpt-image-2", "aliases": ["HK"],

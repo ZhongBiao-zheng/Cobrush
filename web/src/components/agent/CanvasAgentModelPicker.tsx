@@ -31,7 +31,7 @@ export function CanvasAgentModelPicker({ models, alias, model, triggerClassName,
     const needle = query.trim().toLowerCase();
     const all = models?.models ?? [];
     return needle
-      ? all.filter(item => `${item.model} ${item.name} ${item.alias} ${item.provider ?? ''}`.toLowerCase().includes(needle))
+      ? all.filter(item => `${item.model} ${item.name} ${item.alias} ${item.display_name ?? ''} ${item.provider ?? ''}`.toLowerCase().includes(needle))
       : all;
   }, [models, query]);
 

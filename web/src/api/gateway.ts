@@ -53,7 +53,7 @@ export interface GatewayMe {
 export interface ScopeProviderModel {
   id: string; name: string; modality: 'image' | 'video' | 'audio' | 'text'; route_id: string | null;
 }
-export interface ScopeProvider { alias: string; provider: string; enabled: boolean; models: ScopeProviderModel[] }
+export interface ScopeProvider { alias: string; display_name?: string | null; provider: string; enabled: boolean; models: ScopeProviderModel[] }
 /** 旧主机回 {models, aliases}，没有 providers：界面据此提示先更新主机。 */
 export interface GatewayOptions { providers?: ScopeProvider[] }
 

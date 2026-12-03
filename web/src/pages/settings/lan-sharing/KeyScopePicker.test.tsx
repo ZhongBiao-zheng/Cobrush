@@ -62,6 +62,15 @@ describe('成员行「模型」弹层', () => {
     await waitFor(() => expect(onSave).toHaveBeenCalledWith({ scope: [{ alias: 'Tuzi', models: ['gpt-image-2'] }] }));
   });
 
+  it('供应商按显示名分组，保存仍按 alias', async () => {
+    const named: GatewayOptions = { providers: options.providers!.map(item => item.alias === 'Tuzi' ? { ...item, display_name: '兔子站' } : item) };
+    const onSave = openScope(key(), undefined, named);
+    fireEvent.click(screen.getByRole('switch', { name: '全部模型' }));
+    fireEvent.click(within(screen.getByRole('region', { name: '兔子站' })).getByRole('checkbox', { name: '兔子站 的全部模型' }));
+    close('可用模型');
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ scope: [{ alias: 'Tuzi', models: null }] }));
+  });
+
   it('勾供应商的「全部」后组内模型显示已选且不能单独取消', () => {
     openScope(key({ scope: [{ alias: 'HK', models: null }] }));
     const hk = screen.getByRole('region', { name: 'HK' });

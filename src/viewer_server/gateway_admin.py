@@ -31,6 +31,8 @@ def scope_options() -> dict:
     模型 id 是供应商自己的 model id（范围按它记）；停用的供应商也列出（enabled=False），界面灰显、不能勾。"""
     from character_workflow.lib import gateway_access, keys
 
+    db = keys.read_keys_db()
+    names = {key.alias: key.display_name for key in db.keys if key.display_name}
     providers: dict[str, dict] = {}
     for route in model_routes.list_routes():
         if not gateway_access.publishable(route):
@@ -39,13 +41,16 @@ def scope_options() -> dict:
             if member.provider == "atelier" or not gateway_access.member_relayable(route.modality, member):
                 continue
             entry = providers.setdefault(member.alias, {
-                "alias": member.alias, "provider": member.provider, "enabled": True, "models": []})
+                "alias": member.alias, "provider": member.provider, "enabled": True, "models": [],
+                **({"display_name": names[member.alias]} if member.alias in names else {})})
             if all(model["id"] != member.model_id for model in entry["models"]):
                 entry["models"].append({"id": member.model_id, "name": member.name,
                                         "modality": route.modality, "route_id": route.id})
-    for key in keys.read_keys_db().keys:
+    for key in db.keys:
         if key.provider != "atelier" and not key.enabled and key.alias not in providers:
-            providers[key.alias] = {"alias": key.alias, "provider": key.provider, "enabled": False, "models": [
+            providers[key.alias] = {"alias": key.alias, "provider": key.provider, "enabled": False,
+                                    **({"display_name": key.display_name} if key.display_name else {}),
+                                    "models": [
                 {"id": model.id, "name": model.name or model.id, "modality": model.modality, "route_id": None}
                 for model in key.models if model.id]}
     return {"providers": list(providers.values())}

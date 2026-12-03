@@ -1146,10 +1146,15 @@ def list_keys() -> dict:
         return {"keys": keys.keys_for_api(db), "default_alias": db.default_alias}
 
 
-def _route_payload(route: model_routes.ModelRoute) -> dict:
+def _display_names() -> dict[str, str]:
+    return {key.alias: key.display_name for key in keys.read_keys_db().keys if key.display_name}
+
+
+def _route_payload(route: model_routes.ModelRoute, names: dict[str, str] | None = None) -> dict:
     from character_workflow.lib.callers.openai_text import text_callable
 
     members, candidate_alias, estimates = model_routes.route_preview(route)
+    names = _display_names() if names is None else names
     return {
         "mode": route.mode, "candidate_alias": candidate_alias,
         "id": route.id, "name": route.name, "modality": route.modality,
@@ -1158,6 +1163,7 @@ def _route_payload(route: model_routes.ModelRoute) -> dict:
              "billing_group": m.billing_group, "estimate_cny": estimates[m.alias],
              "model_id": m.model_id, "name": m.name, "protocol": m.protocol,
              **({"via": list(m.via)} if m.via else {}),
+             **({"display_name": names[m.alias]} if m.alias in names else {}),
              # 与 /api/keys 同一判据：只在文本成员不能调用时出现。
              **({"text_unsupported": True} if route.modality == "text"
                 and not text_callable(m.provider, m.protocol) else {})}
@@ -1168,7 +1174,8 @@ def _route_payload(route: model_routes.ModelRoute) -> dict:
 
 @router.get("/models")
 def list_model_routes() -> dict:
-    return {"models": [_route_payload(route) for route in model_routes.list_routes()]}
+    names = _display_names()
+    return {"models": [_route_payload(route, names) for route in model_routes.list_routes()]}
 
 
 class _ModelOrderPayload(BaseModel):

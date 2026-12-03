@@ -8,6 +8,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Switch } from '@/components/ui/switch';
 import { Hint } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
+import { keyName } from '@/lib/providerLabels';
 import { KindBadge } from '../usage/KindBadge';
 import { entryOf, sameScope, scopeGroups, scopeModelCount, toggleModel, toggleProvider, type Scope } from './keyScope';
 
@@ -56,13 +57,13 @@ export function KeyScopePicker({ record, options, busy, onSave }: {
         {draft !== null && scopeGroups(draft, providers).map(group => {
           const whole = entryOf(draft, group.alias)?.models === null;
           const listed = entryOf(draft, group.alias)?.models ?? [];
-          return <section key={group.alias} aria-label={group.alias} className="space-y-2 border-t border-border pt-3">
+          return <section key={group.alias} aria-label={keyName(group)} className="space-y-2 border-t border-border pt-3">
             <div className="flex items-center justify-between gap-2">
               <span className={cn('truncate text-sm font-medium', !group.enabled && 'text-muted-foreground')}>
-                {group.alias}{!group.enabled && <span className="ml-1.5 text-xs font-normal">已停用</span>}
+                {keyName(group)}{!group.enabled && <span className="ml-1.5 text-xs font-normal">已停用</span>}
               </span>
               <Label className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">全部
-                <Checkbox aria-label={`${group.alias} 的全部模型`} checked={whole} disabled={!group.enabled && !whole}
+                <Checkbox aria-label={`${keyName(group)} 的全部模型`} checked={whole} disabled={!group.enabled && !whole}
                   onCheckedChange={() => change(toggleProvider(draft, group.alias))} />
               </Label>
             </div>
