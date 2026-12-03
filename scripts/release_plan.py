@@ -1,4 +1,4 @@
-"""发布流水线的第一步：这次走完整流程还是补丁版快速通道，门禁认哪个提交的 CI（ADR-0047）。
+"""发布流水线的第一步：这次走完整流程还是快速通道，门禁认哪个提交的 CI（ADR-0047）。
 
 只用标准库，在 release.yml 的 plan job 里运行；结果写进 $GITHUB_OUTPUT，原因写进 $GITHUB_STEP_SUMMARY。
 """
@@ -170,7 +170,7 @@ def latest(published: list[dict]) -> dict | None:
 
 
 def installer_release(published: list[dict]) -> dict | None:
-    """最近一个带桌面安装器（dmg 与 setup.exe）的版本：补丁版的说明指向它。"""
+    """最近一个带桌面安装器（dmg 与 setup.exe）的版本：快速通道的 Release 说明指向它。"""
     candidates = (r for r in published
                   if any(n.endswith(".dmg") for n in asset_names(r))
                   and any(n.endswith("-setup.exe") for n in asset_names(r)))

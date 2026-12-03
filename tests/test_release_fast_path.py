@@ -1,4 +1,4 @@
-"""补丁版快速通道（ADR-0047）：重打包只换代码层、python 层逐个对清单，判定与门禁按版本号与改动范围走。"""
+"""快速通道（ADR-0047）：重打包只换代码层、python 层逐个对清单，按改动范围与安装包时效选路线，门禁追溯代码提交。"""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone

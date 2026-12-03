@@ -150,7 +150,7 @@ def current_version() -> str:
 
 
 def write_code(payload: Path, version: str) -> None:
-    """版本目录里 python 以外的部分（代码层，不含 python-layer.json）。补丁版快速通道
+    """版本目录里 python 以外的部分（代码层，不含 python-layer.json）。快速通道
     （scripts/repack_release.py，ADR-0047）在 Linux 上用同一段代码给三个平台生成。"""
     payload.mkdir(parents=True, exist_ok=False)
     subprocess.run([

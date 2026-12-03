@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: auto 按版本号与改动范围判定；full 三平台完整构建；fast 补丁版快速通道（ADR-0047）
+        description: auto 按改动范围和发布产物判定，full 三平台完整构建，fast 快速通道（ADR-0047）
         type: choice
         options: [auto, full, fast]
         default: auto
@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 jobs:
-  # 补丁版（x.y.Z）且自上一版起只改了代码层时走快速通道：复用上一版的 python 层与启动器，只在 Linux 上
+  # 只改代码层、可复用上一版且安装包在 14 天内发布时走快速通道：复用上一版的 python 层与启动器，只在 Linux 上
   # 重打三个平台的程序包，不出安装包；其余走完整流程（ADR-0047）。判定原因写在 run 摘要里。
   plan:
     runs-on: ubuntu-latest
@@ -38,10 +38,10 @@ jobs:
         run: |
           python3 scripts/release_plan.py --sha "$GITHUB_SHA" --event "$GITHUB_EVENT_NAME" \
             --ref-name "$GITHUB_REF_NAME" --mode "${MODE:-auto}" --repo "$GITHUB_REPOSITORY"
-  # 发版不重跑测试：要求本提交已在 main 上跑过 CI 和 CI (Windows)，且每个 job 都成功。
+  # 发版不重跑测试：要求门禁选中的提交已在 main 上跑过 CI 和 CI (Windows)，且每个 job 都成功。
   # Windows job 日常带 continue-on-error，run 结论恒为 success，所以逐个检查 job 结论。
   # make release 推完 main 立刻推 tag，CI 可能还没结束，这里等它跑完。
-  # 补丁版认发版提交之前那个代码提交的 CI（发版提交只改版本号、更新日志与 web/dist，由 release-checks
+  # 优先认发版提交之前那个代码提交的 CI（发版提交只改版本号、更新日志与 web/dist，由 release-checks
   # 当场查）；那个提交没有单独跑过 CI（和发版提交一起推的）时，照旧等 tag 提交自己的。
   ci-passed:
     needs: plan
@@ -199,7 +199,7 @@ jobs:
             release-build/*.tar.gz
             release-build/*.sha256
           if-no-files-found: error
-  # 补丁版门禁认的是发版提交之前的代码提交（不论走哪条打包路线），发版提交改的东西在这里查：
+  # 门禁选中发版前的代码提交时，两条打包路线都在这里检查发版提交：
   # 更新日志、构建产物与源码一致、插件清单。
   release-checks:
     needs: plan
@@ -353,7 +353,7 @@ jobs:
           INSTALLER_TAG: ${{ needs.plan.outputs.installer_tag }}
         run: |
           python -c 'import json, os; assert os.environ["RELEASE_TAG"] == "v" + json.load(open(".claude-plugin/plugin.json"))["version"]'
-          # 补丁版不出安装包：说明最前面指向最近一个带安装包的版本。CNB 镜像的说明取自这里。
+          # 快速通道不出安装包：说明最前面指向最近一个带安装包的版本。CNB 镜像的说明取自这里。
           if [ "$MODE" = fast ]; then
             printf '> 本版未附桌面安装器。首次安装请从 [Cobrush %s](%s/%s/releases/tag/%s) 下载，打开后应用内更新会升到本版。\n\n' \
               "$INSTALLER_TAG" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$INSTALLER_TAG" > notes.md
@@ -411,7 +411,7 @@ jobs:
                 if curl -fsSL --retry 3 -r 0-0 -o /dev/null "$url"; then echo "ok      $url"; else echo "MISSING $url"; missing=1; fi
               done
             done
-            # 补丁版的说明把首次安装指向这一版的安装包。
+            # 快速通道的 Release 说明把首次安装指向这一版的安装包。
             for file in $INSTALLER_ASSETS; do
               url="$base/download/$INSTALLER_TAG/$file"
               if curl -fsSL --retry 3 -r 0-0 -o /dev/null "$url"; then echo "ok      $url"; else echo "MISSING $url"; missing=1; fi

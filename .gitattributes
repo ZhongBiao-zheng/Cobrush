@@ -1,5 +1,5 @@
 # 所有平台检出都用 LF：Windows runner 默认 core.autocrlf 会把文本转成 CRLF，同一份代码在 Windows 程序包里
-# 字节不同（BUILD_ID 也不同），补丁版快速通道要三平台共用 Linux 打出的代码层（ADR-0047）。
+# 字节不同（BUILD_ID 也不同），快速通道要三平台共用 Linux 打出的代码层（ADR-0047）。
 * text=auto eol=lf
 # cmd.exe 对 LF 换行的 .bat 有已知问题（标签与 goto 错位），保持 CRLF。
 *.bat text eol=crlf

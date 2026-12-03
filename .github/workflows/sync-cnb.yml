@@ -53,7 +53,7 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           gh release download "$RELEASE_TAG" --dir bundles
-          # 说明与 GitHub Release 一致（补丁版在最前面指向带安装包的版本，ADR-0047）。
+          # 说明与 GitHub Release 一致（走快速通道时在最前面指向带安装包的版本，ADR-0047）。
           gh release view "$RELEASE_TAG" --json body --jq .body > release-notes.md
           git push "https://cnb:${CNB_TOKEN}@cnb.cool/ZhongBiao-zheng/game-atelier.git" "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
           python - <<'PY'
