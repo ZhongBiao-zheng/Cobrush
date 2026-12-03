@@ -22,11 +22,15 @@ class WrongProviderError(Exception):
     """Raised when a caller is invoked with an alias of the wrong provider."""
 
 
-def _is_declarative(key: _keys.KeySpec, model: str) -> bool:
-    """模型绑定了自定义接口（ADR-0036）：只认自定义供应商，判据挂模型不挂 provider。"""
-    from character_workflow.lib.http_protocols import is_declarative
-    spec = next((m for m in key.models if m.id == model), None)
-    return spec is not None and is_declarative(spec)
+def _dispatch_key(alias: str, model: str) -> _keys.KeySpec:
+    key = _keys.find_by_alias(alias)
+    if key is None:
+        raise NoSuchKeyError(alias)
+    if not key.enabled:
+        raise ValueError("供应商已停用")
+    if any(m.retired_interface and m.id == model for m in key.models):
+        raise ValueError(_keys.RETIRED_INTERFACE_ERROR)
+    return key
 
 
 def _provider_render(key: _keys.KeySpec, model: str = ""):
@@ -34,9 +38,6 @@ def _provider_render(key: _keys.KeySpec, model: str = ""):
 
     Re-read via attribute so monkeypatch on provider `render` takes effect.
     """
-    if key.provider == "custom" and _is_declarative(key, model):
-        from .declarative import render_image
-        return render_image
     if key.provider == "comfyui":
         from .comfyui import render
         return render
@@ -99,11 +100,7 @@ def dispatch(
         from .jimeng_upscale import render as smart_upscale
 
         return smart_upscale(prompt=prompt, model=model, alias=alias, **kwargs)
-    key = _keys.find_by_alias(alias)
-    if key is None:
-        raise NoSuchKeyError(alias)
-    if not key.enabled:
-        raise ValueError("供应商已停用")
+    key = _dispatch_key(alias, model)
     fn = _provider_render(key, model)
     if fn is None:
         raise WrongProviderError(f"unknown provider {key.provider!r}")
@@ -147,18 +144,12 @@ def dispatch_video(
     """
     from .video_registry import VIDEO_ADAPTERS
 
-    key = _keys.find_by_alias(alias)
-    if key is None:
-        raise NoSuchKeyError(alias)
-    if not key.enabled:
-        raise ValueError("供应商已停用")
+    key = _dispatch_key(alias, model)
     if key.provider == "atelier":
         from .atelier_gateway import render_video
         return render_video(prompt=prompt, model=model, alias=alias,
                             output_dir=output_dir, params=params, **kwargs)
     protocol = _effective_protocol(key, model)
-    if protocol == "declarative" and key.provider != "custom":
-        raise WrongProviderError("只有自定义供应商可以使用自定义接口")
     if not protocol:
         raise WrongProviderError(
             f"无法识别视频模型 {model!r} 的接口协议（支持 seedance / kling / klingai / vidu / dashscope 系），"
@@ -201,11 +192,7 @@ def dispatch_audio(
     params: dict[str, Any] | None = None,
     **kwargs: Any,
 ) -> list[str]:
-    key = _keys.find_by_alias(alias)
-    if key is None:
-        raise NoSuchKeyError(alias)
-    if not key.enabled:
-        raise ValueError("供应商已停用")
+    key = _dispatch_key(alias, model)
     if key.provider == "atelier":
         from .atelier_gateway import render_audio as render
     else:
@@ -222,8 +209,6 @@ def dispatch_audio(
             from .yinchao_music import render
         elif protocol == "ark-tts":
             from .ark_speech import render
-        elif protocol == "declarative":
-            from .declarative import render_audio as render
         else:
             raise ValueError(f"音频模型 {model} 没有可用的生成协议")
 

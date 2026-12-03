@@ -36,7 +36,7 @@ def _price_table(cny, valid=True):
 
 
 def _no_cost(error=None):
-    """OpenAI 兼容 / Tuzi / Ark / MJ / 自定义接口：没有实付，只能用估价。"""
+    """OpenAI 兼容 / Tuzi / Ark / MJ：没有实付，只能用估价。"""
     def run(*, output_dir, **_kwargs):
         if error is not None:
             raise error

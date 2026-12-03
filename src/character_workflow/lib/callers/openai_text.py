@@ -57,7 +57,8 @@ def text_callable(provider: str, protocol: str | None) -> bool:
 
 
 def supports_model(key: Any, model: Any) -> bool:
-    return text_callable(key.provider, model.protocol if model is not None else None)
+    return not getattr(model, "retired_interface", False) and text_callable(
+        key.provider, model.protocol if model is not None else None)
 
 
 def supports_input_modality(provider: str, protocol: str | None, modality: str) -> bool:

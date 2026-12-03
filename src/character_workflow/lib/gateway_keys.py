@@ -113,7 +113,7 @@ def _legacy_members() -> list[tuple[str, str, str]]:
 
     return [(key.alias, model.id, model_routes.route_id(model, key))
             for key in keys.read_keys_db().keys if key.provider != "atelier"
-            for model in key.models if model.id]
+            for model in key.active_models if model.id]
 
 
 def legacy_scope(allowed_models, allowed_aliases, members) -> tuple[list[dict] | None, str]:

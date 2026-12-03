@@ -98,13 +98,13 @@ def _supports_reasoning(item: dict[str, Any]) -> bool | None:
 def agent_can_use(model: keys.ModelSpec | None) -> bool:
     """Agent 能接的协议与一次性调用相同（ADR-0044）：OpenAI Chat / Responses 原样，Anthropic 经协议转换。
     原样存下的未知标注（如 `anthropic:messages`）不能用。KEY 里没登记的模型按未标注处理（OpenAI 格式）。"""
-    return model is None or model.protocol in TEXT_PROTOCOLS
+    return model is None or (not model.retired_interface and model.protocol in TEXT_PROTOCOLS)
 
 
 def enabled_text_models(key: keys.KeySpec) -> list[keys.ModelSpec]:
     """用户在这把 Key 里启用的文本模型；未标模态的模型只在 Key 只开了 llm 时算文本。"""
     llm_only = set(key.modalities) == {"llm"}
-    return [model for model in key.models
+    return [model for model in key.active_models
             if model.modality == "text" or (model.modality is None and llm_only)]
 
 

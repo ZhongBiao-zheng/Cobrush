@@ -20,7 +20,6 @@ class _Crash(BaseException):
 # 各 caller 拿到订单后落进 params 的续查状态（键与 lib/jobs.py 的本机续查相同）。
 STATES = {
     "tuzi_images": {"provider_task_protocol": "tuzi_images", "provider_task_ids": ["up-1"]},
-    "declarative": {"provider_task_protocol": "declarative", "provider_task_ids": ["up-1"]},
     "evolink": {"provider_task_protocol": "evolink", "provider_task_ids": ["up-1"],
                 "evolink_state": {"task_id": "up-1", "channel": "c"}},
     "yinchao": {"provider_task_protocol": "yinchao", "provider_task_ids": ["up-1"]},
@@ -120,12 +119,12 @@ def test_resume_failure_is_unconfirmed_and_never_fails_over(owner, monkeypatch):
 
 def test_crash_during_resume_resumes_again_with_one_submission(owner, monkeypatch):
     calls = []
-    waiting = _crash_then_restart(owner, monkeypatch, calls, STATES["declarative"],
+    waiting = _crash_then_restart(owner, monkeypatch, calls, STATES["tuzi_images"],
                                   fail_on_resume=_Crash())
     with pytest.raises(_Crash):
         gateway_tasks.run_task(gateway_tasks._update(waiting.task_id, status="running"))
     gateway_tasks.recover_after_restart()
-    monkeypatch.setattr(callers, "dispatch", _caller(calls, STATES["declarative"]))
+    monkeypatch.setattr(callers, "dispatch", _caller(calls, STATES["tuzi_images"]))
     done = gateway_tasks.run_task(gateway_tasks._read(waiting.task_id))
     assert [kind for kind, *_ in calls] == ["submit", "poll", "poll"]
     assert done.status == "done" and len(_rows()) == 1

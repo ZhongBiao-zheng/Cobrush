@@ -161,7 +161,7 @@ def build_messages(segment: str, index: int, count: int, entities: list[dict[str
 
 
 def _redact(text: str) -> str:
-    from character_workflow.lib.http_protocol_assist import redact_secrets
+    from character_workflow.lib.secret_redact import redact_secrets
 
     return redact_secrets(text)[0]
 

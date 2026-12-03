@@ -13,7 +13,9 @@ from fastapi.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from character_workflow.lib import host_lifecycle
-from character_workflow.lib.jobs import fail_orphan_studio_jobs, read_job, resumable_studio_jobs
+from character_workflow.lib.jobs import (
+    fail_orphan_studio_jobs, fail_retired_interface_jobs, read_job, resumable_studio_jobs,
+)
 from character_workflow.lib.secret_filter import SecretRedactionFilter
 from viewer_server.connection_status import (
     STATUS_PATH, LocalConnectionStatus, create_connection_status,
@@ -240,14 +242,6 @@ async def normal_lifespan(app: FastAPI):
 
     _reset_studio_recovery_workers()
     await recover_abandoned_turns()
-    # 孤儿回收：studio job 只在本进程跑，重启时还 pending 的必然已死（一键启动脚本
-    # 每次双击都是 stop→start）。不回收 = Web 永久转圈 + 永久轮询。
-    resumable_studio = resumable_studio_jobs()
-    reclaimed = fail_orphan_studio_jobs()
-    if reclaimed:
-        logging.getLogger(__name__).warning(
-            "reclaimed %d orphan studio job(s): %s", len(reclaimed), ", ".join(reclaimed)
-        )
     from character_workflow.lib.canvas_projects import list_canvas_projects
     from character_workflow.lib.canvas_packages import maintain_canvas_package_lifecycle
     from character_workflow.lib.canvas_runs import (
@@ -275,6 +269,16 @@ async def normal_lifespan(app: FastAPI):
     from character_workflow.lib.canvas_group_runs import recover_group_runs
     for project in canvas_projects:
         recover_canvas_transactions(project.project_id)
+
+    fail_retired_interface_jobs()
+    # 孤儿回收：studio job 只在本进程跑，重启时还 pending 的必然已死（一键启动脚本
+    # 每次双击都是 stop→start）。不回收 = Web 永久转圈 + 永久轮询。
+    resumable_studio = resumable_studio_jobs()
+    reclaimed = fail_orphan_studio_jobs()
+    if reclaimed:
+        logging.getLogger(__name__).warning(
+            "reclaimed %d orphan studio job(s): %s", len(reclaimed), ", ".join(reclaimed)
+        )
 
     reconciled = reconcile_canvas_jobs(fail_pending=True)
     from character_workflow.lib.canvas_image_edits import has_resumable_mj_task
@@ -488,8 +492,6 @@ def build_app(dist_dir: Path | None = None, *, instance_id: str | None = None) -
     app.include_router(group_router)
     from viewer_server.comfyui_routes import router as comfyui_router
     app.include_router(comfyui_router)
-    from viewer_server.http_protocol_routes import router as http_protocol_router
-    app.include_router(http_protocol_router)
     from viewer_server.trash_routes import router as trash_router
     app.include_router(trash_router)
     from viewer_server.plugin_routes import grants_router as plugin_grants_router, router as plugin_router

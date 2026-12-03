@@ -98,7 +98,7 @@ def test_menu_only_exposes_recognized_channels_and_public_labels():
     speech = ModelSpec(id="tts-one", name="语音", modality="audio", protocol="openai-speech", per_call_cny=.4)
     channels = [
         channel("hidden-alias", "https://api.deepseek.com", [text, speech,
-                text.model_copy(update={"id": private}), text.model_copy(update={"id": "declared", "protocol": "declarative"}),
+                text.model_copy(update={"id": private}),
                 text.model_copy(update={"id": "sk-private-value"}),text.model_copy(update={"id":"bad-protocol","protocol":private})],
                 access_key="sk-private-value", icon="file:" + "f"*64),
         channel("hidden-unknown-host", "https://example.invalid", [text]),

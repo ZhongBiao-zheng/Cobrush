@@ -2,12 +2,11 @@ import json
 
 import pytest
 
-from character_workflow.lib import http_protocols, keys, studio_agent, studio_agent_sessions
+from character_workflow.lib import keys, studio_agent, studio_agent_sessions
 from character_workflow.lib.canvas_agent_runtime import ALL_MODELS
 from character_workflow.lib.job_runner import run_job
 from character_workflow.lib.jobs import list_jobs
 from tests.fake_http_vendor import MP4
-from tests.test_declarative_caller import VIDEO as VIDEO_TEMPLATE
 from tests.test_llm_protocols_gemini_agent import (
     GEMINI,
     _chat_text,
@@ -20,13 +19,10 @@ from tests.test_studio_agent import settle
 from tests.test_studio_agent_tools import CHAT, VIDEO, send, studio as studio
 
 
-def add_video_channel(vendor, protocol, alias):
+def add_video_channel(vendor, alias):
     spec = keys.ModelSpec(
-        id="kling-v2", name="Video", modality="video", protocol=protocol, per_call_cny=4
+        id="kling-v2", name="Video", modality="video", protocol="kling", per_call_cny=4
     )
-    if protocol == "declarative":
-        stored = http_protocols.save_protocol(VIDEO_TEMPLATE)
-        spec = spec.model_copy(update={"declarative_id": stored.id})
     keys.add_key(
         keys.KeySpec(
             alias=alias,
@@ -40,36 +36,26 @@ def add_video_channel(vendor, protocol, alias):
     return spec
 
 
-def video_upstream(vendor, protocol, count):
+def video_upstream(vendor, count):
     vendor.on("GET", "/result.mp4", MP4)
-    if protocol == "declarative":
-        path = "/v1/videos"
-        vendor.on("POST", path, {"id": "result"})
+    path = "/kling/v1/videos/text2video"
+    vendor.on("POST", path, *[{"data": {"task_id": str(i)}} for i in range(count)])
+    for i in range(count):
         vendor.on(
             "GET",
-            path + "/result",
-            {"status": "completed", "video_url": vendor.url + "/result.mp4"},
+            path + "/" + str(i),
+            {
+                "data": {
+                    "task_status": "succeed",
+                    "task_result": {"videos": [{"url": vendor.url + "/result.mp4"}]},
+                }
+            },
         )
-    else:
-        path = "/kling/v1/videos/text2video"
-        vendor.on("POST", path, *[{"data": {"task_id": str(i)}} for i in range(count)])
-        for i in range(count):
-            vendor.on(
-                "GET",
-                path + "/" + str(i),
-                {
-                    "data": {
-                        "task_status": "succeed",
-                        "task_result": {"videos": [{"url": vendor.url + "/result.mp4"}]},
-                    }
-                },
-            )
     return path
 
 
-@pytest.mark.parametrize("protocol,count", [("kling", 3), ("declarative", 1)])
 @pytest.mark.parametrize("auto", [False, True])
-def test_video_quote_matches_real_vendor_submissions(studio, monkeypatch, protocol, count, auto):
+def test_video_quote_matches_real_vendor_submissions(studio, monkeypatch, auto):
     from character_workflow.lib.callers import video_poll
 
     poll = video_poll.poll_responses
@@ -77,10 +63,8 @@ def test_video_quote_matches_real_vendor_submissions(studio, monkeypatch, protoc
         video_poll, "poll_responses", lambda **kwargs: poll(**(kwargs | {"poll_interval": 0}))
     )
     api, url, vendor, _ = studio
-    spec = add_video_channel(vendor, protocol, "video")
-    if protocol == "declarative":
-        copy = keys.find_by_alias("video").model_copy(update={"alias": "video-copy"})
-        keys.add_key(copy)
+    count = 3
+    spec = add_video_channel(vendor, "video")
     item = VIDEO | {"count": count, "alias": "video"}
     if auto:
         from character_workflow.lib.model_routes import route_id
@@ -90,8 +74,8 @@ def test_video_quote_matches_real_vendor_submissions(studio, monkeypatch, protoc
     ws = studio_agent.StudioWorkspace(sid, lambda _jid: None)
     rows = ws.execute("list_models", {"mode": "video"}, ALL_MODELS, "list", frozenset())["models"]
     model = next(r for r in rows if r["alias"] == item["alias"] and r["model"] == item["model"])
-    assert model["capabilities"]["count"]["max"] == (1 if protocol == "declarative" else 4)
-    path = video_upstream(vendor, protocol, count)
+    assert model["capabilities"]["count"]["max"] == 4
+    path = video_upstream(vendor, count)
     assert api.patch(url, json={"permission_mode": "review"}).status_code == 200
     send(api, url, vendor, "run_generations", {"items": [item]})
     [approval] = settle(api, url)["pending_approvals"]
@@ -112,22 +96,6 @@ def test_video_quote_matches_real_vendor_submissions(studio, monkeypatch, protoc
     submitted = len(vendor.calls("POST", path))
     assert submitted == len(done.output_paths) == quote["count"] == count
     assert quote["estimate_cny"] == 4 * submitted
-
-
-def test_single_video_protocol_rejects_excess_before_confirmation(studio):
-    api, url, vendor, _ = studio
-    add_video_channel(vendor, "declarative", "single")
-    send(
-        api,
-        url,
-        vendor,
-        "run_generations",
-        {"items": [VIDEO, VIDEO | {"alias": "single", "count": 4}]},
-    )
-    row = settle(api, url)
-    assert row["status"] == "idle" and not row["pending_approvals"] and not list_jobs()
-    assert not vendor.calls("POST", "/v1/videos")
-    assert "最多生成 1 条" in row["turns"][0]["steps"][0]["summary"]
 
 
 def test_reused_call_id_new_parameters_need_new_approval_but_reentry_deduplicates(studio):

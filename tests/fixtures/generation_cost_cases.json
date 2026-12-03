@@ -3041,17 +3041,6 @@
   },
   {
     "request": {
-      "kind": "image",
-      "n": 2,
-      "provider": "custom",
-      "base_url": "https://ark.cn-beijing.volces.com/api/v3",
-      "model_id": "doubao-seedream-5-0-260128",
-      "protocol": "declarative"
-    },
-    "expected": null
-  },
-  {
-    "request": {
       "kind": "audio",
       "provider": "tokendance",
       "base_url": "https://tokendance.space/gateway/v1",

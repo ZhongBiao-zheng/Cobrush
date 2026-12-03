@@ -489,19 +489,3 @@ def test_direct_agent_disables_sdk_retries(isolated_data_root):
     assert client.max_retries == 0
     assert isinstance(client._client._transport, DirectTextTransport)
     assert not isinstance(client._client._transport, gateway_text_wait.UpdatingAwareTransport)
-
-
-def test_ai_configure_reports_the_update_as_its_headline(text_gateway, monkeypatch):
-    """「AI 帮我配置」没有进度位置：不等待，标题就是「网关正在更新，请稍后重试」（按类型，不靠文案猜）。"""
-    from character_workflow.lib import http_protocol_assist
-    from character_workflow.lib.callers import atelier_gateway
-
-    routes = atelier_gateway.check_gateway(text_gateway["base"], text_gateway["token"])["models"]
-    keys.patch_key("Hub", {"models": atelier_gateway.gateway_models(routes)})
-    monkeypatch.setattr(gateway_text_wait, "_pause", lambda *_a: pytest.fail("不应等待"))
-    _drain._set_updating(True)
-    with pytest.raises(http_protocol_assist.AssistError) as error:
-        http_protocol_assist.draft(kind="image", alias="Hub", model_id=TEXT,
-                                   text="POST /v1/images/generations 返回 data[].url", urls=[])
-    assert str(error.value) == "网关正在更新，请稍后重试"
-    assert text_gateway["calls"] == []

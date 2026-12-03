@@ -5,7 +5,7 @@
 的失败也继续等（请求确定没发出）。
 
 - 能显示「等待网关」的入口（画布文本节点、Agent 面板）：等到 `UPDATE_WAIT_SECONDS`，每 `RETRY_SECONDS` 重发一次。
-- 没有进度位置的入口（「AI 帮我配置」、分镜解析、画布分类）：不等，直接报 `UPDATING_MESSAGE`。
+- 没有进度位置的入口（分镜解析、画布分类）：不等，直接报 `UPDATING_MESSAGE`。
 - Agent 的 SDK 自带重试已关（局域网 Atelier 供应商）：transport 只对连接建立前的失败最多再发 2 次。
 """
 from __future__ import annotations

@@ -18,8 +18,8 @@ from character_workflow.lib import data_root
 from character_workflow.lib.atomic_io import atomic_write_json
 from character_workflow.lib.canvas_projects import _write_canvas_document_unlocked, canvas_project_lock_path
 from character_workflow.lib.file_lock import file_lock
-from character_workflow.lib.jobs import job_lock, write_job_under_lock
-from character_workflow.lib.schemas import CanvasDocument, CreationAssetCatalog, Job
+from character_workflow.lib.jobs import _load_job, job_lock, write_job_under_lock
+from character_workflow.lib.schemas import CanvasDocument, CreationAssetCatalog
 
 
 def migrate_creation_assets_to_single_content() -> dict[str, Any] | None:
@@ -189,7 +189,7 @@ def _migrate_jobs(title_by_id: dict[str, str], backup_root: Path) -> int:
             params = payload.get("params")
             if not isinstance(params, dict) or not _migrate_prompt_params(params, title_by_id):
                 continue
-            job = Job.model_validate(payload)
+            job = _load_job(payload)
             if job.job_id != path.stem:
                 raise ValueError("job file name does not match job_id")
             _backup_file(path, backup_root / "jobs" / path.name)

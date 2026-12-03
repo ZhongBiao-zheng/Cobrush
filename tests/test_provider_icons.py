@@ -738,7 +738,7 @@ def _proxied(monkeypatch, responses):
 
 def test_via_proxy_third_party_addresses_must_be_https(monkeypatch):
     """走代理时本机看不到真实 IP：页面里解析出的候选与所有重定向目标只放行 https；
-    用户亲手填的首个地址维持 ADR-0036 的既有规则。"""
+    用户亲手填的首个地址允许 http 或 https。"""
     from character_workflow.lib import outbound_guard
 
     deadline = time.monotonic() + 5

@@ -70,7 +70,7 @@ def _workflow_inputs(alias: str, model_id: str):
     from character_workflow.lib.keys import find_by_alias
 
     key = find_by_alias(alias)
-    model = next((item for item in key.models if item.id == model_id), None) if key else None
+    model = next((item for item in key.active_models if item.id == model_id), None) if key else None
     return model.workflow_inputs if model else None
 
 
@@ -283,7 +283,7 @@ def _alias_offers(alias: str, model_id: str) -> bool:
     from character_workflow.lib.keys import find_by_alias
 
     key = find_by_alias(alias)
-    return bool(key and any(item.id == model_id for item in key.models))
+    return bool(key and any(item.id == model_id for item in key.active_models))
 
 
 def merge_guest_draft(original: dict | None, incoming, now: str, *, lookup=_workflow_inputs,

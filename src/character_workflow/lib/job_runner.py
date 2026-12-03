@@ -848,6 +848,11 @@ def _run_job_claimed(
     # CLI 路径：终端确认即批准，PENDING_CONFIRM 在此推进；工坊请求路径的批准记录在 request 上。
     if job.status not in (JobStatus.PENDING_CONFIRM, JobStatus.PENDING):
         raise JobRunnerError(f"job not in a runnable status (current: {job.status.value})")
+    if job._retired_interface:
+        from character_workflow.lib.keys import RETIRED_INTERFACE_ERROR
+
+        update_job_status(job_id, status=JobStatus.FAILED, error=RETIRED_INTERFACE_ERROR)
+        raise JobRunnerError(RETIRED_INTERFACE_ERROR)
     if job.status == JobStatus.PENDING_CONFIRM:
         job = update_job_status(job.job_id, status=JobStatus.PENDING, error=None)
     # 「自动」任务在确定没执行的失败上换下一家：分支不落 FAILED，抛 _RouteSwitched 回到这里重跑。
@@ -916,11 +921,9 @@ def _run_once(
                 edit_key = find_by_alias(job.alias)
                 if edit_key and edit_key.provider == "chatgpt":
                     raise JobRunnerError("ChatGPT 订阅尚不支持局部编辑或扩图")
-                edit_model = next((m for m in (edit_key.models if edit_key else [])
-                                   if m.id == job.model), None)
-                if edit_model is not None and edit_model.protocol == "declarative":
-                    # image_edit.render 走内置 edits 端点，会绕过模板直接把密钥发给 base_url。
-                    raise JobRunnerError("自定义接口不支持局部编辑或扩图，请换用内置模型")
+                if edit_key and any(m.retired_interface and m.id == job.model for m in edit_key.models):
+                    from character_workflow.lib.keys import RETIRED_INTERFACE_ERROR
+                    raise JobRunnerError(RETIRED_INTERFACE_ERROR)
                 if edit_key and edit_key.provider == "atelier":
                     from character_workflow.lib.callers.atelier_gateway import render_edit as render
                 else:
@@ -1035,9 +1038,7 @@ def _run_once(
         if (parked := _park_gateway_wait(job, e, park_gateway_wait)) is not None:
             return parked
         # Canvas settles to FAILED + explicit "continue query"; Studio owns a polling worker.
-        from character_workflow.lib.callers.declarative import DeclarativePendingError
-
-        provider_task_pending = (isinstance(e, (TuziAsyncPendingError, DeclarativePendingError))
+        provider_task_pending = (isinstance(e, TuziAsyncPendingError)
                                  or (isinstance(e, EvoLinkPendingError)
                                      and job.namespace != "canvas"))
         if not provider_task_pending and _switch_route(job.job_id, e):
@@ -1216,8 +1217,8 @@ def _run_video_job(job: Job, *, park_gateway_wait: bool = False) -> Job:
         if task_id not in ids:
             ids.append(task_id)
         params["provider_task_ids"] = ids
-        # 网关与自定义接口自己写协议标记（后者支持凭任务号续查）；其余视频 caller 记作 seedance。
-        if job.provider != "jimeng_cli" and params.get("provider_task_protocol") not in ("atelier_gateway", "declarative"):
+        # 网关自己记录订单协议，其余内置视频 caller 记作 seedance。
+        if job.provider != "jimeng_cli" and params.get("provider_task_protocol") != "atelier_gateway":
             params["provider_task_protocol"] = "seedance"
         update_job_params(job.job_id, params)
 

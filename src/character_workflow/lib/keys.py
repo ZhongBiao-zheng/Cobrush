@@ -16,7 +16,7 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field, ValidationError, field_validator, model_serializer, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, ValidationError, field_validator, model_serializer, model_validator
 
 from character_workflow.lib import data_root
 from character_workflow.lib.atomic_io import _replace_with_retry, atomic_write_json, read_text_with_retry
@@ -89,25 +89,40 @@ class ModelSpec(BaseModel):
     # 只有局域网 Atelier 供应商有：网关那边的成员快照，能力取交集、估价取第一个（ADR-0025）。
     via: list[ViaMember] | None = None
     workflow_inputs: list[WorkflowInput] | None = None
-    # 自定义接口模板 id（protocol == "declarative" 时有效，ADR-0036）。只在 API 写入边界校验。
-    declarative_id: str | None = None
-    # 局域网网关上自定义接口模型的能力快照（只含能力，不含模板与密钥），由同步网关写入。
-    declared_snapshot: dict | None = None
+    retired_interface: bool | None = Field(default=None, exclude_if=lambda value: not value)
+    # 只在内存保存旧行，写其他供应商或全局设置时原样带回。
+    _stored_retired_row: dict | None = PrivateAttr(default=None)
     # 主机手设的每次调用价格（元 / 次）：只在没有同步价时用于估价与网关扣费（第三批，2026-11-18）。
     per_call_cny: float | None = Field(default=None, ge=0, le=10_000, allow_inf_nan=False)
     # 文本模型的手设单价（元 / 百万 token，输入、输出各一个）：只在没有同步价时用（第 5 批 5-5，2026-11-19）。
     input_cny_per_m: float | None = Field(default=None, ge=0, le=10_000, allow_inf_nan=False)
     output_cny_per_m: float | None = Field(default=None, ge=0, le=10_000, allow_inf_nan=False)
 
+    @property
+    def uses_retired_interface(self) -> bool:
+        return self.retired_interface or self.protocol == RETIRED_PROTOCOL or any(
+            member.protocol == RETIRED_PROTOCOL for member in self.via or ()
+        )
+
     @model_serializer(mode="wrap")
     def _omit_empty_via(self, handler):
         # 普通 KEY 没有 via：不写进 keys.json / API，旧数据与旧断言保持原样。
         data = handler(self)
-        for field in ("via", "workflow_inputs", "declarative_id", "declared_snapshot", "per_call_cny",
+        if self.retired_interface:
+            data.pop("protocol", None)
+        for field in ("via", "workflow_inputs", "per_call_cny",
                       "input_cny_per_m", "output_cny_per_m"):
             if data.get(field) is None:
                 data.pop(field, None)
         return data
+
+
+RETIRED_PROTOCOL = "declarative"
+RETIRED_INTERFACE_ERROR = "自定义接口已移除"
+
+
+def usable_models(models: list[ModelSpec]) -> list[ModelSpec]:
+    return [model for model in models if not model.uses_retired_interface]
 
 
 class KeySpec(BaseModel):
@@ -135,6 +150,10 @@ class KeySpec(BaseModel):
     # 用户改的显示名；None = 显示 alias。alias 是身份键（路由、用量、画布节点都按它引用），改名只改这里。
     # 只在 API 写入边界校验；旧版本读到这个键会忽略。
     display_name: str | None = None
+
+    @property
+    def active_models(self) -> list[ModelSpec]:
+        return usable_models(self.models)
 
     @model_validator(mode="after")
     def _subscription_contract(self):
@@ -301,6 +320,13 @@ def read_keys_db() -> KeysDB:
         raise KeysConfigError(invalid_structure) from None
     if db.version != 1:
         raise KeysConfigError(invalid_structure)
+    for key, stored in zip(db.keys, raw["keys"]):
+        for model, row in zip(key.models, stored.get("models", [])):
+            if model.uses_retired_interface:
+                model._stored_retired_row = row
+                model.retired_interface = True
+                model.protocol = None
+                model.via = None
     _merge_jimeng_cli_provider(db)
     _backfill_model_protocols(db)
     return db
@@ -417,7 +443,7 @@ def _backfill_model_protocols(db: KeysDB) -> None:
 
     for key in db.keys:
         for spec in key.models:
-            if spec.protocol is not None:
+            if spec.retired_interface or spec.protocol is not None:
                 continue
             if key.provider in {"chatgpt", "comfyui", "jimeng_cli"}:
                 continue
@@ -445,13 +471,22 @@ def write_keys_db(db: KeysDB) -> None:
     cli = next(((i, k) for i, k in enumerate(db.keys) if k.provider == "jimeng_cli"), None)
     _write_jimeng_cli_provider(cli[1] if cli else None, cli[0] if cli else 0)
     stored = db.model_copy(update={"keys": [k for k in db.keys if k.provider != "jimeng_cli"]})
+    payload = stored.model_dump()
+    for key, row in zip(stored.keys, payload["keys"]):
+        models = []
+        for model, serialized in zip(key.models, row["models"]):
+            if model._stored_retired_row is not None:
+                models.append(model._stored_retired_row)
+            elif not model.uses_retired_interface:
+                models.append(serialized)
+        row["models"] = models
     # mkstemp 创建时即为 0600，原子替换让不持锁的模型目录读取也只看到完整配置。
     fd, temporary = tempfile.mkstemp(prefix="keys.", suffix=".tmp", dir=path.parent)
     tmp = Path(temporary)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             _restrict_permissions(tmp)
-            stream.write(json.dumps(stored.model_dump(), ensure_ascii=False, indent=2))
+            stream.write(json.dumps(payload, ensure_ascii=False, indent=2))
             stream.flush()
             os.fsync(stream.fileno())
         try:
@@ -491,8 +526,7 @@ def size_channel(key: KeySpec, model: ModelSpec) -> tuple[KeySpec, ModelSpec]:
     if via is None:
         return key, model
     channel_model = ModelSpec(id=via.model_id, name=via.name, modality=model.modality,
-                              protocol=via.protocol, workflow_inputs=model.workflow_inputs,
-                              declared_snapshot=model.declared_snapshot)
+                              protocol=via.protocol, workflow_inputs=model.workflow_inputs)
     channel_key = key.model_copy(update={
         "provider": via.provider, "base_url": via.base_url, "billing_group": via.billing_group,
         "models": [channel_model],
@@ -539,7 +573,9 @@ def patch_key(alias: str, patch: dict) -> None:
         db = read_keys_db()
         for i, k in enumerate(db.keys):
             if k.alias == alias:
-                db.keys[i] = KeySpec.model_validate({**k.model_dump(), **patch})
+                updated = KeySpec.model_validate({**k.model_dump(), **patch})
+                updated.models = updated.active_models
+                db.keys[i] = updated
                 write_keys_db(db)
                 return
         raise NoSuchAliasError(alias)
@@ -600,7 +636,6 @@ def preferred_alias_for_kind(kind: Kind) -> str | None:
 def keys_for_api(db: KeysDB | None = None) -> list[dict]:
     from character_workflow.lib import generation_pricing
     from character_workflow.lib.callers.openai_text import text_callable
-    from character_workflow.lib.http_protocols import declared_for
     from character_workflow.lib.llm_protocols import detect
 
     if db is None:
@@ -609,8 +644,8 @@ def keys_for_api(db: KeysDB | None = None) -> list[dict]:
     for k in db.keys:
         d = k.model_dump()
         for spec, row in zip(k.models, d["models"]):
-            if (declared := declared_for(spec)) is not None:
-                row["declared"] = declared
+            if spec.retired_interface:
+                continue
             if model_modality(spec, k) == "text" and not text_callable(k.provider, spec.protocol):
                 row["text_unsupported"] = True  # 只在不能调用时出现：前端据此判断，不另抄协议表
             if detect.agent_tools_unverified(k, spec):
@@ -631,7 +666,7 @@ def keys_for_turn_start() -> list[dict]:
             "alias": k.alias,
             "provider": k.provider,
             "capabilities": k.capabilities,
-            "models": [m.model_dump() for m in k.models],
+            "models": [m.model_dump() for m in k.active_models],
             "notes": k.notes,
             "is_default": k.alias == db.default_alias,
         }

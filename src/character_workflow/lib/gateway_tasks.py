@@ -102,9 +102,9 @@ TERMINAL: frozenset[str] = frozenset({"done", "failed", "canceled"})
 # caller 落进 params 的续查状态；本机任务重启续查用的是同一组键（lib/jobs.py）。
 RESUME_KEYS = ("provider_task_protocol", "provider_task_ids", "mj_submission_ids",
                "mj_protocol", "mj_submit_uncertain", "evolink_state")
-# 带着已存订单只轮询、不重新提交的协议（callers：openai_image 的 Tuzi 异步、declarative、
+# 带着已存订单只轮询、不重新提交的协议（callers：openai_image 的 Tuzi 异步、
 # evolink、yinchao_music；MJ 任务代理看 mj_submission_ids）。
-RESUMABLE_PROTOCOLS = frozenset({"tuzi_images", "declarative", "evolink", "yinchao"})
+RESUMABLE_PROTOCOLS = frozenset({"tuzi_images", "evolink", "yinchao"})
 # 视频协议里有「凭已存订单只轮询」入口的（callers 收 resume_video、回报 on_resume_state）。
 # 续查状态存在 resume_params["video"]：{"protocol", "tasks": [{"id", ...}], "sent"?}，内容由各 caller 定。
 VIDEO_RESUMABLE_PROTOCOLS = frozenset({
@@ -233,7 +233,7 @@ def _workflow_name(task: GatewayTask) -> str | None:
     from character_workflow.lib.keys import find_by_alias
 
     key = find_by_alias(task.member_alias)
-    return next((model.name for model in key.models if model.id == task.member_model_id),
+    return next((model.name for model in key.active_models if model.id == task.member_model_id),
                 None) if key else None
 
 
@@ -791,7 +791,7 @@ def _resume_member(task: GatewayTask):
                 return None
         except ValueError:
             return None
-    model = next((item for item in key.models if item.id == task.member_model_id), None)
+    model = next((item for item in key.active_models if item.id == task.member_model_id), None)
     return (key, model) if model is not None else None
 
 

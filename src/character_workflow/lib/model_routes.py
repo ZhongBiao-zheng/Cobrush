@@ -81,9 +81,6 @@ class ModelRoute:
 
 def route_id(model: ModelSpec, key: KeySpec) -> str:
     base = model.id.rsplit("/", 1)[-1].lower()
-    # 自定义接口只与绑定同一模板的同名模型成组，不混进内置渠道的「自动」组（ADR-0036）。
-    if model.protocol == "declarative":
-        return f"declarative:{model.declarative_id}:{base}"
     if model_modality(model, key) == "video" and model.protocol:
         if key.provider == "atelier":
             return base
@@ -105,7 +102,7 @@ def _routes(database: KeysDB) -> list[ModelRoute]:
     for key in _default_key_order(database):
         if not key.enabled or key.provider == "jimeng_cli":
             continue
-        for model in key.models:
+        for model in key.active_models:
             modality = model_modality(model, key)
             members = grouped.setdefault((modality, route_id(model, key)), [])
             # 同一 KEY 下重复登记同一模型时只取第一条，组内一个 KEY 只出现一次。
@@ -262,7 +259,7 @@ def set_route_mode(modality: ModelModality, identifier: str, mode: RouteMode) ->
 def _member_key_and_model(member: RouteMember) -> tuple[KeySpec, ModelSpec]:
     database = read_keys_db()
     key = next(item for item in database.keys if item.alias == member.alias)
-    model = next(item for item in key.models if item.id == member.model_id)
+    model = next(item for item in key.active_models if item.id == member.model_id)
     return key, model
 
 

@@ -158,17 +158,16 @@ def gateway_models(routes: list[dict[str, Any]]) -> list[_keys.ModelSpec]:
     # 函数内导入：provider_icons 带着 Pillow，服务启动时不加载（test_server_startup_imports）。
     from character_workflow.lib import provider_icons
 
-    return [
+    return _keys.usable_models([
         _keys.ModelSpec(
             id=route["id"], name=route["name"], modality=route["modality"],
             protocol=(route["members"][0].get("protocol") if route["modality"] in {"text", "video"} else None),
             via=[_keys.ViaMember(**{**member, "icon": provider_icons.brand_icon(member.get("icon"))})
                  for member in route["members"]],
             workflow_inputs=route.get("workflow_inputs"),
-            declared_snapshot=route.get("declared"),
         )
         for route in routes if route.get("members")
-    ]
+    ])
 
 
 def sync_gateway_key(alias: str) -> list[_keys.ModelSpec]:

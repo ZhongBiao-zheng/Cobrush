@@ -40,6 +40,8 @@ def edit_transport_for_key(key, model: str, mode: str = "inpaint") -> str | None
     from .openai_image import _effective_image_protocol
 
     spec = next((item for item in key.models if item.id == model), None)
+    if spec and spec.retired_interface:
+        return None
     if spec and spec.workflow_inputs is not None:
         inputs = spec.workflow_inputs
         return "workflow" if (mode == "inpaint"

@@ -234,8 +234,7 @@ def estimate_cost_cny(
     text_length: int | None = None,
 ) -> float | None:
     """Estimate one generation request; None means no verified price."""
-    # 自定义接口一律未计价：模型 id 与地址可能恰好撞上内置渠道，不能套用内置价格（ADR-0036）。
-    if provider == "jimeng_cli" or not model_id or _normalize(protocol) == "declarative":
+    if provider == "jimeng_cli" or not model_id:
         return None
     if kind == "audio":
         from character_workflow.lib.audio_caps import AUDIO_CAPS
@@ -513,7 +512,7 @@ def estimate_submission(key, model_id: str, kind: str, params: dict, *,
     from character_workflow.lib.keys import size_channel
 
     model = next((item for item in key.models if item.id == model_id), None)
-    if model is None:
+    if model is None or model.retired_interface:
         return None
     if kind == "audio":
         return audio_unit_cost_cny(key, model, manual=manual)

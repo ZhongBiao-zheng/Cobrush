@@ -23,7 +23,7 @@ def model_configuration(alias: str, model_id: str, kind: str):
     key = keys.find_by_alias(alias)
     if key is not None and not key.enabled:
         raise CanvasToolError("MODEL_UNAVAILABLE", "供应商已停用", 422)
-    model = next((m for m in key.models if m.id == model_id), None) if key else None
+    model = next((m for m in key.active_models if m.id == model_id), None) if key else None
     if key is None or model is None or (not key.access_key and key.provider != "jimeng_cli"):
         raise CanvasToolError("MODEL_UNAVAILABLE", "模型没有在本机配置，请先在设置中配置", 422)
     modalities = key.modalities or (["image"] if key.capabilities else [])
@@ -50,14 +50,10 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
     for key in keys.read_keys_db().keys:
         if external and key.provider == "jimeng_cli":
             continue
-        for model in key.models:
+        for model in key.active_models:
             try:
                 _, configured = model_configuration(key.alias, model.id, kind)
             except CanvasToolError:
-                continue
-            if configured.protocol == "declarative":
-                if (row := _declarative_row(key, model, kind)) is not None:
-                    rows.append(row)
                 continue
             from character_workflow.lib.callers.openai_image import (
                 fixed_nano_resolution_quality, image_family, max_reference_images,
@@ -135,42 +131,15 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
     return _auto_rows(kind, rows) + rows
 
 
-def _default_cost(key, model, kind, durations=()):
+def _default_cost(key, model, kind):
     params = {}
     if kind == "video":
-        params = {"duration": 5 if not durations or 5 in durations else durations[0],
+        params = {"duration": 5,
                   "resolution": "720p", "ratio": "16:9"}
     try:
         return estimate_submission(key, model.id, kind, params)
     except (OSError, ValueError, LookupError):
         return None
-
-
-def _declarative_row(key, model, kind: str) -> dict | None:
-    """自定义接口：能力完全取自模板声明，不按模型 id 推断（ADR-0036）。"""
-    from character_workflow.lib.http_protocols import declared_for
-
-    declared = declared_for(model)
-    if not declared or not declared["available"] or declared["kind"] != kind:
-        return None
-    images = (declared["reference_images"] if kind == "image"
-              else max(declared["reference_images"], declared["frames"]))
-    durations = declared["durations"]
-    price = _default_cost(key, model, kind, durations)
-    return {"alias": key.alias, "provider": key.provider, "model": model.id,
-            "name": model.name, "kind": kind, "protocol": "declarative",
-            "reference_limits": {"image": images, "video": 0, "audio": 0},
-            "estimated_cost_cny": price,
-            "capabilities": {"count": {"min": 1, "max": declared["max_count"]},
-                             "quality": None, "complexity": None, "gif": False,
-                             "transparent_background": False, "fixed_quality": None,
-                             "size": None, "ratio": declared["ratios"],
-                             "duration": ({"min": min(durations), "max": max(durations)}
-                                          if durations else None),
-                             "resolution": declared["resolutions"]},
-            "request_limits": {"max_references": images},
-            "capability_basis": "自定义接口模板声明",
-            "price_basis": "未计价" if price is None else "默认参数生成 1 份的估价，以供应商实际账单为准"}
 
 
 def _auto_rows(kind: str, rows: list[dict]) -> list[dict]:
@@ -186,7 +155,7 @@ def _auto_rows(kind: str, rows: list[dict]) -> list[dict]:
         _, candidate, _ = route_preview(route)
         selected = next((m for m in members if m["alias"] == candidate), None)
         capabilities = dict(members[0]["capabilities"])
-        if kind == "image" and members[0]["protocol"] != "declarative":
+        if kind == "image":
             for field in ("ratio", "resolution"):
                 capabilities[field] = _common_options(m["capabilities"][field] for m in members)
         auto.append({**members[0], "capabilities": capabilities,

@@ -47,14 +47,6 @@ GET /api/comfyui/{alias}/workflows
 POST /api/comfyui/{alias}/inspect
 POST /api/comfyui/{alias}/workflows
 DELETE /api/comfyui/{alias}/workflows/{identifier}
-GET /api/http-protocols
-POST /api/http-protocols
-POST /api/http-protocols/validate
-GET /api/http-protocols/assist/models
-POST /api/http-protocols/assist
-GET /api/http-protocols/{identifier}
-PUT /api/http-protocols/{identifier}
-DELETE /api/http-protocols/{identifier}
 GET /api/trash
 POST /api/trash/{trash_id}/restore
 DELETE /api/trash/{trash_id}
@@ -348,9 +340,6 @@ LOCAL_MANAGEMENT = frozenset({
     "/api/jimeng-cli/status", "/api/jimeng-cli/login", "/api/jimeng-cli/models",
     "/api/comfyui/connection", "/api/comfyui/{alias}/workflows",
     "/api/comfyui/{alias}/inspect", "/api/comfyui/{alias}/workflows/{identifier}",
-    # 自定义接口模板决定密钥发往哪个路径、怎么发（ADR-0036），只给本机页面。
-    "/api/http-protocols", "/api/http-protocols/validate", "/api/http-protocols/{identifier}",
-    "/api/http-protocols/assist/models", "/api/http-protocols/assist",
     "/api/keys/models-preview", "/api/models/order", "/api/models/mode", "/api/folder-picker", "/api/onboarding/status", "/api/onboarding/data-root",
     "/api/data-root", "/api/data-root/check", "/api/storage", "/api/storage/clear-cache", "/api/onboarding/events", "/api/onboarding/metrics",
     # 引导里的 Key 探针会把密钥发给固定的厂商地址，只给本机页面。
@@ -404,13 +393,11 @@ MEDIA_ROUTES = frozenset({
     "/api/provider-icons/{sha}",
 })
 CANVAS_TOOLS = frozenset(CANVAS_TOOL_INPUT_MODELS)
-# 自定义接口的接入说明与干跑校验（ADR-0036，第 5 批 5-6B）：不挂项目，接口里再核对是 Agent。
-PROTOCOL_TOOLS = frozenset({"protocol-manual", "protocol-validate"})
 
 
 def is_canvas_tool_path(rest: str) -> bool:
-    """`/api/canvas-agent/` 后面的部分是不是 Agent 工具：画布那几条、自定义接口两条、插件工具（ADR-0043）；后两类接口里再核对是 Agent。"""
-    return rest in CANVAS_TOOLS or rest in PROTOCOL_TOOLS or rest == "plugin-tools" or (
+    """画布和插件的 Agent 工具路径。"""
+    return rest in CANVAS_TOOLS or rest == "plugin-tools" or (
         rest.startswith("plugin-tools/") and rest.count("/") == 2)
 LOCAL_RULES = [
     (method, path, compile_path(path)[0])

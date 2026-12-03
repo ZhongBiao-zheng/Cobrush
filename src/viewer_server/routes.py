@@ -252,6 +252,9 @@ def post_prompt(job_id: str, patch: WebEditableJobPatch) -> dict:
         # catches explicit nulls and cross-field violations without discarding legacy raw fields.
         validated = dict(data)
         validated.pop("seed", None)
+        params = validated.get("params")
+        if isinstance(params, dict) and params.get("provider_task_protocol") == keys.RETIRED_PROTOCOL:
+            validated["params"] = {**params, "provider_task_protocol": None}
         Job.model_validate(validated)
         atomic_write_json(p, data)
     return {"ok": True}
@@ -1228,16 +1231,6 @@ def set_model_route_mode(payload: _ModelModePayload) -> dict:
         raise HTTPException(404, str(error)) from None
 
 
-def _checked_bindings(provider: str, models: list[keys.ModelSpec]) -> list[keys.ModelSpec]:
-    """自定义接口绑定只在这个写入边界校验（ADR-0036）；读盘不校验，旧数据不会被拖垮。"""
-    from character_workflow.lib.http_protocols import normalize_bindings
-
-    try:
-        return normalize_bindings(provider, models)
-    except ValueError as error:
-        raise HTTPException(422, str(error)) from None
-
-
 def _checked_text_protocol(provider: str, value: str | None) -> str | None:
     """供应商级「接口」只在写入边界校验（ADR-0044）：只有自定义供应商可以手动选。"""
     from character_workflow.lib import llm_protocols
@@ -1270,7 +1263,7 @@ def _stamp_text_protocol(text_protocol: str | None, modalities: list[str],
     return [
         model.model_copy(update={"protocol": text_protocol})
         if (model.modality == "text" or (model.modality is None and llm_only))
-        and model.protocol != "declarative" else model
+        else model
         for model in models
     ]
 
@@ -1332,7 +1325,7 @@ def create_key(payload: _KeyCreatePayload) -> dict:
         raise HTTPException(422, "供应商密钥不能为空")
     if payload.provider == "comfyui" and payload.models:
         raise HTTPException(422, "请通过工作流导入添加 ComfyUI 模型")
-    payload.models = _checked_bindings(payload.provider, payload.models)
+    payload.models = keys.usable_models(payload.models)
     text_protocol = _checked_text_protocol(payload.provider, payload.text_protocol)
     payload.models = _stamp_text_protocol(text_protocol, payload.modalities, payload.models)
     icon = _checked_icon(payload.icon)
@@ -1383,9 +1376,8 @@ def patch_key_endpoint(alias: str, payload: _KeyPatchPayload) -> dict:
         raise HTTPException(422, "即梦 CLI 读取本机登录，模型通过刷新获取")
     if stored and stored.provider == "comfyui" and "models" in patch_data:
         raise HTTPException(422, "请通过工作流编辑修改 ComfyUI 模型")
-    if stored and payload.models is not None:
-        patch_data["models"] = [model.model_dump() for model in
-                                _checked_bindings(stored.provider, payload.models)]
+    if payload.models is not None:
+        patch_data["models"] = [m.model_dump() for m in keys.usable_models(payload.models)]
     # billing_group 留空表示明确关闭聚合商计价；不能像密钥字段一样把显式 null 当作“未传”。
     if "billing_group" in payload.model_fields_set:
         patch_data["billing_group"] = payload.billing_group
@@ -1542,6 +1534,7 @@ def chatgpt_subscription_status(response: Response) -> dict:
 
 
 class _ModelsPreviewPayload(BaseModel):
+    model_config = {"extra": "forbid"}
     alias: str | None = None
     provider: str | None = None
     base_url: str | None = None
@@ -1550,8 +1543,6 @@ class _ModelsPreviewPayload(BaseModel):
     include_all: bool = False
     # 表单上当前选的「接口」（ADR-0044）；不传时用已存的。Anthropic 按它的鉴权头与路径列模型。
     text_protocol: str | None = None
-    # 按自定义接口模板的 catalog 发现模型（ADR-0036）；不带时走默认 GET /models。
-    protocol_id: str | None = None
 
 
 # 模型分类：text / image / video / audio / unknown / excluded。
@@ -1978,8 +1969,6 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
         preview_provider = stored.provider or payload.provider or "custom"
     if not base_url:
         raise HTTPException(422, "缺少 API 请求地址（base_url）")
-    if payload.protocol_id:
-        return _catalog_preview(payload, preview_provider, base_url, access_key)
 
     from character_workflow.lib import llm_protocols
     from character_workflow.lib.llm_protocols import anthropic, detect, gemini
@@ -2083,6 +2072,9 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
             protocol = _audio_protocol(item)
         else:
             protocol = _declared_unknown_protocol(item)
+        if protocol == keys.RETIRED_PROTOCOL:
+            excluded += 1
+            continue
         models.append({
             "id": mid,
             "name": str(item.get("name") or mid),
@@ -2096,47 +2088,6 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
     if detected is not None:
         result["detected"] = detected
     return result
-
-
-def _catalog_preview(payload: _ModelsPreviewPayload, provider: str, base_url: str,
-                     access_key: str) -> dict:
-    """按模板 catalog 发现模型：只发一次目录 GET；分类以模板 kind.map 为准，未命中走现有规则。
-
-    发现不代表可用，前端据 `discovered` 标明；启用时分类与模板 kind 一致的行由前端绑定该模板。
-    目录里的价格字段不读。
-    """
-    from character_workflow.lib import http_protocol_catalog, http_protocols
-
-    if provider != "custom":
-        raise HTTPException(400, "只有自定义供应商可以按自定义接口发现模型")
-    try:
-        protocol = http_protocols.read_protocol(payload.protocol_id or "")
-    except http_protocols.ProtocolUnavailableError as error:
-        raise HTTPException(422, str(error)) from None
-    if protocol.catalog is None:
-        raise HTTPException(422, f"自定义接口「{protocol.name}」没有填写模型目录（catalog）")
-    try:
-        found = http_protocol_catalog.fetch_catalog(base_url, access_key, protocol)
-    except http_protocol_catalog.CatalogError as error:
-        raise HTTPException(502, str(error)) from None
-    models = []
-    excluded = 0
-    for entry in found:
-        category = entry.kind or _classify_model({**entry.item, "id": entry.id})
-        if category == "excluded" and not payload.include_all:
-            excluded += 1
-            continue
-        modality = category if category in ("text", "image", "video", "audio") else None
-        models.append({
-            "id": entry.id,
-            "name": entry.name,
-            "modality": modality,
-            "category": category,
-            # 绑定在前端「启用所选」时按最终分类做（未识别行要等用户指定），这里不猜内置协议。
-            "protocol": None,
-            "input_modalities": _model_input_modalities(entry.item),
-        })
-    return {"models": models, "total": len(found), "excluded": excluded, "discovered": True}
 
 
 _GALLERY_SLOTS = ("portrait", "promo", "turnaround")
@@ -2549,6 +2500,8 @@ def _prepare_user_job(
         if source is not None and source.namespace == "studio":
             params = params.model_copy(update=gateway_reattach_params(source, alias))
     model_spec = next((m for m in key_row.models if m.id == model_id), None)
+    if model_spec is not None and model_spec.retired_interface:
+        raise HTTPException(422, detail=keys.RETIRED_INTERFACE_ERROR)
     if model_spec is not None and model_spec.workflow_inputs is not None:
         from character_workflow.lib.comfyui_workflows import validate_values
 

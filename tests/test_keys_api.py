@@ -679,3 +679,79 @@ def test_provider_disk_write_errors_keep_previous_configuration(client, monkeypa
     stored = keys.find_by_alias("first")
     assert stored.access_key == saved["access_key"]
     assert [model.id for model in stored.models] == [model["id"] for model in models]
+
+
+@pytest.mark.parametrize("patch_models", [True, False])
+def test_retired_model_is_read_only_until_its_provider_is_saved(client, patch_models):
+    import json
+
+    from character_workflow.lib import canvas_model_catalog, data_root, model_routes
+    from character_workflow.lib.callers import dispatch
+
+    path = data_root.keys_file()
+    legacy = {"id": "gpt-image-2", "name": "旧出图", "modality": "image",
+              "protocol": "declarative", "declarative_id": "hp-111111111111",
+              "declared_snapshot": {"kind": "image"}}
+    active = {"id": "active", "name": "可用", "modality": "image"}
+    path.write_text(json.dumps({"keys": [{**_make_payload("old"), "provider": "custom",
+                                          "models": [legacy, active]}]}), encoding="utf-8")
+
+    old, current = keys.read_keys_db().keys[0].models
+    assert old.retired_interface and old.protocol is None
+    assert not current.retired_interface
+    rows = client.get("/api/keys").json()["keys"][0]["models"]
+    assert rows[0]["retired_interface"] is True
+    assert {"protocol", "declarative_id", "declared_snapshot", "declared"}.isdisjoint(rows[0])
+    assert "retired_interface" not in rows[1]
+    assert [m["model"] for m in canvas_model_catalog.model_rows("image")] == ["active"]
+    assert [r.id for r in model_routes.list_routes("image")] == ["active"]
+    with pytest.raises(ValueError, match="自定义接口已移除"):
+        dispatch(prompt="test", model=old.id, alias="old")
+    assert client.post("/api/studio/jobs", json={
+        "alias": "old", "model": old.id, "prompt": "test", "params": {},
+    }).status_code == 422
+
+    assert client.post("/api/keys", json=_make_payload("other")).is_success
+    assert json.loads(path.read_text())["keys"][0]["models"][0] == legacy
+    patch = {"models": rows} if patch_models else {"notes": "updated"}
+    assert client.patch("/api/keys/old", json=patch).is_success
+    stored = json.loads(path.read_text())["keys"][0]["models"]
+    assert [model["id"] for model in stored] == ["active"]
+    assert "retired_interface" not in stored[0]
+
+
+def test_old_gateway_member_is_unavailable_on_disk_and_after_sync(client):
+    import json
+
+    from character_workflow.lib import data_root, model_routes
+    from character_workflow.lib.callers.atelier_gateway import gateway_models
+
+    member = {"model_id": "m", "name": "M", "alias": "source", "provider": "custom",
+              "protocol": "declarative"}
+    route = {"id": "legacy", "name": "旧模型", "modality": "image", "members": [member]}
+    path = data_root.keys_file()
+    path.write_text(json.dumps({"keys": [{**_make_payload("hub"), "provider": "atelier",
+                    "models": [{"id": "legacy", "name": "旧模型", "via": [member],
+                                "declared_snapshot": {"kind": "image"}}]}]}), encoding="utf-8")
+    [row] = client.get("/api/keys").json()["keys"][0]["models"]
+    assert row["retired_interface"] and "via" not in row
+    assert not model_routes.list_routes()
+    assert not gateway_models([route])
+
+
+def test_models_preview_rejects_removed_catalog_parameter(client, monkeypatch):
+    from viewer_server import routes
+
+    response = client.post("/api/keys/models-preview", json={"protocol_id": "old"})
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "protocol_id"]
+
+    monkeypatch.setattr(routes, "_fetch_model_rows", lambda *args: [
+        {"id": "gpt-image-2"}, {"id": "opaque", "supported_protocols": ["declarative"]},
+    ])
+    normal = client.post("/api/keys/models-preview", json={
+        "provider": "openai", "base_url": "https://example.invalid/v1",
+    })
+    assert normal.is_success
+    assert [m["id"] for m in normal.json()["models"]] == ["gpt-image-2"]
+    assert "discovered" not in normal.json()

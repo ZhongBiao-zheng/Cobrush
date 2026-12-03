@@ -201,11 +201,10 @@ def studio_models(scope, kind):
     rows = scope.models(kind)
     if kind != "video":
         return rows
-    # 普通创作台给一个 Job 传 n；内置视频 caller 逐条提交，声明式视频使用模板声明的上限。
-    # 自动路由按协议分组，声明式还按模板分组，路由的能力与其成员一致。
+    # 即梦按报价生成，其余内置视频 caller 按 n 逐条提交。
     return [
         row
-        if row["protocol"] in {"declarative", "jimeng_cli"}
+        if row["protocol"] == "jimeng_cli"
         else {**row, "capabilities": {**row["capabilities"], "count": {"min": 1, "max": 4}}}
         for row in rows
     ]

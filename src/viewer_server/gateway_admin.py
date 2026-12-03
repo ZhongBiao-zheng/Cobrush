@@ -16,13 +16,10 @@ class RestoreBody(BaseModel):
 
 
 def route_options() -> dict:
-    from character_workflow.lib import gateway_access
-
     return {"models": [{"id": route.id, "name": route.name, "modality": route.modality,
                         "aliases": [m.alias for m in route.members if m.provider != "atelier"]}
                        for route in model_routes.list_routes()
-                       if any(m.provider != "atelier" for m in route.members)
-                       and gateway_access.publishable(route)]}
+                       if any(m.provider != "atelier" for m in route.members)]}
 
 
 def scope_options() -> dict:
@@ -35,8 +32,6 @@ def scope_options() -> dict:
     names = {key.alias: key.display_name for key in db.keys if key.display_name}
     providers: dict[str, dict] = {}
     for route in model_routes.list_routes():
-        if not gateway_access.publishable(route):
-            continue
         for member in route.members:
             if member.provider == "atelier" or not gateway_access.member_relayable(route.modality, member):
                 continue
@@ -52,7 +47,7 @@ def scope_options() -> dict:
                                     **({"display_name": key.display_name} if key.display_name else {}),
                                     "models": [
                 {"id": model.id, "name": model.name or model.id, "modality": model.modality, "route_id": None}
-                for model in key.models if model.id]}
+                for model in key.active_models if model.id]}
     return {"providers": list(providers.values())}
 
 

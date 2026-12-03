@@ -98,3 +98,8 @@ async def test_turning_scripts_on_shows_up_on_the_next_tools_list():
         fake.available = {"ps-inspect", "ps-execute"}
         after = {tool.name for tool in (await client.list_tools()).tools}
     assert "ps_execute" not in before and "ps_execute" in after
+
+
+async def test_retired_protocol_tools_are_absent_from_mcp():
+    names = await _tool_names(FakeCanvas(set()))
+    assert {"atelier_protocol_manual", "atelier_protocol_validate"}.isdisjoint(names)

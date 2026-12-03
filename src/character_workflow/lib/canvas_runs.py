@@ -16,7 +16,6 @@ from character_workflow.lib.collab_borrow import (
     BorrowedGeneration, candidate_costs, is_borrowed, mark_borrowed_result, staged_canvas_name,
 )
 from character_workflow.lib.atomic_io import atomic_write_bytes, atomic_write_json
-from character_workflow.lib.callers.declarative import DeclarativePendingError
 from character_workflow.lib.callers.tuzi_async import TuziAsyncPendingError
 from character_workflow.lib.canvas_locks import (
     _read_locks_unlocked, assert_result_stack_regeneration_allowed, effective_locked_node_ids,
@@ -40,6 +39,7 @@ from character_workflow.lib.job_runner import (
 )
 from character_workflow.lib.media_probe import video_dimensions
 from character_workflow.lib.jobs import (
+    _load_job,
     has_resumable_comfyui_task, has_resumable_jimeng_task,
     job_lock,
     list_jobs,
@@ -92,8 +92,6 @@ from character_workflow.lib.schemas import (
 )
 
 
-# 厂商任务已提交、本地停止等待：画布没有续查等待者，统一落 FAILED 并提示核对订单。
-_PROVIDER_TASK_PENDING = (TuziAsyncPendingError, DeclarativePendingError)
 _MENTION = re.compile(r"@\[node:([^\]]+)\]")
 _OUTPUT_MIME = {
     ".png": "image/png",
@@ -323,7 +321,10 @@ def _failed_recovered_submit(job: Job) -> Job:
     context = job.canvas_run
     if context is None or job.status not in {JobStatus.PENDING, JobStatus.PENDING_CONFIRM}:
         return job
-    error = "生成提交在事务完成前中断；未自动重试以避免重复扣费"
+    from character_workflow.lib.keys import RETIRED_INTERFACE_ERROR
+
+    error = (RETIRED_INTERFACE_ERROR if job._retired_interface
+             else "生成提交在事务完成前中断；未自动重试以避免重复扣费")
     candidates = [
         candidate.model_copy(update={"status": "failed", "error": error})
         if candidate.status == "pending" else candidate
@@ -385,7 +386,7 @@ def recover_canvas_transactions_unlocked(project_id: str) -> None:
                 raise ValueError("canvas transaction job fingerprint mismatch")
             if _canonical_sha(document_payload) != raw["document_sha256"]:
                 raise ValueError("canvas transaction document fingerprint mismatch")
-            job = Job.model_validate(job_payload)
+            job = _load_job(job_payload)
             creates_run = raw.get("kind") in {
                 "submit", "reverse_prompt", "mask_edit", "angle", "upscale", "layer_decomposition",
                 "text_revision",
@@ -453,7 +454,7 @@ def _selected_key_and_model(
     key = next((item for item in read_keys_db().keys if item.alias == selection.alias), None)
     if key is not None and not key.enabled:
         raise ValueError("供应商已停用")
-    model = next((item for item in key.models if item.id == selection.model), None) if key else None
+    model = next((item for item in key.active_models if item.id == selection.model), None) if key else None
     return (key, model) if key and model else None
 
 
@@ -473,7 +474,7 @@ def _supports_openai_text(key: KeySpec, model: ModelSpec) -> bool:
 
 def _resolve_reverse_prompt_model() -> tuple[KeySpec, ModelSpec]:
     for key in _keys_default_first():
-        for model in key.models:
+        for model in key.active_models:
             if (
                 model_modality(model, key) == "text"
                 and "image" in model.input_modalities
@@ -492,7 +493,7 @@ def _resolve_layer_decomposition_model(alias: str, model_id: str) -> tuple[KeySp
     key = next((item for item in read_keys_db().keys if item.alias == alias), None)
     if key is not None and not key.enabled:
         raise ValueError("供应商已停用")
-    model = next((item for item in key.models if item.id == model_id), None) if key else None
+    model = next((item for item in key.active_models if item.id == model_id), None) if key else None
     if (
         key
         and model
@@ -523,11 +524,6 @@ def _supports_canvas_image_generation(key: KeySpec, model: ModelSpec) -> bool:
         return True
     if key.provider not in {"openai", "midjourney", "seedream", "tokendance", "custom"}:
         return False
-    if model.protocol == "declarative":
-        from character_workflow.lib.http_protocols import declared_for
-
-        declared = declared_for(model)
-        return key.provider == "custom" and bool(declared and declared["available"])
     protocol = model.protocol or resolve_image_protocol(key.provider, key.base_url, model.id)
     return protocol in {None, "openai", "ark"}
 
@@ -647,7 +643,7 @@ def _resolve_default_image_model() -> tuple[KeySpec, ModelSpec, JobParams]:
             key, model = selected
             return key, model, _normalized_image_preference_params(key, model, preference.params)
     for key in keys:
-        for model in key.models:
+        for model in key.active_models:
             if _supports_canvas_image_generation(key, model):
                 params = preference.params if preference.selection is None else {}
                 return key, model, _normalized_image_preference_params(key, model, params)
@@ -661,7 +657,7 @@ def _resolve_default_image_edit_model() -> tuple[KeySpec, ModelSpec]:
     from character_workflow.lib.callers.openai_image import max_reference_images
 
     for key in _keys_default_first():
-        for model in key.models:
+        for model in key.active_models:
             if (
                 model_modality(model, key) == "image"
                 and max_reference_images(model.id) >= 1
@@ -692,7 +688,7 @@ def _resolve_key_and_model(
             raise ValueError(f"找不到生成密钥 {draft.alias}")
         if not key.enabled:
             raise ValueError("供应商已停用")
-        model = next((item for item in key.models if item.id == draft.model), None)
+        model = next((item for item in key.active_models if item.id == draft.model), None)
         if model is None:
             raise ValueError("所选模型不属于当前密钥")
     kind = JobKind(model_modality(model, key))
@@ -1087,12 +1083,7 @@ def _validate_input_capabilities(
             raise ValueError("图片生成当前只支持文本与图片输入")
         from character_workflow.lib.callers.openai_image import max_reference_images
 
-        if model.protocol == "declarative":
-            from character_workflow.lib.http_protocols import declared_for
-
-            declared = declared_for(model) or {}
-            limit = int(declared.get("reference_images") or 0)
-        elif model.workflow_inputs is not None:
+        if model.workflow_inputs is not None:
             limit = sum(item.type == "image" for item in model.workflow_inputs)
         else:
             limit = max_reference_images(model.id)
@@ -1187,8 +1178,6 @@ def _validate_input_capabilities(
         return
     if counts["video"] or counts["audio"]:
         raise ValueError("当前视频模型只支持文本与图片输入")
-    if protocol == "declarative":
-        return  # 自定义接口的首尾帧与参考图上限由执行器按模板声明校验（ADR-0036）。
     if protocol == "kling":
         limit = 2 if params.frame_mode == "firstlast" else 1
     elif protocol == "dashscope":
@@ -3320,7 +3309,7 @@ def _run_canvas_candidates_incrementally(job: Job) -> Job:
             # Another process owns this exact paid attempt. Leave the shared Job untouched;
             # the lock owner will commit the candidate when it finishes.
             return read_job(job.job_id)
-        except _PROVIDER_TASK_PENDING:
+        except TuziAsyncPendingError:
             raise
         except Exception:
             attempt = read_job(job.job_id)
@@ -3818,7 +3807,7 @@ def run_canvas_job(job_id: str) -> Job:
     except JobExecutionBusy:
         # A duplicate scheduler must never mark the lock owner's in-flight Job as failed.
         return read_job(job_id)
-    except _PROVIDER_TASK_PENDING as error:
+    except TuziAsyncPendingError as error:
         _fail_pending_canvas_candidates(
             job.canvas_project_id, job_id,
             f"已停止本地等待：{error}。请核对厂商订单，重新生成可能重复计费。",

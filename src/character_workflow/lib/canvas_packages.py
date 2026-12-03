@@ -37,7 +37,7 @@ from character_workflow.lib.canvas_projects import (
 )
 from character_workflow.lib.canvas_thumbnails import discard_canvas_thumbnails
 from character_workflow.lib.file_lock import file_lock
-from character_workflow.lib.jobs import archive_for_usage, job_lock, new_job_id, read_canvas_output_job, read_job
+from character_workflow.lib.jobs import _load_job, archive_for_usage, job_lock, new_job_id, read_canvas_output_job, read_job
 from character_workflow.lib.schemas import (
     DEFAULT_CANVAS_CATEGORIES,
     CanvasAgentSession,
@@ -269,9 +269,8 @@ def _jobs_for_project(project_id: str) -> list[Job]:
             continue
         if raw.get("namespace") != "canvas" or raw.get("canvas_project_id") != project_id:
             continue
-        raw.pop("seed", None)
         try:
-            job = Job.model_validate(raw)
+            job = _load_job(raw)
         except ValidationError as error:
             raise CanvasPackageError(f"画布任务记录损坏：{path.name}") from error
         if path.stem != job.job_id:
@@ -772,8 +771,8 @@ def _validate_project_metadata(archive: zipfile.ZipFile, manifest: _PackageManif
         for path in row.entry_paths:
             if path in job_paths:
                 try:
-                    job = Job.model_validate_json(archive.read(path))
-                except (ValidationError, json.JSONDecodeError, KeyError) as error:
+                    job = _load_job(json.loads(archive.read(path)))
+                except (ValueError, KeyError) as error:
                     raise CanvasPackageError(f"项目包任务记录不合法：{path}") from error
                 if PurePosixPath(path).stem != job.job_id:
                     raise CanvasPackageError(f"项目包任务文件名与 job_id 不一致：{path}")
@@ -1077,7 +1076,7 @@ def _import_project(
     source_project = CanvasProject.model_validate_json(archive.read(f"{prefix}/project.json"))
     source_document = CanvasDocument.model_validate_json(archive.read(f"{prefix}/canvas.json"))
     jobs = [
-        Job.model_validate_json(archive.read(path))
+        _load_job(json.loads(archive.read(path)))
         for path in sorted(row.entry_paths)
         if path.startswith(f"{prefix}/jobs/")
     ]

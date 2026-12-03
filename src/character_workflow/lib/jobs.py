@@ -78,6 +78,9 @@ def _write(job: Job) -> Job:
     payload = job.model_dump(mode="json", exclude=fields | {"error_code"})
     payload["params"].pop("_studio_agent", None)
     payload["params"].pop(_ERROR_CODE_PARAM, None)
+    if job._retired_interface and job.status in (JobStatus.PENDING, JobStatus.PENDING_CONFIRM):
+        # 恢复期间其他持锁写入仍保留原订单归属，直到启动收尾完成。
+        payload["params"]["provider_task_protocol"] = keys.RETIRED_PROTOCOL
     if job.studio_agent_session_id:
         payload["params"]["_studio_agent"] = job.model_dump(include=fields, exclude_none=True)
     # 失败分类码同理放进 params：旧版读到顶层新字段会整条拒收（ADR-0030 数据须可被旧版读取）。
@@ -125,9 +128,15 @@ def _load_job(data: Any) -> Job:
     非 dict（坏文件被截断 / 手改成 `[]` 或裸值）时跳过 `.pop`，交给 model_validate
     抛 ValidationError → 上层 except 走「跳过 + 留日志」；绝不在 `.pop` 阶段抛
     Type/AttributeError 逃逸容错网，否则整个 /api/jobs 列表会 500（角色页全空）。"""
+    retired = False
     if isinstance(data, dict):
         params = data.get("params")
         if isinstance(params, dict):
+            if params.get("provider_task_protocol") == keys.RETIRED_PROTOCOL:
+                retired = True
+                params.pop("provider_task_protocol")
+                if data.get("status") == "running":
+                    data["status"] = JobStatus.PENDING
             owner = params.pop("_studio_agent", None)
             if isinstance(owner, dict):
                 for key in ("studio_agent_session_id", "studio_agent_turn_id"):
@@ -140,7 +149,9 @@ def _load_job(data: Any) -> Job:
                 data["error_code"] = code
         for field in _RETIRED_FIELDS:
             data.pop(field, None)
-    return Job.model_validate(data)
+    job = Job.model_validate(data)
+    job._retired_interface = retired
+    return job
 
 
 def list_jobs(*, strict: bool = False) -> list[Job]:
@@ -508,6 +519,8 @@ def clone_job_for_retry(job_id: str) -> Job:
     （output_paths / error / params.actual_size / params.warnings），
     其余参数原样复制，并以 retry_of 指回原 job。"""
     src = read_job(job_id)
+    if src._retired_interface or src.error == keys.RETIRED_INTERFACE_ERROR:
+        raise ValueError(keys.RETIRED_INTERFACE_ERROR)
     if src.provider == "jimeng_cli":
         from .jimeng_quotes import QuoteError
         raise QuoteError("missing")
@@ -553,6 +566,33 @@ def clone_job_for_retry(job_id: str) -> Job:
         "retry_of": job_id,
     })
     return save_job(clone)
+
+
+def fail_retired_interface_jobs() -> None:
+    pending = (JobStatus.PENDING, JobStatus.PENDING_CONFIRM)
+    candidates = [job for job in list_jobs() if job.status in pending]
+    if not candidates:
+        return
+    # 同步请求或还没拿到上游任务号的旧请求，只能从保存的供应商绑定识别。
+    try:
+        retired = {(key.alias, model.id) for key in keys.read_keys_db().keys
+                   for model in key.models if model.retired_interface}
+    except (OSError, keys.KeysConfigError):
+        retired = set()
+
+    def is_retired(job: Job) -> bool:
+        return job._retired_interface or (job.alias, job.model) in retired
+
+    for job in candidates:
+        if is_retired(job):
+            with job_lock(job.job_id):
+                current = read_job(job.job_id)
+                if current.status in pending and is_retired(current):
+                    _write(current.model_copy(update={
+                        "status": JobStatus.FAILED, "error": keys.RETIRED_INTERFACE_ERROR,
+                        "error_code": None, "progress_phase": None,
+                        "completed_at": datetime.now(timezone.utc).isoformat(),
+                    }))
 
 
 def fail_orphan_studio_jobs(error: str = "server restarted, job interrupted") -> list[str]:
@@ -651,7 +691,7 @@ def is_resumable_studio_job(job: Job) -> bool:
     return bool(
         job.namespace == "studio"
         and job.status == JobStatus.PENDING
-        and job.params.provider_task_protocol in ("tuzi_images", "atelier_gateway", "declarative")
+        and job.params.provider_task_protocol in ("tuzi_images", "atelier_gateway")
         and job.params.provider_task_ids
     )
 

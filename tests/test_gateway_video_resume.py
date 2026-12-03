@@ -194,11 +194,11 @@ def test_openrouter_video_failure_after_submission_never_fails_over(monkeypatch)
 def test_video_without_resume_entry_stays_unconfirmed_after_restart(monkeypatch):
     owner = _owner("evo", "evolink", "https://api.evolink.ai/v1", "kling-v4-flash-text-to-video")
     task = _submit(owner, "evolink:kling-v4-flash-text-to-video")
-    # 协议不在续查名单（自定义接口的视频没有续查入口）。
+    # 协议不在续查名单。
     gateway_tasks._update(task.task_id, member_alias="evo",
                           member_model_id="kling-v4-flash-text-to-video",
-                          resume_params={"video": {"protocol": "declarative",
-                                                   "tasks": [{"id": "decl-1"}]}})
+                          resume_params={"video": {"protocol": "unknown",
+                                                   "tasks": [{"id": "unknown-1"}]}})
     gateway_tasks.recover_after_restart()
     failed = gateway_tasks._read(task.task_id)
     assert (failed.status, failed.error_kind) == ("failed", "unconfirmed")

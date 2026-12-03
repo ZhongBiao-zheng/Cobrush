@@ -59,11 +59,10 @@ def _safe_label(value: str, key: KeySpec) -> bool:
 def eligible(key: KeySpec, model: ModelSpec) -> bool:
     return (key.enabled and _direct_preset(key) is not None and _safe_label(model.id, key)
             and bool(_MODEL_ID.fullmatch(model.id)) and ".." not in model.id.split("/")
-            and model.protocol not in {"declarative", "comfyui", "atelier_gateway"}
+            and model.protocol not in {"comfyui", "atelier_gateway"}
             and (model.protocol is None or (_safe_label(model.protocol, key)
                  and bool(re.fullmatch("[a-zA-Z0-9_-]{1,64}", model.protocol))))
-            and not model.declarative_id and model.workflow_inputs is None and not model.via
-            and model.declared_snapshot is None)
+            and not model.retired_interface and model.workflow_inputs is None and not model.via)
 
 
 def _price(key, model, kind):
@@ -94,7 +93,7 @@ def supported_operations(key: KeySpec, model: ModelSpec) -> list[str]:
     from character_workflow.lib.callers.image_edit import edit_transport_for_key
     from character_workflow.lib.callers.openai_image import supports_layer_decomposition
 
-    if not key.enabled or model_modality(model, key) != "image":
+    if not key.enabled or model.retired_interface or model_modality(model, key) != "image":
         return []
     operations = [mode for mode in ("inpaint", "outpaint") if edit_transport_for_key(key, model.id, mode)]
     if supports_layer_decomposition(key, model.id):

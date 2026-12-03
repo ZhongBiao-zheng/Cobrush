@@ -257,7 +257,7 @@ def _first_last_video_model(width: int, height: int) -> tuple[str, str, dict]:
     database = read_keys_db()
     keys = sorted([key for key in database.keys if key.enabled],
                   key=lambda key: 0 if key.alias == database.default_alias else 1)
-    candidates = [(key, model) for key in keys for model in key.models if model_modality(model, key) == "video"]
+    candidates = [(key, model) for key in keys for model in key.active_models if model_modality(model, key) == "video"]
     try:
         selection = read_canvas_ui_preferences().generation_defaults.video.selection
     except Exception:  # noqa: BLE001 - 偏好文件读不出时按供应商顺序挑，不挡住插件

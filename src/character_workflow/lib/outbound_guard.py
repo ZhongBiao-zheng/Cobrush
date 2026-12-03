@@ -1,4 +1,4 @@
-"""出站请求的目标检查：自定义接口的 base_url，以及按厂商响应去下载的结果地址。
+"""检查供应商结果与站点图标的下载地址。
 
 结果地址来自第三方响应，不可信：只允许 http(s)、公网地址；按已校验的 IP 建连防 DNS 重绑定；
 重定向逐跳重查；不带任何鉴权头。例外两种：
@@ -12,7 +12,7 @@ import http.client
 import ipaddress
 import socket
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from urllib.parse import SplitResult, urljoin, urlsplit, urlunsplit
@@ -20,10 +20,7 @@ from urllib.parse import SplitResult, urljoin, urlsplit, urlunsplit
 import requests
 import urllib3
 
-from character_workflow.lib import data_root
-
 FAKE_IP_NETWORK = ipaddress.ip_network("198.18.0.0/15")
-_LINK_LOCAL = (ipaddress.ip_network("169.254.0.0/16"), ipaddress.ip_network("fe80::/10"))
 _LOCAL_NAMES = ("localhost",)
 _LOCAL_SUFFIXES = (".localhost", ".local", ".internal")
 _MAX_REDIRECTS = 3
@@ -66,14 +63,6 @@ def _ip_literal(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | No
     return mapped or ip
 
 
-def _gateway_port() -> int | None:
-    try:
-        from character_workflow.lib.gateway_keys import read_config
-        return read_config().port
-    except Exception:  # noqa: BLE001 —— 网关配置读不出时不影响普通供应商
-        return None
-
-
 def origin(parts: SplitResult) -> Origin:
     port = parts.port or (443 if parts.scheme == "https" else 80)
     return (parts.scheme, (parts.hostname or "").lower().rstrip("."), port)
@@ -89,36 +78,6 @@ def _split(url: str) -> SplitResult:
         raise OutboundError("只支持 http / https 地址")
     if parts.username or parts.password or "%" in parts.hostname:
         raise OutboundError("地址里不能带账号密码")
-    return parts
-
-
-def _viewer_port() -> int | None:
-    try:
-        text = (data_root.runtime_dir() / "server.port").read_text(encoding="utf-8").strip()
-    except OSError:
-        return None
-    return int(text) if text.isdigit() else None
-
-
-def check_base_url(url: str | None) -> SplitResult:
-    """自定义接口的服务地址：允许本机 / 局域网（自建服务是正当用法），拒绝链路本地与本服务自身。"""
-    parts = _split((url or "").strip())
-    if parts.query or parts.fragment:
-        raise OutboundError("服务地址不能带查询参数")
-    host = parts.hostname.lower().rstrip(".")
-    ip = _ip_literal(host)
-    if ip is not None and (ip.is_unspecified or ip.is_multicast
-                           or any(ip in net for net in _LINK_LOCAL)):
-        raise OutboundError("服务地址不能指向链路本地或广播地址")
-    loopback = (host in _LOCAL_NAMES or host.endswith(".localhost")
-                or (ip is not None and ip.is_loopback))
-    port = origin(parts)[2]
-    if loopback and port == _viewer_port():
-        raise OutboundError("服务地址不能指向 Cobrush 自己")
-    # 局域网网关只挂在本机的局域网地址上：本机 / 私有地址 + 网关端口一律拒绝。
-    local_or_private = loopback or (ip is not None and ip.is_private)
-    if local_or_private and port == _gateway_port():
-        raise OutboundError("服务地址不能指向 Cobrush 的局域网网关")
     return parts
 
 
@@ -162,7 +121,7 @@ def _open_public(url: str, parts: SplitResult, timeout,
             if https_when_proxied and parts.scheme != "https":
                 # 走代理时本机看不到真实 IP：由第三方内容决定的地址只放行 https（证书按域名校验）。
                 raise OutboundError("经代理时只允许 https 地址")
-            # 走用户配置的代理：域名由代理解析，本机拿不到真实 IP，不做 IP 固定（ADR-0036）。
+            # 走用户配置的代理：域名由代理解析，本机拿不到真实 IP，不做 IP 固定。
             # 代理显式传入，仍不读 netrc；字面量私网 IP 与本机域名在上面已拦下。
             with session.get(url, headers=sent, timeout=timeout, stream=True,
                              allow_redirects=False, proxies=proxies) as response:
@@ -207,8 +166,7 @@ def _open(url: str, trusted: Origin | None, timeout) -> Iterator[requests.Respon
         yield response
 
 
-def read_limited(response: requests.Response, max_bytes: int,
-                 sink: Callable[[bytes], None] | None = None) -> bytes:
+def _read_limited(response: requests.Response, max_bytes: int) -> bytes:
     declared = response.headers.get("Content-Length", "")
     if declared.isdigit() and int(declared) > max_bytes:
         raise OutboundTooLarge(f"响应超过 {_mb(max_bytes)} MB 上限")
@@ -220,16 +178,12 @@ def read_limited(response: requests.Response, max_bytes: int,
         total += len(chunk)
         if total > max_bytes:
             raise OutboundTooLarge(f"响应超过 {_mb(max_bytes)} MB 上限")
-        if sink is not None:
-            sink(chunk)
-        else:
-            chunks.append(chunk)
+        chunks.append(chunk)
     return b"".join(chunks)
 
 
-def _fetch(url: str, *, max_bytes: int, trusted: Origin | None,
-           timeout: tuple[float, float],
-           sink: Callable[[bytes], None] | None) -> tuple[bytes, str]:
+def fetch(url: str, *, max_bytes: int, trusted: Origin | None = None,
+          timeout: tuple[float, float] = (30.0, 180.0)) -> bytes:
     current = url
     for _ in range(_MAX_REDIRECTS + 1):
         with _open(current, trusted, timeout) as response:
@@ -238,22 +192,8 @@ def _fetch(url: str, *, max_bytes: int, trusted: Origin | None,
                 continue
             if response.status_code >= 400:
                 raise OutboundError(f"下载失败：HTTP {response.status_code}")
-            content_type = response.headers.get("Content-Type", "")
-            return read_limited(response, max_bytes, sink), content_type
+            return _read_limited(response, max_bytes)
     raise OutboundError("重定向次数过多")
-
-
-def fetch(url: str, *, max_bytes: int, trusted: Origin | None = None,
-          timeout: tuple[float, float] = (30.0, 180.0),
-          sink: Callable[[bytes], None] | None = None) -> bytes:
-    """下载一个结果地址。sink 给定时流式写出（视频），否则返回内容。"""
-    return _fetch(url, max_bytes=max_bytes, trusted=trusted, timeout=timeout, sink=sink)[0]
-
-
-def fetch_document(url: str, *, max_bytes: int,
-                   timeout: tuple[float, float] = (10.0, 30.0)) -> tuple[bytes, str]:
-    """抓一个用户填的文档网址：只放行公网，每次重定向重新检查。返回 (内容, Content-Type)。"""
-    return _fetch(url, max_bytes=max_bytes, trusted=None, timeout=timeout, sink=None)
 
 
 @dataclass(frozen=True)
@@ -304,7 +244,7 @@ def fetch_bounded(url: str, *, max_bytes: int, deadline: float, truncate: bool =
 
     - truncate：超过 max_bytes 时读到上限为止（页面只要 head），否则抛 OutboundTooLarge。
     - third_party：地址来自第三方内容（页面里解析出的链接）。走代理时，这类地址与所有重定向目标
-      只放行 https；用户亲手填的首个地址按 ADR-0036 的既有规则。
+      只放行 https；用户亲手填的首个地址允许 http 或 https。
     """
     try:
         return _fetch_bounded(url, max_bytes, deadline, truncate, third_party)

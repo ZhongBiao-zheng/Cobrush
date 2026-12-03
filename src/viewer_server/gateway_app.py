@@ -71,9 +71,8 @@ def _route_view(route: model_routes.ModelRoute, key: GatewayKeyRecord) -> dict[s
     view = {
         "id": route.id, "name": members[0].name, "modality": route.modality,
         "members": [{
-            # 自定义接口成员不外泄主机侧服务地址（ADR-0036）。
             "alias": m.alias, "provider": m.provider,
-            "base_url": None if m.protocol == "declarative" else m.base_url,
+            "base_url": m.base_url,
             "billing_group": m.billing_group,
             "model_id": m.model_id, "name": m.name, "protocol": text_protocol if route.modality == "text" else m.protocol,
             **({"upstream_protocol": m.protocol} if route.modality == "text" and m.protocol else {}),
@@ -87,8 +86,6 @@ def _route_view(route: model_routes.ModelRoute, key: GatewayKeyRecord) -> dict[s
             if member.protocol == "gemini-generate-content" and detect.agent_tools_unverified(
                     *model_routes._member_key_and_model(member)):
                 snapshot["agent_tools_unverified"] = True
-    if (declared := gateway_access.declared_view(route)) is not None:
-        view["declared"] = declared
     if members[0].provider == "comfyui":
         from character_workflow.lib.keys import find_by_alias
 

@@ -305,3 +305,20 @@ def test_models_list_only_text_models(client, vendor):
     project_id, _ids = project_with_script(SCRIPT)
     body = route(client, project_id, "/models", {}).json()
     assert body == {"models": [{"alias": "chat", "model_id": "writer", "name": "写手", "max_cost_cny": None}]}
+
+
+@pytest.mark.parametrize("text, redacted", [
+    ("Authorization: Key 9f8e7d6c5b4a", True),
+    ("Authorization: YOUR_API_KEY", False),
+    ('"token": "tk_live_0123456789"', True),
+    ('"max_tokens": 4096', False),
+    ("ghp_abcdefghijklmnopqrstuvwxyz0123", True),
+    ("sha256: 9b74c9897bac770ffc029102a200c5de", False),
+])
+def test_redaction_only_targets_clear_secret_markers(text, redacted):
+    from character_workflow.lib.secret_redact import redact_secrets
+
+    out, count, _ = redact_secrets(text)
+    assert parse._redact(text) == out
+    assert (count > 0) is redacted
+    assert ("<redacted>" in out) is redacted

@@ -174,7 +174,7 @@ class PluginToolCall(BaseModel):
 
 
 def _agent(request: Request, message: str = "插件工具只给 Agent 用"):
-    """插件工具与自定义接口工具只认 Agent 凭据：本机页面的会话也能走到 /api/canvas-agent/，在这里拒掉。"""
+    """插件工具只认 Agent 凭据。"""
     current = principal(request)
     if current is None or current.kind != "agent":
         raise CanvasToolError("CAPABILITY_DENIED", message, 403)
@@ -209,75 +209,6 @@ def call_plugin_tool(request: Request, plugin_id: str, tool: str, payload: Plugi
     except PluginError as error:
         raise CanvasToolError(error.code, error.message, error.status) from None
     return result
-
-
-# 自定义接口的接入说明与干跑校验（ADR-0036，第 5 批 5-6B）：让用户自己的 AI 代理读说明、改模板到校验通过。
-# 不挂项目、不加能力开关：只要是有效的本机 Agent 会话。不写盘、不发出站请求、不读已有模板与密钥；
-# 保存与绑定仍只在本机设置页（/api/http-protocols* 对 Agent 会话是 401）。
-PROTOCOL_DOCUMENT_MAX_BYTES = 200 * 1024
-
-
-class ProtocolManualRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-
-class ProtocolValidateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    document: dict
-
-
-@router.post("/protocol-manual")
-def protocol_manual(request: Request, payload: ProtocolManualRequest):
-    from importlib.resources import files
-    _agent(request, "自定义接口说明只给 Agent 用")
-    text = files("character_workflow").joinpath("data/http_protocol_manual.md").read_text(encoding="utf-8")
-    return {"markdown": text}
-
-
-@router.post("/protocol-validate")
-def protocol_validate(request: Request, payload: ProtocolValidateRequest):
-    import json
-
-    from viewer_server.http_protocol_routes import validate_document
-    _agent(request, "自定义接口干跑校验只给 Agent 用")
-    size = len(json.dumps(payload.document, ensure_ascii=False).encode("utf-8"))
-    if size > PROTOCOL_DOCUMENT_MAX_BYTES:
-        raise CanvasToolError("CONTENT_TOO_LARGE",
-                              f"接口模板 {size // 1024} KB，超过 200 KB 上限", 413)
-    result = validate_document(payload.document)
-    if result["preview"]:
-        result["preview"] = {name: _hide_private_fields(call) for name, call in result["preview"].items()}
-    return result
-
-
-def _hide_private_fields(call: dict) -> dict:
-    """MCP 适配器拒绝任何名字在 PRIVATE_KEYS 里的字段（authorization、api_key 等），整份结果作废。
-
-    预览里这类字段只可能是鉴权头的 `***` 占位，或模板请求体 / 请求头里同名的字段：拿掉它们，把路径报在
-    `hidden_fields`，其余预览照常返回。查询串鉴权在 url 字符串里（`?api_key=***`），不是字段名，不受影响。
-    """
-    from character_workflow.mcp.client import PRIVATE_KEYS
-
-    hidden: list[str] = []
-
-    def walk(value, path: str):
-        if isinstance(value, dict):
-            kept = {}
-            for key, item in value.items():
-                here = f"{path}.{key}" if path else str(key)
-                if str(key).lower() in PRIVATE_KEYS:
-                    hidden.append(here)
-                    continue
-                kept[key] = walk(item, here)
-            return kept
-        if isinstance(value, list):
-            return [walk(item, f"{path}.{index}") for index, item in enumerate(value)]
-        return value
-
-    view = walk(call, "")
-    if hidden:
-        view["hidden_fields"] = hidden
-    return view
 
 
 def register_canvas_agent_routes(app: FastAPI) -> None:

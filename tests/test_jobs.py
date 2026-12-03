@@ -244,3 +244,51 @@ def test_job_lock_is_exclusive(runtime):
     with open(runtime / "jobs" / "j-lock.lock", "a+") as f:
         fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+
+
+def test_startup_settles_only_unfinished_retired_jobs(runtime):
+    import json
+    from character_workflow.lib.jobs import fail_retired_interface_jobs, resumable_studio_jobs
+
+    for status in ("done", "pending", "running", "pending_confirm"):
+        job = write_job(job_id=f"job-{status}", character_id="c1", prompt="p", model="old", params={})
+        path = runtime / "jobs" / f"{job.job_id}.json"
+        raw = json.loads(path.read_text())
+        raw.update(status=status, output_paths=["old.png"] if status == "done" else [])
+        raw["params"].update(provider_task_protocol="declarative", provider_task_ids=["order"])
+        path.write_text(json.dumps(raw), encoding="utf-8")
+
+    terminal = runtime / "jobs/job-done.json"
+    original = terminal.read_bytes()
+    assert len(list_jobs(strict=True)) == 4
+    assert not resumable_studio_jobs()
+    fail_retired_interface_jobs()
+    assert terminal.read_bytes() == original
+    assert read_job("job-done").output_paths == ["old.png"]
+    for job in list_jobs(strict=True):
+        if job.job_id != "job-done":
+            assert (job.status, job.error) == (JobStatus.FAILED, "自定义接口已移除")
+            assert job.params.provider_task_ids == ["order"]
+    fail_retired_interface_jobs()
+    assert terminal.read_bytes() == original
+
+
+def test_startup_recognizes_retired_binding_before_upstream_assigned_an_order(runtime):
+    import json
+
+    from character_workflow.lib import data_root
+    from character_workflow.lib.jobs import fail_retired_interface_jobs
+
+    path = data_root.keys_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"keys": [
+        {"alias": alias, "provider": "custom", "created_at": "test",
+         "models": [{"id": "same", "name": "Same", "protocol": protocol}]}
+        for alias, protocol in [("old", "declarative"), ("current", "openai")]
+    ]}), encoding="utf-8")
+    for alias in ("old", "current"):
+        write_job(job_id=f"job-{alias}", character_id="c1", prompt="p", model="same",
+                  alias=alias, status=JobStatus.PENDING, params={})
+    fail_retired_interface_jobs()
+    assert read_job("job-old").error == "自定义接口已移除"
+    assert read_job("job-current").status == JobStatus.PENDING

@@ -20,7 +20,6 @@ def test_cheapest_first_last_parameters(protocol, model, size, expected):
     ("klingai", "kling-4.0-flash"),       # 只支持首帧
     ("dashscope", "happyhorse-1.0-i2v"),  # 只支持首帧
     ("openrouter", "some/video"),         # 能力随底层厂商，不替用户选
-    ("declarative", "custom-video"),
     (None, "anything"),
 ])
 def test_models_without_reliable_first_last_support_are_not_picked(protocol, model):

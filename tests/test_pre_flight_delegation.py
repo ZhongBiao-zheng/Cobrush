@@ -2,7 +2,7 @@
 
 认不出的连接错误（这里用 `ConnectionError("reset")` 代表）以前默认当成「没送达」，会自动重试 / 换家；
 现在按「可能已送达」处理。对照组用真实对象：本机没人监听的端口（确定没送达），行为与以前相同。
-等待只替换被测模块自己的入口（openai_image._retry_pause、declarative._backoff），不碰全局 time.sleep。
+等待只替换被测模块自己的入口（openai_image._retry_pause），不碰全局 time.sleep。
 """
 from __future__ import annotations
 
@@ -27,10 +27,7 @@ def _closed_port() -> int:
 
 @pytest.fixture(autouse=True)
 def no_backoff(monkeypatch):
-    from character_workflow.lib.callers import declarative
-
     monkeypatch.setattr(openai_image, "_retry_pause", lambda _attempt: None)
-    monkeypatch.setattr(declarative, "_backoff", lambda _attempt: None)
 
 
 def _counting_post(monkeypatch, module, raise_unknown: bool):
@@ -108,48 +105,6 @@ def test_chatgpt_subscription_still_retries_when_nothing_was_listening(monkeypat
     with pytest.raises(openai_image.OpenAIImageError):
         chatgpt_image._post(f"http://127.0.0.1:{_closed_port()}/backend-api/codex/responses", {},
                             (1, 1))
-    assert len(calls) == 3
-
-
-# ---------------------------------------------------------------- 自定义接口（同步模板）
-
-
-def _declarative_call(url: str):
-    from character_workflow.lib.callers import declarative
-
-    return declarative.PreparedCall(method="POST", url=url, headers={}, json_body={})
-
-
-def test_declarative_does_not_retry_an_unrecognised_connection_error(monkeypatch):
-    from character_workflow.lib.callers import declarative
-
-    calls: list[str] = []
-
-    def request(method, url, **_kwargs):
-        calls.append(url)
-        raise requests.ConnectionError(UNKNOWN)
-
-    monkeypatch.setattr(declarative.requests, "request", request)
-    with pytest.raises(declarative.DeclarativeError):
-        declarative.send(_declarative_call("https://vendor.test/v1/images"), timeout=(1, 1),
-                         error_path=None)
-    assert len(calls) == 1
-
-
-def test_declarative_still_retries_when_nothing_was_listening(monkeypatch):
-    from character_workflow.lib.callers import declarative
-
-    calls: list[str] = []
-    real = requests.request
-
-    def request(method, url, **kwargs):
-        calls.append(url)
-        return real(method, url, **kwargs)
-
-    monkeypatch.setattr(declarative.requests, "request", request)
-    with pytest.raises(declarative.DeclarativeError):
-        declarative.send(_declarative_call(f"http://127.0.0.1:{_closed_port()}/v1/images"),
-                         timeout=(1, 1), error_path=None)
     assert len(calls) == 3
 
 

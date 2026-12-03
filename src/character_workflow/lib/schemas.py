@@ -15,6 +15,7 @@ from pydantic import (
     ConfigDict,
     Field,
     JsonValue,
+    PrivateAttr,
     StringConstraints,
     field_validator,
     model_serializer,
@@ -44,7 +45,7 @@ class JobKind(str, Enum):
     AUDIO = "audio"
 
 
-# assist：「AI 帮我配置」的对话调用，只进用量，不进创作台与画布。
+# assist：分镜解析等辅助对话调用，只进用量，不进创作台与画布。
 Namespace = Literal["studio", "canvas", "assist"]
 # 失败分类码：job_runner 写 error 时按 HTTP 状态、异常类型与报文关键词同时写；界面按码选文案与修复动作
 # （web/src/lib/errorPresentation.ts）。service_unavailable 只给前端连接层用，runner 不写。
@@ -261,7 +262,7 @@ class JobParams(BaseModel):
     # 同一把幂等键的主机扣费只记一次（谁先拿到主机终态谁记，gateway_charges）：这条没记，金额记在这个任务上。
     gateway_charged_on: str | None = Field(default=None, max_length=200)
     provider_task_protocol: Literal[
-        "tuzi_async", "tuzi_images", "seedance", "evolink", "atelier_gateway", "declarative",
+        "tuzi_async", "tuzi_images", "seedance", "evolink", "atelier_gateway",
         "yinchao",
     ] | None = None
     provider_task_ids: list[ProviderTaskId] | None = Field(default=None, max_length=4)
@@ -440,6 +441,7 @@ class CanvasJobContext(BaseModel):
 
 
 class Job(BaseModel):
+    _retired_interface: bool = PrivateAttr(default=False)
     model_config = ConfigDict(extra="forbid")
     job_id: str
     character_id: str
