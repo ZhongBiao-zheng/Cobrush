@@ -27,7 +27,7 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 from character_workflow.lib import data_root, keys, model_routes, studio_agent_sessions
-from character_workflow.lib import provider_health
+from character_workflow.lib import provider_balance, provider_health
 from character_workflow.lib.atomic_io import (
     atomic_write_bytes,
     atomic_write_json,
@@ -1385,6 +1385,15 @@ def report_provider_health(alias: str, payload: _HealthReport) -> dict:
     if row is None:
         raise HTTPException(404, f"找不到供应商「{alias}」")
     return row
+
+
+@router.get("/keys/{alias}/balance")
+def get_provider_balance(alias: str, refresh: bool = False) -> dict:
+    with _provider_config_io(read_only=True):
+        key = keys.find_by_alias(alias)
+    if key is None:
+        raise HTTPException(404, f"找不到供应商「{alias}」")
+    return provider_balance.get_balance(key, refresh=refresh)
 
 
 @router.patch("/keys/{alias}")

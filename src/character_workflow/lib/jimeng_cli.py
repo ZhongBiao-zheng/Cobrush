@@ -134,6 +134,13 @@ def invalidate():
         _cache = None
 
 
+def query_account(*, timeout):
+    result = run(["auth", "account"], timeout=timeout)
+    if result.exit_code == 11:
+        return None, None
+    return contract.account(result.checked())
+
+
 def status(refresh=False):
     global _cache
     with _cache_lock:
@@ -145,10 +152,8 @@ def status(refresh=False):
         if exe:
             try:
                 value["version"] = contract.version(run(["version"], timeout=10).checked())
-                result = run(["auth", "account"], timeout=20)
-                if result.exit_code != 11:
-                    value["account"], value["space"] = contract.account(result.checked())
-                    value["logged_in"] = True
+                value["account"], value["space"] = query_account(timeout=20)
+                value["logged_in"] = value["account"] is not None
             except (contract.CliError, TimeoutError) as error:
                 message = str(error)
                 if message == contract.UPDATE:

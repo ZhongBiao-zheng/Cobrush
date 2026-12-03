@@ -5,6 +5,9 @@ from character_workflow.lib import keys
 from viewer_server.server_app import build_app
 
 
+pytest_plugins = ("tests.fakes.jimeng_fixtures", "tests.fakes.jimeng_provider")
+
+
 @pytest.fixture
 def client(isolated_data_root):
     return TestClient(base_url="http://127.0.0.1", app=build_app())
@@ -46,19 +49,76 @@ def test_health_report_follows_alias_through_display_name_change_and_delete(clie
     assert client.get("/api/keys/health").json() == {}
 
 
+def test_unsupported_balance_returns_null_without_querying_cli(client, monkeypatch):
+    from datetime import datetime
+    from character_workflow.lib import jimeng_cli
+
+    monkeypatch.setattr(jimeng_cli, "run", lambda *a, **kw: pytest.fail("unexpected CLI call"))
+    assert client.get("/api/keys/missing/balance").status_code == 404
+    assert client.post("/api/keys", json=_make_payload()).is_success
+    response = client.get("/api/keys/lov/balance")
+    assert response.status_code == 200
+    row = response.json()
+    assert datetime.fromisoformat(row["at"]).utcoffset() is not None
+    assert row == {"at": row["at"], "value": None, "unit": None, "detail": None}
 
 
+def test_jimeng_balance_caches_refreshes_and_expires(client, supplier, fake, monkeypatch):
+    from character_workflow.lib import provider_balance
+
+    calls = fake(**{"auth account": [
+        {"data": {"availableCredits": amount, "vipLevel": "VIP"}} for amount in ("40", "0", "8")
+    ]})
+    now = 1000
+    monkeypatch.setattr(provider_balance, "monotonic", lambda: now)
+    url = f"/api/keys/{supplier.alias}/balance"
+    first = client.get(url).json()
+    assert first == {"value": 40, "unit": "credits", "detail": "VIP", "at": first["at"]}
+    now += 299
+    assert client.get(url).json() == first
+    assert len(calls()) == 1
+    refreshed = client.get(url, params={"refresh": 1}).json()
+    assert refreshed["value"] == 0
+    assert client.get(url).json() == refreshed
+    now += 300
+    assert client.get(url).json()["value"] == 8
+    assert len(calls()) == 3
 
 
+def test_jimeng_balance_timeout_keeps_health_and_returns_detail(client, supplier, fake, monkeypatch):
+    from character_workflow.lib import jimeng_cli
+
+    fake(**{"auth account": [{"sleep": 30}]})
+    run = jimeng_cli.run
+
+    def short_deadline(args, *, timeout):
+        assert timeout == 8
+        return run(args, timeout=0.15)
+
+    monkeypatch.setattr(jimeng_cli, "run", short_deadline)
+    response = client.get(f"/api/keys/{supplier.alias}/balance")
+    assert response.status_code == 200
+    row = response.json()
+    assert row["value"] is None and row["unit"] is None and "超时" in row["detail"]
+    assert client.get("/api/keys/health").json() == {}
 
 
+def test_jimeng_balance_handles_unreadable_upstream_error(client, supplier, fake):
+    fake(**{"auth account": [{"exit": 1, "payload": {
+        "ok": False, "error": {"reason": "generation_vip_required", "diagnostics": 42},
+    }}]})
+    response = client.get(f"/api/keys/{supplier.alias}/balance")
+    assert response.status_code == 200
+    row = response.json()
+    assert row["value"] is None and row["unit"] is None and row["detail"]
 
 
-def test_provider_health_requires_management():
+def test_provider_health_and_balance_require_management():
     from viewer_server.connection_capabilities import local_capability
 
     assert local_capability("GET", "/api/keys/health") == "manage"
     assert local_capability("POST", "/api/keys/lov/health") == "manage"
+    assert local_capability("GET", "/api/keys/lov/balance") == "manage"
 
 
 @pytest.mark.parametrize("provider", ["openai", "custom", "atelier"])
