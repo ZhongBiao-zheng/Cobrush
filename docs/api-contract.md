@@ -1141,7 +1141,7 @@ resolve 后的绝对路径（落盘值就是闸门判过的那个）。`mask_ima
 
 - `GET /keys/health` 返回以 alias 为键的最近健康记录，每条包含 `{at, ok, source: "job" | "test", error: string | null}`。生成成功或失败在终态落盘后更新，取消和确认未发出的连接失败保留原记录。错误最多 300 字。修改显示名保留记录，删除供应商时清除。
 - `POST /keys/{alias}/health` 接受 `{ok: boolean, error: string | null}`，保存测试连接结果，返回该条记录。
-- `GET /keys/{alias}/balance` 返回 `{value: number | null, unit: "credits" | "usd" | "cny" | null, detail: string | null, at}`。即梦 CLI 返回积分和会员等级，其他供应商的前三项为 null。查询失败时 detail 给出原因。缓存 5 分钟，`?refresh=1` 重新查询。
+- `GET /keys/{alias}/balance` 返回 `{value: number | null, unit: "credits" | "usd" | "cny" | null, detail: string | null, at}`。即梦 CLI 返回积分和会员等级；OpenRouter 返回 `/api/v1/credits` 的剩余美元；自定义地址按 New API 查 `/api/usage/token` 的令牌额度（不限额度时 value 为 null、detail 为「令牌不限额度」，有限额度按 `/api/status` 的 `quota_per_unit` 折成美元）；其他供应商的前三项为 null。查询失败时 detail 给出原因。缓存 5 分钟，`?refresh=1` 重新查询。
 
 这三个接口使用本机管理权限，时间为 ISO 8601。按 alias 操作时，供应商不存在返回 404。
 
