@@ -6,7 +6,7 @@ import { KeyRowActions } from './KeyRowActions';
 const options: GatewayOptions = {
   providers: [{ alias: 'HK', provider: 'custom', enabled: true, models: [
     { id: 'gpt-image-2', name: 'GPT Image', modality: 'image', route_id: 'gpt-image-2' },
-    { id: 'm1', name: '演示图片', modality: 'image', route_id: 'declarative:hp-aaaaaaaaaaaa:m1' },
+    { id: 'm1', name: '演示图片', modality: 'image', route_id: 'm1' },
   ] }],
 };
 
