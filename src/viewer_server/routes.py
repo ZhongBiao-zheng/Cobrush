@@ -35,6 +35,7 @@ from character_workflow.lib.atomic_io import (
 from character_workflow.lib.canvas_locks import CanvasLocks
 from character_workflow.lib.canvas_projects import CanvasDocumentError
 from character_workflow.lib.callers.openai_image import image_family, is_midjourney_entry
+from character_workflow.lib.callers.mj_image import MIDJOURNEY_V1
 from viewer_server import new_api_site
 from character_workflow.lib.file_lock import file_lock
 from character_workflow.lib.job_runner import image_dimensions_from_bytes
@@ -1996,6 +1997,8 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
     detected: dict | None = None
     # 名称规则认不出的模型按 New API 定价标签补分类（只在自动识别为 New API 时有）。
     tag_categories: dict[str, str] = {}
+    mj_entries: set[str] = set()
+    mj_protocol = None
     if anthropic_listing:
         # Anthropic 默认一页 20 条；带着密钥的请求不跟随重定向，不把密钥带到别的主机。
         rows = _fetch_model_rows(f"{anthropic.models_url(base_url)}?limit=1000",
@@ -2014,10 +2017,15 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
             # 站点名与定价标签并行取：定价表近 1 MB，只在名称规则还有认不出的模型时才读。
             unknown = any(isinstance(row, dict) and row.get("id") and _classify_model(row) == "unknown"
                           for row in rows)
-            with ThreadPoolExecutor(max_workers=2) as pool:
+            mj_entries = {row["id"] for row in rows if isinstance(row, dict)
+                          and isinstance(row.get("id"), str) and is_midjourney_entry(row["id"])}
+            with ThreadPoolExecutor(max_workers=3) as pool:
                 status = pool.submit(new_api_site.site_status, base_url)
                 tags = pool.submit(new_api_site.pricing_categories, base_url) if unknown else None
+                actions = pool.submit(new_api_site.supports_mj_v1, base_url) if mj_entries else None
                 label, site_name = status.result()
+                if actions and actions.result():
+                    mj_protocol = MIDJOURNEY_V1
                 tag_categories = tags.result() if tags else {}
         detected = {"protocol": default, "family": family, "label": label, "site_name": site_name}
     else:
@@ -2064,7 +2072,7 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
         elif modality == "video":
             protocol = resolve_protocol(preview_provider, base_url, mid)
         elif modality == "image":
-            protocol = _image_protocol(item)
+            protocol = mj_protocol if mid in mj_entries else _image_protocol(item)
         elif modality == "text":
             # New API 逐模型按 supported_endpoint_types 定（两种都有取 Chat）；TokenDance 按 supported_protocols。
             protocol = (llm_protocols.ANTHROPIC_MESSAGES if anthropic_listing

@@ -2,7 +2,11 @@
 
 只发 GET；密钥只发给用户填的那个 origin；换鉴权头的探测不跟随重定向；`/api/status` 不带密钥。
 """
+import json
+from pathlib import Path
+
 import pytest
+import requests
 
 from tests.fake_http_vendor import FakeVendor
 from tests.local_client import LocalTestClient
@@ -133,3 +137,78 @@ def test_domestic_chat_presets_connect_directly(monkeypatch):
     for host in ("api.deepseek.com", "api.moonshot.cn", "open.bigmodel.cn", "dashscope.aliyuncs.com",
                  "api.siliconflow.cn"):
         assert should_bypass_proxies(f"https://{host}", no_proxy=None), host
+
+
+_MJ_ACTIONS = "/api/midjourney/actions"
+
+
+def test_new_api_mj_actions_update_saved_imagine_protocol(client):
+    actions = json.loads((Path(__file__).parent / "fixtures/mj-actions.json").read_text())
+    model = {"id": "midjourney-imagine", "name": "主力出图", "modality": "image", "protocol": None}
+    with FakeVendor() as relay:
+        base = relay.url + "/v1"
+        created = client.post("/api/keys", json={"alias": "relay", "provider": "custom", "access_key": SECRET,
+                                                 "base_url": base, "models": [model]})
+        assert created.status_code == 201, created.text
+        relay.on("GET", "/v1/models", {"data": [
+            {"id": mid, "supported_endpoint_types": ["openai"]}
+            for mid in ("midjourney-imagine", "niji-7", "gpt-image-2", "midjourney-upscale")
+        ]})
+        relay.on("GET", _MJ_ACTIONS, actions)
+        response = client.post("/api/keys/models-preview", json={"alias": "relay", "include_all": True})
+        assert response.status_code == 200, response.text
+        [probe] = relay.calls("GET", _MJ_ACTIONS)
+        assert "authorization" not in _headers(probe)
+        protocols = {row["id"]: row["protocol"] for row in response.json()["models"]}
+        assert protocols == {"midjourney-imagine": "midjourney-v1", "niji-7": "midjourney-v1",
+                             "gpt-image-2": None, "midjourney-upscale": None}
+        model["protocol"] = protocols["midjourney-imagine"]
+        saved = client.patch("/api/keys/relay", json={"models": [model]})
+        assert saved.status_code == 200, saved.text
+        [stored] = client.get("/api/keys").json()["keys"]
+        assert stored["models"][0]["protocol"] == model["protocol"]
+        assert stored["models"][0]["name"] == "主力出图"
+
+
+@pytest.mark.parametrize("reply", [(404, {}), (200, {"data": {}}),
+                                  (200, {"data": [None, {"billing_sku": "midjourney-upscale"}]})])
+def test_missing_mj_actions_keeps_legacy_protocol(client, reply):
+    with FakeVendor() as relay:
+        relay.on("GET", "/v1/models", {"data": [{"id": "midjourney-imagine", "supported_endpoint_types": []}]})
+        relay.on("GET", _MJ_ACTIONS, reply)
+        response = _preview(client, relay.url)
+        assert len(relay.calls("GET", _MJ_ACTIONS)) == 1
+    assert response.status_code == 200
+    [row] = response.json()["models"]
+    assert row["id"] == "midjourney-imagine" and row["protocol"] is None
+
+
+def test_mj_actions_timeout_preserves_preview(client, monkeypatch):
+    get = requests.get
+    probes = []
+
+    def timeout_probe(url, **kwargs):
+        if url.endswith(_MJ_ACTIONS):
+            probes.append(kwargs)
+            raise requests.Timeout()
+        return get(url, **kwargs)
+
+    monkeypatch.setattr(requests, "get", timeout_probe)
+    with FakeVendor() as relay:
+        relay.on("GET", "/v1/models", {"data": [{"id": "midjourney-imagine", "supported_endpoint_types": []}]})
+        response = _preview(client, relay.url)
+    assert response.status_code == 200
+    assert response.json()["models"][0]["protocol"] is None
+    assert probes == [{"timeout": 10, "allow_redirects": False}]
+
+
+@pytest.mark.parametrize("row,family", [
+    ({"id": "midjourney-imagine"}, "openai"),
+    ({"id": "midjourney-upscale", "supported_endpoint_types": []}, "new-api"),
+])
+def test_mj_probe_requires_new_api_and_an_imagine_entry(client, row, family):
+    with FakeVendor() as relay:
+        relay.on("GET", "/v1/models", {"data": [row]})
+        response = _preview(client, relay.url)
+        assert relay.calls("GET", _MJ_ACTIONS) == []
+    assert response.json()["detected"]["family"] == family

@@ -1,9 +1,10 @@
-"""New API 站点的两个公开接口（不带密钥、不跟随重定向），只在模型列表识别为 New API 时读。
+"""New API 站点的公开接口（不带密钥、不跟随重定向），只在模型列表识别为 New API 时读。
 
 - `/api/status`：站点名与版本，用于「自动」接口的显示和新建供应商的默认名称。
 - `/api/pricing`：管理员给每个模型打的标签，用来给名称规则认不出的模型补分类。
   标签是各站自填的，只认第一个标签、只认下面词表里的词；拿不到或认不出就当没有。
-任何失败都返回空，不影响模型列表本身。
+- `/api/midjourney/actions`：有 MJ 入口模型时查询站点是否提供 v1 Imagine。
+任何失败都不影响模型列表本身。
 """
 from __future__ import annotations
 
@@ -45,6 +46,13 @@ def site_status(base_url: str) -> tuple[str | None, str | None]:
     version = str(data.get("version") or "").strip()
     label = " ".join(part for part in (name, version) if part)[:80]
     return label or None, name or None
+
+
+def supports_mj_v1(base_url: str) -> bool:
+    rows = _get_data(base_url, "/api/midjourney/actions", STATUS_TIMEOUT)
+    return isinstance(rows, list) and any(
+        isinstance(row, dict) and row.get("billing_sku") == "midjourney-imagine" for row in rows
+    )
 
 
 def pricing_categories(base_url: str) -> dict[str, str]:
