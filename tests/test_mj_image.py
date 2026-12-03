@@ -721,12 +721,14 @@ def test_v1_imagine_writes_four_images_and_persists_receipt(v1_key, tmp_path, mo
     assert submitted == [{"prompt": "a knight --niji 7 --ar 3:2", "speed": "fast", "image_urls": [ref]}]
     assert queried == ["https://api.tu-zi.com/v1/midjourney/tasks/task_42"] * 3 + images
     assert len(set(paths)) == 4 and all(Path(p).read_bytes() == b"PNG" for p in paths)
-    before, accepted = changes
+    before, accepted, settled = changes
     assert before["mj_submit_uncertain"] and "mj_submission_ids" not in before
     assert not accepted["mj_submit_uncertain"] and accepted["mj_submission_ids"] == ["task_42"]
     assert accepted["mj_protocol"] == mj.MIDJOURNEY_V1
     assert params["mj_flags"] == "--niji 7 --ar 3:2"
-    assert not {"mj_seed", "warnings", "usage", "actual_cost_cny"}.intersection(params)
+    assert "actual_cost_cny" not in accepted
+    assert settled["actual_cost_cny"] == params["actual_cost_cny"] == 2
+    assert not {"mj_seed", "warnings", "usage"}.intersection(params)
 
 
 @pytest.mark.parametrize("status,payload,message", [
@@ -764,11 +766,14 @@ def test_v1_resume_uses_saved_protocol(mj_key, tmp_path, monkeypatch, configured
     if configured_v1:
         _keys.patch_key("mj", {"models": [{"id": "mj_fast_imagine", "name": "MJ", "protocol": mj.MIDJOURNEY_V1}]})
     grid = "https://cdn.mj/grid.png"
-    submitted, queried = _v1_wire(monkeypatch, [_FakeResp(200, {"status": "SUCCESS", "grid_image_url": grid})])
+    submitted, queried = _v1_wire(monkeypatch, [
+        _FakeResp(200, {"status": "SUCCESS", "grid_image_url": grid, "usage": {"amount": 0.3, "currency": "CNY"}}),
+    ])
     params = {"mj_submission_ids": ["task_42"], "mj_protocol": mj.MIDJOURNEY_V1,
               "reference_images": ["missing-original.png"]}
     paths = _render(tmp_path, params=params)
     assert len(paths) == 1 and not submitted
+    assert params["actual_cost_cny"] == 0.3
     assert queried == ["https://api.tu-zi.com/v1/midjourney/tasks/task_42", grid]
 
 
