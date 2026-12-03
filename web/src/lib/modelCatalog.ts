@@ -103,7 +103,8 @@ const vendorBrands: Record<string, ModelBrand> = {
 };
 
 /** Brand inference is independent of catalog names and display ordering. */
-export function modelBrand(id: string): ModelBrand | undefined {
+export function modelBrand(id: string | undefined): ModelBrand | undefined {
+  if (!id) return undefined;
   const tail = normalizedModelId(id);
   const vendor = id.includes('/') ? id.split('/')[0].toLowerCase() : '';
   return modelCatalog(id)?.brand
