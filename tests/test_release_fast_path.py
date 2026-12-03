@@ -1,6 +1,7 @@
 """补丁版快速通道（ADR-0047）：重打包只换代码层、python 层逐个对清单，判定与门禁按版本号与改动范围走。"""
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,8 @@ from viewer_server import bundle_download as download
 from viewer_server import python_layer
 
 OLD, NEW = "5.140.0", "5.140.1"
+NOW = datetime(2026, 12, 3, 12, tzinfo=timezone.utc)
+FEATURE = "5.141.0"
 REQUIREMENTS = b"fastapi==0.115.0\n"
 
 
@@ -160,12 +163,14 @@ def _commit(repo: Path, files: dict[str, str], message: str) -> str:
     return _git(repo, "rev-parse", "HEAD")
 
 
-def _release(tag: str, *, installers: bool) -> dict:
+def _release(tag: str, *, installers: bool, age: timedelta = timedelta(days=3)) -> dict:
     version = tag.removeprefix("v")
     names = release_plan.full_archives(version)
     if installers:
         names += [f"Cobrush-{version}-macos-arm64.dmg", f"Cobrush-{version}-windows-x64-setup.exe"]
-    return {"tag_name": tag, "draft": False, "prerelease": False, "assets": [{"name": n} for n in names]}
+    published_at = (NOW - age).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"tag_name": tag, "published_at": published_at,
+            "draft": False, "prerelease": False, "assets": [{"name": n} for n in names]}
 
 
 @pytest.fixture
@@ -184,14 +189,14 @@ def history(tmp_path, monkeypatch):
     return repo, plugin
 
 
-def _release_commits(repo: Path, plugin: dict) -> str:
-    _commit(repo, {release_plan.PLUGIN: json.dumps({**plugin, "version": NEW}),
+def _release_commits(repo: Path, plugin: dict, version: str = NEW) -> str:
+    _commit(repo, {release_plan.PLUGIN: json.dumps({**plugin, "version": version}),
                    "web/src/lib/changelog.ts": "x\n"}, "release")
     return _commit(repo, {"web/dist/index.js": "dist\n"}, "dist")
 
 
-def _decide(tag: str, version: str = NEW, published=None) -> dict:
-    return release_plan.decide(sha=tag, version=version, mode="auto", event="push",
+def _decide(tag: str, version: str = NEW, published=None, *, mode="auto") -> dict:
+    return release_plan.decide(sha=tag, version=version, mode=mode, event="push" if mode == "auto" else "workflow_dispatch", now=NOW,
                                published=published or [_release(f"v{OLD}", installers=True)])
 
 
@@ -221,12 +226,61 @@ def test_patch_release_falls_back_to_full_when_the_change_needs_real_builds(hist
     assert result["mode"] == "full" and change in "".join(result["reasons"])
 
 
-def test_feature_release_keeps_full_flow_and_own_ci(history):
+def test_feature_release_uses_code_commit_ci_and_fast_path(history):
     repo, plugin = history
     _commit(repo, {"src/a.py": "2\n"}, "feature")
-    tag = _release_commits(repo, plugin)
-    result = _decide(tag, version="5.141.0")
+    tag = _release_commits(repo, plugin, FEATURE)
+    result = _decide(tag, version=FEATURE)
     assert result["mode"] == "fast" and result["ci_sha"] == _git(repo, "rev-parse", f"{tag}~2")
+
+
+def test_feature_release_outside_whitelist_uses_full_flow(history):
+    repo, plugin = history
+    _commit(repo, {"uv.lock": "changed"}, "dependency")
+    result = _decide(_release_commits(repo, plugin, FEATURE), FEATURE)
+    assert result["mode"] == "full"
+    assert "uv.lock" in " ".join(result["reasons"])
+
+
+@pytest.mark.parametrize(("version", "age", "mode", "expected"), [
+    (FEATURE, timedelta(days=14), "auto", "fast"),
+    (FEATURE, timedelta(days=14, seconds=1), "auto", "full"),
+    (FEATURE, timedelta(days=15), "auto", "full"),
+    (NEW, timedelta(days=15), "auto", "full"),
+    (FEATURE, timedelta(days=30), "fast", "fast"),
+])
+def test_installer_age_controls_automatic_fast_path(history, version, age, mode, expected):
+    repo, plugin = history
+    _commit(repo, {"src/a.py": "changed"}, "code")
+    installer = _release("v5.139.0", installers=True, age=age)
+    published = [_release(f"v{OLD}", installers=False), installer]
+    result = _decide(_release_commits(repo, plugin, version), version, published, mode=mode)
+    assert result["mode"] == expected
+    if expected == "full":
+        summary = release_plan.summary(version, result)
+        assert "规则「安装包不超过 14 天」：v5.139.0" in summary
+        if age == timedelta(days=15):
+            assert "发布于 2026-11-18，已 15 天" in summary
+
+
+def test_forced_full_feature_release_still_uses_code_commit_ci(history):
+    repo, plugin = history
+    code = _commit(repo, {"src/a.py": "changed"}, "feature")
+    result = _decide(_release_commits(repo, plugin, FEATURE), FEATURE, mode="full")
+    assert result["mode"] == "full" and result["ci_sha"] == code
+
+
+@pytest.mark.parametrize(("mode", "title"), [("fast", "快速通道"), ("full", "完整流程")])
+def test_summary_names_the_packaging_route(mode, title):
+    result = {"mode": mode, "ci_sha": "abcdef", "previous": f"v{OLD}",
+              "installer_tag": f"v{OLD}", "reasons": []}
+    assert release_plan.summary(FEATURE, result).splitlines()[0] == f"## {FEATURE}：{title}"
+
+
+def test_latest_tag_can_have_an_older_installer():
+    older = _release("v5.140.1", installers=True, age=timedelta(days=16))
+    newer = _release("v5.140.2", installers=True, age=timedelta(days=2))
+    assert release_plan.installer_release([older, newer]) == newer
 
 
 def test_previous_release_missing_an_archive_falls_back(history):

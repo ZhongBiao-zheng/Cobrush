@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -27,14 +28,8 @@ FAST_EXCLUDED = (
     "tests/test_release_bundle.py",
 )
 PLATFORMS = {"windows-x64": ".zip", "macos-arm64": ".tar.gz", "linux-x64": ".tar.gz"}
+MAX_INSTALLER_AGE = timedelta(days=14)
 VERSION = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)")
-
-
-def parse_version(text: str) -> tuple[int, int, int]:
-    match = VERSION.fullmatch(text.removeprefix("v"))
-    if not match:
-        raise ValueError(f"不是正式三段版本：{text}")
-    return tuple(int(part) for part in match.groups())
 
 
 def glob_regex(pattern: str) -> re.Pattern:
@@ -176,26 +171,23 @@ def latest(published: list[dict]) -> dict | None:
 
 def installer_release(published: list[dict]) -> dict | None:
     """最近一个带桌面安装器（dmg 与 setup.exe）的版本：补丁版的说明指向它。"""
-    return next((r for r in published
-                 if any(n.endswith(".dmg") for n in asset_names(r))
-                 and any(n.endswith("-setup.exe") for n in asset_names(r))), None)
+    candidates = (r for r in published
+                  if any(n.endswith(".dmg") for n in asset_names(r))
+                  and any(n.endswith("-setup.exe") for n in asset_names(r)))
+    return max(candidates, key=lambda r: r["published_at"], default=None)
 
 
-def decide(*, sha: str, version: str, mode: str, event: str, published: list[dict]) -> dict:
+def decide(*, sha: str, version: str, mode: str, event: str, published: list[dict],
+           now: datetime) -> dict:
     """返回 mode、previous、ci_sha、installer_tag、installer_assets、reasons。"""
+    if not VERSION.fullmatch(version.removeprefix("v")):
+        raise ValueError(f"不是正式三段版本：{version}")
     ci_patterns = ci_path_patterns((REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-    patch = parse_version(version)[2] > 0
-    result = {"mode": "full", "previous": "", "ci_sha": sha, "installer_tag": "",
-              "installer_assets": "", "reasons": []}
+    result = {"mode": "full", "previous": "", "ci_sha": code_commit(sha, ci_patterns),
+              "installer_tag": "", "installer_assets": "", "reasons": []}
     reasons = result["reasons"]
-    if patch:
-        # 门禁只在补丁版放宽；功能版照旧等 tag 提交自己的 CI。
-        result["ci_sha"] = code_commit(sha, ci_patterns)
     if mode == "full":
         reasons.append("规则「dispatch 指定 mode=full」")
-        return result
-    if not patch and mode != "fast":
-        reasons.append(f"规则「功能版（x.Y.0）走完整流程」：{version}")
         return result
     previous = latest(published)
     if previous is None:
@@ -221,6 +213,13 @@ def decide(*, sha: str, version: str, mode: str, event: str, published: list[dic
         result["installer_tag"] = installer["tag_name"]
         result["installer_assets"] = " ".join(sorted(
             n for n in asset_names(installer) if n.endswith((".dmg", "-setup.exe"))))
+        if mode != "fast":
+            published_at = datetime.fromisoformat(installer["published_at"])
+            age = now - published_at
+            if age > MAX_INSTALLER_AGE:
+                elapsed = f"已 {age.days} 天" if age.days > MAX_INSTALLER_AGE.days else f"已超过 {age.days} 天"
+                reasons.append(f"规则「安装包不超过 {MAX_INSTALLER_AGE.days} 天」："
+                               f"{installer['tag_name']} 发布于 {published_at.date()}，{elapsed}")
     if not reasons:
         result["mode"] = "fast"
     return result
@@ -228,7 +227,7 @@ def decide(*, sha: str, version: str, mode: str, event: str, published: list[dic
 
 def summary(version: str, result: dict) -> str:
     fast = result["mode"] == "fast"
-    lines = [f"## {version}：{'补丁版快速通道' if fast else '完整流程'}"]
+    lines = [f"## {version}：{'快速通道' if fast else '完整流程'}"]
     if fast:
         lines.append(f"- 复用 {result['previous']} 的 python 层与启动器；首次安装指向 {result['installer_tag']}")
     lines.append(f"- 门禁查 {result['ci_sha'][:12]} 的 CI")
@@ -252,7 +251,7 @@ def main() -> int:
         print(f"::error::tag {args.ref_name} 与 plugin.json 版本 {version} 不一致")
         return 1
     result = decide(sha=args.sha, version=version, mode=mode, event=args.event,
-                    published=releases(args.repo))
+                    published=releases(args.repo), now=datetime.now(timezone.utc))
     text = summary(version, result)
     print(text)
     if mode == "fast" and result["mode"] != "fast":
