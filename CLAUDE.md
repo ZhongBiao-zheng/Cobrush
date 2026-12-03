@@ -132,7 +132,7 @@ make dev-unlink
 
 # 测试
 make test                                             # pytest + vitest
-make verify                                           # 发版前 / 合并大分支：完整 lint/test/clean build/产物一致性（全量 pytest 并行约 3 分钟）
+make verify                                           # 合并大分支：完整 lint/test/clean build/产物一致性（全量 pytest 并行约 3 分钟）
 uv run pytest -v tests/test_jobs.py                   # 单个文件
 uv run pytest -v -k "test_pending_confirm"            # 按名字过滤
 cd web && pnpm test                                   # vitest run
@@ -160,8 +160,8 @@ uv run python src/viewer_server/server.py open-browser
   |---|---|
   | 小改动（单功能、几个文件） | 相关 pytest 文件 + 相关 vitest + `ruff` / `pnpm lint`；改了 `web/src` 再 `make build` 并提交 `web/dist` |
   | 改 schema、持久化字段、公共 lib、跨模块 | 全量 pytest + 全量 vitest，加上一行的 lint 与构建 |
-  | 补丁版发版（x.y.Z） | 更新日志相关 vitest + `make build`；代码先推 `main` 等三平台 CI 绿，再做发版提交（快速通道认代码提交的 CI，发版提交由流水线当场查，ADR-0047） |
-  | 功能版发版（x.Y.0）、合并大分支 | 完整 `make verify` |
+  | 发版（补丁版 x.y.Z、功能版 x.Y.0） | 更新日志相关 vitest + `make build`，不跑本机 `make verify`；代码先推 `main`，等三平台 CI 逐 job 全绿（`gh run view --json jobs`），再做发版提交（补丁版快速通道认代码提交的 CI，发版提交由流水线当场查，ADR-0047；2026-12-03 飙哥定功能版同此） |
+  | 合并大分支 | 完整 `make verify` |
 
   同一会话连续几个小改动，攒到推送前验一次。小改动漏掉的问题由 `main` 上的三平台 CI 兜底，推送后看 CI 结果。
 - 完成标准：按上表验证通过，UI 改动在真实页面验证过，已提交并推送到 `main`；ADR-0029 的首次过渡尚未获准时，提交推送 `dev`。
