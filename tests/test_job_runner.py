@@ -792,6 +792,41 @@ def _studio_job(job_id: str, kind: JobKind, **over) -> Job:
     )
 
 
+@pytest.mark.parametrize("outcome", ["done", "rejected", "offline", "canceled"])
+def test_job_records_provider_health_after_settlement(project, monkeypatch, outcome):
+    from character_workflow.lib import keys, provider_health
+
+    keys.add_key(keys.KeySpec(alias="oa", provider="openai", created_at="today"))
+    previous = provider_health.record("oa", True, "test", None)
+    save_job(_studio_job("health-test", JobKind.IMAGE))
+
+    def dispatch(*, output_dir, **kwargs):
+        if outcome == "offline":
+            raise ConnectionRefusedError("offline")
+        if outcome == "rejected":
+            raise RuntimeError("HTTP 403: forbidden")
+        assert outcome == "done"
+        target = output_dir / "image.png"
+        _write_png(target)
+        return [str(target)]
+
+    monkeypatch.setattr(job_runner, "dispatch", dispatch)
+    if outcome == "done":
+        assert job_runner.run_job("health-test").status == JobStatus.DONE
+    else:
+        with pytest.raises(job_runner.JobRunnerError):
+            job_runner.run_job("health-test", should_cancel=lambda: outcome == "canceled")
+    job = read_job("health-test")
+    row = provider_health.read_all()["oa"]
+    if outcome in {"offline", "canceled"}:
+        assert job.status == (JobStatus.CANCELED if outcome == "canceled" else JobStatus.FAILED)
+        assert row == previous
+    else:
+        assert row == {"at": row["at"], "ok": outcome == "done", "source": "job", "error": job.error}
+        if outcome == "rejected":
+            assert job.status == JobStatus.FAILED and "403" in job.error
+
+
 def test_run_job_cancel_requested_before_dispatch_lands_canceled_without_calling_provider(
     project, monkeypatch,
 ):

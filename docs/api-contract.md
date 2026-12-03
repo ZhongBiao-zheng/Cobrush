@@ -402,7 +402,7 @@ Studio 作品总是混入。画布作品由 `/config` 的 `show_canvas_on_home` 
 
 参考路径必须位于允许的数据根范围，否则返回 422。
 
-`POST /keys` `PATCH /keys/{alias}` `DELETE /keys/{alias}` `POST /keys/models-preview`
+`POST /keys` `PATCH /keys/{alias}` `DELETE /keys/{alias}` `POST /keys/models-preview` `POST /keys/{alias}/health`
 `POST /config` `POST /gallery/{hidden,favorites,ratings}` `POST /data-root` `POST /storage/clear-cache` `POST /folder-picker`
 `POST /onboarding/events` `POST /onboarding/key-probe`
 `POST /clipboard-attempt`
@@ -1138,6 +1138,11 @@ resolve 后的绝对路径（落盘值就是闸门判过的那个）。`mask_ima
 `GET /keys` 保留停用供应商及其模型供管理，模型选择器必须过滤 `enabled=false`。停用供应商不参与模型路由、默认选择、Canvas 与 Agent 模型目录；显式指定停用供应商提交生成返回 422「供应商已停用」。停用保留密钥、模型配置与历史任务。
 
 `GET /keys/{alias}/reveal`：唯一回明文密钥的接口。按显式 alias、按需返回；列表接口一律掩码。
+
+- `GET /keys/health` 返回以 alias 为键的最近健康记录，每条包含 `{at, ok, source: "job" | "test", error: string | null}`。生成成功或失败在终态落盘后更新，取消和确认未发出的连接失败保留原记录。错误最多 300 字。修改显示名保留记录，删除供应商时清除。
+- `POST /keys/{alias}/health` 接受 `{ok: boolean, error: string | null}`，保存测试连接结果，返回该条记录。
+
+这两个接口使用本机管理权限，时间为 ISO 8601。按 alias 操作时，供应商不存在返回 404。
 
 `POST /keys/models-preview`：形状与分类瀑布见 [references/provider-config.md](references/provider-config.md) 的「models-preview 契约」一节。两条硬约束——① 用存储密钥时 `base_url` 只能与存储值同 host；② 默认 `/models` 未必是全集（OpenRouter 的视频模型要额外拉 `?output_modalities=video`）。
 

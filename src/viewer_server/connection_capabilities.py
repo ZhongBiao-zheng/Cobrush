@@ -38,6 +38,8 @@ POST /api/onboarding/events
 GET /api/onboarding/metrics
 POST /api/onboarding/key-probe
 GET /api/keys
+GET /api/keys/health
+POST /api/keys/{alias}/health
 GET /api/provider-icons/{sha}
 POST /api/provider-icons
 POST /api/provider-icons/fetch
@@ -333,6 +335,7 @@ LOCAL_MANAGEMENT = frozenset({
     "/api/gateway/providers/{alias}/admin/usage/tasks",
 
     "/api/config", "/api/keys", "/api/keys/{alias}", "/api/keys/{alias}/reveal",
+    "/api/keys/health", "/api/keys/{alias}/health",
     # 上传供应商图标往数据目录写文件，属于供应商管理，只给本机页面。
     "/api/provider-icons", "/api/provider-icons/fetch",
     "/api/subscriptions/chatgpt",

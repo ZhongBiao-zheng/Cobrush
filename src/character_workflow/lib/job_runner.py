@@ -1,6 +1,7 @@
 """Job runner — turns approved PENDING jobs into durable image/video assets."""
 from __future__ import annotations
 
+import logging
 import math
 import re
 import shutil
@@ -12,8 +13,11 @@ from typing import Any
 
 from character_workflow.lib import data_root
 from character_workflow.lib import net_env
+from character_workflow.lib import provider_health
 from character_workflow.lib.asset_versions import asset_output_lock, next_asset_path
 from character_workflow.lib.callers import dispatch, dispatch_audio, dispatch_text, dispatch_video
+from character_workflow.lib.callers.connect_failure import never_sent
+from character_workflow.lib.keys import KeysConfigError
 from character_workflow.lib.jobs import (
     job_execution_lock,
     job_lock,
@@ -232,10 +236,24 @@ def _fallback_hint(text: str) -> str | None:
     return "生成失败，供应商返回了无法识别的错误"
 
 
+def record_terminal_health(job: Job, error: BaseException | None = None) -> None:
+    if not job.alias or job.cancel_requested_at or job.status not in {JobStatus.DONE, JobStatus.FAILED}:
+        return
+    if error is not None and (isinstance(error, JobCanceled) or never_sent(error)):
+        return
+    try:
+        provider_health.record_if_configured(job.alias, job.status == JobStatus.DONE, "job", job.error)
+    except (OSError, KeysConfigError):
+        # Health is secondary. A storage failure here cannot change a settled, possibly paid Job.
+        logging.getLogger(__name__).warning("无法保存任务 %s 的供应商健康记录", job.job_id, exc_info=True)
+
+
 def _fail(job_id: str, err: BaseException, status: JobStatus = JobStatus.FAILED) -> Job:
     """写失败：error 与 error_code 一起落盘，两者不会一个新一个旧。"""
-    return update_job_status(job_id, status=status, error=_friendly_error(err),
-                             error_code=_error_code(err))
+    saved = update_job_status(job_id, status=status, error=_friendly_error(err),
+                              error_code=_error_code(err))
+    record_terminal_health(saved, err)
+    return saved
 
 
 _HTTP_STATUS = re.compile(r"(?:\bapi|\bHTTP|\bhttp)[ _]?(\d{3})\b")
@@ -851,7 +869,8 @@ def _run_job_claimed(
     if job._retired_interface:
         from character_workflow.lib.keys import RETIRED_INTERFACE_ERROR
 
-        update_job_status(job_id, status=JobStatus.FAILED, error=RETIRED_INTERFACE_ERROR)
+        saved = update_job_status(job_id, status=JobStatus.FAILED, error=RETIRED_INTERFACE_ERROR)
+        record_terminal_health(saved)
         raise JobRunnerError(RETIRED_INTERFACE_ERROR)
     if job.status == JobStatus.PENDING_CONFIRM:
         job = update_job_status(job.job_id, status=JobStatus.PENDING, error=None)
@@ -868,9 +887,11 @@ def _run_job_claimed(
 
         try:
             with borrowed_execution(job):
-                return _run_once(job, defer_terminal=defer_terminal, should_cancel=should_cancel,
-                                 park_gateway_wait=park_gateway_wait, studio_stop=studio_stop,
-                                 on_phase=on_phase)
+                saved = _run_once(job, defer_terminal=defer_terminal, should_cancel=should_cancel,
+                                  park_gateway_wait=park_gateway_wait, studio_stop=studio_stop,
+                                  on_phase=on_phase)
+            record_terminal_health(saved)
+            return saved
         except BorrowUnavailable as error:
             _fail(job_id, error)
             raise JobRunnerError(str(error)) from error
@@ -1043,16 +1064,8 @@ def _run_once(
                                      and job.namespace != "canvas"))
         if not provider_task_pending and _switch_route(job.job_id, e):
             raise _RouteSwitched() from e
-        saved = update_job_status(
-            job.job_id,
-            status=(
-                JobStatus.PENDING
-                if defer_terminal or provider_task_pending
-                else JobStatus.FAILED
-            ),
-            error=_friendly_error(e),
-            error_code=_error_code(e),
-        )
+        status = JobStatus.PENDING if defer_terminal or provider_task_pending else JobStatus.FAILED
+        saved = _fail(job.job_id, e, status)
         # A paid Tuzi task still exists and has a durable provider id. Treat a temporary loss of
         # polling as a normal resumable outcome; bubbling an exception would make outer background
         # guards overwrite PENDING with FAILED.

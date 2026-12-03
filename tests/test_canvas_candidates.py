@@ -361,6 +361,30 @@ def test_text_batches_keep_the_existing_single_provider_request_path():
     assert canvas_runs._uses_incremental_candidates(job) is False
 
 
+def test_incremental_job_records_health_only_after_last_candidate(monkeypatch):
+    from character_workflow.lib import job_runner, keys, provider_health
+
+    run_id = "run-candidate-health"
+    project, _, _ = _project_with_result_node(primary_version_id=None, active_run_id=run_id)
+    job = _job(project.project_id, run_id, [
+        CanvasResultCandidate(candidate_id=f"candidate-{i}", index=i, status="pending")
+        for i in range(2)
+    ])
+    keys.add_key(keys.KeySpec(alias=job.alias, provider="openai", created_at=NOW))
+    save_job(job)
+
+    def dispatch(*, output_dir, **kwargs):
+        assert provider_health.read_all() == {}
+        output = output_dir / "image.png"
+        output.write_bytes(PNG)
+        return [str(output)]
+
+    monkeypatch.setattr(job_runner, "dispatch", dispatch)
+    assert run_canvas_job(job.job_id).status == JobStatus.DONE
+    row = provider_health.read_all()[job.alias]
+    assert row == {"at": row["at"], "source": "job", "ok": True, "error": None}
+
+
 @pytest.mark.parametrize("count,has_success", [(1, False), (3, False), (3, True)])
 def test_tuzi_poll_abandon_settles_canvas_without_rebilling(monkeypatch, count, has_success):
     from character_workflow.lib import job_runner

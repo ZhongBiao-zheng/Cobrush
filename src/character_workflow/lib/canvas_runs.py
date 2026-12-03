@@ -35,6 +35,7 @@ from character_workflow.lib.job_runner import (
     JobExecutionBusy,
     image_dimensions,
     is_valid_audio,
+    record_terminal_health,
     run_job,
 )
 from character_workflow.lib.media_probe import video_dimensions
@@ -3299,6 +3300,7 @@ def _run_canvas_candidates_incrementally(job: Job) -> Job:
 
         output_path: str | None = None
         attempt_error: str | None = None
+        cause = None
         try:
             attempt = run_job(job.job_id, defer_terminal=True)
             output_path = next(
@@ -3311,7 +3313,8 @@ def _run_canvas_candidates_incrementally(job: Job) -> Job:
             return read_job(job.job_id)
         except TuziAsyncPendingError:
             raise
-        except Exception:
+        except Exception as error:
+            cause = error.__cause__ or error
             attempt = read_job(job.job_id)
             attempt_error = attempt.error
         committed = _commit_canvas_candidate_attempt(
@@ -3323,6 +3326,7 @@ def _run_canvas_candidates_incrementally(job: Job) -> Job:
             output_path=output_path,
             attempt_error=attempt_error,
         )
+        record_terminal_health(committed, cause)
         if has_resumable_comfyui_task(job) and committed.status == JobStatus.PENDING:
             return _fail_pending_canvas_candidates(job.canvas_project_id, job.job_id,
                                                    "主机重启，没有已登记的 ComfyUI 订单可以续查")
@@ -3808,10 +3812,11 @@ def run_canvas_job(job_id: str) -> Job:
         # A duplicate scheduler must never mark the lock owner's in-flight Job as failed.
         return read_job(job_id)
     except TuziAsyncPendingError as error:
-        _fail_pending_canvas_candidates(
+        failed = _fail_pending_canvas_candidates(
             job.canvas_project_id, job_id,
             f"已停止本地等待：{error}。请核对厂商订单，重新生成可能重复计费。",
         )
+        record_terminal_health(failed, error)
         finalized, _document = finalize_canvas_run(job.canvas_project_id, job_id)
         return finalized
     except Exception as error:

@@ -25,6 +25,42 @@ def test_list_keys_returns_empty_initially(client):
     assert resp.json() == {"keys": [], "default_alias": None}
 
 
+def test_health_report_follows_alias_through_display_name_change_and_delete(client):
+    alias = "health"
+    url = f"/api/keys/{alias}/health"
+    report = {"ok": False, "error": "失败" * 200}
+    assert client.get("/api/keys/health").json() == {}
+    assert client.post(url, json=report).status_code == 404
+    assert client.post("/api/keys", json=_make_payload(alias)).status_code == 201
+    response = client.post(url, json=report)
+    assert response.status_code == 200
+    row = response.json()
+    assert row == {"at": row["at"], "source": "test", "ok": False, "error": report["error"][:300]}
+    assert client.patch(f"/api/keys/{alias}", json={"display_name": "新名字"}).is_success
+    assert client.get("/api/keys/health").json() == {alias: row}
+    ok = client.post(url, json={"ok": True, "error": None}).json()
+    assert ok == {"at": ok["at"], "source": "test", "ok": True, "error": None}
+    assert client.get("/api/keys/health").json() == {alias: ok}
+    assert client.delete(f"/api/keys/{alias}").status_code == 204
+    assert client.post(url, json=report).status_code == 404
+    assert client.get("/api/keys/health").json() == {}
+
+
+
+
+
+
+
+
+
+
+def test_provider_health_requires_management():
+    from viewer_server.connection_capabilities import local_capability
+
+    assert local_capability("GET", "/api/keys/health") == "manage"
+    assert local_capability("POST", "/api/keys/lov/health") == "manage"
+
+
 @pytest.mark.parametrize("provider", ["openai", "custom", "atelier"])
 @pytest.mark.parametrize("secret", [None, "", " \t\n"])
 def test_non_subscription_provider_requires_nonempty_key(client, provider, secret):

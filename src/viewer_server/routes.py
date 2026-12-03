@@ -27,6 +27,7 @@ from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 from character_workflow.lib import data_root, keys, model_routes, studio_agent_sessions
+from character_workflow.lib import provider_health
 from character_workflow.lib.atomic_io import (
     atomic_write_bytes,
     atomic_write_json,
@@ -1365,6 +1366,27 @@ def create_key(payload: _KeyCreatePayload) -> dict:
     return {"alias": payload.alias}
 
 
+@router.get("/keys/health")
+def get_provider_health() -> dict:
+    with _provider_config_io(read_only=True):
+        return provider_health.read_all()
+
+
+class _HealthReport(BaseModel):
+    model_config = {"extra": "forbid"}
+    ok: bool = Field(strict=True)
+    error: str | None
+
+
+@router.post("/keys/{alias}/health")
+def report_provider_health(alias: str, payload: _HealthReport) -> dict:
+    with _provider_config_io():
+        row = provider_health.record_if_configured(alias, payload.ok, "test", payload.error)
+    if row is None:
+        raise HTTPException(404, f"找不到供应商「{alias}」")
+    return row
+
+
 @router.patch("/keys/{alias}")
 def patch_key_endpoint(alias: str, payload: _KeyPatchPayload) -> dict:
     patch_data = {k: v for k, v in payload.model_dump().items() if v is not None}
@@ -1412,7 +1434,8 @@ def patch_key_endpoint(alias: str, payload: _KeyPatchPayload) -> dict:
 def delete_key_endpoint(alias: str) -> None:
     from character_workflow.lib import gateway_keys
 
-    keys.delete_key(alias)
+    with _provider_config_io():
+        keys.delete_key(alias)
     gateway_keys.drop_alias_from_scopes(alias)  # 网关密钥范围里去掉它（第 7 批）
     return None
 

@@ -582,6 +582,8 @@ def patch_key(alias: str, patch: dict) -> None:
 
 
 def delete_key(alias: str) -> None:
+    from character_workflow.lib import provider_health
+
     with keys_lock():
         db = read_keys_db()
         db.keys = [k for k in db.keys if k.alias != alias]
@@ -604,6 +606,7 @@ def delete_key(alias: str) -> None:
         db.route_mode = {modality: modes for modality, routes in db.route_mode.items()
                          if (modes := {identifier: mode for identifier, mode in routes.items()
                                       if (modality, identifier) in active})}
+        provider_health.remove(alias)
         write_keys_db(db)
 
 
