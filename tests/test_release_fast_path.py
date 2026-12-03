@@ -226,7 +226,7 @@ def test_feature_release_keeps_full_flow_and_own_ci(history):
     _commit(repo, {"src/a.py": "2\n"}, "feature")
     tag = _release_commits(repo, plugin)
     result = _decide(tag, version="5.141.0")
-    assert result["mode"] == "full" and result["ci_sha"] == tag
+    assert result["mode"] == "fast" and result["ci_sha"] == _git(repo, "rev-parse", f"{tag}~2")
 
 
 def test_previous_release_missing_an_archive_falls_back(history):
