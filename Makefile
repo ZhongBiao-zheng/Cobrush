@@ -16,14 +16,14 @@ build:
 	cd web && pnpm build
 
 test:
-	uv run pytest -v
+	uv run pytest -v -n auto
 	cd web && pnpm test
 
 # 本地交付守门，覆盖当前主机的 CI 主路径。先 stage 预期的 web/dist 更新；clean build 后若仍产生 unstaged
 # 产物或新文件，说明源码与待提交静态包不一致。
 verify:
 	uv run ruff check src scripts tests plugins
-	uv run pytest -v
+	uv run pytest -v -n auto
 	cd web && pnpm test
 	cd web && pnpm lint
 	$(MAKE) build

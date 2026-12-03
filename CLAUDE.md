@@ -132,7 +132,7 @@ make dev-unlink
 
 # 测试
 make test                                             # pytest + vitest
-make verify                                           # 发版前 / 合并大分支：完整 lint/test/clean build/产物一致性（约 12 分钟）
+make verify                                           # 发版前 / 合并大分支：完整 lint/test/clean build/产物一致性（全量 pytest 并行约 3 分钟）
 uv run pytest -v tests/test_jobs.py                   # 单个文件
 uv run pytest -v -k "test_pending_confirm"            # 按名字过滤
 cd web && pnpm test                                   # vitest run
@@ -154,7 +154,7 @@ uv run python src/viewer_server/server.py open-browser
 - 改代码前读 `LESSONS.md` 和 `docs/standards.md`（LESSONS 里出现 3 次的教训晋升到 standards）。
 - `make test`、单个 pytest 文件、`cd web && pnpm test`、`uv run ruff check src scripts tests`、`cd web && pnpm lint` 可以直接跑、修、重跑，不必逐步请示；pytest 由 autouse fixture 隔离 data root，不碰 `~/game-atelier`。
 - `make verify` 会重建入库的 `web/dist/`，跑之前先 stage 自己的改动，方便区分产物变化。
-- 验证按改动范围分级（2026-12-01 飙哥定：小功能不跑完整 `make verify`，全量 pytest 约 10 分钟）：
+- 验证按改动范围分级（2026-12-01 飙哥定：小功能不跑完整 `make verify`，当时全量 pytest 串行约 14 分钟，12-03 起并行约 3 分钟）：
 
   | 改动 | 跑什么 |
   |---|---|
