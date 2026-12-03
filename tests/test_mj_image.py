@@ -796,3 +796,149 @@ def test_v1_friendly_error(message, code, hint):
     error = mj.MidjourneyError(message)
     assert _error_code(error) == code
     assert hint in _friendly_error(error) and message in _friendly_error(error)
+
+
+@pytest.fixture
+def mj_success():
+    return json.loads((Path(__file__).parent / "fixtures/mj-task-success.json").read_text(encoding="utf-8"))
+
+
+def _wire_usage(monkeypatch, images, tasks):
+    """每个任务有独立的轮询与补查响应，记录请求顺序，未声明的请求直接失败。"""
+    root = "https://api.tu-zi.com/v1/midjourney"
+    orders = iter(tasks)
+    replies = {f"{root}/tasks/{task_id}": iter(responses) for task_id, responses in tasks.items()}
+    calls = []
+
+    def post(url, **kwargs):
+        assert url == f"{root}/generations"
+        calls.append(url)
+        return _FakeResp(200, {"data": [{"task_id": next(orders)}]})
+
+    def get(url, **kwargs):
+        calls.append(url)
+        if url in images:
+            return _FakeResp(200, {})
+        reply = next(replies[url])
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(mj.requests, "post", post)
+    monkeypatch.setattr(mj.requests, "get", get)
+    return calls
+
+
+def test_v1_usage_from_vendor_receipt(v1_key, mj_success, tmp_path, monkeypatch):
+    images = mj_success["image_urls"]
+    task_id = mj_success["id"]
+    calls = _wire_usage(monkeypatch, images, {task_id: [_FakeResp(200, mj_success)]})
+    params = {}
+    snapshots = []
+    paths = _render(tmp_path, params=params, on_params_changed=lambda: snapshots.append(dict(params)))
+    assert len(set(paths)) == 4 and all(Path(path).read_bytes() == b"PNG" for path in paths)
+    root = "https://api.tu-zi.com/v1/midjourney"
+    assert calls == [f"{root}/generations", f"{root}/tasks/{task_id}", *images]
+    assert [state.get("actual_cost_cny") for state in snapshots] == [None, None, 0.43344]
+    assert params["actual_cost_cny"] == 0.43344
+    assert "estimated_cost_cny" not in params
+
+
+@pytest.mark.parametrize("usage,expected", [
+    ({"currency": " CNY ", "amount": 0}, 0), ({"currency": "cny", "amount": 2}, 2),
+    ({"currency": "￥", "amount": 0.4}, 0.4), ({"currency": "USD", "amount": 1}, None),
+    ({"amount": 1}, None), ({"currency": "CNY"}, None), ({"currency": "CNY", "amount": -1}, None),
+    ({"currency": "CNY", "amount": "1"}, None), ({"currency": "CNY", "amount": True}, None),
+    ({"currency": "CNY", "amount": float("nan")}, None),
+    ({"currency": "CNY", "amount": float("inf")}, None),
+])
+def test_v1_usage_currency_and_amount(v1_key, mj_success, tmp_path, monkeypatch, usage, expected):
+    receipt = _FakeResp(200, {**mj_success, "usage": usage})
+    images = mj_success["image_urls"]
+    calls = _wire_usage(monkeypatch, images, {"one": [receipt, receipt]})
+    params = {}
+    assert len(_render(tmp_path, params=params)) == 4
+    if expected is None:
+        assert "actual_cost_cny" not in params
+        assert calls[1:] == [calls[1], *images, calls[1]]
+    else:
+        assert params["actual_cost_cny"] == expected
+        assert calls[2:] == images
+
+
+@pytest.mark.parametrize("recheck", ["settled", "503", "non-json", "missing", "network", "nonterminal"])
+def test_v1_rechecks_unsettled_usage_once_after_download(v1_key, mj_success, tmp_path, monkeypatch, caplog, recheck):
+    images = mj_success["image_urls"]
+    first = _FakeResp(200, {**mj_success, "usage": None})
+    reply = _FakeResp(200, mj_success)
+    if recheck == "503":
+        reply = _FakeResp(503, mj_success)
+    elif recheck == "non-json":
+        def invalid_json():
+            raise ValueError("not JSON")
+        monkeypatch.setattr(reply, "json", invalid_json)
+    elif recheck == "missing":
+        reply = first
+    elif recheck == "network":
+        reply = mj.requests.Timeout()
+    elif recheck == "nonterminal":
+        reply = _FakeResp(200, {**mj_success, "status": "IN_PROGRESS"})
+    calls = _wire_usage(monkeypatch, images, {"one": [first, reply]})
+    params = {}
+    with caplog.at_level("INFO", logger=mj.__name__):
+        paths = _render(tmp_path, params=params)
+    assert len(set(paths)) == 4
+    query = "https://api.tu-zi.com/v1/midjourney/tasks/one"
+    assert calls[1:] == [query, *images, query]
+    messages = [r.getMessage() for r in caplog.records if r.name == mj.__name__]
+    if recheck == "settled":
+        assert params["actual_cost_cny"] == 0.43344 and not messages
+    else:
+        assert "actual_cost_cny" not in params
+        assert len(messages) == 1 and "one" in messages[0] and "实际扣费" in messages[0]
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_v1_batch_records_one_complete_total(v1_key, mj_success, tmp_path, monkeypatch, complete):
+    images = mj_success["image_urls"]
+    first = _FakeResp(200, mj_success)
+    second = _FakeResp(200, {**mj_success, "usage": {"amount": 0.12345678, "currency": "￥"} if complete else None})
+    calls = _wire_usage(monkeypatch, images, {"one": [first], "two": [second, second]})
+    params = {}
+    snapshots = []
+    paths = _render(tmp_path, n=8, params=params, on_params_changed=lambda: snapshots.append(dict(params)))
+    assert len(set(paths)) == 8
+    assert params["mj_submission_ids"] == ["one", "two"]
+    assert calls.count("https://api.tu-zi.com/v1/midjourney/tasks/two") == (1 if complete else 2)
+    recorded = [s["actual_cost_cny"] for s in snapshots if "actual_cost_cny" in s]
+    assert recorded == ([0.556897] if complete else [])
+    assert params.get("actual_cost_cny") == (0.556897 if complete else None)
+
+
+@pytest.mark.parametrize("status,payload", [
+    (200, {"status": "FAILURE"}), (200, {"status": "MODAL"}), (404, {}),
+])
+def test_v1_unsuccessful_order_does_not_record_usage(v1_key, tmp_path, monkeypatch, status, payload):
+    params = {}
+    _v1_wire(monkeypatch, [_FakeResp(status, {**payload, "usage": {"amount": 0, "currency": "¥"}})])
+    with pytest.raises(mj.MidjourneyError):
+        _render(tmp_path, params=params)
+    assert "actual_cost_cny" not in params
+
+
+def test_v1_cancel_during_download_does_not_record_cost(v1_key, mj_success, tmp_path, monkeypatch):
+    images = mj_success["image_urls"]
+    calls = _wire_usage(monkeypatch, images, {"one": [_FakeResp(200, mj_success)]})
+    params = {}
+    _render(tmp_path, params=params, should_cancel=lambda: images[-1] in calls)
+    assert "actual_cost_cny" not in params
+
+
+def test_legacy_success_ignores_usage(mj_key, tmp_path, monkeypatch):
+    queried = []
+    _wire(monkeypatch, submit={"code": 1, "result": "old"}, seen_get=queried,
+          fetch={**_success(), "usage": {"amount": 2, "currency": "CNY"}})
+    params = {}
+    assert len(_render(tmp_path, params=params)) == 4
+    assert "actual_cost_cny" not in params
+    assert queried.count("https://api.tu-zi.com/mj/task/old/fetch") == 1

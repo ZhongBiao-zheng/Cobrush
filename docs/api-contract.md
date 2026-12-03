@@ -1474,6 +1474,8 @@ Agent 侧（Canvas MCP，ADR-0036，只认 Agent 会话、不挂项目；本机�
       v1 提交到 `POST /v1/midjourney/generations`，以返回的 `data[0].task_id` 轮询
       `GET /v1/midjourney/tasks/{task_id}`。Runner 将 `params.mj_protocol` 与 `mj_submission_ids` 一起保存，
       恢复时按原协议查单，缺省使用 midjourney-proxy。
+      v1 成功终态的顶层 `usage.amount`（币种 `CNY` / `¥` / `￥`）记入 `params.actual_cost_cny`。
+      多个 Imagine 的实扣合计保留六位小数，任一任务在下载后补查一次仍缺有效金额时，整笔实扣留空。
 - `GET /api/keys` 的模型新增只读 `agent_unverified: true`，只在不进 Agent 时出现：自动识别成 `gemini-generate-content`、地址不是 `generativelanguage.googleapis.com`、`text_protocol` 也不是 Gemini。
   - 这类模型不出现在 `GET /api/canvas/agent/models`。
   - 用它构造 Agent 时报 422 `MODEL_UNAVAILABLE`，说明原因与改法。

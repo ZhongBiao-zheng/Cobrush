@@ -1,0 +1,126 @@
+{
+ "action": "IMAGINE",
+ "buttons": [
+  {
+   "customId": "MJ::redacted",
+   "label": "U1",
+   "style": 2,
+   "type": 2
+  },
+  {
+   "customId": "MJ::redacted",
+   "label": "U2",
+   "style": 2,
+   "type": 2
+  },
+  {
+   "customId": "MJ::redacted",
+   "label": "U3",
+   "style": 2,
+   "type": 2
+  },
+  {
+   "customId": "MJ::redacted",
+   "label": "U4",
+   "style": 2,
+   "type": 2
+  },
+  {
+   "customId": "MJ::redacted",
+   "label": "V1",
+   "style": 2,
+   "type": 2
+  },
+  {
+   "customId": "MJ::redacted",
+   "label": "V2",
+   "style": 2,
+   "type": 2
+  },
+  {
+   "customId": "MJ::redacted",
+   "label": "V3",
+   "style": 2,
+   "type": 2
+  },
+  {
+   "customId": "MJ::redacted",
+   "label": "V4",
+   "style": 2,
+   "type": 2
+  },
+  {
+   "customId": "MJ::redacted",
+   "label": "🔄",
+   "style": 2,
+   "type": 2
+  },
+  {
+   "customId": "MJ::redacted",
+   "label": "⬅",
+   "style": 2,
+   "type": 2
+  },
+  {
+   "customId": "MJ::redacted",
+   "label": "➡",
+   "style": 2,
+   "type": 2
+  },
+  {
+   "customId": "MJ::redacted",
+   "label": "⬆",
+   "style": 2,
+   "type": 2
+  },
+  {
+   "customId": "MJ::redacted",
+   "label": "⬇",
+   "style": 2,
+   "type": 2
+  },
+  {
+   "customId": "MJ::redacted",
+   "label": "Zoom Out 1.5×",
+   "style": 2,
+   "type": 2
+  },
+  {
+   "customId": "MJ::redacted",
+   "label": "Vary (Region)",
+   "style": 2,
+   "type": 2
+  }
+ ],
+ "cost": 0.049536,
+ "created_at": 1796270913,
+ "finished_at": 1796271010,
+ "grid_image_url": "https://cdn.example.invalid/mj/1.png",
+ "id": "task_eLdRqxJINrOAbmAKmkejS5xxDKN1Al6S",
+ "image_urls": [
+  "https://cdn.example.invalid/mj/2.png",
+  "https://cdn.example.invalid/mj/3.png",
+  "https://cdn.example.invalid/mj/4.png",
+  "https://cdn.example.invalid/mj/5.png"
+ ],
+ "progress": "100%",
+ "prompt_en": "a small red fox sitting in a snowy pine forest, soft morning light --ar 1:1 --stylize 100 --chaos 0 --weird 0 --v 8.2 --fast",
+ "result": {
+  "images": [
+   {
+    "expires_at": 1796530210,
+    "url": [
+     "https://cdn.example.invalid/mj/6.png",
+     "https://cdn.example.invalid/mj/7.png",
+     "https://cdn.example.invalid/mj/8.png",
+     "https://cdn.example.invalid/mj/9.png"
+    ]
+   }
+  ]
+ },
+ "status": "SUCCESS",
+ "usage": {
+  "amount": 0.43344,
+  "currency": "¥"
+ }
+}

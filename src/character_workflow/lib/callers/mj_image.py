@@ -27,8 +27,11 @@ SUCCESS 后取 imageUrls[].url，并通过 GET /mj/task/{id}/image-seed 取回�
 """
 from __future__ import annotations
 
-import time
 import hashlib
+import logging
+import math
+import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -39,6 +42,8 @@ import requests
 from character_workflow.lib import keys as _keys
 from character_workflow.lib.callers import task_submission, video_poll
 from character_workflow.lib.callers.image_output import write_image
+
+logger = logging.getLogger(__name__)
 
 MIDJOURNEY_V1 = "midjourney-v1"
 
@@ -456,17 +461,44 @@ def _download_png(url: str, output_dir: Path, index: int, *, task_ref: str = "")
     ) from last_exc
 
 
+def _v1_actual_cost(payload: dict[str, Any]) -> float | None:
+    if str(payload.get("status") or "").strip().upper() != _TERMINAL_SUCCESS:
+        return None
+    usage = payload.get("usage")
+    if not isinstance(usage, dict):
+        return None
+    currency = usage.get("currency")
+    if not isinstance(currency, str) or currency.strip().upper() not in {"CNY", "¥", "￥"}:
+        return None
+    amount = usage.get("amount")
+    if type(amount) not in (int, float) or not 0 <= amount <= sys.float_info.max:
+        return None
+    return float(amount)
+
+
+def _recheck_v1_cost(url: str, headers: dict[str, str], task_id: str) -> float | None:
+    try:
+        resp = requests.get(url, headers=headers, timeout=10, allow_redirects=False)
+        if 200 <= resp.status_code < 300:
+            cost = _v1_actual_cost(_v1_payload(resp))
+            if cost is not None:
+                return cost
+    except requests.RequestException:
+        pass
+    logger.info("Midjourney 任务 %s 补查后仍未取得实际扣费", task_id)
+    return None
+
+
 def _poll_task(
-    *, root: str, headers: dict[str, str], task_id: str,
+    *, url: str, headers: dict[str, str], task_id: str,
     max_polls: int, poll_interval: float, should_cancel: Callable[[], bool] | None = None,
     v1: bool = False,
-) -> list[str]:
-    """轮询到终态，返回产物地址列表。
+) -> tuple[list[str], float | None]:
+    """轮询到终态，返回产物地址与 v1 可选的人民币实扣。
 
     网络抖动 / 5xx 交给 video_poll 吞掉重试（不扣 max_polls）；这里只解读 body 里的 status。
     此处所有失败路径都对应一个已提交、已计费的任务，报错一律带 task_id。
     """
-    url = f"{root}/v1/midjourney/tasks/{task_id}" if v1 else f"{root}/mj/task/{task_id}/fetch"
     for resp in video_poll.poll_responses(
         url=url, headers=headers, timeout=60, max_polls=max_polls,
         poll_interval=poll_interval, task_ref=task_id, error_cls=MidjourneyPendingError,
@@ -489,7 +521,7 @@ def _poll_task(
         if status == _TERMINAL_SUCCESS:
             urls = _image_urls(payload, v1=v1)
             if urls:
-                return urls
+                return urls, _v1_actual_cost(payload) if v1 else None
             raise MidjourneyError(
                 video_poll.with_task_ref("Midjourney 任务成功但未返回图片地址", task_id)
             )
@@ -601,9 +633,11 @@ def render(
     out_dir = Path(output_dir)
     paths: list[str] = []
     downloading = False
+    task_costs: list[float] = []
     for task_id in task_ids:
-        urls = _poll_task(
-            root=root, headers=headers, task_id=task_id,
+        task_url = f"{root}/v1/midjourney/tasks/{task_id}" if v1 else f"{root}/mj/task/{task_id}/fetch"
+        urls, cost = _poll_task(
+            url=task_url, headers=headers, task_id=task_id,
             max_polls=max_polls, poll_interval=poll_interval,
             should_cancel=should_cancel, v1=v1,
         )
@@ -623,5 +657,16 @@ def render(
                 on_phase("downloading")
             path = _download_png(url, out_dir, len(paths) + 1, task_ref=task_id)
             paths.append(path)
+        if v1:
+            if cost is None:
+                cost = _recheck_v1_cost(task_url, headers, task_id)
+            if cost is not None:
+                task_costs.append(cost)
     _publish_actual_n(params_in, wanted, len(paths))
+    if params_in is not None and len(task_costs) == len(task_ids):
+        total = sum(task_costs)
+        if math.isfinite(total) and not (should_cancel and should_cancel()):
+            params_in["actual_cost_cny"] = round(total, 6)
+            if persist:
+                persist()
     return paths
