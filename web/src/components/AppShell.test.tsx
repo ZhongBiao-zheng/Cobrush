@@ -45,11 +45,12 @@ vi.mock('@/api/gateway', async importOriginal => ({
 }));
 
 beforeEach(() => {
-  // 首页输入框默认 Agent 会拉对话模型；这里的 fetch 桩只回 {}，固定成图片模式。
+  // 首页输入框默认 Agent 会拉对话模型；这里固定成图片模式。
+  // 创作台挂载后会拉默认会话的任务与会话列表，回包晚到时可能落进下一条用例：桩里带上这两个列表。
   updateStudioView({ inputMode: 'image' });
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
     ok: true,
-    json: async () => ({}),
+    json: async () => ({ jobs: [], sessions: [] }),
   }));
 });
 
