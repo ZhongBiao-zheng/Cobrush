@@ -295,8 +295,6 @@ function estimateDashScopeVideo(request: GenerationCostRequest): number | null {
  */
 export function estimateGenerationCost(request: GenerationCostRequest): number | null {
   if (!request.model?.id || !request.provider || request.provider.provider === 'jimeng_cli') return null;
-  // 自定义接口一律未计价：id 与地址可能撞上内置渠道，不能套用内置价格（ADR-0036）。
-  if (normalize(request.model.protocol) === 'declarative') return null;
 
   if (request.kind === 'audio') {
     return normalize(request.provider.provider) === 'tokendance' ? estimateTokenDanceSpeech(request) : null;

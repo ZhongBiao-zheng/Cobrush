@@ -1,7 +1,6 @@
 import { rememberJimengModels } from '@/lib/jimengModelCaps';
 import { ApiError, request, requestJson } from './http';
 import type { ModelRouteMember } from './models';
-import type { ModelDeclared } from '@/schema/httpProtocols';
 export type ApiModality = 'image' | 'video' | 'audio' | 'llm' | string;
 export type ModelModality = 'text' | 'image' | 'video' | 'audio';
 export type ModelInputModality = 'text' | 'image' | 'video' | 'audio';
@@ -70,10 +69,8 @@ export interface KeyModel {
   members?: ModelRouteMember[];
   /** 只出现在局域网 Atelier 供应商上：网关那边该模型的成员快照，能力取交集、估价取第一个。 */
   via?: ModelRouteMember[];
-  /** 绑定的自定义接口（protocol === 'declarative'，ADR-0036）。 */
-  declarative_id?: string | null;
-  /** 服务端按绑定模板算出的只读能力声明；只出现在绑定了自定义接口的模型上。 */
-  declared?: ModelDeclared;
+  /** 服务端读盘标记：原来绑定的自定义接口已删除，模型不可用（只读，保存供应商时丢弃）。 */
+  retired_interface?: boolean;
   /** 主机手设的每次调用价格（元 / 次）：没有同步价时用于估价与网关扣费。 */
   per_call_cny?: number | null;
   /** 文本模型的手设单价（元 / 百万 token，输入、输出各一个，两个都填才生效）：没有同步价时用。 */
@@ -113,6 +110,13 @@ export function modelModality(
   if (km.length === 1 && km[0] === 'audio') return 'audio';
   if (km.length === 1 && km[0] === 'llm') return 'text';
   return 'image';
+}
+
+/** 生成入口可选的供应商：已启用，且去掉原来绑定自定义接口、接口已删除的模型行。 */
+export function generationKeys(keys: KeyView[]): KeyView[] {
+  return keys.filter(key => key.enabled !== false).map(key => (
+    key.models.some(model => model.retired_interface)
+      ? { ...key, models: key.models.filter(model => !model.retired_interface) } : key));
 }
 
 export async function listKeys(): Promise<{ keys: KeyView[] }> {
@@ -176,8 +180,6 @@ export interface ModelsPreview {
   total: number;
   /** 判定为「不可生成」而未返回的条数；include_all 下恒为 0。 */
   excluded: number;
-  /** 按自定义接口的目录发现（protocol_id）：发现不代表可用。 */
-  discovered?: boolean;
   /** 自定义供应商、对话接口为自动时的识别结果（ADR-0044 第 3 批）；不存进 KEY。 */
   detected?: { protocol: string | null; family: string; label: string | null; site_name?: string | null };
 }
@@ -189,8 +191,6 @@ export async function previewModels(payload: {
   access_key?: string | null;
   /** 逃生舱：连判定为不可生成的模型也一并返回。 */
   include_all?: boolean;
-  /** 按这份自定义接口的 catalog 发现模型（ADR-0036）。 */
-  protocol_id?: string | null;
   /** 表单上当前选的对话接口：Anthropic 按它的鉴权头列模型。 */
   text_protocol?: string | null;
 }): Promise<ModelsPreview> {

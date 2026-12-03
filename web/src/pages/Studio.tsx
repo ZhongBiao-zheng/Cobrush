@@ -24,7 +24,7 @@ import { COLLAB_PROTOCOL_VERSION, type CollabCard } from '@/schema/collab';
 import { SharedCanvasPasscodeDialog } from '@/components/canvas/SharedCanvasPasscodeDialog';
 import { useRetainedSession } from '@/components/ui/retained';
 import { takeSharedStudioInput } from './sharedStudioInput';
-import { listKeys, modelModality, type KeyView } from '@/api/keys';
+import { generationKeys, listKeys, modelModality, type KeyView } from '@/api/keys';
 import { loadTokenDancePrices } from '@/api/usage';
 import { listModelRoutes, type ModelRoute } from '@/api/models';
 import { useSSE, type JobChangedPayload } from '@/hooks/useSSE';
@@ -245,7 +245,7 @@ function StudioFull() {
   // 公告「快速添加」等别处改了密钥的模型列表：只刷新列表，不动当前选中的供应商 / 模型。
   useEffect(() => {
     const refresh = () => {
-      void listKeys().then(resp => setKeys(resp.keys.filter(key => key.enabled !== false && key.models.length > 0))).catch(() => undefined);
+      void listKeys().then(resp => setKeys(generationKeys(resp.keys).filter(key => key.models.length > 0))).catch(() => undefined);
       void listModelRoutes().then(setRoutes).catch(() => undefined);
     };
     window.addEventListener(KEYS_CHANGED_EVENT, refresh);
@@ -542,7 +542,7 @@ function StudioFull() {
   const reEditSequence = useRef(0);
   const channel = resolveChannel(keys, providers.find((k) => k.alias === providerAlias), model);
   const selectedModelObj = channel.key?.models.find((m) => m.id === channel.modelId);
-  const videoCaps = videoControlCaps(channel.modelId, selectedModelObj?.protocol, selectedModelObj?.declared);
+  const videoCaps = videoControlCaps(channel.modelId, selectedModelObj?.protocol);
   const imageCaps = sizeContext(providers, providers.find(item => item.alias === providerAlias), model).caps;
   // 切模型不截参考：超出新模型上限的留在输入里置灰，提交时只发前 N 张；换回模型自动恢复。
   const imageReferenceLimit = referenceImageLimit({
@@ -570,7 +570,7 @@ function StudioFull() {
     if (kind !== 'video' || !model) return;
     const selected = resolveChannel(keys, providers.find((k) => k.alias === providerAlias), model);
     const selModel = selected.key?.models.find((m) => m.id === selected.modelId);
-    const caps = videoControlCaps(selected.modelId, selModel?.protocol, selModel?.declared);
+    const caps = videoControlCaps(selected.modelId, selModel?.protocol);
     if (!caps.modes.includes(videoMode)) setVideoMode(caps.modes[0]);
     if (caps.ratios.length > 0 && !caps.ratios.includes(videoRatio)) setVideoRatio(caps.ratios[0]);
     if (caps.durations.length > 0 && !caps.durations.includes(duration)) setDuration(nearestDuration(caps.durations, duration));
@@ -907,7 +907,7 @@ function StudioFull() {
     Promise.all([listKeys(), listModelRoutes().catch(() => [] as ModelRoute[]), loadTokenDancePrices()])
       .then(([resp, loadedRoutes]) => {
         if (cancelled) return;
-        const usable = resp.keys.filter((key) => key.enabled !== false && key.models.length > 0);
+        const usable = generationKeys(resp.keys).filter((key) => key.models.length > 0);
         setKeys(usable);
         setRoutes(loadedRoutes);
         const choices = withAutoProvider(usable, loadedRoutes);
@@ -1184,7 +1184,7 @@ function StudioFull() {
     const effectiveProvider = channel.key?.provider ?? overrideConfig?.provider;
     const selectedModel = selectedKey?.models.find((item) => item.id === effectiveModel);
     // 协议由后端按模型 id/供应商自动判定（read_keys_db 回填）；前端只在已知时用它精化 caps。
-    const effectiveCaps = videoControlCaps(channel.modelId, selectedModel?.protocol, selectedModel?.declared);
+    const effectiveCaps = videoControlCaps(channel.modelId, selectedModel?.protocol);
 
     const finishPreparation = effectiveProvider === 'jimeng_cli' ? beginPreparation() : undefined;
     setPending(true);
@@ -2327,7 +2327,7 @@ function jobFailure(job: Job, keys: KeyView[]): RoundFailure {
 }
 
 const REQUERY_CODES = new Set<JobErrorCode>(['timeout', 'submission_unconfirmed', 'network', 'unknown']);
-const REQUERY_PROTOCOLS = new Set(['tuzi_images', 'atelier_gateway', 'declarative', 'evolink']);
+const REQUERY_PROTOCOLS = new Set(['tuzi_images', 'atelier_gateway', 'evolink']);
 
 /** 与服务端 `jobs.is_resumable_studio_job` 同一判据的前端近似；放不放行以服务端为准（不行返回 409）。 */
 function canRequeryStudioJob(job: Job): boolean {

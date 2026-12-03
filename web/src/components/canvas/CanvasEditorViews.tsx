@@ -2507,11 +2507,10 @@ export function CanvasGenerationComposer({
   // 「自动」按组内第一个成员算参数（一期就是它出图）；图片可选范围取成员交集。
   const channel = selectedKey && selectedModel ? routeChannel(selectedKey, selectedModel) : null;
   const audioCaps = draft.mode === 'audio' && channel
-    ? audioCapsOf(channel.model.id, channel.key.provider, channel.model.protocol, channel.model.declared)
+    ? audioCapsOf(channel.model.id, channel.key.provider, channel.model.protocol)
     : null;
   const channelModelId = channel?.model.id ?? draft.model;
   const channelProtocol = channel?.model.protocol;
-  const channelDeclared = channel?.model.declared;
   const imageCaps = draft.mode === 'image' && selectedModel
     ? selectionImageCaps(selectedKey, draft.model)
     : null;
@@ -2527,9 +2526,9 @@ export function CanvasGenerationComposer({
   // 首尾帧连接。selectedModel 取自 context.keys 里的元素，引用本身是稳的。
   const rawVideoCaps = useMemo(
     () => draft.mode === 'video' && selectedModel
-      ? canvasVideoEditCaps(channelModelId, channelProtocol, channelDeclared)
+      ? canvasVideoEditCaps(channelModelId, channelProtocol)
       : null,
-    [draft.mode, channelModelId, channelProtocol, channelDeclared, selectedModel],
+    [draft.mode, channelModelId, channelProtocol, selectedModel],
   );
   const videoCaps = useMemo(
     () => rawVideoCaps && editingExistingVideo
@@ -2916,7 +2915,6 @@ export function CanvasGenerationComposer({
                       key.provider,
                       model.protocol,
                       current.params,
-                      model.declared,
                     ),
             }));
           }}
@@ -3023,7 +3021,6 @@ export function CanvasGenerationComposer({
                 channel.key.provider,
                 channel.model.protocol,
                 { ...current.params, ...patch },
-                channel.model.declared,
               ),
             }))}
           />
@@ -3039,7 +3036,6 @@ export function CanvasGenerationComposer({
                 channel.key.provider,
                 channel.model.protocol,
                 { ...current.params, ...patch },
-                channel.model.declared,
               ),
             }))}
           />

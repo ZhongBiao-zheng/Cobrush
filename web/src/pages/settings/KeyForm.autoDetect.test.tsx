@@ -1,7 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createKey, previewModels, type RemoteModel } from '@/api/keys';
-import { listHttpProtocols } from '@/api/httpProtocols';
 import { probeKey, recordOnboardingEvent } from '@/api/onboarding';
 import { KeyForm } from './KeyForm';
 import { PROVIDER_PRESETS, presetInitial } from './providerPresets';
@@ -10,10 +9,6 @@ vi.mock('@/api/keys', async importOriginal => ({
   ...await importOriginal<typeof import('@/api/keys')>(),
   createKey: vi.fn(),
   previewModels: vi.fn(),
-}));
-vi.mock('@/api/httpProtocols', async importOriginal => ({
-  ...await importOriginal<typeof import('@/api/httpProtocols')>(),
-  listHttpProtocols: vi.fn(),
 }));
 vi.mock('@/api/onboarding', async importOriginal => ({
   ...await importOriginal<typeof import('@/api/onboarding')>(),
@@ -33,7 +28,6 @@ const paste = (value = 'sk-onboarding-test') =>
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(listHttpProtocols).mockResolvedValue({ protocols: [] });
   vi.mocked(createKey).mockResolvedValue({ alias: 'Tuzi' });
   vi.mocked(probeKey).mockResolvedValue('ok');
   vi.mocked(recordOnboardingEvent).mockResolvedValue();

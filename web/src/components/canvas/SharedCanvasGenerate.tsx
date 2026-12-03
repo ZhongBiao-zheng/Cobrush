@@ -1,6 +1,6 @@
 import { keyName } from '@/lib/providerLabels';
 import { useEffect, useRef, useState } from 'react';
-import { listKeys, modelModality, type KeyView } from '@/api/keys';
+import { generationKeys, listKeys, modelModality, type KeyView } from '@/api/keys';
 import { remoteProjectPath } from '@/api/collab';
 import { ApiError, requestJson } from '@/api/http';
 import {
@@ -104,7 +104,7 @@ export function SharedCanvasGenerate({ peerKey, projectId, node, frozen, revisio
     setLoading(true);
     setMine([]); setHost([]);
     Promise.allSettled([
-      listKeys().then(({keys}) => keys.filter(key => key.enabled !== false).flatMap(key =>
+      listKeys().then(({keys}) => generationKeys(keys).flatMap(key =>
         key.models.filter(model => {
           if (modelModality(model, key) !== mode) return false;
           if (operation === 'layer_decomposition') return supportsLayerDecomposition(key, model);

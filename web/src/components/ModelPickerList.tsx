@@ -1,4 +1,3 @@
-import { keyName } from '@/lib/providerLabels';
 import { WorkflowIcon } from '@/components/ui/icons';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -103,15 +102,13 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
           // 不可选时图标与文字置灰，「需会员」标签保持正常对比度：不悬停也能看出原因。
           const dim = vipOnly ? 'opacity-50' : undefined;
           const subscription = channel.provider === 'chatgpt';
-          // 自定义接口（ADR-0036）：名字常与内置模型相同，标出供应商与「自定义」；目录简介描述的是内置模型，不显示。
-          const custom = choice.model.declared != null;
-          const entry = custom ? undefined : modelCatalog(choice.model.id);
+          const entry = modelCatalog(choice.model.id);
           const media = group.kind === 'image' || group.kind === 'video';
           const seconds = media ? durations[id] : null;
           const cost = media || group.kind === 'audio' ? prices[id] : null;
           // 音频是单价：语音按千字、音乐按首。
           const costUnit = group.kind !== 'audio' ? ''
-            : audioCapsOf(channelModel.id, channel.provider, channelModel.protocol, channelModel.declared)?.family === 'music' ? '/首' : '/千字';
+            : audioCapsOf(channelModel.id, channel.provider, channelModel.protocol)?.family === 'music' ? '/首' : '/千字';
           const option = <Button variant="bare" key={id} type="button" role="option" aria-selected={selected === id}
             aria-label={modelDisplayName(choice.model)} aria-disabled={vipOnly || undefined}
             tabIndex={selected === id || (!flat.some(item => `${item.key.alias}:${item.model.id}` === selected) && flat[0] === choice) ? 0 : -1}
@@ -121,11 +118,10 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
             <span className={cn(selected === id ? 'text-foreground' : 'text-muted-foreground', dim)}>{local ? <WorkflowIcon size="lg" aria-hidden /> : <ModelBrandIcon brand={modelBrand(choice.model.id)} size="lg" />}</span>
             <span className="min-w-0 flex-1">
               <span className={cn('block truncate text-sm font-medium', dim)}>{modelDisplayName(choice.model)}</span>
-              {custom && <span className={cn('mt-1 block truncate text-xs text-muted-foreground', dim)}>自定义 · {keyName(channel)}</span>}
               {entry && !subscription && <span className={cn('mt-1 block line-clamp-2 text-xs text-muted-foreground', dim)}>{entry.description}</span>}
-              {(seconds != null || cost != null || jimeng || subscription || local || custom) && <span className="mt-2 flex justify-between gap-2 text-xs tabular-nums text-muted-foreground">
+              {(seconds != null || cost != null || jimeng || subscription || local) && <span className="mt-2 flex justify-between gap-2 text-xs tabular-nums text-muted-foreground">
                 {seconds != null && <MetaTag className={dim}>{formatModelDuration(seconds)}</MetaTag>}
-                {jimeng ? <MetaTag className="ml-auto">{vipOnly ? '需会员' : '即梦积分'}</MetaTag> : local ? <MetaTag className="ml-auto">本机</MetaTag> : subscription ? <MetaTag className="ml-auto">订阅</MetaTag> : custom && cost == null ? <MetaTag className="ml-auto">未计价</MetaTag> : cost != null && <MetaTag className="ml-auto">{formatGenerationCost(cost)}{costUnit}</MetaTag>}
+                {jimeng ? <MetaTag className="ml-auto">{vipOnly ? '需会员' : '即梦积分'}</MetaTag> : local ? <MetaTag className="ml-auto">本机</MetaTag> : subscription ? <MetaTag className="ml-auto">订阅</MetaTag> : cost != null && <MetaTag className="ml-auto">{formatGenerationCost(cost)}{costUnit}</MetaTag>}
               </span>}
             </span>
           </Button>;

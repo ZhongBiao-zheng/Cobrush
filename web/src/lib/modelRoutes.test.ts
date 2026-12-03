@@ -24,6 +24,12 @@ const routes: ModelRoute[] = [{
 }];
 
 describe('「自动」供应商', () => {
+  it('drops models whose custom interface was removed from every menu', () => {
+    const vendor = key('Vendor', 'custom', 'https://api.example.com/v1', ['gpt-image-2', 'painter']);
+    vendor.models[1] = { ...vendor.models[1], retired_interface: true };
+    const [only] = withAutoProvider([vendor], []);
+    expect(only.models.map(model => model.id)).toEqual(['gpt-image-2']);
+  });
   it('preserves Tuzi billing groups when deriving automatic route controls', () => {
     const model = 'gpt-image-2.5-flare';
     const tuzi = { ...key('Tuzi', 'custom', 'https://api.tu-zi.com', [model]), billing_group: 'default' };

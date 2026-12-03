@@ -4,10 +4,9 @@
  * 能力面板取组内全部成员的交集，保证换到任何成员时参数都合法；尺寸归一、估价等
  * 「按渠道算」的预览用当前排序的第一个成员；最终选择取决于本次提交参数与可用状态。
  */
-import type { KeyModel, KeyView } from '@/api/keys';
+import { generationKeys, type KeyModel, type KeyView } from '@/api/keys';
 import type { ModelRoute, ModelRouteMember } from '@/api/models';
-import { declaredImageCaps, imageControlCaps, type ImageControlCaps } from '@/lib/imageControlCaps';
-import { availableDeclared } from '@/schema/httpProtocols';
+import { imageControlCaps, type ImageControlCaps } from '@/lib/imageControlCaps';
 
 export const AUTO_PROVIDER_ALIAS = '@auto';
 /** 局域网 Atelier（ADR-0025）：模型带网关那边的成员快照 `via`，能力与估价按它算。 */
@@ -40,10 +39,7 @@ export function autoProviderView(routes: ModelRoute[]): KeyView | null {
 
 /** 有路由组时把「自动」放在第一项；没有可用模型就只有真实 KEY。 */
 export function withAutoProvider(keys: KeyView[], routes: ModelRoute[]): KeyView[] {
-  // 模板缺失或损坏的自定义接口模型不可选（服务端执行时也会拒绝）。
-  const available = keys.filter(key => key.enabled !== false).map(key => (
-    key.models.some(model => model.declared?.available === false)
-      ? { ...key, models: key.models.filter(model => model.declared?.available !== false) } : key));
+  const available = generationKeys(keys);
   const aliases = new Set(available.map(key => key.alias));
   const auto = autoProviderView(routes.map(route => ({
     ...route, members: route.members.filter(member => aliases.has(member.alias)),
@@ -51,7 +47,6 @@ export function withAutoProvider(keys: KeyView[], routes: ModelRoute[]): KeyView
   if (auto) auto.models = auto.models.map(model => {
     const member = model.members?.[0];
     const source = available.find(key => key.alias === member?.alias)?.models.find(item => item.id === member?.model_id);
-    if (source?.declared) return { ...model, declared: source.declared };
     return source?.workflow_inputs != null ? { ...model, workflow_inputs: source.workflow_inputs } : model;
   });
   return auto ? [auto, ...available] : available;
@@ -100,8 +95,7 @@ export function resolveChannel(
     key: {
       ...real, provider: channel.provider, base_url: channel.base_url, billing_group: channel.billing_group,
       models: [{ id: channel.model_id, name: channel.name, modality: 'image', protocol: channel.protocol,
-        ...(model?.workflow_inputs != null ? { workflow_inputs: model.workflow_inputs } : {}),
-        ...(model?.declared ? { declared: model.declared } : {}) }],
+        ...(model?.workflow_inputs != null ? { workflow_inputs: model.workflow_inputs } : {}) }],
     },
     modelId: channel.model_id,
   };
@@ -109,8 +103,6 @@ export function resolveChannel(
 
 /** 有成员时取全部成员能力的交集（「自动」、局域网 Atelier）；其余就是该 KEY 自己的能力。 */
 export function selectionImageCaps(key: KeyView | undefined, modelId: string): ImageControlCaps {
-  const declared = availableDeclared(key?.models.find(model => model.id === modelId)?.declared);
-  if (declared) return declaredImageCaps(declared);
   const workflow = key?.models.find(model => model.id === modelId)?.workflow_inputs;
   if (workflow != null) return { ...imageControlCaps(modelId, 'comfyui'), maxRefImages: workflow.filter(input => input.type === 'image').length };
   const members = selectionMembers(key, key?.models.find(model => model.id === modelId));
@@ -190,8 +182,6 @@ function memberChoice(auto: KeyView, model: KeyModel, member: ModelRouteMember) 
     key: { ...auto, alias: member.alias, provider: member.provider, base_url: member.base_url, billing_group: member.billing_group, models: [] },
     model: { id: member.model_id, name: member.name, modality: model.modality, protocol: member.protocol,
       ...(member.text_unsupported ? { text_unsupported: true } : {}),
-      ...(model.workflow_inputs != null ? { workflow_inputs: model.workflow_inputs } : {}),
-      // 网关上的自定义接口：能力只来自主机下发的快照（批次 4）。
-      ...(model.declared ? { declared: model.declared } : {}) },
+      ...(model.workflow_inputs != null ? { workflow_inputs: model.workflow_inputs } : {}) },
   };
 }

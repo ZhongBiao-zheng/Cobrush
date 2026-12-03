@@ -2,7 +2,6 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, expect, it, vi } from 'vitest';
 import { checkComfyUI, listWorkflows } from '@/api/comfyui';
 import { createKey, getChatGPTSubscription, listKeys, type KeyView } from '@/api/keys';
-import { listHttpProtocols } from '@/api/httpProtocols';
 import { recordOnboardingEvent } from '@/api/onboarding';
 import { OnboardingGuide } from './OnboardingGuide';
 import { FirstRunGuide } from './FirstRunGuide';
@@ -17,10 +16,6 @@ vi.mock('@/api/comfyui', async importOriginal => ({
   ...await importOriginal<typeof import('@/api/comfyui')>(),
   checkComfyUI: vi.fn(),
   listWorkflows: vi.fn(),
-}));
-vi.mock('@/api/httpProtocols', async importOriginal => ({
-  ...await importOriginal<typeof import('@/api/httpProtocols')>(),
-  listHttpProtocols: vi.fn(),
 }));
 vi.mock('@/api/onboarding', async importOriginal => ({
   ...await importOriginal<typeof import('@/api/onboarding')>(),
@@ -37,7 +32,6 @@ beforeEach(() => {
   vi.mocked(getChatGPTSubscription).mockResolvedValue({ available: true, email: 'artist@example.com', plan: 'plus' });
   vi.mocked(checkComfyUI).mockResolvedValue({ devices: [] });
   vi.mocked(listWorkflows).mockResolvedValue({ workflows: [] });
-  vi.mocked(listHttpProtocols).mockResolvedValue({ protocols: [] });
   vi.mocked(createKey).mockResolvedValue({ alias: 'x' });
   vi.mocked(recordOnboardingEvent).mockResolvedValue();
   vi.mocked(listKeys).mockResolvedValue({ keys: [] });

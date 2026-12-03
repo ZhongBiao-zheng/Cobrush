@@ -8,7 +8,7 @@ import {
   createStudioJob, findStudioJobByRequest, newStudioRequestId, resolveImageReferencePaths, submissionRejected,
   uploadReferenceImage, type StudioJobCreate,
 } from '@/api/studio';
-import { listKeys, modelModality, type KeyView } from '@/api/keys';
+import { generationKeys, listKeys, modelModality, type KeyView } from '@/api/keys';
 import { loadTokenDancePrices } from '@/api/usage';
 import { listModelRoutes, type ModelRoute } from '@/api/models';
 import { StudioComposer, useStudioComposer } from '@/components/studio/StudioComposer';
@@ -90,7 +90,7 @@ export function StudioCompact() {
   // 公告「快速添加」等别处改了密钥的模型列表：只刷新列表，不动当前选中的供应商 / 模型。
   useEffect(() => {
     const refresh = () => {
-      void listKeys().then(resp => setKeys(resp.keys.filter(key => key.enabled !== false && key.models.length > 0))).catch(() => undefined);
+      void listKeys().then(resp => setKeys(generationKeys(resp.keys).filter(key => key.models.length > 0))).catch(() => undefined);
       void listModelRoutes().then(setRoutes).catch(() => undefined);
     };
     window.addEventListener(KEYS_CHANGED_EVENT, refresh);
@@ -139,7 +139,7 @@ export function StudioCompact() {
   ]);
   const channel = resolveChannel(keys, providers.find((k) => k.alias === providerAlias), model);
   const selectedModelObj = channel.key?.models.find((m) => m.id === channel.modelId);
-  const videoCaps = videoControlCaps(channel.modelId, selectedModelObj?.protocol, selectedModelObj?.declared);
+  const videoCaps = videoControlCaps(channel.modelId, selectedModelObj?.protocol);
   const estimateLabel = composer.mode === 'agent' || !model ? null : studioEstimateLabel({
     key: channel.key, modelId: channel.modelId, kind,
     imageCaps: sizeContext(providers, providers.find(item => item.alias === providerAlias), model).caps,
@@ -153,7 +153,7 @@ export function StudioCompact() {
     Promise.all([listKeys(), listModelRoutes().catch(() => [] as ModelRoute[]), loadTokenDancePrices()])
       .then(([resp, loadedRoutes]) => {
         if (cancelled) return;
-        const usable = resp.keys.filter((key) => key.enabled !== false && key.models.length > 0);
+        const usable = generationKeys(resp.keys).filter((key) => key.models.length > 0);
         setKeys(usable);
         setRoutes(loadedRoutes);
         const choices = withAutoProvider(usable, loadedRoutes);
@@ -194,7 +194,7 @@ export function StudioCompact() {
     if (kind !== 'video' || !model) return;
     const selected = resolveChannel(keys, providers.find((k) => k.alias === providerAlias), model);
     const selModel = selected.key?.models.find((m) => m.id === selected.modelId);
-    const caps = videoControlCaps(selected.modelId, selModel?.protocol, selModel?.declared);
+    const caps = videoControlCaps(selected.modelId, selModel?.protocol);
     if (!caps.modes.includes(videoMode)) setVideoMode(caps.modes[0]);
     if (caps.ratios.length > 0 && !caps.ratios.includes(videoRatio)) setVideoRatio(caps.ratios[0]);
     if (caps.durations.length > 0 && !caps.durations.includes(duration)) setDuration(nearestDuration(caps.durations, duration));
@@ -373,7 +373,7 @@ export function StudioCompact() {
       ?? model;
     const selectedModel = selectedKey?.models.find((item) => item.id === effectiveModel);
     const channel = resolveChannel(keys, selectedKey, effectiveModel);
-    const effectiveCaps = videoControlCaps(channel.modelId, selectedModel?.protocol, selectedModel?.declared);
+    const effectiveCaps = videoControlCaps(channel.modelId, selectedModel?.protocol);
 
     const finishPreparation = channel.key?.provider === 'jimeng_cli' ? beginPreparation() : undefined;
     setPending(true);

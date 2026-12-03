@@ -18,7 +18,6 @@ import { createJimengProvider, listKeys, deleteKey, patchKey } from '@/api/keys'
 import { fetchKeyLastUsed } from '@/api/usage';
 import type { KeyCreatePayload } from '@/api/keys';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
-import { CustomInterfacesSection } from './CustomInterfacesSection';
 import { ProviderCatalogSection } from './ProviderCatalogSection';
 import { presetInitial, type ProviderPreset } from './providerPresets';
 import { Button } from '@/components/ui/button';
@@ -339,7 +338,6 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
             )}
           </div>
           {embedded && <ProviderCatalogSection keys={keys} query={query} onSelect={openPreset} />}
-          {embedded && <CustomInterfacesSection />}
         </div>
       )}
 

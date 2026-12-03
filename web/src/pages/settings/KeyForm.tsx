@@ -10,15 +10,12 @@ import { SwapIcon } from '@/components/ui/swap-icon';
 import { SwapLabel } from '@/components/ui/swap-label';
 import { Collapse } from '@/components/ui/collapse';
 import { Disclosure } from '@/components/ui/disclosure';
-import { useRetained, useRetainedSession } from '@/components/ui/retained';
+import { useRetained } from '@/components/ui/retained';
 import { revealInvalidField } from '@/components/ui/invalid-field';
 import { checkGateway } from '@/api/gateway';
 import { errorText } from '@/lib/errorText';
 import { UNDO_DURATION_MS } from '@/lib/notify';
 import { parseGatewayInvite } from './lan-sharing/invite';
-import { listHttpProtocols } from '@/api/httpProtocols';
-import type { HttpProtocolKind, HttpProtocolRow } from '@/schema/httpProtocols';
-import { CustomInterfaceDialog } from './CustomInterfaceDialog';
 import { probeKey, recordOnboardingEvent, type KeyProbeResult } from '@/api/onboarding';
 import { modelBrand, modelCatalog, modelDisplayName } from '@/lib/modelCatalog';
 import { ModelBrandIcon } from '@/components/ModelBrandIcon';
@@ -155,7 +152,7 @@ export function autoInterfaceText(detected: ModelsPreview['detected'] | null, mo
     if (detected.family === 'new-api') return detected.label ? `New API（${detected.label}）` : 'New API';
     return INTERFACE_LABELS.get(detected.protocol ?? 'openai-chat') ?? '';
   }
-  const protocols = new Set(models.filter(m => m.modality === 'text' && m.protocol !== 'declarative')
+  const protocols = new Set(models.filter(m => m.modality === 'text')
     .map(m => (m.protocol && INTERFACE_LABELS.has(m.protocol) ? m.protocol : 'openai-chat')));
   if (protocols.size === 0) return '';
   return protocols.size === 1 ? INTERFACE_LABELS.get([...protocols][0]) ?? '' : '逐模型';
@@ -208,7 +205,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
   const shownError = useRetained(error);
   const formBodyRef = useRef<HTMLDivElement>(null);
   // preview 存整份响应（models + total + excluded），头部才能诚实说清「上游多少、过滤了多少」。
-  const [preview, setPreview] = useState<(ModelsPreview & { includeAll: boolean; protocolId: string | null }) | null>(null);
+  const [preview, setPreview] = useState<(ModelsPreview & { includeAll: boolean }) | null>(null);
   const [fetchedChecked, setFetchedChecked] = useState<Set<string>>(new Set());
   // 上游没判出分类的行（unknown / excluded）在 picker 里的显式二选一结果，按模型 id 存。
   const [modalityPick, setModalityPick] = useState<Record<string, ModelModality>>({});
@@ -225,19 +222,6 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
   // 「显示密钥」取回的存储原值：把掩码换成它不算编辑。
   const [revealedKey, setRevealedKey] = useState<string | null>(null);
   const editing = mode === 'edit';
-  // 自定义接口（ADR-0036）：只有自定义供应商的图片 / 视频模型可以绑定。
-  const [interfaces, setInterfaces] = useState<HttpProtocolRow[]>([]);
-  const [interfaceEditor, setInterfaceEditor] = useState<{ index: number; identifier: string | null; kind: HttpProtocolKind } | null>(null);
-  const shownInterfaceEditor = useRetainedSession(interfaceEditor);
-  const reloadInterfaces = () => listHttpProtocols().then(result => setInterfaces(result.protocols));
-  // 目录来源：空 = 默认 GET /models；否则按这份自定义接口的 catalog 发现（ADR-0036）。
-  const [catalogSource, setCatalogSource] = useState('');
-  const catalogInterfaces = provider === 'custom' ? interfaces.filter(item => item.available && item.catalog) : [];
-  const catalogProtocolId = catalogInterfaces.some(item => item.id === catalogSource) ? catalogSource : null;
-  useEffect(() => {
-    if (provider !== 'custom') return;
-    listHttpProtocols().then(result => setInterfaces(result.protocols)).catch(() => setInterfaces([]));
-  }, [provider]);
   const preset = providerByValue(activePresetId);
   // 模型映射：服务端代理拉上游 /models（CORS + 编辑态前端只有掩码密钥，见 models-preview）。
   const fetchModelsBaseUrl = baseUrl.trim() || preset.defaultBaseUrl || '';
@@ -349,11 +333,11 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
   const [probe, setProbe] = useState<KeyProbeResult | null>(null);
   // 粘贴密钥后的自动校验：发出到返回之间显示「校验中…」，结果原位换图标。
   const [probing, setProbing] = useState(false);
-  // 切换凭证、地址或目录后，旧请求的结果和 finally 都不能改变当前表单。
+  // 切换凭证或地址后，旧请求的结果和 finally 都不能改变当前表单。
   useEffect(() => {
     setPendingRequest(null);
     return () => { listRun.current += 1; };
-  }, [accessKey, baseUrl, activePresetId, textProtocol, catalogProtocolId]);
+  }, [accessKey, baseUrl, activePresetId, textProtocol]);
   // 自动校验只对填密钥的供应商做；ComfyUI、订阅、团队网关各有自己的连接方式。
   const detectable = autoDetect && !isGateway && !isComfy && !isSubscription;
   useEffect(() => {
@@ -457,7 +441,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
     const next = value === AUTO_INTERFACE ? null : value;
     setTextProtocol(next);
     // 选了具体接口：已有的文本模型都按它调用（与服务端写入时一致）；改回自动不动各模型。
-    if (next) setModels(current => current.map(model => (model.modality === 'text' && model.protocol !== 'declarative'
+    if (next) setModels(current => current.map(model => (model.modality === 'text'
       ? { ...model, protocol: next } : model)));
     setPreview(null);
     setConnectionTest(null);
@@ -512,7 +496,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
     setModels(rows);
     setPickerFilter('all');
     setPickerQuery('');
-    setPreview({ ...remote, models: sorted, includeAll, protocolId: catalogProtocolId });
+    setPreview({ ...remote, models: sorted, includeAll });
     setModelView('all');
     setFetchedChecked(new Set(sorted.filter(m => enabledIds.has(m.id)).map(m => m.id)));
     setModalityPick(Object.fromEntries(rows.filter(m => m.id.trim())
@@ -531,7 +515,6 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
         base_url: fetchModelsBaseUrl || null,
         access_key: keyEdited ? accessKey.trim() : null,
         include_all: includeAll,
-        protocol_id: catalogProtocolId,
         text_protocol: textProtocol,
       });
       if (run === listRun.current) acceptPreview(remote, includeAll);
@@ -551,10 +534,6 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
   const mergedModels = (): EditableModel[] => {
     if (!preview) return models;
     const upstream = new Map(preview.models.map((m) => [m.id, m]));
-    // 按自定义接口目录发现的行：分类与该接口一致的绑定它；目录不提供内置协议，已有行的协议保持不变。
-    const boundKind = interfaces.find(item => item.id === preview.protocolId)?.kind;
-    const discoveredBinding = (modality: ModelModality | null | undefined): Partial<EditableModel> =>
-      preview.protocolId && modality === boundKind ? { protocol: 'declarative', declarative_id: preview.protocolId } : {};
     const kept = models
       .filter((m) => !upstream.has(m.id.trim()) || fetchedChecked.has(m.id.trim()))
       .map((m) => {
@@ -563,8 +542,8 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
         return {
           ...m,
           // 「重拉一次列表来修协议」必须真的有效：protocol 是纯机器字段（表单里没有输入口），
-          // 命中上游就用上游值覆盖，否则存错 / 存空的行永远修不回来。绑定了自定义接口的行除外。
-          protocol: m.protocol === 'declarative' || preview.protocolId ? m.protocol : hit.protocol,
+          // 命中上游就用上游值覆盖，否则存错 / 存空的行永远修不回来。
+          protocol: hit.protocol,
           input_modalities: hit.input_modalities ?? m.input_modalities,
           // name 有输入框、可能被改成自己的叫法，只在空着或还等于 id 时补上游名。
           name: !m.name.trim() || m.name.trim() === m.id.trim() ? hit.name : m.name,
@@ -580,9 +559,9 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
       .map((m): EditableModel => {
         const stored = editing ? initial?.models?.find(model => model.id === m.id) : undefined;
         return stored ? { ...stored, _locked: true, modality: modelModality(stored, initial),
-          protocol: preview.protocolId ? stored.protocol : m.protocol, input_modalities: stored.input_modalities ?? m.input_modalities }
+          protocol: m.protocol, input_modalities: stored.input_modalities ?? m.input_modalities }
           : { name: m.name, id: m.id, modality: resolvedModality(m),
-            protocol: m.protocol, input_modalities: m.input_modalities, ...discoveredBinding(resolvedModality(m)) };
+            protocol: m.protocol, input_modalities: m.input_modalities };
       });
     return [...kept, ...added];
   };
@@ -687,20 +666,20 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
     setError(null);
     try {
       const cleanModels = isComfy ? [] : isGateway ? gatewayModels : mergedModels()
+        // 接口已删除的行不再写回。
+        .filter((model) => !model.retired_interface)
         .map((model) => {
           const modality = model.modality ?? 'image' as ModelModality;
           const inputModalities = modality === 'text'
             ? Array.from(new Set<ModelInputModality>(['text', ...(model.input_modalities ?? [])]))
             : model.input_modalities ?? [];
-          const bound = provider === 'custom' && model.protocol === 'declarative' && model.declarative_id;
           return {
             // 别名留空用 ID：与「已启用」的计数同一判定（有 ID 就算）。
             name: model.name.trim() || model.id.trim(),
             id: model.id.trim(),
             modality,
-            protocol: bound ? 'declarative' : model.protocol === 'declarative' ? null : model.protocol ?? null,
+            protocol: model.protocol ?? null,
             input_modalities: inputModalities,
-            ...(bound ? { declarative_id: model.declarative_id } : {}),
             ...(modality !== 'text' && parsePrice(priceText(model)) != null ? { per_call_cny: parsePrice(priceText(model)) } : {}),
             ...(modality === 'text' && parsePrice(priceInText(model)) != null ? { input_cny_per_m: parsePrice(priceInText(model)) } : {}),
             ...(modality === 'text' && parsePrice(priceOutText(model)) != null ? { output_cny_per_m: parsePrice(priceOutText(model)) } : {}),
@@ -846,9 +825,8 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
       if (run !== listRun.current) return;
       setDetected(remote.detected ?? null);
       setConnectionTest({ ok: true, message: `可用 · ${Math.round(performance.now() - started)} ms` });
-      // 普通目录复用连接检测已经拿到的列表；自定义目录仍走其免费 catalog 请求。
-      if (catalogProtocolId) await fetchModels(false, run);
-      else acceptPreview(remote, false);
+      // 复用连接检测已经拿到的列表。
+      acceptPreview(remote, false);
     } catch (error) {
       if (run !== listRun.current) return;
       const issue = toIssue(error);
@@ -983,13 +961,6 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
                     <ToggleGroupItem value="all" disabled={fetching || testing}>全部</ToggleGroupItem>
                   </ToggleGroup>
                   {!showPicker && <Input aria-label="筛选模型" placeholder="筛选模型" value={modelQuery} onChange={e => setModelQuery(e.target.value)} className="min-w-0 flex-1 basis-28" />}
-                  {catalogInterfaces.length > 0 && <Select value={catalogProtocolId ?? DEFAULT_CATALOG} onValueChange={value => setCatalogSource(value === DEFAULT_CATALOG ? '' : value)}>
-                    <SelectTrigger size="sm" aria-label="模型目录" className="w-auto"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={DEFAULT_CATALOG}>/models</SelectItem>
-                      {catalogInterfaces.map(item => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}
-                    </SelectContent>
-                  </Select>}
                   <Button variant="ghost" size="sm" type="button" disabled={fetching || testing || !fetchModelsBaseUrl} onClick={() => void fetchModels()}><SwapLabel active={fetching} on="获取中…" off="重新获取" /></Button>
                 </div>
                 <Collapse open={Boolean(fetchError)}><IssueText issue={shownFetchError} /></Collapse>
@@ -1121,23 +1092,11 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
                                 ...m,
                                 modality: mod,
                                 input_modalities: mod === 'text' ? ['text'] : [],
-                                // 换了分类，原来绑定的自定义接口类型就对不上了。
-                                ...(m.protocol === 'declarative' ? { protocol: null, declarative_id: null } : {}),
                               } : m));
                             }}
                           >
                             {GENERATION_MODALITIES.map((mod) => <ToggleGroupItem key={mod} value={mod}>{CATEGORY_LABELS[mod]}</ToggleGroupItem>)}
                           </ToggleGroup>
-                        )}
-                        {provider === 'custom' && (model.modality === 'image' || model.modality === 'video') && (
-                          <InterfacePicker
-                            index={index}
-                            model={model}
-                            interfaces={interfaces}
-                            onBind={(identifier) => setModels(models.map((m, i) => i === index
-                              ? { ...m, protocol: identifier ? 'declarative' : null, declarative_id: identifier } : m))}
-                            onEdit={(identifier) => setInterfaceEditor({ index, identifier, kind: model.modality as HttpProtocolKind })}
-                          />
                         )}
                         {(model.modality ?? 'image') === 'text' && (
                           <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
@@ -1202,9 +1161,10 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
                           </div>
                         )}
                         {showInterface && !textProtocol && (model.modality ?? 'image') === 'text' && model.protocol
-                          && model.protocol !== 'declarative' && model.protocol !== (detected?.protocol ?? 'openai-chat') && (
+                          && model.protocol !== (detected?.protocol ?? 'openai-chat') && (
                           <div className="text-xs text-muted-foreground">对话接口：{INTERFACE_LABELS.get(model.protocol) ?? model.protocol}</div>
                         )}
+                        {model.retired_interface && <div className="text-xs text-muted-foreground">接口已删除</div>}
                         {model.agent_unverified && (
                           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                             不进 Agent
@@ -1261,22 +1221,6 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
             </>}
           </div>
         </div>
-        {shownInterfaceEditor && <CustomInterfaceDialog
-          key={shownInterfaceEditor.session}
-          open={Boolean(interfaceEditor)}
-          identifier={shownInterfaceEditor.value.identifier}
-          kind={shownInterfaceEditor.value.kind}
-          baseUrl={baseUrl.trim() || undefined}
-          model={models[shownInterfaceEditor.value.index]?.id.trim() || undefined}
-          onClose={() => setInterfaceEditor(null)}
-          onSaved={(saved) => {
-            const { index } = shownInterfaceEditor.value;
-            setModels(current => current.map((m, i) => i === index
-              ? { ...m, protocol: 'declarative', declarative_id: saved.id } : m));
-            setInterfaceEditor(null);
-            void reloadInterfaces().catch(() => undefined);
-          }}
-        />}
         <Collapse open={Boolean(error)}><IssueText issue={shownError} className="px-6 pb-3" /></Collapse>
         <footer className="flex shrink-0 items-center gap-2 border-t border-border px-6 py-4">
           {onDelete && <Button variant="bare" type="button" onClick={onDelete} disabled={saving} className="rounded-md px-3 py-2 text-sm text-destructive">删除</Button>}
@@ -1302,37 +1246,3 @@ function IssueText({ issue, className }: { issue: FormIssue | null; className?: 
   </div>;
 }
 
-
-const BUILTIN_INTERFACE = '__builtin';
-const DEFAULT_CATALOG = '__models';
-const NEW_INTERFACE = '__new';
-
-/** 模型行的「接口」：默认走内置调用，或绑定一份同类型的自定义接口（ADR-0036）。 */
-function InterfacePicker({ index, model, interfaces, onBind, onEdit }: {
-  index: number;
-  model: EditableModel;
-  interfaces: HttpProtocolRow[];
-  onBind: (identifier: string | null) => void;
-  onEdit: (identifier: string | null) => void;
-}) {
-  const bound = model.protocol === 'declarative' ? model.declarative_id ?? null : null;
-  const options = interfaces.filter(item => item.kind === model.modality && (item.available || item.id === bound));
-  const missing = bound && !options.some(item => item.id === bound);
-  return (
-    <div className="flex items-center gap-2">
-      <Select value={bound ?? BUILTIN_INTERFACE} onValueChange={value => {
-        if (value === NEW_INTERFACE) onEdit(null);
-        else onBind(value === BUILTIN_INTERFACE ? null : value);
-      }}>
-        <SelectTrigger size="sm" aria-label={`模型接口 ${index + 1}`} className="w-auto"><SelectValue /></SelectTrigger>
-        <SelectContent>
-          <SelectItem value={BUILTIN_INTERFACE}>默认接口</SelectItem>
-          {missing && <SelectItem value={bound}>{model.declared?.name ?? '自定义接口'}</SelectItem>}
-          {options.map(item => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}
-          <SelectItem value={NEW_INTERFACE}>新建自定义接口…</SelectItem>
-        </SelectContent>
-      </Select>
-      {bound && <Button variant="ghost" size="sm" type="button" onClick={() => onEdit(bound)}>编辑</Button>}
-    </div>
-  );
-}

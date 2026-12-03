@@ -203,14 +203,14 @@ export function CanvasGenerationPreferencesDialog({
   // 「自动」按组内第一个成员算参数控件；图片可选范围取成员交集。
   const effectiveChannel = effectiveChoice ? routeChannel(effectiveChoice.key, effectiveChoice.model) : null;
   const audioCaps = activeMode === 'audio' && effectiveChannel
-    ? audioCapsOf(effectiveChannel.model.id, effectiveChannel.key.provider, effectiveChannel.model.protocol, effectiveChannel.model.declared)
+    ? audioCapsOf(effectiveChannel.model.id, effectiveChannel.key.provider, effectiveChannel.model.protocol)
     : null;
   const imageCaps = activeMode === 'image' && effectiveChoice
     ? selectionImageCaps(effectiveChoice.key, effectiveChoice.model.id)
     : null;
   // 生成方式不是偏好（新节点一律全能参考），这里只留模型支持的那一种，不显示切换。
   const rawVideoCaps = activeMode === 'video' && effectiveChannel
-    ? canvasVideoEditCaps(effectiveChannel.model.id, effectiveChannel.model.protocol, effectiveChannel.model.declared)
+    ? canvasVideoEditCaps(effectiveChannel.model.id, effectiveChannel.model.protocol)
     : null;
   const videoMode: VideoMode = rawVideoCaps?.modes.includes('omni') ? 'omni' : 'firstlast';
   const videoCaps = rawVideoCaps ? { ...rawVideoCaps, modes: [videoMode] } : null;

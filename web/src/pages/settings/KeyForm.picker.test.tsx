@@ -1,13 +1,11 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createKey, patchKey, previewModels, type ModelsPreview } from '@/api/keys';
-import { listHttpProtocols } from '@/api/httpProtocols';
 import { chooseOption } from '@/test/select';
 import { KeyForm } from './KeyForm';
 
 vi.mock('@/api/keys', async original => ({ ...await original<typeof import('@/api/keys')>(),
   createKey: vi.fn(), patchKey: vi.fn(), previewModels: vi.fn() }));
-vi.mock('@/api/httpProtocols', async original => ({ ...await original<typeof import('@/api/httpProtocols')>(), listHttpProtocols: vi.fn() }));
 
 const remote: ModelsPreview = { models: [
   { id: 'chat-demo', name: 'Chat', category: 'text', modality: 'text', protocol: 'openai-chat', input_modalities: ['text'] },
@@ -19,7 +17,6 @@ const open = (mode: 'create' | 'edit' = 'create') => render(<KeyForm presetId="c
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.mocked(listHttpProtocols).mockResolvedValue({ protocols: [] });
   vi.mocked(previewModels).mockResolvedValue(remote);
   vi.mocked(createKey).mockResolvedValue({ alias: 'vendor' });
   vi.mocked(patchKey).mockResolvedValue(undefined);
@@ -89,20 +86,6 @@ it('preserves pending selections made during refresh even when the new list omit
   fireEvent.click(screen.getByRole('button', { name: '保存' }));
   await waitFor(() => expect(createKey).toHaveBeenCalledOnce());
   expect(vi.mocked(createKey).mock.calls[0][0].models?.map(m => m.id)).toEqual(['chat-demo', 'image-demo']);
-});
-
-it('retains connection success and selections if a custom catalog cannot be loaded', async () => {
-  vi.mocked(listHttpProtocols).mockResolvedValue({ protocols: [{ id: 'hp-aaaaaaaaaaaa', name: '目录', kind: 'image', available: true, error: null, declared: null, catalog: true, used_by: [] }] });
-  const { chooseOption } = await import('@/test/select');
-  open();
-  await chooseOption(await screen.findByLabelText('模型目录'), '目录');
-  vi.mocked(previewModels).mockResolvedValueOnce(remote).mockRejectedValueOnce(new Error('目录不可用'));
-  fireEvent.click(screen.getByRole('button', { name: '测试连接' }));
-  expect(await screen.findByRole('status')).toHaveTextContent('可用');
-  expect(await screen.findByRole('alert')).toHaveTextContent('目录不可用');
-  expect(previewModels).toHaveBeenCalledTimes(2);
-  expect(previewModels).toHaveBeenLastCalledWith(expect.objectContaining({ protocol_id: 'hp-aaaaaaaaaaaa' }));
-  expect(screen.getByRole('button', { name: '移除 chat-demo' })).toBeInTheDocument();
 });
 
 it.each(['获取失败', '上游没有模型列表接口（HTTP 404）'])('opens model details when the list is unavailable: %s', async message => {
@@ -204,21 +187,6 @@ it('keeps an edited name and unsaved price when the upstream lists the same imag
   ]);
 });
 
-it('keeps the connection test busy through the custom catalog request', async () => {
-  vi.mocked(listHttpProtocols).mockResolvedValue({ protocols: [{ id: 'hp-aaaaaaaaaaaa', name: '目录', kind: 'image', available: true, error: null, declared: null, catalog: true, used_by: [] }] });
-  const { chooseOption } = await import('@/test/select');
-  let finish!: (result: ModelsPreview) => void;
-  vi.mocked(previewModels).mockResolvedValueOnce(remote).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
-  open();
-  await chooseOption(await screen.findByLabelText('模型目录'), '目录');
-  fireEvent.click(screen.getByRole('button', { name: '测试连接' }));
-  await waitFor(() => expect(previewModels).toHaveBeenCalledTimes(2));
-  expect(screen.getByRole('button', { name: /^测试中/ })).toBeDisabled();
-  finish(remote);
-  await screen.findByRole('checkbox', { name: 'Chat chat-demo' });
-  expect(screen.getByRole('button', { name: '测试连接' })).toBeEnabled();
-});
-
 it('聚合商长列表：认识的模型排在同类前面、显示目录名；未识别行直接选类型即勾上', async () => {
   vi.mocked(previewModels).mockResolvedValue({ models: [
     { id: 'gpt-image-1-mini', name: 'gpt-image-1-mini', category: 'image', modality: 'image', protocol: null, input_modalities: [] },
@@ -240,4 +208,16 @@ it('聚合商长列表：认识的模型排在同类前面、显示目录名；�
   await waitFor(() => expect(createKey).toHaveBeenCalledOnce());
   expect(vi.mocked(createKey).mock.calls[0][0].models?.map(m => [m.id, m.modality])).toEqual([
     ['chat-demo', 'text'], ['jev-1.14', 'text']]);
+});
+
+it('marks rows whose custom interface was removed and drops them on save', async () => {
+  render(<KeyForm presetId="custom" mode="edit" initial={{ ...initial, models: [
+    ...initial.models,
+    { id: 'painter', name: 'Painter', modality: 'image' as const, protocol: null, retired_interface: true },
+  ] }} onCreated={vi.fn()} onCancel={vi.fn()} />);
+  fireEvent.click(screen.getByText('模型详情'));
+  expect(screen.getByText('接口已删除')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  await waitFor(() => expect(patchKey).toHaveBeenCalledOnce());
+  expect(vi.mocked(patchKey).mock.calls[0][1].models?.map(model => model.id)).toEqual(['chat-demo']);
 });

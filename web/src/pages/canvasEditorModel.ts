@@ -5,10 +5,9 @@ import { enabledNodeContribution } from '@/plugin-host/registry';
 import { imageControlCaps, MJ_IMAGES_PER_TASK, type ImageControlCaps, type Quality } from '@/lib/imageControlCaps';
 import { hasChannelMembers, providerForAlias, routeChannel, routeMemberChoices, selectionImageCaps, storedAlias } from '@/lib/modelRoutes';
 import type { Job, JobParams } from '@/schema/jobs';
-import { availableDeclared, type ModelDeclared } from '@/schema/httpProtocols';
 import { modelModality, type KeyModel, type KeyView } from '@/api/keys';
 import { isEvolinkMidjourney } from '@/lib/modelFamily';
-import { audioCapsOf, audioProtocolOf, declaredAudioCaps, normalizeMusicParams, normalizeSpeechParams } from '@/lib/audioCaps';
+import { audioCapsOf, audioProtocolOf, normalizeMusicParams, normalizeSpeechParams } from '@/lib/audioCaps';
 import type {
   CanvasContentNode,
   CanvasCompareSlot,
@@ -1330,13 +1329,7 @@ function isTuziBaseUrl(baseUrl: string | null | undefined) {
   }
 }
 
-/** 自定义接口（ADR-0036）：只认自定义供应商、模板可用且类型一致；与服务端 canvas_runs 同判据。 */
-function declarativeModelIsRoutable(key: KeyView, model: KeyView['models'][number], kind: 'image' | 'video') {
-  return key.provider === 'custom' && availableDeclared(model.declared)?.kind === kind;
-}
-
 function canvasImageModelIsRoutable(key: KeyView, model: KeyView['models'][number]) {
-  if (model.protocol === 'declarative') return declarativeModelIsRoutable(key, model, 'image');
   if (key.provider === 'comfyui') return model.workflow_inputs != null;
   if (key.provider === 'jimeng_cli') return model.protocol === 'jimeng_cli';
   if (key.provider === 'chatgpt') return model.id === 'gpt-image-2';
@@ -1353,7 +1346,6 @@ function canvasImageModelIsRoutable(key: KeyView, model: KeyView['models'][numbe
 
 function canvasVideoModelIsRoutable(key: KeyView, model: KeyView['models'][number]) {
   if (key.provider === 'jimeng_cli') return model.protocol === 'jimeng_cli';
-  if (model.protocol === 'declarative') return declarativeModelIsRoutable(key, model, 'video');
   const protocol = model.protocol ?? (() => {
     const id = model.id.toLowerCase();
     if (key.provider === 'seedance') return 'seedance';
@@ -1379,7 +1371,7 @@ export type CanvasAudioFamily = 'speech' | 'music';
 /** 音频模型属于语音还是音乐（「自动」与局域网模型按第一个成员判断）；不是可执行的音频模型返回 null。 */
 export function canvasAudioFamily(key: KeyView, model: KeyView['models'][number]): CanvasAudioFamily | null {
   const channel = routeChannel(key, model);
-  return audioCapsOf(channel.model.id, channel.key.provider, channel.model.protocol, channel.model.declared)?.family ?? null;
+  return audioCapsOf(channel.model.id, channel.key.provider, channel.model.protocol)?.family ?? null;
 }
 
 /** 草稿对应的偏好槽位：音乐模型的音频草稿记在 music，其余按生成模式。 */
@@ -1410,9 +1402,9 @@ export function canvasGenerationModelSupportsMode(
     && (mode !== 'video' || canvasVideoModelIsRoutable(key, model))
     && (!options.editingExistingVideo || supportsCanvasVideoEdit(model.id, model.protocol))
     && (mode !== 'audio'
-      || (supportsCanvasAudioGeneration(model.id, key.provider, model.protocol, model.declared)
+      || (supportsCanvasAudioGeneration(model.id, key.provider, model.protocol)
         && (!options.audioFamily
-          || audioCapsOf(model.id, key.provider, model.protocol, model.declared)?.family === options.audioFamily)))
+          || audioCapsOf(model.id, key.provider, model.protocol)?.family === options.audioFamily)))
     && (mode !== 'text' || supportsCanvasTextGeneration(model));
 }
 
@@ -1482,9 +1474,9 @@ function normalizedCanvasGenerationParams(
       selectionImageCaps(key, model.id),
     );
   }
-  if (mode === 'video') return normalizeCanvasVideoParams(model.id, model.protocol, current, false, model.declared);
+  if (mode === 'video') return normalizeCanvasVideoParams(model.id, model.protocol, current);
   if (mode === 'audio') {
-    return normalizeCanvasAudioParams(model.id, key.provider, model.protocol, current, model.declared);
+    return normalizeCanvasAudioParams(model.id, key.provider, model.protocol, current);
   }
   return normalizeCanvasTextParams(model.protocol, current);
 }
@@ -1751,9 +1743,7 @@ export function supportsCanvasAudioGeneration(
   model: string,
   provider: string | null | undefined,
   protocol: string | null | undefined,
-  declared?: ModelDeclared | null,
 ) {
-  if (protocol === 'declarative') return declaredAudioCaps(declared) !== null;
   return audioProtocolOf(model, provider, protocol) !== null;
 }
 
@@ -1762,9 +1752,8 @@ export function normalizeCanvasAudioParams(
   provider: string | null | undefined,
   protocol: string | null | undefined,
   current: JobParams,
-  declared?: ModelDeclared | null,
 ): JobParams {
-  const caps = audioCapsOf(model, provider, protocol, declared);
+  const caps = audioCapsOf(model, provider, protocol);
   if (!caps) return {};
   return caps.family === 'music'
     ? normalizeMusicParams(caps, model, current as Record<string, unknown>)
@@ -1774,9 +1763,8 @@ export function normalizeCanvasAudioParams(
 export function canvasVideoEditCaps(
   model: string,
   protocol: string | null | undefined,
-  declared?: ModelDeclared | null,
 ): VideoControlCaps {
-  return videoControlCaps(model, protocol, declared);
+  return videoControlCaps(model, protocol);
 }
 
 /** 视频生成配置当前是不是首尾帧模式，及最多几个帧槽位。判据与生成面板（CanvasGenerationComposer）一致：
@@ -1794,7 +1782,7 @@ export function canvasVideoFrameSlotMode(
     return { usesFrameSlots: slots, maxFrames: slots ? 2 : 0 };
   }
   const channel = routeChannel(key, model);
-  const caps = canvasVideoEditCaps(channel.model.id, channel.model.protocol, channel.model.declared);
+  const caps = canvasVideoEditCaps(channel.model.id, channel.model.protocol);
   const modes = editingExistingVideo ? caps.modes.filter(mode => mode === 'omni') : caps.modes;
   const omni = modes.includes('omni') && (editingExistingVideo || draft.params.frame_mode === 'auto');
   const usesFrameSlots = !omni && (modes[0] ?? 'firstlast') === 'firstlast';
@@ -1817,9 +1805,8 @@ export function normalizeCanvasVideoParams(
   protocol: string | null | undefined,
   current: JobParams,
   editingExistingVideo = false,
-  declared?: ModelDeclared | null,
 ): JobParams {
-  const caps = canvasVideoEditCaps(model, protocol, declared);
+  const caps = canvasVideoEditCaps(model, protocol);
   const {
     duration: currentDuration,
     resolution: currentResolution,
