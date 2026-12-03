@@ -413,7 +413,8 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
                     summary={<>已停用<span className="ml-1 tabular-nums">{closedKeys.length}</span></>}
                   >
                     <div className="mt-2 overflow-hidden rounded-xl border border-border bg-card/60">
-                      <ProviderTableHeader />
+                      {/* 主表在上方时列名已经出现过，这里不重复；主表不显示时才补一行表头。 */}
+                      {activeKeys.length === 0 && <ProviderTableHeader />}
                       <ul aria-label="已停用的供应商" className="divide-y divide-border">
                         <AnimatePresence initial={false}>
                           {closedKeys.map(providerRow)}

@@ -97,3 +97,14 @@ def test_unsupported_relay_is_not_queried(upstream):
     result = provider_balance.get_balance(_key("tokendance", url))
     assert result["value"] is None and result["detail"] is None
     assert seen == []
+
+
+def test_changing_key_skips_cached_balance(upstream):
+    url, routes, seen = upstream
+    routes["/api/v1/credits"] = (200, {"data": {"total_credits": 20, "total_usage": 7.6}})
+    key = _key("openrouter", url)
+    provider_balance.get_balance(key)
+    provider_balance.get_balance(key)
+    assert len(seen) == 1  # 同一把密钥 5 分钟内走缓存
+    provider_balance.get_balance(key.model_copy(update={"access_key": "sk-test-rotated"}))
+    assert seen[-1] == ("/api/v1/credits", "Bearer sk-test-rotated")

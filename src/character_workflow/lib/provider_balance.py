@@ -1,6 +1,7 @@
 """Read-only balance probes for verified provider integrations."""
 from __future__ import annotations
 
+import hashlib
 import logging
 import threading
 from datetime import datetime, timezone
@@ -13,7 +14,7 @@ from .jimeng_cli_contract import CliError
 from .keys import KeySpec
 
 
-_cache: dict[tuple[Path, str, str, str], tuple[float, dict]] = {}
+_cache: dict[tuple[Path, str, str, str, str, str], tuple[float, dict]] = {}
 _lock = threading.Lock()
 _TTL_SECONDS = 300
 
@@ -90,7 +91,10 @@ def _probe(key: KeySpec):
 
 
 def get_balance(key: KeySpec, *, refresh: bool = False) -> dict:
-    identity = (data_root.resolve_data_root(), key.alias, key.provider, key.created_at)
+    # 换密钥或地址后立即重新查：身份里带密钥指纹（不存密钥本身）和请求地址。
+    fingerprint = hashlib.sha256((key.access_key or "").encode()).hexdigest()[:16]
+    identity = (data_root.resolve_data_root(), key.alias, key.provider, key.created_at,
+                key.base_url or "", fingerprint)
     started = monotonic()
     with _lock:
         for expired in [k for k, (at, _) in _cache.items() if started - at >= _TTL_SECONDS]:
