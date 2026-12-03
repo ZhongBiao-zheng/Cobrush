@@ -32,6 +32,13 @@ export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = {
 
 /** 新版在前，最新日志必须覆盖插件当前版本。 */
 export const CHANGELOG: ChangelogEntry[] = [
+  { version: '5.152.0', date: '2026-12-03', headline: '供应商能改名、自动带图标，贞贞的 Midjourney 能直接用', changes: [
+    { kind: 'feat', text: '供应商可以改显示名，各处菜单、智能路由、网关范围都按新名字显示；改名不影响已有画布和用量记录。' },
+    { kind: 'feat', text: '添加自定义供应商时，填好请求地址会自动取站点图标和站点名；拉到的模型分好类、带上品牌图标，由你勾选要用哪些。' },
+    { kind: 'feat', text: '贞贞工坊等站点的 Midjourney 可以直接出图（在供应商里点「重新获取」后保存）；每次实际花的钱会记进用量。' },
+    { kind: 'fix', text: '创作台历史里有模型缺失的记录时，页面不再白屏。' },
+    { kind: 'fix', text: 'Windows 更新不再因为一次无关的构建差异退回下载完整安装包。' },
+  ] },
   { version: '5.151.0', date: '2026-12-02', headline: '画布能用本机即梦生成，中文选词回车不再误发送', changes: [
     { kind: 'feat', text: '画布可以用本机已登录的即梦生成图片和视频（在「设置 → 供应商」添加「即梦 CLI」）。每次生成先显示要花多少积分，确认后才开始；需要会员的模型和分辨率直接标「需会员」。' },
     { kind: 'feat', text: '画布选中节点时，设置面板会避开下方的节点，挪到上方或侧边。' },
