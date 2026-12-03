@@ -19,7 +19,12 @@ vi.mock('@/api/providerIcons', async importOriginal => ({
   fetchProviderIcon: vi.fn(),
 }));
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  // 填了自定义地址就会定时自动取图标；默认按「取不到」处理，和真实接口一样返回 Promise。
+  vi.mocked(fetchProviderIcon).mockRejectedValue(new ApiError('获取图标失败：没有找到图标（HTTP 422）',
+    { status: 422, reason: '没有找到图标' }));
+});
 
 const SHA = 'a'.repeat(64);
 const custom = PROVIDER_PRESETS.find(preset => preset.id === 'custom')!;
