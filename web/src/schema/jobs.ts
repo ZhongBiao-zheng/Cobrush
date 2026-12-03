@@ -53,6 +53,8 @@ export interface JobParams {
   /** GPT Image 2.6 标注层（官方 edits 的 markup）的服务端解析路径；浏览器不直接写入。 */
   markup_image?: string;
   image_edit?: Record<string, unknown>;
+  /** MJ 提交时实际用的协议（`midjourney-v1`）；缺省为 midjourney-proxy，只由服务端写。 */
+  mj_protocol?: string | null;
   mj_submission_ids?: string[];
   mj_submit_uncertain?: boolean;
   evolink_state?: Record<string, unknown>;
