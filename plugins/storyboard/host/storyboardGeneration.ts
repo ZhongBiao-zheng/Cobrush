@@ -100,7 +100,7 @@ function videoDuration(providers: readonly KeyView[], draft: CanvasGenerationDra
   const model = key?.models.find(item => item.id === draft.model);
   if (!key || !model) return undefined;
   const channel = routeChannel(key, model);
-  const durations = [...canvasVideoEditCaps(channel.model.id, channel.model.protocol, channel.model.declared).durations]
+  const durations = [...canvasVideoEditCaps(channel.model.id, channel.model.protocol).durations]
     .sort((a, b) => a - b);
   return durations.find(duration => duration >= seconds) ?? durations.at(-1);
 }

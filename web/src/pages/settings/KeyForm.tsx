@@ -666,6 +666,8 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
     setError(null);
     try {
       const cleanModels = isComfy ? [] : isGateway ? gatewayModels : mergedModels()
+        // 接口已删除的行不再写回。
+        .filter((model) => !model.retired_interface)
         .map((model) => {
           const modality = model.modality ?? 'image' as ModelModality;
           const inputModalities = modality === 'text'
@@ -1162,6 +1164,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
                           && model.protocol !== (detected?.protocol ?? 'openai-chat') && (
                           <div className="text-xs text-muted-foreground">对话接口：{INTERFACE_LABELS.get(model.protocol) ?? model.protocol}</div>
                         )}
+                        {model.retired_interface && <div className="text-xs text-muted-foreground">接口已删除</div>}
                         {model.agent_unverified && (
                           <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                             不进 Agent

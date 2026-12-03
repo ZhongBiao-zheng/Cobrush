@@ -5,7 +5,6 @@
  * 与 audio_caps.py 逐条同义，由 tests/fixtures/audio_caps_cases.json 两端共同钉住。
  */
 import raw from '@audio-caps';
-import { availableDeclared, type ModelDeclared } from '@/schema/httpProtocols';
 
 interface RawAudioCaps {
   family: string;
@@ -46,9 +45,6 @@ export interface AudioCaps {
 }
 
 const ALL_CONTROLS: ReadonlySet<'voice' | 'speed' | 'format'> = new Set(['voice', 'speed', 'format']);
-/** 模板没写上限时的兜底，与服务端 DECLARED_MAX_CHARS / DECLARED_MAX_LYRICS 一致。 */
-const DECLARED_MAX_CHARS = 20000;
-const DECLARED_MAX_LYRICS = 5000;
 
 export const AUDIO_CAPS: Readonly<Record<string, AudioCaps>> = Object.fromEntries(
   Object.entries(raw as Record<string, RawAudioCaps>).map(([protocol, caps]) => [protocol, {
@@ -72,38 +68,6 @@ export const AUDIO_CAPS: Readonly<Record<string, AudioCaps>> = Object.fromEntrie
   }]),
 );
 
-/** 自定义接口的能力声明（本机模板或局域网快照）→ AudioCaps；与 audio_caps.declared_audio_caps 同义。 */
-export function declaredAudioCaps(declared?: ModelDeclared | null): AudioCaps | null {
-  const caps = availableDeclared(declared);
-  if (!caps || caps.kind !== 'audio') return null;
-  const voices = caps.voices ?? [];
-  const speeds = caps.speeds ?? [];
-  const formats = caps.formats ?? [];
-  const controls = new Set<'voice' | 'speed' | 'format'>();
-  if (voices.length) controls.add('voice');
-  if (speeds.length) controls.add('speed');
-  if (formats.length) controls.add('format');
-  return {
-    protocol: 'declarative',
-    family: caps.family === 'music' ? 'music' : 'speech',
-    voices,
-    defaultVoice: voices[0]?.id ?? '',
-    customVoice: Boolean(caps.custom_voice),
-    speedMin: speeds.length ? Math.min(...speeds) : 1,
-    speedMax: speeds.length ? Math.max(...speeds) : 1,
-    formats,
-    defaultFormat: formats[0] ?? '',
-    maxChars: caps.max_chars || DECLARED_MAX_CHARS,
-    instructions: false,
-    maxCount: caps.max_count || 1,
-    maxLyricsChars: caps.lyrics ? DECLARED_MAX_LYRICS : 0,
-    noInstrumentalModels: [],
-    controls,
-    speeds,
-    instrumentalSupported: Boolean(caps.instrumental),
-  };
-}
-
 /** 任何协议的内置音色：换协议时它们不能被当成「自定义音色 ID」带过去。 */
 const BUILTIN_VOICES = new Set(Object.values(AUDIO_CAPS).flatMap(caps => caps.voices.map(voice => voice.id)));
 const OPENAI_SPEECH_ALIASES = new Set(['openai', 'openai-speech', 'tts', 'speech']);
@@ -117,7 +81,6 @@ export function audioProtocolOf(
   provider: string | null | undefined,
   protocol: string | null | undefined,
 ): string | null {
-  if (protocol === 'declarative') return 'declarative';
   if (protocol && OPENAI_SPEECH_ALIASES.has(protocol)) return 'openai-speech';
   if (protocol && protocol in AUDIO_CAPS) return protocol;
   if (protocol != null || !['openai', 'custom'].includes(String(provider))) return null;
@@ -130,10 +93,8 @@ export function audioCapsOf(
   modelId: string,
   provider: string | null | undefined,
   protocol: string | null | undefined,
-  declared?: ModelDeclared | null,
 ): AudioCaps | null {
   const resolved = audioProtocolOf(modelId, provider, protocol);
-  if (resolved === 'declarative') return declaredAudioCaps(declared);
   return resolved ? AUDIO_CAPS[resolved] : null;
 }
 

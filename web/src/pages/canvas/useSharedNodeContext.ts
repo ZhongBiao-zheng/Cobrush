@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { remoteProjectPath } from '@/api/collab';
 import { requestJson } from '@/api/http';
-import { listKeys, type KeyView } from '@/api/keys';
+import { generationKeys, listKeys, type KeyView } from '@/api/keys';
 import type { CanvasNodeContextValue } from '@/components/canvas/CanvasEditorViews';
 import { DEFAULT_CANVAS_UI_PREFERENCES } from '@/components/canvas/canvasImageToolbar';
 import { submitSharedRun } from '@/components/canvas/sharedRunAttempts';
@@ -110,7 +110,7 @@ export function useSharedNodeContext({
 
   useEffect(() => {
     let active = true;
-    listKeys().then(({keys}) => { if (active) setMine(keys.filter(key => key.enabled !== false)); })
+    listKeys().then(({keys}) => { if (active) setMine(generationKeys(keys)); })
       .catch(reason => { if (active) notify.error(errorText(reason)); });
     return () => { active = false; };
   }, []);
