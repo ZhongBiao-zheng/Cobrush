@@ -673,3 +673,121 @@ def test_oref_survives_on_v7(mj_key, tmp_path, monkeypatch):
     sent = posted[0]["body"]["prompt"]
     assert "--oref https://oss.example/o.png" in sent
     assert "--ow 200" in sent
+
+
+@pytest.fixture
+def v1_key(mj_key):
+    _keys.patch_key("mj", {"models": [{"id": "mj_fast_imagine", "name": "MJ",
+                                       "modality": "image", "protocol": mj.MIDJOURNEY_V1}]})
+
+
+def _v1_wire(monkeypatch, polls, *, submit=None):
+    submitted = []
+    queried = []
+    responses = iter(polls)
+    task_url = "https://api.tu-zi.com/v1/midjourney/tasks/task_42"
+
+    def post(url, *, headers, json, timeout):
+        assert url == "https://api.tu-zi.com/v1/midjourney/generations"
+        submitted.append(json)
+        return submit or _FakeResp(200, {"code": 200, "data": [{"task_id": "task_42"}]})
+
+    def get(url, *, headers, timeout):
+        queried.append(url)
+        if url == task_url:
+            return next(responses)
+        assert url.startswith("https://cdn.mj/")
+        return _FakeResp(200, {})
+
+    monkeypatch.setattr(mj.requests, "post", post)
+    monkeypatch.setattr(mj.requests, "get", get)
+    return submitted, queried
+
+
+def test_v1_imagine_writes_four_images_and_persists_receipt(v1_key, tmp_path, monkeypatch):
+    images = [f"https://cdn.mj/{i}.png" for i in range(4)]
+    submitted, queried = _v1_wire(monkeypatch, [
+        _FakeResp(503, {}), _FakeResp(200, {"status": "IN_PROGRESS"}),
+        _FakeResp(200, {"status": "SUCCESS", "image_urls": images, "grid_image_url": "https://cdn.mj/grid",
+                        "usage": {"amount": 2, "currency": "CNY"}}),
+    ])
+    ref = "data:image/png;base64,cG5n"
+    params = {"mj_version": "7", "bot_type": "NIJI_JOURNEY", "ratio": "3:2",
+              "mode": "FAST", "reference_images": [ref]}
+    changes = []
+    paths = _render(tmp_path, params=params, max_polls=2,
+                    on_params_changed=lambda: changes.append(dict(params)))
+
+    assert submitted == [{"prompt": "a knight --niji 7 --ar 3:2", "speed": "fast", "image_urls": [ref]}]
+    assert queried == ["https://api.tu-zi.com/v1/midjourney/tasks/task_42"] * 3 + images
+    assert len(set(paths)) == 4 and all(Path(p).read_bytes() == b"PNG" for p in paths)
+    before, accepted = changes
+    assert before["mj_submit_uncertain"] and "mj_submission_ids" not in before
+    assert not accepted["mj_submit_uncertain"] and accepted["mj_submission_ids"] == ["task_42"]
+    assert accepted["mj_protocol"] == mj.MIDJOURNEY_V1
+    assert params["mj_flags"] == "--niji 7 --ar 3:2"
+    assert not {"mj_seed", "warnings", "usage", "actual_cost_cny"}.intersection(params)
+
+
+@pytest.mark.parametrize("status,payload,message", [
+    (402, {"error": {"message": "账户余额不足，请充值后再试"}}, "账户余额不足，请充值后再试"),
+    (200, {"data": []}, "Midjourney 上游 HTTP 200"),
+    (302, {"data": [{"task_id": "task_42"}]}, "Midjourney 上游 HTTP 302"),
+])
+def test_v1_submit_rejected(v1_key, tmp_path, monkeypatch, status, payload, message):
+    submitted, queried = _v1_wire(monkeypatch, [], submit=_FakeResp(status, payload))
+    params = {}
+    with pytest.raises(mj.MidjourneyError) as error:
+        _render(tmp_path, params=params)
+    assert str(error.value) == message
+    assert params["mj_submit_uncertain"] and "mj_submission_ids" not in params
+    with pytest.raises(mj.MidjourneyUnconfirmed):
+        _render(tmp_path, params=params)
+    assert submitted == [{"prompt": "a knight"}] and not queried
+
+
+@pytest.mark.parametrize("status,payload,message", [
+    (200, {"status": "FAILURE", "fail_reason": "审核未过"}, "审核未过"),
+    (200, {"status": "MODAL"}, "Midjourney 任务进入 MODAL 状态，当前不支持"),
+    (200, {"status": "SUCCESS"}, "成功但未返回图片地址"),
+    (404, {}, "Midjourney 上游 HTTP 404"),
+])
+def test_v1_poll_failure_identifies_task(v1_key, tmp_path, monkeypatch, status, payload, message):
+    _v1_wire(monkeypatch, [_FakeResp(status, payload)])
+    with pytest.raises(mj.MidjourneyError) as error:
+        _render(tmp_path)
+    assert message in str(error.value) and "task_id=task_42" in str(error.value)
+
+
+@pytest.mark.parametrize("configured_v1", [True, False])
+def test_v1_resume_uses_saved_protocol(mj_key, tmp_path, monkeypatch, configured_v1):
+    if configured_v1:
+        _keys.patch_key("mj", {"models": [{"id": "mj_fast_imagine", "name": "MJ", "protocol": mj.MIDJOURNEY_V1}]})
+    grid = "https://cdn.mj/grid.png"
+    submitted, queried = _v1_wire(monkeypatch, [_FakeResp(200, {"status": "SUCCESS", "grid_image_url": grid})])
+    params = {"mj_submission_ids": ["task_42"], "mj_protocol": mj.MIDJOURNEY_V1,
+              "reference_images": ["missing-original.png"]}
+    paths = _render(tmp_path, params=params)
+    assert len(paths) == 1 and not submitted
+    assert queried == ["https://api.tu-zi.com/v1/midjourney/tasks/task_42", grid]
+
+
+def test_legacy_task_resumes_on_proxy_after_model_switch_to_v1(v1_key, tmp_path, monkeypatch):
+    queried = []
+    posted = _wire(monkeypatch, submit={}, seen_get=queried)
+    assert len(_render(tmp_path, params={"mj_submission_ids": ["old"]})) == 4
+    assert posted == [] and queried[0] == "https://api.tu-zi.com/mj/task/old/fetch"
+
+
+@pytest.mark.parametrize("message,code,hint", [
+    ("账户余额不足，请充值后再试", "insufficient_balance", "供应商额度 / 余额不足"),
+    ("图片或提示词未通过内容审核，已自动退款", "content_rejected", "未通过内容审核"),
+    ("Banned prompt detected", "content_rejected", "内容审核"),
+    ("No available upstream", "model_unavailable", "没有可用的上游渠道"),
+])
+def test_v1_friendly_error(message, code, hint):
+    from character_workflow.lib.job_runner import _error_code, _friendly_error
+
+    error = mj.MidjourneyError(message)
+    assert _error_code(error) == code
+    assert hint in _friendly_error(error) and message in _friendly_error(error)

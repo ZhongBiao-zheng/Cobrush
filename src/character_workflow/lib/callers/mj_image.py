@@ -1,4 +1,4 @@
-"""Midjourney 任务代理协议（midjourney-proxy 兼容）图片 caller。
+"""Midjourney Imagine 图片 caller，支持 midjourney-proxy 与 /v1/midjourney。
 
 POST /mj/submit/imagine 拿 result 任务 ID → GET /mj/task/{id}/fetch 轮询 status →
 SUCCESS 后取 imageUrls[].url，并通过 GET /mj/task/{id}/image-seed 取回实际 seed，最后拉字节
@@ -39,6 +39,8 @@ import requests
 from character_workflow.lib import keys as _keys
 from character_workflow.lib.callers import task_submission, video_poll
 from character_workflow.lib.callers.image_output import write_image
+
+MIDJOURNEY_V1 = "midjourney-v1"
 
 # 提交受理码：1=成功，21=任务已存在（同 prompt 被兼容层归并），22=排队中。
 _ACCEPTED_CODES = {1, 21, 22}
@@ -299,7 +301,8 @@ def _append_flags(prompt: str, params: dict[str, Any],
     return " ".join(parts)
 
 
-def _submit_body(prompt: str, params: dict[str, Any], params_in: dict[str, Any] | None = None) -> dict[str, Any]:
+def _submit_body(prompt: str, params: dict[str, Any], params_in: dict[str, Any] | None = None,
+                 *, v1: bool = False) -> dict[str, Any]:
     """只发拿到值的字段。
 
     botType / accountFilter 在本渠道尚无实测结论，所以默认不发 —— 不传等于走上游默认
@@ -307,17 +310,21 @@ def _submit_body(prompt: str, params: dict[str, Any], params_in: dict[str, Any] 
     """
     body: dict[str, Any] = {"prompt": prompt}
     bot_type = str(params.get("bot_type") or "").strip().upper()
-    if bot_type:
-        body["botType"] = bot_type
     mode = str(params.get("mode") or "").strip().upper()
-    if mode:
-        body["accountFilter"] = {"modes": [mode]}
+    if v1:
+        if mode:
+            body["speed"] = mode.lower()
+    else:
+        if bot_type:
+            body["botType"] = bot_type
+        if mode:
+            body["accountFilter"] = {"modes": [mode]}
     refs = [str(r) for r in (params.get("reference_images") or []) if r]
     if len(refs) > _MAX_REFS_PER_SLOT:
         _warn(params_in, f"Midjourney 垫图最多 {_MAX_REFS_PER_SLOT} 张，本次仅使用前 {_MAX_REFS_PER_SLOT} 张")
         refs = refs[:_MAX_REFS_PER_SLOT]
     if refs:
-        body["base64Array"] = [_ref_payload(r) for r in refs]
+        body["image_urls" if v1 else "base64Array"] = [_ref_payload(r) for r in refs]
     return body
 
 
@@ -364,17 +371,49 @@ def _extract_task_id(payload: dict[str, Any]) -> str:
     return str(v).strip() if v not in (None, "") else ""
 
 
-def _image_urls(payload: dict[str, Any]) -> list[str]:
+def _v1_error(payload: dict[str, Any], status: int) -> str:
+    error = payload.get("error")
+    message = error.get("message") if isinstance(error, dict) else None
+    return message if isinstance(message, str) and message.strip() else f"Midjourney 上游 HTTP {status}"
+
+
+def _v1_payload(resp) -> dict[str, Any]:
+    try:
+        return _json(resp)
+    except MidjourneyError:
+        return {}
+
+
+def _submitted_task_id(resp, *, v1: bool) -> str:
+    if v1:
+        payload = _v1_payload(resp)
+        rows = payload.get("data")
+        if 200 <= resp.status_code < 300 and isinstance(rows, list) and rows and isinstance(rows[0], dict):
+            task_id = rows[0].get("task_id")
+            if isinstance(task_id, str) and task_id.strip():
+                return task_id.strip()
+        raise MidjourneyError(_v1_error(payload, resp.status_code))
+
+    payload = _json(resp)
+    if not resp.ok or payload.get("code") not in _ACCEPTED_CODES:
+        raise MidjourneyError(_err(payload, resp.status_code))
+    task_id = _extract_task_id(payload)
+    if not task_id:
+        raise MidjourneyError(f"Midjourney 提交后未返回任务 ID: {payload!r}")
+    return task_id
+
+
+def _image_urls(payload: dict[str, Any], *, v1: bool = False) -> list[str]:
     """只取 imageUrls[].url 的 4 张单图；imageUrl（四宫格拼图）与它们内容重复，不落盘。"""
     urls: list[str] = []
-    for item in payload.get("imageUrls") or []:
-        url = item.get("url") if isinstance(item, dict) else item
+    for item in payload.get("image_urls" if v1 else "imageUrls") or []:
+        url = item.get("url") if not v1 and isinstance(item, dict) else item
         if isinstance(url, str) and url.startswith("http"):
             urls.append(url)
     if urls:
         return urls
     # 兜底：某些动作（upscale 等）只回单图，没有 imageUrls 数组。
-    single = payload.get("imageUrl")
+    single = payload.get("grid_image_url" if v1 else "imageUrl")
     return [single] if isinstance(single, str) and single.startswith("http") else []
 
 
@@ -420,35 +459,46 @@ def _download_png(url: str, output_dir: Path, index: int, *, task_ref: str = "")
 def _poll_task(
     *, root: str, headers: dict[str, str], task_id: str,
     max_polls: int, poll_interval: float, should_cancel: Callable[[], bool] | None = None,
+    v1: bool = False,
 ) -> list[str]:
     """轮询到终态，返回产物地址列表。
 
     网络抖动 / 5xx 交给 video_poll 吞掉重试（不扣 max_polls）；这里只解读 body 里的 status。
     此处所有失败路径都对应一个已提交、已计费的任务，报错一律带 task_id。
     """
-    url = f"{root}/mj/task/{task_id}/fetch"
+    url = f"{root}/v1/midjourney/tasks/{task_id}" if v1 else f"{root}/mj/task/{task_id}/fetch"
     for resp in video_poll.poll_responses(
         url=url, headers=headers, timeout=60, max_polls=max_polls,
         poll_interval=poll_interval, task_ref=task_id, error_cls=MidjourneyPendingError,
         should_cancel=should_cancel,
     ):
-        payload = _json(resp)
+        if v1 and not resp.ok:
+            message = _v1_error(_v1_payload(resp), resp.status_code)
+            raise MidjourneyError(video_poll.with_task_ref(message, task_id))
+        try:
+            payload = _json(resp)
+        except MidjourneyError as exc:
+            if v1:
+                raise MidjourneyError(video_poll.with_task_ref(str(exc), task_id)) from exc
+            raise
         if not resp.ok:
             raise MidjourneyError(
                 video_poll.with_task_ref(_err(payload, resp.status_code), task_id)
             )
         status = str(payload.get("status") or "").strip().upper()
         if status == _TERMINAL_SUCCESS:
-            urls = _image_urls(payload)
+            urls = _image_urls(payload, v1=v1)
             if urls:
                 return urls
             raise MidjourneyError(
                 video_poll.with_task_ref("Midjourney 任务成功但未返回图片地址", task_id)
             )
+        if v1 and status == "MODAL":
+            raise MidjourneyError(video_poll.with_task_ref("Midjourney 任务进入 MODAL 状态，当前不支持", task_id))
         if status == _TERMINAL_FAILURE:
-            raise MidjourneyError(
-                video_poll.with_task_ref(_err(payload, resp.status_code), task_id)
-            )
+            message = (payload.get("fail_reason") or _v1_error(payload, resp.status_code)
+                       if v1 else _err(payload, resp.status_code))
+            raise MidjourneyError(video_poll.with_task_ref(message, task_id))
     raise MidjourneyPendingError(f"MJ 查询暂时中断，可继续查询原任务，不会重新下单（task_id={task_id}）")
 
 
@@ -507,14 +557,6 @@ def render(
         raise MidjourneyError(f"未找到 Key: {alias}")
     root = _api_root(key)
     headers = {"Authorization": f"Bearer {key.access_key}", "Content-Type": "application/json"}
-    final_prompt = _append_flags(prompt, params, params_in)
-    # 把真实发出的 flag 串回写给 job，出图卡片直接展示它 —— 展示「实际发了什么」而不是
-    # 让前端照 params 再拼一遍（两处拼接必然漂移）。
-    flags = final_prompt[len(prompt.strip()):].strip()
-    if params_in is not None and flags:
-        params_in["mj_flags"] = flags
-    body = _submit_body(final_prompt, params, params_in)
-
     wanted = max(1, int(n or 1))
     submissions = -(-wanted // 4)  # ceil：一次 imagine 出 4 张
 
@@ -523,6 +565,19 @@ def render(
     saved_ids = list(params.get("mj_submission_ids") or [])
     if params.get("mj_submit_uncertain"):
         raise MidjourneyUnconfirmed("MJ 上次提交结果未确认，请先核对供应商订单；不会重复提交")
+    if saved_ids:
+        protocol = params.get("mj_protocol")
+    else:
+        protocol = next((m.protocol for m in key.models if m.id == model), None)
+    v1 = protocol == MIDJOURNEY_V1
+    if not v1 or submissions > len(saved_ids):
+        final_prompt = _append_flags(prompt, params, params_in)
+        flags = final_prompt[len(prompt.strip()):].strip()
+        if params_in is not None and flags:
+            params_in["mj_flags"] = flags
+        body = _submit_body(final_prompt, params, params_in, v1=v1)
+
+    submit_url = f"{root}/v1/midjourney/generations" if v1 else f"{root}/mj/submit/imagine"
     for _ in range(submissions):
         if len(task_ids) < len(saved_ids):
             task_ids.append(saved_ids[len(task_ids)])
@@ -531,16 +586,11 @@ def render(
             params_in["mj_submit_uncertain"] = True
             if persist:
                 persist()
-        resp = requests.post(f"{root}/mj/submit/imagine", headers=headers, json=body, timeout=120)
-        payload = _json(resp)
-        code = payload.get("code")
-        if not resp.ok or code not in _ACCEPTED_CODES:
-            raise MidjourneyError(_err(payload, resp.status_code))
-        task_id = _extract_task_id(payload)
-        if not task_id:
-            raise MidjourneyError(f"Midjourney 提交后未返回任务 ID: {payload!r}")
+        resp = requests.post(submit_url, headers=headers, json=body, timeout=120)
+        task_id = _submitted_task_id(resp, v1=v1)
         task_ids.append(task_id)
         if params_in is not None:
+            params_in["mj_protocol"] = MIDJOURNEY_V1 if v1 else None
             params_in["mj_submission_ids"] = list(task_ids)
             params_in["mj_submit_uncertain"] = False
             if persist:
@@ -555,13 +605,13 @@ def render(
         urls = _poll_task(
             root=root, headers=headers, task_id=task_id,
             max_polls=max_polls, poll_interval=poll_interval,
-            should_cancel=should_cancel,
+            should_cancel=should_cancel, v1=v1,
         )
         # UI 的 Midjourney 一次任务固定返回 4 张，共享同一个 seed。多任务（n>4）会有多个
         # seed，现有 JobParams 没有可准确表达它们的字段，因此只在单任务时回填。
         # 取不到就算了，不出提示：warnings 是「后端静默改写了你的参数」的回传通道，
         # 而这里什么都没被改写（图和参数都是画师要的那些），补不上的只是一条元数据。
-        if len(task_ids) == 1 and params.get("mj_seed") in (None, ""):
+        if not v1 and len(task_ids) == 1 and params.get("mj_seed") in (None, ""):
             generated_seed = _fetch_image_seed(root=root, headers=headers, task_id=task_id)
             if generated_seed is not None:
                 params["mj_seed"] = generated_seed

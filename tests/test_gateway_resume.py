@@ -25,6 +25,7 @@ STATES = {
                 "evolink_state": {"task_id": "up-1", "channel": "c"}},
     "yinchao": {"provider_task_protocol": "yinchao", "provider_task_ids": ["up-1"]},
     "mj_proxy": {"mj_submission_ids": ["up-1"], "mj_submit_uncertain": False},
+    "mj_v1": {"mj_protocol": "midjourney-v1", "mj_submission_ids": ["up-1"], "mj_submit_uncertain": False},
 }
 
 

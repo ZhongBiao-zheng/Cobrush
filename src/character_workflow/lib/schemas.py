@@ -213,6 +213,7 @@ class JobParams(BaseModel):
     # 标注的 markup Content Version 解析，浏览器不能传路径；与 mask_image 互斥。
     markup_image: str | None = None
     image_edit: dict[str, Any] | None = None
+    mj_protocol: str | None = Field(default=None, exclude_if=lambda value: value is None)
     mj_submission_ids: list[str] | None = None
     mj_submit_uncertain: bool | None = None
     # EvoLink 的提交边界、原订单与下载进度；仅 runner 可写，不能复用到新订单。

@@ -101,7 +101,7 @@ ErrorKind = Literal["unavailable", "unconfirmed", "failed"]
 TERMINAL: frozenset[str] = frozenset({"done", "failed", "canceled"})
 # caller 落进 params 的续查状态；本机任务重启续查用的是同一组键（lib/jobs.py）。
 RESUME_KEYS = ("provider_task_protocol", "provider_task_ids", "mj_submission_ids",
-               "mj_submit_uncertain", "evolink_state")
+               "mj_protocol", "mj_submit_uncertain", "evolink_state")
 # 带着已存订单只轮询、不重新提交的协议（callers：openai_image 的 Tuzi 异步、declarative、
 # evolink、yinchao_music；MJ 任务代理看 mj_submission_ids）。
 RESUMABLE_PROTOCOLS = frozenset({"tuzi_images", "declarative", "evolink", "yinchao"})

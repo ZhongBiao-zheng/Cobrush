@@ -523,6 +523,7 @@ def clone_job_for_retry(job_id: str) -> Job:
         "provider_task_protocol": None,
         "provider_task_ids": None,
         "video_submission_attempts": None,
+        "mj_protocol": None,
         "mj_submission_ids": None,
         "mj_submit_uncertain": None,
         "evolink_state": None,

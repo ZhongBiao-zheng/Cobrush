@@ -243,10 +243,10 @@ _BALANCE_WORDS = ("quota", "insufficient", "accountoverdue", "account is overdue
                   "余额", "额度", "欠费", "payment required")
 _CONTENT_WORDS = ("no_image", "no downloadable image", "content policy", "content_policy",
                   "moderation", "safety", "sensitive", "inappropriate", "violat", "审核", "违规",
-                  "敏感")
+                  "敏感", "banned prompt detected")
 _MODEL_WORDS = ("no_endpoints_available", "无可用端点", "model_not_found", "model not found",
                 "does not exist", "not support model", "unsupported model", "未开通", "无权访问",
-                "no available channel", "没有可用渠道")
+                "no available channel", "没有可用渠道", "no available upstream")
 _KEY_WORDS = ("invalid api key", "incorrect api key", "invalid_api_key", "api key",
               "unauthorized", "authentication", "invalid token", "无效的令牌", "令牌", "密钥无效")
 
@@ -482,6 +482,10 @@ def _error_hint(low: str) -> str | None:
             "请压小参考图或换更快的网络后重试。"
         )
     # 确定性错误排在网络类之前：它们重试无用，被翻成「稍后重试」会让画师白等。
+    if "banned prompt detected" in low:
+        return "提示词未通过供应商内容审核，请修改后再试。"
+    if "no available upstream" in low:
+        return "供应商暂时没有可用的上游渠道，请稍后再试。"
     if "no_endpoints_available" in low or "无可用端点" in low:
         return (
             "该模型在供应商网关下没有可用端点：通常是账号未开通这个模型，或它不支持当前"
