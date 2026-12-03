@@ -581,7 +581,7 @@ def test_classify_model_recognizes_doubao_conversation_without_misclassifying_me
     assert _classify_model({"id": "doubao-seed-1-8-251228"}) == "text"
     assert _classify_model({"id": "doubao-seed-1-6-vision-250815"}) == "text"
     assert _classify_model({"id": "doubao-embedding-text-240715"}) == "unknown"
-    assert _classify_model({"id": "doubao-seed3d-2-0-260328"}) == "excluded"  # 3D 本机做不了
+    assert _classify_model({"id": "doubao-seed3d-2-0-260328"}) == "3d"
     assert _classify_model({"id": "doubao-future-media-260101"}) == "unknown"
 
 
