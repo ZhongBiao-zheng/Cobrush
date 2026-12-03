@@ -107,6 +107,6 @@ describe('供应商列表', () => {
     fireEvent.click(screen.getByRole('button', { name: '添加供应商' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('region', { name: '添加供应商' })).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: /自定义供应商/ })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: '其他中转' })).toBeInTheDocument();
   });
 });

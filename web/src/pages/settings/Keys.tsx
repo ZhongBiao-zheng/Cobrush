@@ -383,7 +383,7 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
         <Dialog open={showAdd} onOpenChange={setShowAdd}>
           <DialogContent className="max-w-2xl">
             <DialogHeader><DialogTitle>添加供应商</DialogTitle></DialogHeader>
-            <ProviderCatalogSection keys={keys} query="" inDialog onSelect={preset => { setShowAdd(false); openPreset(preset); }} />
+            <ProviderCatalogSection keys={keys} onSelect={preset => { setShowAdd(false); openPreset(preset); }} />
           </DialogContent>
         </Dialog>
       )}

@@ -39,11 +39,13 @@ vi.mock('@/api/gateway', () => ({
   }),
   restoreGatewayMember: vi.fn().mockResolvedValue({ members: [], unavailable_routes: [] }),
 }));
+const card = (catalog: HTMLElement, label: string) =>
+  within(catalog).getAllByRole('button').find(button => button.querySelector('.truncate')?.textContent === label);
 const openCatalog = async () => {
   fireEvent.click(screen.getByRole('button', { name: '添加供应商' }));
   return within(await screen.findByRole('dialog')).findByRole('region', { name: '添加供应商' });
 };
-it('缺地址的团队网关排第一显示待配置，添加弹窗隐藏已配置的团队网关', async () => {
+it('缺地址的团队网关排第一显示待配置，添加弹窗里已配置的团队网关标已添加', async () => {
   render(<KeysPage embedded />);
   await screen.findByText('lan');
   const rows = screen.getAllByRole('listitem');
@@ -51,29 +53,25 @@ it('缺地址的团队网关排第一显示待配置，添加弹窗隐藏已配�
   expect(rows[1]).toHaveTextContent('local');
   expect(rows[0]).toHaveTextContent('待配置');
   expect(rows[1]).toHaveTextContent('未检测');
-  // 已配置的团队网关（atelier）从添加目录隐藏，自定义供应商位于目录顶部。
+  // 已配置的预置仍留在目录里（可再加一个账号），标「已添加」；「其他中转」固定在底部。
   const catalog = await openCatalog();
-  expect(within(catalog).queryByRole('button', { name: /团队网关/ })).not.toBeInTheDocument();
-  expect(within(catalog).getByRole('button', { name: /自定义供应商/ })).toBeInTheDocument();
+  expect(card(catalog, '团队网关')).toHaveTextContent('已添加');
+  expect(within(catalog).getByRole('button', { name: '其他中转' })).toBeInTheDocument();
 });
-it('添加弹窗按分组平铺，点击自定义供应商打开表单，无包裹框', async () => {
+it('添加弹窗按渠道页签筛选，点击其他中转打开表单，无包裹框', async () => {
   vi.spyOn(keys, 'listKeys').mockResolvedValueOnce({ keys: [] });
   render(<KeysPage embedded />);
   await screen.findByText('还没有配置供应商');
   const catalog = await openCatalog();
-  expect(within(catalog).getByRole('heading', { name: '供应商' })).toBeInTheDocument();
-  expect(within(catalog).getByRole('heading', { name: '中转' })).toBeInTheDocument();
-  expect(within(catalog).getByRole('heading', { name: '订阅' })).toBeInTheDocument();
-  expect(within(catalog).getByRole('heading', { name: '本机' })).toBeInTheDocument();
-  expect(within(catalog).getByRole('heading', { name: '团队网关' })).toBeInTheDocument();
+  expect(within(catalog).getAllByRole('tab').map(tab => tab.textContent)).toEqual(['全部', '官方', '中转', '本机', '订阅', '团队网关']);
   const tuziBtn = within(catalog).getByRole('button', { name: /Tuzi/ });
   expect(tuziBtn).not.toHaveClass('bg-card');
   expect(within(catalog).getByRole('button', { name: /OpenAI-HK/ })).toBeInTheDocument();
-  fireEvent.click(within(catalog).getByRole('button', { name: /自定义供应商/ }));
+  fireEvent.click(within(catalog).getByRole('button', { name: '其他中转' }));
   expect(await screen.findByRole('dialog')).toBeInTheDocument();
   expect(screen.getByLabelText('请求地址')).toBeInTheDocument();
 });
-it('已启用和已关闭的预置供应商均从下方目录隐藏，按域名识别 custom 预设', async () => {
+it('已启用和已停用的预置供应商在目录里都标已添加，按域名识别 custom 预设', async () => {
   vi.spyOn(keys, 'listKeys').mockResolvedValueOnce({ keys: [
     { alias: '我的兔子', provider: 'custom', enabled: true, base_url: 'https://api.tu-zi.com/v1', access_key: '***', secret_key: null, models: [], capabilities: [], notes: '', created_at: '' },
     { alias: 'OpenAI', provider: 'openai', enabled: false, base_url: 'https://api.openai.com/v1', access_key: '***', secret_key: null, models: [], capabilities: [], notes: '', created_at: '' },
@@ -83,9 +81,9 @@ it('已启用和已关闭的预置供应商均从下方目录隐藏，按域名�
   // 已停用的供应商默认收起。
   expect(screen.getByRole('button', { name: /已停用/ })).toHaveAttribute('aria-expanded', 'false');
   const catalog = await openCatalog();
-  expect(within(catalog).queryByRole('button', { name: /Tuzi/ })).not.toBeInTheDocument();
-  expect(within(catalog).queryByRole('button', { name: /^OpenAI$/ })).not.toBeInTheDocument();
-  expect(within(catalog).getByRole('button', { name: /OpenAI-HK/ })).toBeInTheDocument();
+  expect(card(catalog, 'Tuzi')).toHaveTextContent('已添加');
+  expect(card(catalog, 'OpenAI')).toHaveTextContent('已添加');
+  expect(card(catalog, 'OpenAI-HK')).not.toHaveTextContent('已添加');
 });
 it('未知自定义供应商不影响下方预置目录', async () => {
   vi.spyOn(keys, 'listKeys').mockResolvedValueOnce({ keys: [{ alias: '自己的服务', provider: 'custom',
@@ -95,7 +93,8 @@ it('未知自定义供应商不影响下方预置目录', async () => {
   const catalog = await openCatalog();
   expect(within(catalog).getByRole('button', { name: /Tuzi/ })).toBeInTheDocument();
   expect(within(catalog).getByRole('button', { name: /OpenAI-HK/ })).toBeInTheDocument();
-  expect(within(catalog).getByRole('button', { name: /自定义供应商/ })).toBeInTheDocument();
+  expect(card(catalog, 'Tuzi')).not.toHaveTextContent('已添加');
+  expect(within(catalog).getByRole('button', { name: '其他中转' })).toBeInTheDocument();
 });
 describe('路由成员', () => {
   it('显示欠费时间与全部欠费，恢复后移除状态', async () => {
@@ -154,9 +153,8 @@ it('订阅卡片展示账号和套餐', async () => {
   render(<KeysPage embedded />);
   await screen.findByText('还没有配置供应商');
   const catalog = await openCatalog();
-  expect(within(catalog).getByRole('heading', { name: '订阅' })).toBeInTheDocument();
-  const card = within(catalog).getByRole('button', { name: /ChatGPT/ });
-  await waitFor(() => expect(card).toHaveTextContent('artist@example.test · plus'));
+  const subscriptionCard = within(catalog).getByRole('button', { name: /ChatGPT/ });
+  await waitFor(() => expect(subscriptionCard).toHaveTextContent('artist@example.test · plus'));
 });
 
 it('订阅状态加载失败不冒充未登录', async () => {
