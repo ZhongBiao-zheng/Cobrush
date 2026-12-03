@@ -21,7 +21,7 @@ export function providerPresetId(key?: { provider?: string; base_url?: string | 
     for (const [domain, id] of [['tu-zi.com', 'tuzi'], ['openai-hk.com', 'openai-hk'], ['api.anthropic.com', 'anthropic'],
       ['generativelanguage.googleapis.com', 'gemini'], ['api.deepseek.com', 'deepseek'], ['api.moonshot.cn', 'kimi'],
       ['api.moonshot.ai', 'kimi'], ['open.bigmodel.cn', 'zhipu'], ['dashscope.aliyuncs.com', 'qwen'],
-      ['api.siliconflow.cn', 'siliconflow']]) {
+      ['api.siliconflow.cn', 'siliconflow'], ['seedance.nz', 'zhenzhen']]) {
       if (host === domain || host.endsWith(`.${domain}`)) return id;
     }
   } catch { /* An unconfigured or invalid address is a custom provider. */ }
@@ -44,6 +44,8 @@ export interface ProviderPreset {
   textProtocol?: string;
   /** 聚合商的计费分组：不填就不计价，预置按首启引导里让用户选的分组预先填上。 */
   billingGroup?: string;
+  /** 仓库里还没有这家的调用代码：可以保存密钥，不能拉模型、不能生成（目录标「未支持」）。缺省为可生成。 */
+  executable?: boolean;
 }
 
 export const PROVIDER_PRESETS: ProviderPreset[] = [
@@ -64,6 +66,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: 'evolink', value: 'evolink', label: 'EvoLink', kind: 'relay', modalities: ['image'], homepageUrl: 'https://evolink.ai', docsUrl: 'https://docs.evolink.ai', defaultBaseUrl: 'https://api.evolink.ai/v1', defaultModels: [{ name: 'Midjourney V8.2', id: 'mj-v8.2', modality: 'image', protocol: 'evolink' }] },
   { id: 'tuzi', value: 'custom', label: 'Tuzi', kind: 'relay', modalities: ['image', 'video', 'llm'], homepageUrl: 'https://tu-zi.com', apiKeyUrl: 'https://api.tu-zi.com', defaultBaseUrl: 'https://api.tu-zi.com', billingGroup: 'default', defaultModels: [{ name: 'GPT Image 2', id: 'gpt-image-2', modality: 'image' }, { name: 'Midjourney', id: 'mj_imagine', modality: 'image' }, { name: 'Gemini 3.1 Flash Lite', id: 'gemini-3.1-flash-lite', modality: 'text', protocol: 'openai-chat', input_modalities: ['text', 'image'] }] },
   { id: 'openai-hk', value: 'custom', label: 'OpenAI-HK', kind: 'relay', modalities: ['image', 'video', 'llm'], homepageUrl: 'https://www.openai-hk.com', apiKeyUrl: 'https://www.openai-hk.com/v3/ai', defaultBaseUrl: 'https://api.openai-hk.com', defaultModels: [{ name: 'GPT Image 2', id: 'gpt-image-2', modality: 'image' }] },
+  // 贞贞工坊：New API 站点（12-03 /api/status 实测站名 ZhenZhen AI），和 Tuzi 一样走自定义 + 域名识别。
+  { id: 'zhenzhen', value: 'custom', label: '贞贞工坊', kind: 'relay', modalities: ['image', 'video', 'audio', 'llm'], defaultBaseUrl: 'https://api.seedance.nz', defaultModels: [] },
   { id: 'jimeng_cli', value: 'jimeng_cli', label: '即梦 CLI', kind: 'local', modalities: ['image', 'video'], defaultModels: [] },
   { id: 'chatgpt', value: 'chatgpt', label: 'ChatGPT（Codex 登录）', kind: 'subscription', modalities: ['image'], defaultModels: [{ name: 'GPT Image', id: 'gpt-image-2', modality: 'image' }] },
   { id: 'custom', value: 'custom', label: '自定义', kind: 'custom', modalities: ['image'], defaultBaseUrl: '', defaultModels: [{ name: '', id: '' }] },
