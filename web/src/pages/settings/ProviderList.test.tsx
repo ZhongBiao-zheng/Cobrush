@@ -1,0 +1,112 @@
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { ProviderRow } from '@/components/keys/ProviderRow';
+import { providerStatus } from '@/lib/providerStatus';
+import { KeysPage } from './Keys';
+import * as keys from '@/api/keys';
+
+vi.mock('@/api/keys', async original => ({
+  ...await original<typeof import('@/api/keys')>(),
+  listKeys: vi.fn(),
+  fetchKeyHealth: vi.fn().mockResolvedValue({}),
+  fetchKeyBalance: vi.fn().mockResolvedValue({ value: null, unit: null, detail: null, at: '2026-12-03T05:00:00Z' }),
+  reportKeyHealth: vi.fn().mockResolvedValue(undefined),
+  previewModels: vi.fn(),
+  getChatGPTSubscription: vi.fn().mockResolvedValue({ available: true, email: null, plan: null }),
+}));
+vi.mock('@/api/usage', () => ({ fetchKeyLastUsed: async () => ({ recent: new Date().toISOString() }) }));
+vi.mock('@/api/gateway', () => ({ fetchGatewayMembers: async () => ({ members: [], unavailable_routes: [] }) }));
+vi.mock('@/api/jimengCli', async original => ({
+  ...await original<typeof import('@/api/jimengCli')>(),
+  cliStatus: vi.fn().mockResolvedValue({ installed: true, logged_in: true, version: '1', error: null,
+    account: { membership: '高级会员', credits: 40 } }),
+  cliLogin: vi.fn().mockResolvedValue({ state: 'idle' }),
+}));
+
+const key = (alias: string, extra: Partial<keys.KeyView> = {}) => ({ alias, provider: 'custom', base_url: `https://${alias}.example.com/v1`,
+  access_key: 'sk-...abc', secret_key: null, models: [], capabilities: [], notes: '', created_at: '', ...extra }) as keys.KeyView;
+const failed = { at: '2026-12-03T05:00:00Z', ok: false, source: 'job' as const, error: '上游 401：invalid key' };
+const rowProps = { pending: false, onRetest: vi.fn(), onRefreshBalance: vi.fn(), onEdit: vi.fn(), onToggle: vi.fn() };
+const row = { alias: 'tuzi', provider: 'custom', base_url: 'https://api.tu-zi.com', masked_secret: 'sk-...abc', models: [] };
+
+describe('状态列（SPEC A2）', () => {
+  it('调用失败：行内只有状态值，点开弹层才有原文与「重新检测」', async () => {
+    const onRetest = vi.fn();
+    render(<ul><ProviderRow {...rowProps} onRetest={onRetest} row={row}
+      status={providerStatus({ provider: 'custom', keyMissing: false, overdue: false, health: failed })} /></ul>);
+    const item = screen.getByRole('listitem');
+    expect(within(item).getByText('调用失败')).toBeInTheDocument();
+    expect(within(item).queryByText('上游 401：invalid key')).not.toBeInTheDocument();
+    expect(within(item).queryByRole('button', { name: '重新检测' })).not.toBeInTheDocument();
+    fireEvent.click(within(item).getByRole('button', { name: 'tuzi：调用失败' }));
+    const popover = await screen.findByRole('dialog');
+    expect(within(popover).getByText('上游 401：invalid key')).toBeInTheDocument();
+    fireEvent.click(within(popover).getByRole('button', { name: '重新检测' }));
+    expect(onRetest).toHaveBeenCalledOnce();
+    // 弹层里的点击不冒泡成「进入编辑」。
+    expect(rowProps.onEdit).not.toHaveBeenCalled();
+  });
+
+  it('停用行照常显示真实状态，整行半透明，状态文字与圆点不用故障色', () => {
+    render(<ul><ProviderRow {...rowProps} row={{ ...row, enabled: false }}
+      status={providerStatus({ provider: 'custom', keyMissing: false, overdue: false, health: failed })} /></ul>);
+    expect(screen.getByRole('listitem')).toHaveClass('opacity-50');
+    const label = screen.getByText('调用失败');
+    expect(label).toHaveClass('text-muted-foreground');
+    expect(label.previousElementSibling).toHaveClass('text-muted-foreground');
+    expect(label.previousElementSibling).not.toHaveClass('text-[color:var(--status-failed)]');
+  });
+});
+
+describe('供应商列表', () => {
+  it('即梦 CLI：额度列显示积分，行内没有「刷新」，弹层里有会员等级与刷新', async () => {
+    vi.mocked(keys.listKeys).mockResolvedValueOnce({ keys: [key('即梦', { provider: 'jimeng_cli', base_url: null, access_key: '' as never })] });
+    vi.mocked(keys.fetchKeyBalance).mockResolvedValueOnce({ value: 40, unit: 'credits', detail: '高级会员', at: '2026-12-03T05:00:00Z' });
+    render(<KeysPage embedded />);
+    const list = await screen.findByRole('list', { name: '供应商列表' });
+    expect(await within(list).findByText('40 积分')).toBeInTheDocument();
+    expect(within(list).getByText('可用')).toBeInTheDocument();
+    expect(within(list).queryByRole('button', { name: '刷新' })).not.toBeInTheDocument();
+    fireEvent.click(within(list).getByRole('button', { name: '即梦 额度' }));
+    const popover = await screen.findByRole('dialog');
+    expect(within(popover).getByText('高级会员')).toBeInTheDocument();
+    expect(within(popover).getByText(/^更新于 \d{2}:\d{2}$/)).toBeInTheDocument();
+    fireEvent.click(within(popover).getByRole('button', { name: '刷新' }));
+    await waitFor(() => expect(keys.fetchKeyBalance).toHaveBeenLastCalledWith('即梦', true));
+  });
+
+  it('调用失败的排在最近使用的可用行前面；已停用折叠在底部', async () => {
+    vi.mocked(keys.listKeys).mockResolvedValueOnce({ keys: [
+      key('recent'), key('broken'), key('off', { enabled: false }),
+    ] });
+    vi.mocked(keys.fetchKeyHealth).mockResolvedValueOnce({ recent: { ...failed, ok: true, error: null }, broken: failed });
+    render(<KeysPage embedded />);
+    const list = await screen.findByRole('list', { name: '供应商列表' });
+    await waitFor(() => expect(within(list).getAllByRole('button', { name: /^编辑 / }).map(button => button.getAttribute('aria-label')))
+      .toEqual(['编辑 broken', '编辑 recent']));
+    expect(screen.getByRole('button', { name: /已停用\s*1/ })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('「重新检测」做一次测试连接并上报，状态随结果更新', async () => {
+    vi.mocked(keys.listKeys).mockResolvedValueOnce({ keys: [key('broken')] });
+    vi.mocked(keys.fetchKeyHealth).mockResolvedValueOnce({ broken: failed });
+    vi.mocked(keys.previewModels).mockResolvedValueOnce({ models: [] } as never);
+    render(<KeysPage embedded />);
+    fireEvent.click(await screen.findByRole('button', { name: 'broken：调用失败' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '重新检测' }));
+    expect(await screen.findByText('可用')).toBeInTheDocument();
+    expect(keys.previewModels).toHaveBeenCalledWith(expect.objectContaining({ alias: 'broken', access_key: null }));
+    expect(keys.reportKeyHealth).toHaveBeenCalledWith('broken', { ok: true, error: null });
+  });
+
+  it('「添加供应商」打开弹窗，页面底部不再常驻目录', async () => {
+    vi.mocked(keys.listKeys).mockResolvedValueOnce({ keys: [key('recent')] });
+    render(<KeysPage embedded />);
+    await screen.findByRole('list', { name: '供应商列表' });
+    expect(screen.queryByRole('region', { name: '添加供应商' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '添加供应商' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('region', { name: '添加供应商' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: /自定义供应商/ })).toBeInTheDocument();
+  });
+});

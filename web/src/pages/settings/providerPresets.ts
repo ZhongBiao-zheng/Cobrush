@@ -3,6 +3,16 @@ import type { KeyCreatePayload, KeyModel } from '@/api/keys';
 export type ProviderKind = 'official' | 'relay' | 'custom' | 'team' | 'subscription' | 'local';
 type ApiModality = 'image' | 'video' | 'audio' | 'llm';
 
+/** 渠道名：添加目录、编辑表单与列表第二行共用。 */
+export const PROVIDER_KIND_LABELS: Record<ProviderKind, string> = {
+  official: '官方',
+  relay: '中转',
+  custom: '自定义',
+  team: '团队网关',
+  subscription: '订阅',
+  local: '本机',
+};
+
 /** One identity rule for presets, settings and generation controls. */
 export function providerPresetId(key?: { provider?: string; base_url?: string | null } | null): string {
   if (key?.provider && key.provider !== 'custom') return key.provider;

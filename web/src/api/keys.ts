@@ -150,6 +150,39 @@ export async function deleteKey(alias: string): Promise<void> {
   await request(`/api/keys/${encodeURIComponent(alias)}`, `删除供应商「${alias}」`, { method: 'DELETE' });
 }
 
+/** 供应商最近一次调用或测试连接的结果（`.runtime/provider-health.json`，SPEC A4）。 */
+export interface ProviderHealth {
+  at: string;
+  ok: boolean;
+  source: 'job' | 'test';
+  error: string | null;
+}
+
+export function fetchKeyHealth(): Promise<Record<string, ProviderHealth>> {
+  return requestJson<Record<string, ProviderHealth>>('/api/keys/health', '读取供应商状态');
+}
+
+export async function reportKeyHealth(alias: string, result: { ok: boolean; error: string | null }): Promise<void> {
+  await request(`/api/keys/${encodeURIComponent(alias)}/health`, '记录检测结果', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(result),
+  });
+}
+
+/** 额度查询（SPEC A3）：不支持或查询失败时 value 为 null。 */
+export interface KeyBalance {
+  value: number | null;
+  unit: 'credits' | 'usd' | 'cny' | null;
+  detail: string | null;
+  at: string;
+}
+
+export function fetchKeyBalance(alias: string, refresh = false): Promise<KeyBalance> {
+  return requestJson<KeyBalance>(`/api/keys/${encodeURIComponent(alias)}/balance${refresh ? '?refresh=1' : ''}`, '查询额度',
+    { cache: 'no-store' });
+}
+
 /** 按需取某个已存密钥的明文（编辑表单查看用）；列表/创建接口仍只回掩码。 */
 export async function revealKey(alias: string): Promise<{ access_key: string }> {
   return requestJson<{ access_key: string }>(
