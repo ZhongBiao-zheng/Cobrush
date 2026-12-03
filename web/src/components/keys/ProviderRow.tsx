@@ -1,14 +1,19 @@
-import { JimengCliStatus } from './JimengCliStatus';
-import { useRef } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import type { KeyBalance } from '@/api/keys';
+import { modelModality } from '@/api/keys';
 import { ProviderBrandIcon } from '@/components/ProviderBrandIcon';
-import { CheckIcon, ChevronRightIcon } from '@/components/ui/icons';
+import { AudioIcon, ChatIcon, CheckIcon, ChevronRightIcon, ImageIcon, VideoIcon } from '@/components/ui/icons';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
+import { SwapLabel } from '@/components/ui/swap-label';
 import { keyName, providerLabel } from '@/lib/providerLabels';
-import type { ComfyStatus } from '@/lib/useComfyStatus';
+import { formatBalance, formatClock, formatLastUsed, statusHasPopover, type ProviderStatus } from '@/lib/providerStatus';
+import { PROVIDER_KIND_LABELS, PROVIDER_PRESETS, providerPresetId } from '@/pages/settings/providerPresets';
 import type { KeyRow } from './KeyCard';
 import { Hint } from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import {
   MOTION_DURATION,
   MOTION_EASE,
@@ -19,51 +24,150 @@ import {
   useAnimateOnChange,
 } from '@/lib/motion';
 
+/** 列表的固定列（SPEC A1）：表头与每一行共用；小于 sm 时只留名称、开关、箭头，其余折到第二行。 */
+export const PROVIDER_GRID = 'grid grid-cols-[minmax(0,1fr)_48px_32px] items-center gap-x-3 sm:grid-cols-[minmax(240px,1fr)_120px_112px_112px_104px_48px_32px]';
+
 export function providerHost(row: KeyRow) {
   try { return new URL(row.base_url || row.homepage_url || '').host; }
   catch { return ''; }
 }
 
-export function ProviderRow({ row, onModels, overdue, pending, saved = false, failedTick = 0, animateHeight = false, comfyStatus, onEdit, onToggle }: {
+export function providerChannel(row: KeyRow) {
+  const kind = PROVIDER_PRESETS.find(preset => preset.id === providerPresetId(row))?.kind ?? 'custom';
+  return PROVIDER_KIND_LABELS[kind];
+}
+
+const CAPABILITIES = [
+  { modality: 'image', label: '图片', Icon: ImageIcon },
+  { modality: 'video', label: '视频', Icon: VideoIcon },
+  { modality: 'audio', label: '音频', Icon: AudioIcon },
+  { modality: 'text', label: '对话', Icon: ChatIcon },
+] as const;
+
+export function capabilityCounts(row: KeyRow) {
+  const counts = { image: 0, video: 0, audio: 0, text: 0 };
+  for (const model of row.models ?? []) {
+    if (model.retired_interface) continue;
+    counts[modelModality(model, row as Parameters<typeof modelModality>[1])] += 1;
+  }
+  return counts;
+}
+
+const TONE_CLASS = {
+  pending: 'text-[color:var(--status-pending)]',
+  failed: 'text-[color:var(--status-failed)]',
+  done: 'text-[color:var(--status-done)]',
+  none: 'text-muted-foreground',
+} as const;
+
+/** 可点开的文字：虚线下划线提示可点；行本身也可点，所以拦住冒泡（含经 Portal 冒上来的弹层点击）。 */
+function CellPopover({ label, trigger, children, align = 'start' }: {
+  label: string; trigger: ReactNode; children: ReactNode; align?: 'start' | 'end';
+}) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button variant="link" type="button" aria-label={label} onClick={event => event.stopPropagation()}
+          className="h-auto min-w-0 gap-1.5 rounded-sm p-0 text-xs font-normal underline decoration-dotted underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          {trigger}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align={align} className="w-64 space-y-3 p-3" onClick={event => event.stopPropagation()}>
+        {children}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export function ProviderRow({ row, status, balance, checking = false, balanceRefreshing = false, pending, saved = false,
+  failedTick = 0, animateHeight = false, onRetest, onRefreshBalance, onEdit, onToggle }: {
   row: KeyRow;
-  onModels?: (models: NonNullable<KeyRow['models']>) => void; overdue: boolean; pending: boolean; saved?: boolean;
+  status: ProviderStatus;
+  balance?: KeyBalance | null;
+  /** 「重新检测」进行中。 */
+  checking?: boolean;
+  balanceRefreshing?: boolean;
+  pending: boolean;
+  saved?: boolean;
   /** 启停保存失败回滚时递增：只在触发失败的开关上局部微抖 250ms。 */
   failedTick?: number;
   /** 新增或删除行时启用高度展开/收起；高频搜索筛选时关掉，保持瞬切。 */
   animateHeight?: boolean;
-  comfyStatus?: ComfyStatus;
-  onEdit: () => void; onToggle: (enabled: boolean) => void;
+  onRetest: () => void;
+  onRefreshBalance: () => void;
+  onEdit: () => void;
+  onToggle: (enabled: boolean) => void;
 }) {
   const switchWrapRef = useRef<HTMLSpanElement>(null);
+  const [copied, setCopied] = useState(false);
   useAnimateOnChange(failedTick, next => {
     if (next > 0) shakeOnError(switchWrapRef.current);
   });
 
   const enabled = row.enabled !== false;
-  const elapsed = row.last_used_at ? Math.max(0, Date.now() - Date.parse(row.last_used_at)) : null;
-  const days = elapsed === null ? null : Math.floor(elapsed / 86400000);
-  const idle = elapsed !== null && elapsed > 30 * 86400000;
-  const comfyLive = row.provider === 'comfyui' && enabled && !overdue ? comfyStatus : undefined;
-  const status = !enabled ? '已停用' : overdue ? '欠费'
-    : comfyLive === 'running' ? '运行中'
-      : comfyLive === 'stopped' ? '未启动'
-        : comfyLive === 'checking' ? '检查中…'
-          : days === null ? '未用过' : idle ? `${days} 天未用` : '正常';
   const vendor = providerLabel(row.provider, row.alias);
-  const tone = !enabled ? 'text-muted-foreground' : overdue ? 'text-[color:var(--status-failed)]'
-    : comfyLive === 'running' ? 'text-[color:var(--status-done)]'
-      : comfyLive === 'stopped' ? 'text-[color:var(--status-failed)]'
-        : comfyLive === 'checking' ? 'text-muted-foreground'
-          : days === null || idle ? 'text-muted-foreground' : 'text-[color:var(--status-done)]';
-  const used = row.last_used_at ? new Date(row.last_used_at) : null;
-  const today = used?.toDateString() === new Date().toDateString();
   const title = row.provider === 'chatgpt' ? vendor : keyName(row);
-  const rawType = row.provider === 'custom' ? '自定义' : vendor;
-  const showType = rawType.trim().toLowerCase() !== title.trim().toLowerCase();
   const host = providerHost(row);
+  const counts = capabilityCounts(row);
+  const capabilityHint = CAPABILITIES.filter(item => counts[item.modality] > 0)
+    .map(item => `${item.label} ${counts[item.modality]}`).join(' · ');
+  // 已停用不是状态值：照常显示状态，但一律不用故障色（SPEC A2）。
+  const tone = enabled ? TONE_CLASS[status.tone] : TONE_CLASS.none;
+  const lastUsed = row.last_used_at ? new Date(row.last_used_at) : null;
+  const balanceText = formatBalance(balance);
 
   const canAnimate = animateHeight && motionAvailable();
   const reduced = prefersReducedMotion();
+
+  const statusLabel = <>
+    <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full bg-current transition-colors duration-150', tone)} />
+    <span key={status.value} className={cn('content-swap-in whitespace-nowrap', tone)}>{status.value}</span>
+  </>;
+  const retestButton = (label: string) => (
+    <Button variant="outline" size="sm" type="button" disabled={checking} onClick={onRetest}>
+      <SwapLabel active={checking} on="检测中…" off={label} />
+    </Button>
+  );
+  const copyDetail = (detail: string) => {
+    void navigator.clipboard?.writeText(detail).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    }).catch(() => undefined);
+  };
+  const statusCell = !statusHasPopover(status.value)
+    ? <span className="inline-flex items-center gap-1.5">{statusLabel}</span>
+    : (
+      <CellPopover label={`${keyName(row)}：${status.value}`} trigger={statusLabel}>
+        {status.value === '待配置' ? (
+          <p className="text-xs text-foreground">{status.detail}</p>
+        ) : status.value === '未检测' ? (
+          retestButton('检测连接')
+        ) : (
+          <>
+            {status.detail && <p className="line-clamp-4 select-text break-words text-xs text-foreground">{status.detail}</p>}
+            <div className="flex items-center gap-2">
+              {retestButton('重新检测')}
+              {status.detail && <Button variant="ghost" size="sm" type="button" onClick={() => copyDetail(status.detail!)}>
+                <SwapLabel active={copied} on="已复制" off="复制" />
+              </Button>}
+            </div>
+          </>
+        )}
+      </CellPopover>
+    );
+  const balanceCell = balance?.value == null
+    ? <span className="text-muted-foreground">{balanceText}</span>
+    : (
+      <CellPopover label={`${keyName(row)} 额度`} align="end" trigger={<span className="text-foreground">{balanceText}</span>}>
+        {balance.detail && <p className="text-xs text-foreground">{balance.detail}</p>}
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-xs tabular-nums text-muted-foreground">更新于 {formatClock(balance.at)}</span>
+          <Button variant="outline" size="sm" type="button" disabled={balanceRefreshing} onClick={onRefreshBalance}>
+            <SwapLabel active={balanceRefreshing} on="刷新中…" off="刷新" />
+          </Button>
+        </div>
+      </CellPopover>
+    );
 
   // 启停是乐观的：外层 li 保留 opacity-50 语义与高度动画，内层承接进退场淡入淡出，不互相覆盖。
   return (
@@ -76,60 +180,83 @@ export function ProviderRow({ row, onModels, overdue, pending, saved = false, fa
       transition={{ duration: MOTION_DURATION.slow, ease: MOTION_EASE.inOut }}
       className={`group/row overflow-hidden transition-[opacity,background-color] duration-150 hover:bg-secondary/40 ${saved ? 'bg-primary/5' : ''} ${enabled ? '' : 'opacity-50 hover:opacity-80'}`}
     >
+      {/* 整行可点进入编辑；键盘与读屏走名称按钮。 */}
       <motion.div
         initial={canAnimate ? (reduced ? { opacity: 0 } : { opacity: 0, y: -4 }) : false}
         animate={canAnimate ? { opacity: 1, y: 0 } : undefined}
         exit={canAnimate ? { opacity: 0, transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } } : undefined}
         transition={{ duration: MOTION_DURATION.base, ease: MOTION_EASE.out }}
-        className="flex flex-wrap items-center gap-3 px-4 py-3"
+        onClick={onEdit}
+        className={cn(PROVIDER_GRID, 'cursor-pointer gap-y-2 px-4 py-3 text-xs')}
       >
-        <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary/50 text-xs font-medium transition-colors duration-150 group-hover/row:bg-secondary/80">
-          <ProviderBrandIcon size="md" provider={row} />
-        </span>
-        <Button variant="bare" type="button" aria-label={`编辑 ${keyName(row)}`} onClick={onEdit}
-          className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-          <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
-            <span className="truncate">{title}</span>
-            <AnimatePresence>
-              {saved && (
-                <motion.span
-                  key="saved"
-                  initial={motionAvailable() ? (reduced ? { opacity: 0 } : { opacity: 0, scale: 0.5 }) : false}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.75 }}
-                  transition={reduced
-                    ? { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle }
-                    : { ...MOTION_SPRING.pop, opacity: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } }}
-                  className="inline-flex shrink-0 items-center"
-                >
-                  <CheckIcon size="sm" role="img" aria-label="已保存" className="text-[color:var(--status-done)]" />
-                </motion.span>
-              )}
-            </AnimatePresence>
+        <div className="flex min-w-0 items-center gap-3">
+          <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary/50 font-medium transition-colors duration-150 group-hover/row:bg-secondary/80">
+            <ProviderBrandIcon size="md" provider={row} />
           </span>
-          <Hint label={row.base_url ?? ''}><span className="mt-0.5 block truncate text-xs text-muted-foreground">
-            {[showType ? rawType : '', host, `${row.models?.length ?? 0} 个${row.provider === 'comfyui' ? '工作流' : '模型'}`].filter(Boolean).join(' · ')}
-          </span></Hint>
-        </Button>
-        {row.provider === 'jimeng_cli' ? <JimengCliStatus onModels={onModels} /> : <div className="order-last flex w-full items-center justify-between gap-3 pl-11 text-xs sm:order-none sm:w-auto sm:pl-0">
-          <span className="flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
-            <span aria-hidden className={`size-1.5 rounded-full bg-current transition-colors duration-150 ${tone}`} />
-            <span key={status} className="content-swap-in">{status}</span>
+          <Button variant="bare" type="button" aria-label={`编辑 ${keyName(row)}`} onClick={event => { event.stopPropagation(); onEdit(); }}
+            className="min-w-0 flex-1 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
+              <span className="truncate">{title}</span>
+              <AnimatePresence>
+                {saved && (
+                  <motion.span
+                    key="saved"
+                    initial={motionAvailable() ? (reduced ? { opacity: 0 } : { opacity: 0, scale: 0.5 }) : false}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.75 }}
+                    transition={reduced
+                      ? { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle }
+                      : { ...MOTION_SPRING.pop, opacity: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } }}
+                    className="inline-flex shrink-0 items-center"
+                  >
+                    <CheckIcon size="sm" role="img" aria-label="已保存" className="text-[color:var(--status-done)]" />
+                  </motion.span>
+                )}
+              </AnimatePresence>
+            </span>
+            <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+              {[providerChannel(row), host].filter(Boolean).join(' · ')}
+            </span>
+          </Button>
+        </div>
+        <Hint label={capabilityHint}>
+          <span aria-label={capabilityHint || undefined} className="hidden items-center gap-2 sm:flex">
+            {CAPABILITIES.map(({ modality, Icon }) => (
+              <Icon key={modality} size="sm" aria-hidden
+                className={cn('size-3.5', counts[modality] > 0 ? 'text-foreground' : 'text-muted-foreground/40')} />
+            ))}
           </span>
-          <Hint label={used?.toLocaleString('zh-CN')}><span className="whitespace-nowrap text-right tabular-nums text-muted-foreground sm:w-24">
-            {!used ? '—' : today ? `今天 ${used.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`
-              : used.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric' })}
-          </span></Hint>
-        </div>}
-        <span ref={switchWrapRef} className="inline-flex">
+        </Hint>
+        {/* 小于 sm：状态与最近使用折到第二行；sm 起拆成各自的列。 */}
+        <div className="order-last col-span-full flex items-center justify-between gap-3 pl-11 sm:contents">
+          <div className="min-w-0">{statusCell}</div>
+          <div className="hidden justify-end tabular-nums sm:flex">{balanceCell}</div>
+          <Hint label={lastUsed?.toLocaleString('zh-CN')}>
+            <span className="whitespace-nowrap text-right tabular-nums text-muted-foreground">{formatLastUsed(row.last_used_at)}</span>
+          </Hint>
+        </div>
+        <span ref={switchWrapRef} className="inline-flex justify-center" onClick={event => event.stopPropagation()}>
           <Switch size="sm" checked={enabled} aria-label={`启用 ${keyName(row)}`} onCheckedChange={onToggle} />
         </span>
-        {/* 纯装饰：键盘与读屏走左侧「编辑」按钮，不重复停一次。 */}
-        <span aria-hidden onClick={onEdit}
-          className="cursor-pointer rounded-md p-1 text-muted-foreground transition-colors duration-150 group-hover/row:text-foreground hover:text-foreground">
+        <span aria-hidden className="flex justify-end rounded-md p-1 text-muted-foreground transition-colors duration-150 group-hover/row:text-foreground">
           <ChevronRightIcon size="sm" className="transition-transform duration-150 motion-safe:group-hover/row:translate-x-0.5" />
         </span>
       </motion.div>
     </motion.li>
+  );
+}
+
+/** 表头：开关与箭头两列无表头。 */
+export function ProviderTableHeader() {
+  return (
+    <div aria-hidden className={cn(PROVIDER_GRID, 'hidden border-b border-border px-4 py-2 text-xs text-muted-foreground sm:grid')}>
+      <span>供应商</span>
+      <span>能力</span>
+      <span>状态</span>
+      <span className="text-right">额度</span>
+      <span className="text-right">最近使用</span>
+      <span />
+      <span />
+    </div>
   );
 }

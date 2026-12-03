@@ -4,7 +4,8 @@ import { AnimatePresence, motion } from 'motion/react';
 import { CloseIcon, SearchIcon } from '@/components/ui/icons';
 
 import { KeyCard, type KeyRow } from '@/components/keys/KeyCard';
-import { ProviderRow, providerHost } from '@/components/keys/ProviderRow';
+import { ProviderRow, ProviderTableHeader, providerHost } from '@/components/keys/ProviderRow';
+import { JimengCliStatus } from '@/components/keys/JimengCliStatus';
 import { keyName, providerLabel } from '@/lib/providerLabels';
 import { normalizeComfyUrl, useComfyStatuses } from '@/lib/useComfyStatus';
 import { fetchGatewayMembers } from '@/api/gateway';
@@ -14,12 +15,16 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { KeyForm } from './KeyForm';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { errorText } from '@/lib/errorText';
-import { createJimengProvider, listKeys, deleteKey, patchKey } from '@/api/keys';
+import { createJimengProvider, listKeys, deleteKey, patchKey, fetchKeyHealth, fetchKeyBalance, getChatGPTSubscription, reportKeyHealth,
+  type KeyBalance, type ProviderHealth } from '@/api/keys';
+import { cliStatus, type CliStatus } from '@/api/jimengCli';
+import { compareProviders, providerStatus, type LiveProbe, type ProviderStatus } from '@/lib/providerStatus';
+import { testProviderConnection } from '@/lib/providerConnectionTest';
 import { fetchKeyLastUsed } from '@/api/usage';
 import type { KeyCreatePayload } from '@/api/keys';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { ProviderCatalogSection } from './ProviderCatalogSection';
-import { presetInitial, type ProviderPreset } from './providerPresets';
+import { PROVIDER_PRESETS, presetInitial, providerPresetId, type ProviderPreset } from './providerPresets';
 import { Button } from '@/components/ui/button';
 import { SwapLabel } from '@/components/ui/swap-label';
 import { notify } from '@/lib/notify';
@@ -62,6 +67,15 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
   const ime = useImeGuard();
   const [listMotion, setListMotion] = useState<'reveal' | 'instant'>('reveal');
   const [overdue, setOverdue] = useState<Set<string>>(new Set());
+  // 状态列的输入（SPEC A2–A4）：健康记录、额度、没存密钥的供应商、订阅与即梦 CLI 的实时探测。
+  const [health, setHealth] = useState<Record<string, ProviderHealth>>({});
+  const [balances, setBalances] = useState<Record<string, KeyBalance | null>>({});
+  const [balanceRefreshing, setBalanceRefreshing] = useState<Set<string>>(new Set());
+  const [checking, setChecking] = useState<Set<string>>(new Set());
+  const [missingKey, setMissingKey] = useState<Set<string>>(new Set());
+  const [chatgptLive, setChatgptLive] = useState<LiveProbe>();
+  const [jimengLive, setJimengLive] = useState<LiveProbe>();
+  const [showAdd, setShowAdd] = useState(false);
   const [pending, setPending] = useState<Set<string>>(new Set());
   const [failedTicks, setFailedTicks] = useState<Record<string, number>>({});
   // 按加载时的启用状态分组：页面内刚关掉的行留在原位，开关点完不会跳走。
@@ -96,15 +110,23 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
     try {
       // 「最近使用」只是辅助列：读不到时显示「—」，不挡住供应商列表本身。
       const none: Record<string, string> = {};
-      const [resp, lastUsed, statuses] = await Promise.all([
+      const [resp, lastUsed, statuses, records] = await Promise.all([
         listKeys(),
         embedded ? fetchKeyLastUsed().catch(() => none) : none,
         embedded ? fetchGatewayMembers().catch(() => null) : null,
+        // 健康记录读不到时一律「未检测」，不挡列表。
+        embedded ? fetchKeyHealth().catch(() => ({})) : {},
       ]);
       setOverdue(new Set(statuses?.members.filter(member => member.reason === 'insufficient_balance').map(member => member.alias)));
-      const rows = resp.keys
-        .map((k) => toKeyRow({ ...k, last_used_at: lastUsed[k.alias] ?? null }))
-        .sort((a, b) => Number(b.provider === 'atelier') - Number(a.provider === 'atelier'));
+      setHealth(records);
+      setMissingKey(new Set(resp.keys.filter(key => !key.access_key).map(key => key.alias)));
+      const rows = resp.keys.map((k) => toKeyRow({ ...k, last_used_at: lastUsed[k.alias] ?? null }));
+      if (embedded) {
+        // 额度、订阅与即梦 CLI 各自到了再补进对应行；单家失败显示「—」或「未检测」。
+        for (const row of rows) loadBalance(row.alias);
+        if (rows.some(row => row.provider === 'chatgpt')) void probeChatgpt();
+        if (rows.some(row => row.provider === 'jimeng_cli')) void probeJimeng();
+      }
       setListMotion('reveal');
       setKeys(rows);
       setClosedAliases(new Set(rows.filter(row => !row.enabled).map(row => row.alias)));
@@ -126,6 +148,49 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
     deepLinkOpened.current = true;
     openEdit(target);
   }, [keys]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function loadBalance(alias: string, refresh = false) {
+    if (refresh) setBalanceRefreshing(current => new Set(current).add(alias));
+    void fetchKeyBalance(alias, refresh)
+      .then(balance => setBalances(current => ({ ...current, [alias]: balance })))
+      .catch(() => { if (!refresh) setBalances(current => ({ ...current, [alias]: null })); })
+      .finally(() => { if (refresh) setBalanceRefreshing(current => { const next = new Set(current); next.delete(alias); return next; }); });
+  }
+  async function probeChatgpt(): Promise<LiveProbe> {
+    const probe: LiveProbe = await getChatGPTSubscription()
+      .then(sub => sub.available ? { state: 'ok' as const } : { state: 'logged_out' as const })
+      .catch(e => ({ state: 'down' as const, error: errorText(e) }));
+    setChatgptLive(probe);
+    return probe;
+  }
+  async function probeJimeng(refresh = false): Promise<LiveProbe> {
+    const probe = await cliStatus(refresh).then(jimengProbe).catch(e => ({ state: 'down' as const, error: errorText(e) }));
+    setJimengLive(probe);
+    return probe;
+  }
+  /** 「重新检测」：订阅、即梦 CLI 重新探测，其余做一次测试连接；结果记进健康记录。 */
+  const retest = async (key: KeyRow) => {
+    setChecking(current => new Set(current).add(key.alias));
+    try {
+      let ok: boolean;
+      let error: string | null;
+      if (key.provider === 'chatgpt' || key.provider === 'jimeng_cli') {
+        const probe = key.provider === 'chatgpt' ? await probeChatgpt() : await probeJimeng(true);
+        ok = probe.state === 'ok';
+        error = probe.state === 'logged_out' || probe.state === 'down' ? probe.error ?? null : null;
+      } else {
+        const preset = PROVIDER_PRESETS.find(item => item.id === providerPresetId(key));
+        const result = await testProviderConnection({ alias: key.alias, provider: key.provider,
+          baseUrl: key.base_url?.trim() || preset?.defaultBaseUrl || '', textProtocol: key.text_protocol ?? null });
+        ok = result.ok;
+        error = result.ok ? null : result.message;
+      }
+      setHealth(current => ({ ...current, [key.alias]: { at: new Date().toISOString(), ok, source: 'test', error } }));
+      void reportKeyHealth(key.alias, { ok, error }).catch(() => undefined);
+    } finally {
+      setChecking(current => { const next = new Set(current); next.delete(key.alias); return next; });
+    }
+  };
 
   const onSaved = (alias: string) => {
     window.dispatchEvent(new Event(KEYS_CHANGED_EVENT));
@@ -161,7 +226,7 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
   };
 
   const closeForm = () => {
-    if (editingKey?.provider === 'comfyui') void refresh();
+    if (editingKey?.provider === 'comfyui' || editingKey?.provider === 'jimeng_cli') void refresh();
     setShowForm(false);
     setEditingKey(null);
     setFormPreset(null);
@@ -188,8 +253,22 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
     : [];
   const { statuses: comfyStatuses } = useComfyStatuses(comfyUrls);
 
+  const liveFor = (key: KeyRow): LiveProbe | undefined => {
+    if (key.provider === 'chatgpt') return chatgptLive;
+    if (key.provider === 'jimeng_cli') return jimengLive;
+    if (key.provider !== 'comfyui' || key.enabled === false) return undefined;
+    const comfy = comfyStatuses[normalizeComfyUrl(key.base_url)] ?? 'checking';
+    return comfy === 'running' ? { state: 'ok' } : comfy === 'stopped' ? { state: 'down' } : { state: 'checking' };
+  };
+  const statusOf = (key: KeyRow): ProviderStatus => providerStatus({ provider: key.provider, base_url: key.base_url,
+    keyMissing: missingKey.has(key.alias), live: liveFor(key), overdue: overdue.has(key.alias),
+    balance: balances[key.alias], health: health[key.alias] });
+  const statuses = new Map(keys.map(key => [key.alias, statusOf(key)]));
+  const sortKey = (key: KeyRow) => ({ name: keyName(key), lastUsed: key.last_used_at ?? null, status: statuses.get(key.alias)!.value });
   const filteredKeys = keys.filter(key => [key.alias, key.display_name ?? '', providerLabel(key.provider, key.alias),
-    key.provider === 'custom' ? '自定义' : '', providerHost(key)].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+    key.provider === 'custom' ? '自定义' : '', providerHost(key),
+    ...(key.models ?? []).flatMap(model => [model.id, model.name])].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+    .sort((a, b) => compareProviders(sortKey(a), sortKey(b)));
   const activeKeys = filteredKeys.filter(key => !closedAliases.has(key.alias));
   const closedKeys = filteredKeys.filter(key => closedAliases.has(key.alias));
   const closedOpen = showClosed;
@@ -202,11 +281,13 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
     setQuery(next);
   };
   const providerRow = (key: KeyRow) => <ProviderRow key={key.alias} row={key} saved={savedAlias === key.alias}
-    overdue={overdue.has(key.alias)} pending={pending.has(key.alias)}
+    status={statuses.get(key.alias)!} balance={balances[key.alias]}
+    checking={checking.has(key.alias)} balanceRefreshing={balanceRefreshing.has(key.alias)}
+    pending={pending.has(key.alias)}
     failedTick={failedTicks[key.alias] ?? 0}
     animateHeight={animateRows}
-    comfyStatus={key.provider === 'comfyui' && key.enabled !== false ? (comfyStatuses[normalizeComfyUrl(key.base_url)] ?? 'checking') : undefined}
-    onModels={models => setKeys(rows => rows.map(row => row.alias === key.alias ? { ...row, models } : row))}
+    onRetest={() => { void retest(key); }}
+    onRefreshBalance={() => loadBalance(key.alias, true)}
     onToggle={enabled => { void toggleKey(key, enabled); }}
     onEdit={() => openEdit(key)} />;
 
@@ -264,6 +345,9 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
                 )}
               </AnimatePresence>
             </InputGroup>
+          ) : null}
+          {embedded ? (
+            <Button variant="default" type="button" onClick={() => setShowAdd(true)}>添加供应商</Button>
           ) : (
             <Button variant="default" type="button" onClick={openCreate}>
               + 新建供应商
@@ -293,7 +377,7 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
                 {keys.length === 0 ? (
                   embedded ? (
                     <div className="content-swap-in flex flex-wrap items-center justify-between gap-3 px-4 py-4 text-sm text-muted-foreground">
-                      <span>还没有配置供应商，在下方选择一个开始接入</span>
+                      <span>还没有配置供应商</span>
                       <Button variant="outline" size="sm" type="button" onClick={() => openOnboarding('providers')}>引导配置</Button>
                     </div>
                   ) : (
@@ -304,11 +388,14 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
                 ) : (
                   <div className="divide-y divide-border">
                     {embedded ? (
+                      <>
+                      <ProviderTableHeader />
                       <ul aria-label="供应商列表" className="divide-y divide-border">
                         <AnimatePresence initial={false}>
                           {activeKeys.map(providerRow)}
                         </AnimatePresence>
                       </ul>
+                      </>
                     ) : (
                       <>{keyRows}</>
                     )}
@@ -318,15 +405,16 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
             )}
             {embedded && (
               <Collapse open={closedKeys.length > 0}>
-                <section aria-label="已关闭的供应商分组">
+                <section aria-label="已停用的供应商分组">
                   <Disclosure
                     open={closedOpen}
                     onOpenChange={setShowClosed}
                     triggerClassName="py-1 text-xs font-medium text-muted-foreground hover:text-foreground"
-                    summary={<>已关闭的供应商<span className="ml-1 tabular-nums">{closedKeys.length}</span></>}
+                    summary={<>已停用<span className="ml-1 tabular-nums">{closedKeys.length}</span></>}
                   >
                     <div className="mt-2 overflow-hidden rounded-xl border border-border bg-card/60">
-                      <ul aria-label="已关闭的供应商" className="divide-y divide-border">
+                      <ProviderTableHeader />
+                      <ul aria-label="已停用的供应商" className="divide-y divide-border">
                         <AnimatePresence initial={false}>
                           {closedKeys.map(providerRow)}
                         </AnimatePresence>
@@ -337,8 +425,16 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
               </Collapse>
             )}
           </div>
-          {embedded && <ProviderCatalogSection keys={keys} query={query} onSelect={openPreset} />}
         </div>
+      )}
+
+      {embedded && (
+        <Dialog open={showAdd} onOpenChange={setShowAdd}>
+          <DialogContent className="max-w-2xl">
+            <DialogHeader><DialogTitle>添加供应商</DialogTitle></DialogHeader>
+            <ProviderCatalogSection keys={keys} query="" inDialog onSelect={preset => { setShowAdd(false); openPreset(preset); }} />
+          </DialogContent>
+        </Dialog>
       )}
 
       {formView?.editing?.provider === 'jimeng_cli' ? (
@@ -346,7 +442,9 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
           {/* 唯一的按钮是「删除供应商」：初始焦点放在弹窗本身，回车不会误删 */}
           <DialogContent onOpenAutoFocus={event => { event.preventDefault(); (event.currentTarget as HTMLElement).focus(); }}>
             <DialogHeader><DialogTitle>{keyName(formView.editing)}</DialogTitle></DialogHeader>
-            <ul>{formView.editing.models?.map(model => <li key={model.id}>{model.name || model.id}</li>)}</ul>
+            <JimengCliStatus onModels={models => setKeys(rows => rows.map(row => row.provider === 'jimeng_cli' ? { ...row, models } : row))} />
+            {/* 登录后拉回的模型写进列表的行；弹窗按 alias 读最新的那份。 */}
+            <ul>{(keys.find(key => key.alias === formView.editing!.alias) ?? formView.editing).models?.map(model => <li key={model.id}>{model.name || model.id}</li>)}</ul>
             <DialogFooter><Button variant="outline" onClick={() => setDeleting({ row: formView.editing!, fromForm: true })}>删除供应商</Button></DialogFooter>
           </DialogContent>
         </Dialog>
@@ -416,6 +514,12 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
       {deleteDialog}
     </div>
   );
+}
+
+function jimengProbe(status: CliStatus): LiveProbe {
+  if (!status.installed) return { state: 'down', error: status.error ?? '未安装' };
+  if (status.error) return { state: 'down', error: status.error };
+  return status.logged_in ? { state: 'ok' } : { state: 'logged_out' };
 }
 
 function toKeyRow(k: {

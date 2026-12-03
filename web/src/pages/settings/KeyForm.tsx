@@ -23,7 +23,7 @@ import { MOTION_DURATION, MOTION_EASE, MOTION_SPRING, motionAvailable, prefersRe
 import { AnimatePresence, motion } from 'motion/react';
 import { cn } from '@/lib/utils';
 
-import { PROVIDER_PRESETS, providerPresetId, type ProviderKind } from './providerPresets';
+import { PROVIDER_KIND_LABELS, PROVIDER_PRESETS, providerPresetId } from './providerPresets';
 import { aliasTaken, defaultAliasBase, nextFreeAlias, type FormIssue, toIssue } from './keyFormNaming';
 import { DiagnosticsExport } from './DiagnosticsExport';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
@@ -37,14 +37,6 @@ import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 const GATEWAY_PROVIDER = 'atelier';
 
-const KIND_LABELS: Record<ProviderKind, string> = {
-  official: '官方',
-  relay: '中转',
-  custom: '自定义',
-  team: '团队网关',
-  subscription: '订阅',
-  local: '本机',
-};
 
 const providerByValue = (value: string) =>
   PROVIDER_PRESETS.find((preset) => preset.id === value) ?? PROVIDER_PRESETS[0];
@@ -863,7 +855,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
             <Select value={activePresetId} disabled={saving || fetching || testing || connecting} onValueChange={changeProvider}>
               <SelectTrigger id="key-provider"><SelectValue /></SelectTrigger>
               <SelectContent>
-                {PROVIDER_PRESETS.map(p => <SelectItem key={p.id} value={p.id}>{p.kind === 'team' ? p.label : `${p.label} · ${KIND_LABELS[p.kind]}`}</SelectItem>)}
+                {PROVIDER_PRESETS.map(p => <SelectItem key={p.id} value={p.id}>{p.kind === 'team' ? p.label : `${p.label} · ${PROVIDER_KIND_LABELS[p.kind]}`}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>}

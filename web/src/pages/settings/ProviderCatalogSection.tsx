@@ -41,9 +41,11 @@ export interface ProviderCatalogSectionProps {
   /** 页面顶部「查找供应商」的查找词：同时筛已配置列表和这里的可添加目录。 */
   query: string;
   onSelect: (preset: ProviderPreset) => void;
+  /** 放在「添加供应商」弹窗里：标题由弹窗给，去掉分隔线与本节标题。 */
+  inDialog?: boolean;
 }
 
-export function ProviderCatalogSection({ keys, query, onSelect }: ProviderCatalogSectionProps) {
+export function ProviderCatalogSection({ keys, query, onSelect, inDialog = false }: ProviderCatalogSectionProps) {
   const [catalogMotion, setCatalogMotion] = useState<'reveal' | 'instant'>('reveal');
   const [subscription, setSubscription] = useState<ChatGPTSubscriptionStatus | null>(null);
   const [subscriptionError, setSubscriptionError] = useState<string | null>(null);
@@ -107,9 +109,9 @@ export function ProviderCatalogSection({ keys, query, onSelect }: ProviderCatalo
   const reduced = prefersReducedMotion();
 
   return (
-    <section aria-label="添加供应商" className="space-y-6 border-t border-border pt-7">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-sm font-medium text-foreground">添加供应商</h2>
+    <section aria-label="添加供应商" className={inDialog ? 'space-y-6' : 'space-y-6 border-t border-border pt-7'}>
+      <div className={`flex flex-wrap items-center gap-3 ${inDialog ? 'justify-end' : 'justify-between'}`}>
+        {!inDialog && <h2 className="text-sm font-medium text-foreground">添加供应商</h2>}
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" type="button" className="px-3" onClick={() => onSelect(CUSTOM_PRESET)}>
             <AddIcon size="sm" aria-hidden />自定义供应商

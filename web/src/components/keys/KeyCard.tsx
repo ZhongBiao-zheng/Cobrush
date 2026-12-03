@@ -17,6 +17,7 @@ export interface KeyRow {
     modality?: 'text' | 'image' | 'video' | 'audio' | null;
     protocol?: string | null;
     input_modalities?: Array<'text' | 'image' | 'video' | 'audio'>;
+    retired_interface?: boolean;
   }[];
   homepage_url?: string | null;
   docs_url?: string | null;
