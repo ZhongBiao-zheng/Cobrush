@@ -665,7 +665,8 @@ def render(
     _publish_actual_n(params_in, wanted, len(paths))
     if params_in is not None and len(task_costs) == len(task_ids):
         total = sum(task_costs)
-        if math.isfinite(total) and not (should_cancel and should_cancel()):
+        # 上游已 SUCCESS 并扣费：画师在下载时停止也照记，用量页按「已停止但实际扣费」计入。
+        if math.isfinite(total):
             params_in["actual_cost_cny"] = round(total, 6)
             if persist:
                 persist()

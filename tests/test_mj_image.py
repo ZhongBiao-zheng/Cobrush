@@ -926,12 +926,13 @@ def test_v1_unsuccessful_order_does_not_record_usage(v1_key, tmp_path, monkeypat
     assert "actual_cost_cny" not in params
 
 
-def test_v1_cancel_during_download_does_not_record_cost(v1_key, mj_success, tmp_path, monkeypatch):
+def test_v1_cancel_during_download_still_records_charged_cost(v1_key, mj_success, tmp_path, monkeypatch):
+    # 上游 SUCCESS 时已扣费；下载期间停止不改变已花的钱。
     images = mj_success["image_urls"]
     calls = _wire_usage(monkeypatch, images, {"one": [_FakeResp(200, mj_success)]})
     params = {}
     _render(tmp_path, params=params, should_cancel=lambda: images[-1] in calls)
-    assert "actual_cost_cny" not in params
+    assert params["actual_cost_cny"] == mj_success["usage"]["amount"]
 
 
 def test_legacy_success_ignores_usage(mj_key, tmp_path, monkeypatch):
