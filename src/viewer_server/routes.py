@@ -1269,6 +1269,11 @@ def _stamp_text_protocol(text_protocol: str | None, modalities: list[str],
     ]
 
 
+def _reject_3d_models(models: list[keys.ModelSpec] | None) -> None:
+    if models and any(_is_3d_model_id(model.id) for model in models):
+        raise HTTPException(422, "当前不支持 3D 生成")
+
+
 def _sync_new_model_prices(provider: str, base_url: str | None = None) -> None:
     """新加的 TokenDance / Tuzi 模型（Tuzi 还有新填的计费分组）不等下一轮全量同步，后台补拉价格，
     模型菜单与估价马上可用。"""
@@ -1315,6 +1320,7 @@ def _provider_config_io(*, read_only: bool = False):
 @router.post("/keys", status_code=201)
 def create_key(payload: _KeyCreatePayload) -> dict:
     from datetime import datetime, timezone
+    _reject_3d_models(payload.models)
     if payload.provider == "jimeng_cli":
         if (payload.auth_source != "dreamina-cli" or payload.access_key or payload.secret_key
                 or payload.base_url or payload.billing_group or payload.models):
@@ -1398,6 +1404,7 @@ def get_provider_balance(alias: str, refresh: bool = False) -> dict:
 
 @router.patch("/keys/{alias}")
 def patch_key_endpoint(alias: str, payload: _KeyPatchPayload) -> dict:
+    _reject_3d_models(payload.models)
     patch_data = {k: v for k, v in payload.model_dump().items() if v is not None}
     with _provider_config_io():
         stored = keys.find_by_alias(alias)
@@ -1577,7 +1584,7 @@ class _ModelsPreviewPayload(BaseModel):
     text_protocol: str | None = None
 
 
-# 模型分类：text / image / video / audio / unknown / excluded。
+# 模型分类：text / image / video / audio / 3d / unknown / excluded。
 #
 # excluded 是**唯一**授权丢弃的类别：上游明确标注了协议，且全部都不能生成四模态内容。
 # 判不出来一律 unknown 留在列表里让画师自己确认 —— 协议词汇是各厂自造的（同一份词元跳动
@@ -1598,7 +1605,7 @@ _AUDIO_ID_HINTS = (
     "tts", "speech", "text-to-speech",
     "music", "song", "bgm", "suno", "udio", "mureka", "flowmusic", "seed-audio",
 )
-# 3D 生成（hunyuan3d、tripo-*、meshy-6-text-to-3d）：本机做不了，与 embeddings 一样归 excluded。
+# 3D 生成（hunyuan3d、tripo-*、meshy-6-text-to-3d）在预览中单列，本机暂不支持生成。
 _3D_ID_PATTERN = re.compile(r"3d(?![a-z0-9])|(?<![a-z0-9])(?:tripo|meshy|rodin|trellis)(?![a-z0-9])")
 # MiniMax H 系列是视频（MiniMax-H3、minimax-h3-ow-t2v）；M 系列是对话，见 _TEXT_ID_PATTERN。
 _VIDEO_ID_PATTERN = re.compile(r"(?<![a-z0-9])(?:minimax-h\d|veo\d)")
@@ -1652,8 +1659,12 @@ def _id_hits(mid: str, hints: tuple[str, ...]) -> bool:
     return any(re.search(rf"(?<![a-z0-9]){re.escape(h)}(?![a-z0-9])", mid) for h in hints)
 
 
+def _is_3d_model_id(model_id: str) -> bool:
+    return _3D_ID_PATTERN.search(model_id.lower()) is not None
+
+
 def _classify_model(item: dict) -> str:
-    """返回四种可生成模态、unknown 或 excluded。"""
+    """返回四种可生成模态、3d、unknown 或 excluded。"""
     protocols = [str(p).lower() for p in (item.get("supported_protocols") or [])]
     if any(h in p for p in protocols for h in _PROTOCOL_IMAGE_HINTS):
         return "image"
@@ -1712,8 +1723,8 @@ def _classify_model(item: dict) -> str:
     # 独立 id，但不能单独生成，必须排在视频词之前（mj_fast_video 是对已有图的动作）。
     if image_family(mid) == "midjourney":
         return "image" if is_midjourney_entry(mid) else "excluded"
-    if _3D_ID_PATTERN.search(mid):
-        return "excluded"
+    if _is_3d_model_id(mid):
+        return "3d"
     if _id_hits(mid, ("image",)) and not _id_hits(mid, _VIDEO_TASK_HINTS):
         return "image"
     if _id_hits(mid, _VIDEO_ID_HINTS) or _VIDEO_ID_PATTERN.search(mid):

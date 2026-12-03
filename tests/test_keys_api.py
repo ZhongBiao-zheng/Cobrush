@@ -283,6 +283,29 @@ def test_create_duplicate_alias_409(client):
     assert r.status_code == 409
 
 
+def test_create_and_patch_reject_3d_models(client):
+    payload = _make_payload()
+    models = [*payload["models"], {"id": "Meshy-6", "name": "Custom", "modality": "image"}]
+    created = client.post("/api/keys", json={**payload, "models": models})
+    assert created.status_code == 422
+    assert created.json()["detail"] == "当前不支持 3D 生成"
+    assert keys.find_by_alias("lov") is None
+
+    assert client.post("/api/keys", json=payload).status_code == 201
+    patched = client.patch("/api/keys/lov", json={"models": models})
+    assert patched.status_code == 422
+    assert patched.json()["detail"] == "当前不支持 3D 生成"
+    assert [m.id for m in keys.find_by_alias("lov").models] == payload["models"]
+
+
+def test_stored_3d_model_survives_unrelated_patch(client):
+    assert client.post("/api/keys", json=_make_payload()).status_code == 201
+    keys.patch_key("lov", {"models": [{"id": "hunyuan3d", "name": "Legacy"}]})
+    assert client.patch("/api/keys/lov", json={"notes": "updated"}).status_code == 200
+    [stored] = client.get("/api/keys").json()["keys"]
+    assert [m["id"] for m in stored["models"]] == ["hunyuan3d"]
+
+
 def test_patch_key_updates_notes(client):
     client.post("/api/keys", json=_make_payload())
     r = client.patch("/api/keys/lov", json={"notes": "updated"})
@@ -574,6 +597,12 @@ def test_classify_model_keeps_only_midjourney_entry_as_image():
             == "excluded", mid
 
 
+@pytest.mark.parametrize("mid", ["tripo-v2", "meshy-6", "rodin", "trellis", "hunyuan3d", "xxx-3d"])
+def test_classify_model_recognizes_3d_ids(mid):
+    from viewer_server.routes import _classify_model
+    assert _classify_model({"id": mid}) == "3d"
+
+
 def test_classify_model_recognizes_relay_conversation_families():
     """Tuzi 上标注「文本」+ OpenAI 对话接口、却因 id 词表缺失落进未识别的家族。"""
     from viewer_server.routes import _classify_model
@@ -628,6 +657,27 @@ def test_models_preview_include_all_is_the_escape_hatch(tmp_path, monkeypatch):
     body = _preview_with_upstream(client, rows, include_all=True).json()
     assert [m["id"] for m in body["models"]] == ["glm-4.7"]
     assert body["excluded"] == 0
+
+
+@pytest.mark.parametrize("include_all", [False, True])
+def test_models_preview_lists_3d_models_by_id_and_pricing_tag(client, monkeypatch, include_all):
+    from viewer_server import new_api_site
+
+    rows = [
+        {"id": "tripo-v2", "supported_endpoint_types": [], "supported_protocols": ["mesh:generate"]},
+        {"id": "sculpt-v1", "supported_endpoint_types": []},
+    ]
+    site_data = {"/api/status": {}, "/api/pricing": [{"model_name": "sculpt-v1", "tags": "3d,image"}]}
+    monkeypatch.setattr(new_api_site, "_get_data", lambda base, path, timeout: site_data[path])
+    response = _preview_with_upstream(client, rows, provider="custom", base_url="https://relay.test/v1",
+                                      include_all=include_all)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["total"] == 2
+    assert body["excluded"] == 0
+    assert [(m["id"], m["category"], m["modality"], m["protocol"]) for m in body["models"]] == [
+        ("tripo-v2", "3d", None, "mesh:generate"), ("sculpt-v1", "3d", None, None),
+    ]
 
 
 def test_models_preview_dedupes_upstream_ids(tmp_path, monkeypatch):

@@ -20,7 +20,7 @@ _TAG_CATEGORIES = {
     "image": "image", "生图": "image", "图像": "image", "图片": "image", "图像生成": "image",
     "video": "video", "视频": "video", "视频生成": "video",
     "audio": "audio", "music": "audio", "音频": "audio", "音乐": "audio",
-    "3d": "excluded", "embedding": "excluded", "embeddings": "excluded", "向量": "excluded",
+    "3d": "3d", "embedding": "excluded", "embeddings": "excluded", "向量": "excluded",
     "rerank": "excluded",
 }
 
@@ -56,7 +56,7 @@ def supports_mj_v1(base_url: str) -> bool:
 
 
 def pricing_categories(base_url: str) -> dict[str, str]:
-    """模型 id → 分类（text / image / video / audio / excluded），只含标签认得出的模型。"""
+    """模型 id → 分类（text / image / video / audio / 3d / excluded），只含标签认得出的模型。"""
     rows = _get_data(base_url, "/api/pricing", PRICING_TIMEOUT)
     if not isinstance(rows, list):
         return {}
