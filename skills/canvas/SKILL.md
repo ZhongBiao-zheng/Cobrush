@@ -83,11 +83,6 @@ triggers:
 
 完整大图、拖动排版、定稿由用户在浏览器画布完成，本 Skill 不代选。
 
-## 自定义模型接口
-
-用户要接自定义 HTTP 接口时，先用 `atelier_protocol_manual` 读模板说明，再用 `atelier_protocol_validate` 干跑 JSON 模板，根据 issues 修正。
-校验通过后把 JSON 交给用户在设置页保存。两项工具都不发送厂商请求。
-
 ## 收尾（七件套，实质推进后）
 
 ```text

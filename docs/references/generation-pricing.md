@@ -126,7 +126,7 @@ HK caller保留模型ID，仅传递支持的quality与归一化尺寸，未把Na
 
 ## 文本按 token：2026-11-18 起
 
-只用于局域网网关的文本 / Agent 转发与主机本机的结构化文本调用（AI 帮我配置、分镜解析）。按实际服务的成员 KEY 计价，入口 `generation_pricing.estimate_text_cost_cny(..., key=)`。
+只用于局域网网关的文本 / Agent 转发与主机本机的结构化文本调用（分镜解析）。按实际服务的成员 KEY 计价，入口 `generation_pricing.estimate_text_cost_cny(..., key=)`。
 2026-11-18 每家两次 `max_tokens=16` 的付费小测（共约 0.003 元），用密钥读回逐条账单核对；记录在本地 `.scratch/team-reliability/PAID-TEXT-PRICING.md`。
 
 - **Tuzi**：`quota = (输入 − 缓存命中 + 缓存命中 × cache_ratio + 输出 × completion_ratio) × model_ratio`，取整；500000 quota = 1 美元，再乘 `usd_exchange_rate`。

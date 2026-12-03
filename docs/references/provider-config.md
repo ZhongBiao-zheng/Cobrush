@@ -12,11 +12,7 @@
 
 ### models-preview 契约（前后端唯一形状来源）
 
-请求：`{ alias?, provider?, base_url?, access_key?, include_all?, protocol_id? }`。
-带 `protocol_id`（自定义接口目录发现，ADR-0036）时改按该模板的 `catalog` 发一次 GET：只限 custom 供应商，
-模板缺失或没写 `catalog` 返回 422；鉴权、出站检查、不跟随重定向与自定义接口执行器一致，响应 ≤2 MB、
-超时 20 秒、条目 ≤2000；分类先看 `catalog.kind.map`，未命中再走下面的分类瀑布；响应多 `discovered: true`，
-行的 `protocol` 恒为 null，绑定由前端「启用所选」时按最终分类做。目录里的价格字段不读。
+请求字段为 `{ alias?, provider?, base_url?, access_key?, include_all?, text_protocol? }`。
 **安全边界**：传了 `alias` 而不带 `access_key` 时会取出存储的**明文密钥**，所以此时请求体里的
 `base_url` 只允许与存储值同 host（换域名要自带密钥）——否则等于让调用方指定「把密钥发到哪」。
 
@@ -430,7 +426,6 @@ caller `callers/ark_speech.py`。
 
 ```
 图片 dispatch：
-  provider custom 且 ModelSpec.protocol == "declarative" → declarative.render_image（自定义接口，ADR-0036）
   provider openrouter                      → openrouter_image.render（专用 /images，回 b64_json）
   provider openai/seedream/tokendance/custom → openai_image.render
     protocol == "ark"（词元跳动的 seedream 系）→ {gateway}/ark/v3/images/generations
@@ -438,7 +433,6 @@ caller `callers/ark_speech.py`。
     HK 上的非 gpt-image / nano-banana 族      → 回落 /chat/completions 抽图
 
 视频 dispatch_video：按 ModelSpec.protocol 查 VIDEO_ADAPTERS，八个协议
-  declarative → declarative.render_video（自定义接口，只允许 provider=custom）
   seedance   → volcengine_video   （Ark 直连 / 词元跳动改写任务 URL）
   dashscope  → happyhorse_video   （阿里百炼 / 词元跳动转发）
   kling      → kling_video        （HK 聚合旧版接口，挂站点根）
@@ -453,26 +447,6 @@ caller `callers/ark_speech.py`。
 `minimax-h3`、可灵特效 / 数字人 / TTS）目前仍可被勾选保存，要到真出图时才报错。
 
 帧语义（前端→caller）：双帧 = firstlast、仅首 = first、仅尾 = last、全空 = 文生视频；多余图片作 `reference_image`。
-
-## 自定义接口（ADR-0036）
-
-用户在设置里写一份接口模板（`.config/http-protocols/<id>.json`），自定义供应商的模型绑定后由
-`callers/declarative.py` 执行，不需要写 caller。契约与字段见 `docs/api-contract.md`「自定义接口」。
-
-| 项 | 规则 |
-|---|---|
-| 请求目标 | 模板只写相对路径，拼在供应商 `base_url` 后；拼接后核对源未变。`base_url` 允许本机 / 局域网，拒绝链路本地（含 IPv4 映射写法）、本服务端口与局域网网关端口 |
-| 鉴权 | `bearer` / `header` / `query` / `none`；密钥只在 keys.json。query 鉴权的报错文本与异常链里密钥一律遮掉 |
-| 重试 | 同步模板：只对「请求没送达」与 502/503/504 重试。异步模板（带 `poll`）的提交：只对没送达重试，5xx 与其余不确定结局按「提交结果未确认」处理（ADR-0036 2026-11-19 修订）。响应头一旦到达，读体阶段任何失败都当场致命 |
-| 重定向 | 提交与轮询都不跟随，3xx 当失败 |
-| 轮询 | 复用 `video_poll.poll_responses`（`follow_redirects=False`、`max_bytes` 流式上限）；任务号先落盘再轮询；404 视为「还查不到」继续等，窗口到期图片任务保留可续查 |
-| 结果下载 | 只放行公网地址或与 `base_url` 同源；按校验过的 IP 建连；走代理 / Fake-IP 时不做 IP 固定，且不读 netrc 等环境凭据 |
-| 参考图 | `encode`：data_url / base64 / file（multipart）/ url（经对象存储中转成 24 小时签名直链；未配置 OSS 时保存模板即报错） |
-| 上限 | 提交响应 64 MB、轮询响应 2 MB、单图 50 MB、视频 1 GB；结果超过 8 个报错 |
-| 计价 | 一律未计价；不与内置渠道同名模型合组；经网关发布时只给成员能力快照，设了金额上限的网关密钥不可用 |
-| AI 帮我配置 | 编辑弹窗里粘贴文档 / 公网网址，用已启用的对话模型起草模板（计费，每次点击记一条用量，直连重发按 ADR-0044）；只起草不保存，密钥不进提示词，结果走同一套校验；用量里归「接口配置」 |
-| 目录发现 | 模板可选 `catalog`：`models-preview` 带 `protocol_id` 时按它发一次 GET 列模型；界面标「已发现不代表可用」，分类可改，分类与模板一致的行自动绑定；价格字段不读 |
-| 不支持 | 局部编辑 / 扩图（runner 明确拒绝）、签名、多步上传、回调、二进制响应、参考视频 / 音频 |
 
 ## 官方能力 vs 当前实装差距
 

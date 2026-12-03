@@ -99,7 +99,7 @@ AUTO不承诺跟随参考图，不能据固定像素估价；保留真实账单�
 - `GET /gateway/v1/tasks/{id}/extras/{i}` → 编辑过程图；layer_result 为无路径的图层元数据，图层产物不按 n 截断。
 - 视频上游订单号/提交诊断仅存在网关；已获订单号或提交未确认后禁止换供应商重发。
 - 任务只对创建它的密钥可见（其他密钥 404）；已结束的任务与文件自创建起保留 24 小时，没结束的（排队、执行、待续查）不清理。
-- 网关重启（2026-11-18 起）：从没发给上游的排队任务继续排队；执行中且有能续查订单的任务（Tuzi 异步图片、自定义接口异步、EvoLink MJ、MJ 任务代理、音潮音乐）改回排队，`phase="resuming"`，只用原来那一家凭已存订单轮询，不换家、不重新提交，出错按 `unconfirmed` 失败；其余执行中任务判 `unconfirmed` 失败、扣 0。续查任务在结束前一直占着额度预占，结束后按原结算规则扣费。续查状态存在任务文件的 `resume_params`。
+- 网关重启（2026-11-18 起）：从没发给上游的排队任务继续排队；执行中且有能续查订单的任务（Tuzi 异步图片、EvoLink MJ、MJ 任务代理、音潮音乐）改回排队，`phase="resuming"`，只用原来那一家凭已存订单轮询，不换家、不重新提交，出错按 `unconfirmed` 失败；其余执行中任务判 `unconfirmed` 失败、扣 0。续查任务在结束前一直占着额度预占，结束后按原结算规则扣费。续查状态存在任务文件的 `resume_params`。
 - 视频续查（2026-11-19 起，逐协议接入）：视频 caller 每提交一单就回报续查状态（`on_resume_state`），网关存进 `resume_params.video` =
   `{protocol, tasks: [{id, poll_url?, url?}], sent?, act?, url?}`；续查时把它作为 `resume_video` 交回 caller，只轮询这些订单、不提交、不重新上传素材。
   已接入：EvoLink 可灵视频（`sent` 为提交时的回显过滤集合，原样存下，因为重建请求会重新上传、得到不同地址）、OpenRouter 视频
@@ -371,7 +371,7 @@ OpenRouter 的 `/images` 描述符没有该参数故不给开关，「自动」�
 
 Midjourney 的 `mj_sref`、`mj_cref`、`mj_oref` 均为图片路径数组（每组最多 4 张），分别归属风格、角色、Omni 语义槽；垫图仍写入通用的 `reference_images`。编号式风格参考写入 `mj_sref_code`（只存数字），它与图片式 `mj_sref` 互斥且优先级更高。个性化 Profile code/ID 写入 `mj_profile`（1–64 位 ASCII 字母或数字），caller 统一拼为 `--profile <value>`。Web 创建 job，caller 只负责校验结构化参数、把本地路径转公网 URL 并拼接对应 flag。
 
-`namespace` 含 studio / canvas / assist：前两者分别落在 `studio/<job_id>/` 和 `canvases/<canvas_project_id>/outputs/<job_id>/`，canvas 任务必须带项目与冻结执行上下文；assist 是「AI 帮我配置」的对话调用记录（`kind=text`、无产物、直接写成终态），只进用量（类别「接口配置」），不进创作台、画布与模型耗时统计。
+`namespace` 含 studio / canvas / assist：前两者分别落在 `studio/<job_id>/` 和 `canvases/<canvas_project_id>/outputs/<job_id>/`，canvas 任务必须带项目与冻结执行上下文；assist 是分镜解析等辅助对话调用记录（`kind=text`、无产物、直接写成终态），只进用量，不进创作台、画布与模型耗时统计。
 
 ## 端点
 
@@ -540,7 +540,7 @@ sequence，只保存可见消息、reasoning summary、稳定 node/version 引�
 
 `POST .../agent/sessions/{session_id}/messages` 在该阶段接受新消息（202）。服务端先结束上一轮的等待，将旧轮收为 `idle`，再开始新轮。创作台已受理的 `client_message_id` 重发仍返回原会话。等待回执增加 `{detached: true, note, runs: {<id>: {status} | {lookup_error}}}`，创作台用 job_id、画布用 run_id。已提交的生成保留原回执、任务归属及计费，未结束的任务标为 `running` 并计入旧轮 `turn_result.running`。转后台不触发模型修复或重新提交。思考、提交和待确认期间发新消息仍返回 409。`/cancel` 和重启恢复沿用原语义。
 
-两端 `list_models` 图片行的 `capabilities.ratio` 和 `capabilities.resolution` 为渠道支持的字符串数组，无可选值时为 null；声明式模型沿用模板的选项。创作台生成用 `params.ratio`（例如 `"9:16"`）及可选的 `params.resolution`，数量放在生成项顶层 `count`。比例无效的工具错误列出可选值，未开放的参数报告字段名。
+两端 `list_models` 图片行的 `capabilities.ratio` 和 `capabilities.resolution` 为渠道支持的字符串数组，无可选值时为 null。创作台生成用 `params.ratio`（例如 `"9:16"`）及可选的 `params.resolution`，数量放在生成项顶层 `count`。比例无效的工具错误列出可选值，未开放的参数报告字段名。
 
 Agent 每次调对话模型都在 `.runtime/agent-usage/YYYY-MM.jsonl` 追加一行
 `{ time, project_id, session_id, alias, model, provider, source, input_tokens, output_tokens, cached_tokens, cache_write_tokens, cache_reported, cacheable_tokens?, cost_cny, cost_source }`（只有统计字段，不记提示词与对话内容），
@@ -1356,32 +1356,13 @@ timeout_seconds`；超时默认 1800 秒，允许 1–86400 秒。inspect 不写
   音乐字段：`lyrics`（≤5000 字，不填由模型作词）、`instrumental`、`n`（1–2）、`music_tracks`（厂商回报的每首 `{title, lyric}`，顺序同 `output_paths`）。
 - `provider_task_protocol` 新增 `yinchao`：音潮任务号先落盘再轮询，服务重启后凭它续查（画布与创作台）。
 - 能力表 `src/character_workflow/data/audio_caps.json` 前后端共用：协议 → 族（speech / music）、音色、语速范围、格式、上限。
-  可执行协议：`openai-speech`、`minimax-t2a`、`ark-tts`、`yinchao-song`、`declarative`（音频模板）。
+  可执行协议：`openai-speech`、`minimax-t2a`、`ark-tts`、`yinchao-song`。
 - 画布生成偏好 `generation_defaults` 新增 `music` 槽位，`params` 只收 `instrumental`；`audio` 槽位是语音，`voice` 为 1–200 字的字符串。
 - 局域网网关音频任务参数白名单：`voice / speed / response_format / instructions / lyrics / instrumental`，首数走任务的 `n`。
 
-## 自定义接口（ADR-0036）
+## 供应商模型可用性与手设单价
 
-自定义供应商（`provider=custom`）下的模型可绑定一份接口模板，由通用执行器发请求；已登记模型不变。
-音频模板（`kind=audio`，2026-11-15）：`declared` 另含 `family / voices / custom_voice / speeds / formats / max_chars / lyrics / instrumental`；
-`result.body = "binary"`（仅音频同步接口）表示响应体即音频，`result.hex` 读 hex 编码的音频。规则见 ADR-0036「2026-11-15 修订」。
-
-- ModelSpec / KeyModel 新增可选 `declarative_id: string | null`（null 不序列化），配合
-  `protocol = "declarative"`。只在 `POST/PATCH /api/keys` 校验：供应商必须是 custom、模板存在、
-  模型 modality 与模板 kind 一致（未标注时按 kind 补齐）。
-- `GET /api/keys` 对绑定模型额外返回只读 `declared`：
-  `{available, error, name, kind, ratios, resolutions, durations, max_count, reference_images, frames}`。
-  模板缺失或损坏时只有 `{available: false, error, name: null}`，模型不可选。控件只显示非 null 的项。
-- `JobParams.provider_task_protocol` 新增 `declarative`：异步模板的任务号先落盘再轮询，
-  创作台图片任务可续查；画布与 Tuzi 异步一致，停止等待后落 FAILED。
-- 估价恒为 null（未计价），两端估价器在 `protocol == "declarative"` 时直接返回。
-- 路由 id 为 `declarative:<模板 id>:<模型 id>`，不与内置渠道合组。
-- 局域网网关（批次 4）：模板可用的路由照常发布。`/gateway/v1/models` 对这类路由多给只读 `declared`（能力，
-  不含模板正文、模板 id、路径与鉴权），成员快照的 `base_url` 置空；模板损坏 / 被删 / 解绑时路由从
-  成员列表、提交校验、`/api/gateway/options`、`/gateway/v1/admin/options` 同时消失。未计价路由对所有网关密钥可见、可用
-  （2026-11-18 起，含设了金额上限的密钥）；密钥任一限额窗口「已用 + 预占 ≥ 上限」后，受理一律 429，
-  包括未计价与扣 0 的渠道和文本。接入端把 `declared` 存进 `ModelSpec.declared_snapshot`（null 不序列化），
-  `GET /api/keys` 以 `declared` 返回。任务状态里未计价任务的 `charged_cny` 为 null，两侧用量都计入「未计价」。
+- `GET /api/keys` 的旧模型行可带只读 `retired_interface: true`。模型菜单、路由和生成入口跳过这些行。保存该供应商时丢弃这些行。
 - 主机手设单价（2026-11-18）：`ModelSpec.per_call_cny`（元 / 次，0–10000，null 不序列化）只在没有同步价时
   用于估价（本机任务、模型菜单、网关受理预占与结算），同步价优先；按「每次调用」计，不乘张数。`GET /api/keys`
   对「至少有一种参数组合拿不到同步价」的模型给只读 `unpriced: true`（定价的不出现该字段；局域网 Atelier 供应商不给），
@@ -1389,62 +1370,10 @@ timeout_seconds`；超时默认 1800 秒，允许 1–86400 秒。inspect 不写
   （模型声明支持时）/ 生成音频，图片带参考图 / 图片编辑 / 图层拆分（模型支持时）；分辨率与时长不枚举。音频取单价，
   文本按 1000 / 1000 token 估一次（2026-11-19，第 5 批 5-5）。
 - 文本模型手设单价（2026-11-19）：`ModelSpec.input_cny_per_m` / `output_cny_per_m`（元 / 百万 token，0–10000，
-  null 不序列化），两个都填才生效，只在没有同步价时用；网关文本中转受理预占与结算、本机「AI 帮我配置」与分镜解析的
+  null 不序列化），两个都填才生效，只在没有同步价时用；网关文本中转受理预占与结算、本机分镜解析的
   花费都按它算（`generation_pricing.estimate_text_cost_cny` 一处兜底）。结算来源记 `price_table`：成功才扣，失败扣 0；
   上游没回用量（`usage_missing`）扣 0。文本模型不用 `per_call_cny`。
   接入端：网关失败任务若 `charged_cny > 0`，任务错误末尾附「（已扣 ¥x：上游已对完成的部分收费）」。
-
-模板（版本 1，Pydantic `http_protocol_schema.HttpProtocol` ↔ TS `web/src/schema/httpProtocols.ts`，
-共用夹具 `tests/fixtures/http_protocol_cases.json`）：
-
-| 字段 | 说明 |
-| --- | --- |
-| `version` | 只接受 `1` |
-| `name` / `kind` | 显示名（≤60）/ `image` \| `video` |
-| `auth` | `{type: bearer\|header\|query\|none, name?, prefix?}`；header / query 需要 name |
-| `submit` | `{path, format: json\|multipart, headers?, body}`；path 为以 `/` 开头的相对路径，只能内插 `${model}` |
-| `inputs.images` | `{max: 1–16, encode: data_url\|base64\|file\|url}`；file 只用于 multipart 顶层字段；url 经对象存储中转成 24 小时签名直链，未配置 OSS 时保存与 validate 报错 |
-| `options` | `{ratio?, resolution?, duration?, count: 1–4}`；用到对应占位符必须列出可选值 |
-| `derive` | `{名称: {from: 占位符 \| [两个占位符], map}}`；两个来源的键用 `@` 连接，须覆盖全部组合 |
-| `result` | `{urls: [路径], base64: [路径], error?}`；同步时至少一个取值路径 |
-| `poll` | `{path, method: GET\|POST, body?, task_id, status, success, failure, interval_seconds: 1–60, timeout_seconds: 30–3600, result}` |
-| `catalog` | 可选，目录发现：`{path, items?, id?: "id", name?, kind?: {field, map}}`；path 为静态相对路径（不能用占位符），items / id / name / kind.field 为取值路径，map 的值只能是 `image\|video\|text\|audio\|excluded`。由 `POST /api/keys/models-preview` 的 `protocol_id` 使用，只发一次 GET，价格字段不读 |
-
-占位符：整值 `"$name"` 保留类型、取不到值时删除所在键；字符串内插写 `${name}`；字面量 `$` 写 `$$`。
-内置名：`prompt model n ratio resolution images image`，视频另有 `duration durationText firstFrame lastFrame`，
-轮询另有 `taskId`。取值路径为点分，`*` 遍历数组，数字为下标。单份 ≤64 KB、嵌套 ≤12 层、数组 ≤64 项。
-multipart 里的数组值展开成同名重复字段。
-
-执行：同步用 (30s, 300s) 超时，只对未送达与 502/503/504 重试；响应头到达后读体失败当场致命（请求可能已执行）。
-异步（带 `poll`）的提交按统一判据（`callers/task_submission.py`）：只对未送达自动重试；5xx、重试用尽仍连不上、
-读体失败、响应不是 JSON、取不到任务号都按「提交结果未确认」处理（`DeclarativeUnconfirmed`，不重发、不换家；
-经网关时 `error_kind=unconfirmed`、扣 0）。
-报错为 `custom api <状态码>: <厂商文字>`；query 鉴权的密钥不进报错文本与异常链。提交与轮询都不跟随重定向。
-轮询遇 404 视为还查不到、继续等。结果下载只允许公网地址或与 base_url 同源；提交响应 ≤64 MB、
-轮询响应 ≤2 MB（流式强制）、单张图片 ≤50 MB、视频 ≤1 GB、结果超过 8 个报错。
-局部编辑 / 扩图对自定义接口由 runner 明确拒绝。不支持的情况见 ADR-0036。
-
-本机管理接口（本机会话 + 管理权限，未挂载到网关）：
-
-| 方法 | 路径 | 内容 |
-| --- | --- | --- |
-| GET | `/api/http-protocols` | `{protocols: [{id,name,kind,available,error,declared,catalog,used_by:[{alias,model}]}]}`；`catalog` 为模板是否写了目录 |
-| GET | `/api/http-protocols/{id}` | 同上一行的条目 + `document` |
-| POST | `/api/http-protocols` | `{document}` → 201；校验失败 422 `{message, code: "PROTOCOL_INVALID"}` |
-| PUT | `/api/http-protocols/{id}` | `{document}`；仍被绑定时改 kind 返回 409 |
-| DELETE | `/api/http-protocols/{id}` | 204；仍被绑定返回 409 |
-| POST | `/api/http-protocols/validate` | `{document, base_url?, model?}` → `{valid, issues:[{path,message}], declared, preview}`；不写盘、不发请求，预览里密钥为 `***` |
-| GET | `/api/http-protocols/assist/models` | 「AI 帮我配置」可用的对话模型：`{models:[{alias, model_id, name, max_cost_cny}]}`（启用的文本模型；`max_cost_cny` 按资料上限估，无价格为 null） |
-| POST | `/api/http-protocols/assist` | 计费调用：`{kind, alias, model_id, text?, urls?≤3}` → `{document, notices, usage:{input_tokens, output_tokens, cost_cny, job_id}}`。只起草不保存；不收供应商密钥；网址走出站检查（只放行公网，≤2 MB，只收 html / plain / markdown / json）；资料单份 ≤60K、合计 ≤120K 字符；资料与输出里有明确密钥特征的值替换为 `<redacted>`，长串只提示；输出只保留模板顶层字段，`version` / `kind` 强制覆盖；请求不带 tools，直连重发按 ADR-0044，`max_tokens` 4096；抓取失败在调用前报错（502，不计费），模型失败 502、输出不是 JSON 422（都已记账）；后两种的 `detail` 为 `{message, code: "ASSIST_FAILED", raw}`：`message` 是中文原因（欠费 / 密钥或权限 / 限流 / 超时 / 连不上），`raw` 是遮掉密钥的上游原文 |
-
-接入说明唯一来源是 `src/character_workflow/data/http_protocol_manual.md`：自定义接口编辑弹窗的「复制接入说明」整份复制（前端构建时 `?raw` 内联同一文件；浏览器不让写剪贴板时下载为 `.md`），「AI 帮我配置」的提示词只取其中「模板规范（版本 1）」一节。改模板规则时改这一份。
-
-Agent 侧（Canvas MCP，ADR-0036，只认 Agent 会话、不挂项目；本机页面会话 403 `CAPABILITY_DENIED`，无会话 401）：
-
-| 方法 | 路径 | 说明 |
-|---|---|---|
-| POST | `/api/canvas-agent/protocol-manual` | `{}` → `{markdown}`：接入说明全文 |
-| POST | `/api/canvas-agent/protocol-validate` | `{document}`（请求上限 200 KB，超出 413 `CONTENT_TOO_LARGE`；模板本身上限仍是 64 KB，超出时 `valid:false`）→ 与 `POST /api/http-protocols/validate` 同形状；预览用占位服务地址与 `model-id`；名字在 MCP 适配器禁止字段名单里的字段（`Authorization` 头、请求体或请求头里的 `api_key` / `access_key` 等，不分大小写）从预览里拿掉，路径列在该次调用的 `hidden_fields`（如 `headers.Authorization`、`body.api_key`）；查询串鉴权在 `url` 里，不受影响。不写盘、不发请求、不读已有模板与密钥 |
 
 ## 对话模型协议（ADR-0044）
 
@@ -1455,7 +1384,7 @@ Agent 侧（Canvas MCP，ADR-0036，只认 Agent 会话、不挂项目；本机�
 - `KeySpec` / `KeyCreatePayload` 新增可选 `text_protocol`（`openai-chat` / `openai-responses` / `anthropic-messages` /
   `gemini-generate-content`，
   null 不序列化 = 自动）。只在 `POST/PATCH /api/keys` 校验：取值必须在上表里、供应商必须是 custom，否则 422。选了具体接口时，
-  写入时把这把 KEY 的文本模型（`declarative` 除外）的 `protocol` 都改成它；PATCH 显式传 null 改回自动，各模型协议不动。
+  写入时把这把 KEY 的文本模型的 `protocol` 都改成它；PATCH 显式传 null 改回自动，各模型协议不动。
 - `POST /api/keys/models-preview` 新增可选 `text_protocol`（不传时用已存的）。为 `anthropic-messages` 时改为
   `GET {根}/v1/models?limit=1000` + `x-api-key` + `anthropic-version`，不跟随重定向；文本模型的 `protocol` 返回
   `anthropic-messages`，`capabilities.image_input` 映射到 `input_modalities`。上游只声明 `anthropic:messages` 的模型
@@ -1481,7 +1410,7 @@ Agent 侧（Canvas MCP，ADR-0036，只认 Agent 会话、不挂项目；本机�
   - 用它构造 Agent 时报 422 `MODEL_UNAVAILABLE`，说明原因与改法。
     - 选了具体接口时不识别，响应里没有 `detected`。
     - 不跟随重定向的请求遇到 3xx 也按失败处理（502）。
-- 一次性文本调用（画布文本节点、AI 帮我配置、分镜解析、分类）按模型协议发请求；Anthropic 走 `POST {根}/v1/messages`，
+- 一次性文本调用（画布文本节点、分镜解析、分类）按模型协议发请求；Anthropic 走 `POST {根}/v1/messages`，
   Gemini 走 `POST {根}/v1beta/models/{id}:generateContent`，
   响应转回 Chat 形状，用量按「含缓存的总输入」归一。协议选错时 `job.error` / 失败原因提示到供应商里改「对话接口」，不自动换协议重试。
 - `GET /api/canvas/agent/models` 先返回本地已启用的对话模型与已缓存的能力。若 `refresh_pending: true`，客户端继续读一次 `?wait=true`，等待同一次上游探测后更新列表。最终响应含 `refresh_pending: false`；供应商失败按别名列入 `errors`。
@@ -1499,7 +1428,7 @@ Agent 侧（Canvas MCP，ADR-0036，只认 Agent 会话、不挂项目；本机�
 - 只在 `POST/PATCH /api/keys` 写入边界校验；`file:` 引用的文件写入时必须存在，否则 422。读盘不校验：文件后来不在（手改配置、拷贝 keys.json 给同事、清理竞态）时 `/api/keys` 照常返回，界面退回首字母。
 - `GET /api/provider-icons/{sha}`：sha 只收 64 位小写十六进制；只读 `<data_root>/.config/provider-icons/<sha>.png`；`image/png`、`nosniff`、`private, max-age=31536000, immutable`。不存在或不合规为 404。本地会话可读（网站会话也可读，模型菜单显示）；网关应用不挂这条路由。
 - `POST /api/provider-icons`（multipart，字段 `file`，单文件）：校验、重新编码、落盘，返回 `{icon: "file:<sha256>"}`；不改任何 KEY，由表单保存时写进 `icon`。超过 1 MiB 为 413；SVG、HTML、伪装扩展名、截断、边长超过 2048 或长宽比超过 256:1 为 422。`detail` 只有一句原因：`图片超过 1 MB`、`图片尺寸超过 2048×2048`、`图片长宽比过大`、`不支持这种图片格式`、`图片无法识别`。属于供应商管理，只给本机页面。
-- `POST /api/provider-icons/fetch` `{url}`：按网址取站点图标，返回 `{icon}`，同样不改 KEY。全部请求走 `outbound_guard.fetch_bounded`：只 http(s)、不带鉴权头与 Cookie、重定向最多 3 次且逐跳重查，15 秒总时限对每个请求的读取也生效（上游慢速滴流时按时结束）。地址检查：没有配代理时按 DNS 解析结果只连公网地址，并按校验过的 IP 建连；配了代理时交给代理解析，字面量私网 IP 与本机域名仍拒绝，用户亲手填的首个地址按 ADR-0036 既有规则，重定向目标与页面里解析出的候选只放行 https。首个地址按 1 MiB 读：本身是图片时直接用（超过 1 MiB 即失败）；是页面时读到上限为止，取前 512 KiB 解析 `<link rel=icon|apple-touch-icon>`，相对路径与 `<base>` 按重定向后的最终地址解析，按声明尺寸从大到小，再试 `/favicon.ico`；最多 4 个候选、每个 ≤1 MiB，主机名畸形、非图片响应、超限的候选跳过。请求一律带 `Accept-Encoding: identity`，上游仍回压缩内容时这个地址按不可用处理、不解压。读超时、半途断开、坏的分块都按连接失败；候选出错换下一个。网址超过 2048 字符回 `网址过长`。失败为 422，`detail` 只有一句原因：`不能使用本机或内网地址`、`没有找到图标`、`连接失败`、`网址过长`，或上传那一套；预料之外的异常记日志（带异常类型）后回 `连接失败`（上传回 `图片无法识别`），不出现英文的 500。属于供应商管理，只给本机页面。
+- `POST /api/provider-icons/fetch` `{url}`：按网址取站点图标，返回 `{icon}`，同样不改 KEY。全部请求走 `outbound_guard.fetch_bounded`：只 http(s)、不带鉴权头与 Cookie、重定向最多 3 次且逐跳重查，15 秒总时限对每个请求的读取也生效（上游慢速滴流时按时结束）。地址检查：没有配代理时按 DNS 解析结果只连公网地址，并按校验过的 IP 建连；配了代理时交给代理解析，字面量私网 IP 与本机域名仍拒绝，用户填写的首个地址允许 http 或 https，重定向目标与页面里解析出的候选只放行 https。首个地址按 1 MiB 读：本身是图片时直接用（超过 1 MiB 即失败）；是页面时读到上限为止，取前 512 KiB 解析 `<link rel=icon|apple-touch-icon>`，相对路径与 `<base>` 按重定向后的最终地址解析，按声明尺寸从大到小，再试 `/favicon.ico`；最多 4 个候选、每个 ≤1 MiB，主机名畸形、非图片响应、超限的候选跳过。请求一律带 `Accept-Encoding: identity`，上游仍回压缩内容时这个地址按不可用处理、不解压。读超时、半途断开、坏的分块都按连接失败；候选出错换下一个。网址超过 2048 字符回 `网址过长`。失败为 422，`detail` 只有一句原因：`不能使用本机或内网地址`、`没有找到图标`、`连接失败`、`网址过长`，或上传那一套；预料之外的异常记日志（带异常类型）后回 `连接失败`（上传回 `图片无法识别`），不出现英文的 500。属于供应商管理，只给本机页面。
 - 局域网网关 `GET /gateway/v1/models` 的成员新增可选 `icon`，只在主机为该 KEY 选了内置品牌时出现（`brand:<id>`）；上传的图片（`file:`）是主机本地文件，不下发。成员端在读网关快照时（`atelier_gateway.gateway_models`）只留合法的 `brand:<id>`，其余（含非字符串）按没有处理，不让整次同步失败；`ViaMember` 不加读盘校验。
 - `KeySpec` / `KeyPatchPayload` 新增可选 `display_name`：界面显示的供应商名称；`alias` 仍是身份键，不能改。PATCH 时去首尾空白，超过 80 字为 422，空串或与 alias 相同按 null 存（显示 alias）；不传 = 不改。为 null 时不写盘。画布 Agent 对话模型列表的行只在设了显示名时带 `display_name`；`GET /api/models` 的路由成员、`GET /api/gateway/options` 的供应商、`GET /api/canvas/agent/generation-models` 的行同样只在设了时带（这三处的勾选、排序、偏好仍按 alias 提交；`/gateway/v1/*` 不带）。
 - `POST /api/keys/models-preview` 的 `detected` 新增 `site_name`：模型列表识别为 New API 时取站点公开 `/api/status` 的 `system_name`，新建自定义供应商用它作默认名称；拿不到为 null。
@@ -1625,7 +1554,7 @@ Agent 侧（Canvas MCP，ADR-0036，只认 Agent 会话、不挂项目；本机�
 ### 生成草稿（P4）与首尾帧补间（`plugins/frames`，F3）
 
 - 新能力 `generation.draft`（批准弹窗短语「准备生成任务」，「?」里说明「你点生成后才会计费」）。服务端模块 `ctx.create_generation_draft(prompt, first_node_id, last_node_id, title)` 用变更集一次提交：`add_surface`（video）+ `set_draft`（`frame_mode: "firstlast"` 加模型默认参数）+ 两条带 `slot` 的 `connect`。不创建 Job，不请求厂商。
-- 模型选择：画布视频默认偏好里指定了供应商与模型且该模型能做首尾帧时用它，否则按供应商顺序（默认供应商在前）取第一个能做首尾帧的视频模型。能做首尾帧的判定与参数取自 `video_caps.first_last_video_defaults`，只覆盖前后端判断一致的协议：Seedance（1.0 最短 2 秒、比例取最接近首帧的固定比例；1.5 与 2.x 最短 4 秒、`adaptive`；均 480p、`watermark: false`）、可灵旧接口（5 秒、最接近的比例）、可灵 3/4 系（`max_frames == 2` 的型号，最短时长与最低分辨率）。其余协议（HappyHorse、OpenRouter、自定义接口等）不替用户选。
+- 模型选择：画布视频默认偏好里指定了供应商与模型且该模型能做首尾帧时用它，否则按供应商顺序（默认供应商在前）取第一个能做首尾帧的视频模型。能做首尾帧的判定与参数取自 `video_caps.first_last_video_defaults`，只覆盖前后端判断一致的协议：Seedance（1.0 最短 2 秒、比例取最接近首帧的固定比例；1.5 与 2.x 最短 4 秒、`adaptive`；均 480p、`watermark: false`）、可灵旧接口（5 秒、最接近的比例）、可灵 3/4 系（`max_frames == 2` 的型号，最短时长与最低分辨率）。其余协议（HappyHorse、OpenRouter 等）不替用户选。
 - 补间节点路由 `POST /tween_draft`（写，参数 `pair`、`prompt`）：对帧序列里第 `pair` 与 `pair+1` 帧建草稿，返回 `create_generation_draft` 的结果。
 
 ### 像素化插件（`plugins/pixel`，X1）
@@ -1680,7 +1609,7 @@ Agent 侧（Canvas MCP，ADR-0036，只认 Agent 会话、不挂项目；本机�
 
 创作台工具 `search_history(query?, kind?, limit=8)` 按提示词子串匹配（忽略大小写），kind 可选 image 或 video，limit 为 1–12。返回 `{jobs, attach_images}`，按提交时间从新到旧，仅包含本对话已完成且仍有产物的任务。默认对话含未指定会话的普通模式记录。每行含 `number, job_id, kind, prompt, model, submitted_at, from_agent, outputs`，有记录时附 `ratio` 和 `size`。prompt 最多 200 字，outputs 的 `media_ref` 形如 `output:<job_id>:<稳定序号>`，跳过已删除的单张。每行第一个产物参与编号联系表，视频取代表帧。模型通过 `read_media` 细看或用 media_ref 作生成参考。`search_library` 查询已定稿参考库。
 
-Studio Job 的 API 投影提供可选只读字段 `studio_agent_session_id` 与 `studio_agent_turn_id`。只有 studio 命名空间可有会话关联，turn_id 必须随 session_id。关联保存在 Job 文件的 `params._studio_agent` 扩展中，旧版可读取和回写同一任务文件。会话字段为空的 Job 省略此扩展。Agent 提交时写入会话与轮次，手动再次生成时按当次请求确定会话归属。生成用的参考媒体复制到 `.runtime/uploads` 后登记在普通 JobParams 中。每个生成项创建一个 Job，count 存入 n。批次 1–20 项，每项最多 4 份，声明式视频只支持 1 条。视频按实际提交条数乘单价估价，超出协议上限的请求在审批前退回。批次按规范化后的参考和控制参数估价，超过阈值先确认。同一轮内模型复用生成调用 ID 时，相同参数重放复用原 Job；更改生成参数产生新请求，重新估价并应用当前确认规则。提交期间部分成功的任务保留。
+Studio Job 的 API 投影提供可选只读字段 `studio_agent_session_id` 与 `studio_agent_turn_id`。只有 studio 命名空间可有会话关联，turn_id 必须随 session_id。关联保存在 Job 文件的 `params._studio_agent` 扩展中，旧版可读取和回写同一任务文件。会话字段为空的 Job 省略此扩展。Agent 提交时写入会话与轮次，手动再次生成时按当次请求确定会话归属。生成用的参考媒体复制到 `.runtime/uploads` 后登记在普通 JobParams 中。每个生成项创建一个 Job，count 存入 n。批次 1–20 项，每项最多 4 份。视频按实际提交条数乘单价估价，超出协议上限的请求在审批前退回。批次按规范化后的参考和控制参数估价，超过阈值先确认。同一轮内模型复用生成调用 ID 时，相同参数重放复用原 Job；更改生成参数产生新请求，重新估价并应用当前确认规则。提交期间部分成功的任务保留。
 
 对话模型用量沿用 `.runtime/agent-usage/YYYY-MM.jsonl`。Studio 请求、待结算项和主机结算行都标记 `workspace=studio`、`project_id=null`，网关调用标记为 `studio:<session_id>:<revision>`。缺少 workspace 的旧行属于画布。读取单个 Studio 会话只结算该工作区、该会话的用量。
 

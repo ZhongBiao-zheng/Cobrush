@@ -16,7 +16,7 @@ Gemini 兼容、One API / New API 等等，还要有检测协议」。方案与�
   `lib/llm_protocols`；能不能调用只有一个判据：`openai_text.text_callable`。前端不抄协议表，读服务端给的
   `text_unsupported`（只在不能调用时出现，`/api/keys` 的模型与 `/api/models` 的路由成员都带）。
 - **内部统一用 OpenAI Chat Completions 的请求 / 响应形状**，发请求前、收响应后按协议转换（`llm_protocols.anthropic`
-  的 `to_upstream` / `from_upstream`）。同一份转换给三处用：一次性文本调用（画布文本节点、AI 帮我配置、分镜解析、
+  的 `to_upstream` / `from_upstream`）。同一份转换给三处用：一次性文本调用（画布文本节点、分镜解析、
   分类）、内置 Agent（第 2 批：给 `AsyncOpenAI` 换一个做转换的 transport，SDK 不变）、局域网网关主机端（第 4 批）。
   不引入 LiteLLM 等转换库：依赖大，2026 年其 PyPI 包两次被投毒，且网关与一次性调用仍要自己的转换。
 - **Agent 的转换在 HTTP 层**（第 2 批）：`llm_protocols.transport.ProtocolTransport` 装进 `AsyncOpenAI` 的
@@ -93,11 +93,6 @@ Gemini 兼容、One API / New API 等等，还要有检测协议」。方案与�
     - 手动选了 Gemini（`KeySpec.text_protocol`）或官方地址照常可用；一次性文本调用不受影响。
     - 判据只在 `detect.agent_tools_unverified` 一处：Agent 列表、`build_agent`、`/api/keys` 模型上的 `agent_unverified` 标记（表单据此在模型行显示「不进 Agent」）都读它。
     - 官方域名与地址识别用同一个 `detect.GOOGLE_HOST`。
-
-## 与自定义接口（ADR-0036）的分工
-
-对话类协议（本 ADR）由代码实现几种标准协议；图片、视频、音频的任意 HTTP 接口仍由自定义接口模板描述。两者都落在
-`ModelSpec.protocol`，自定义接口不处理文本，文本模型不能绑定自定义接口。
 
 ## 不做
 
