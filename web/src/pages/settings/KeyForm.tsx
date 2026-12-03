@@ -1,4 +1,4 @@
-import { checkComfyUI } from '@/api/comfyui';
+import { isHttpUrl, reportConnectionResult, testProviderConnection } from '@/lib/providerConnectionTest';
 import { ComfyWorkflows } from './ComfyWorkflows';
 import { ProviderIconPicker } from '@/components/keys/ProviderIconPicker';
 import { defaultIconUrl, fetchProviderIcon } from '@/api/providerIcons';
@@ -51,9 +51,6 @@ const providerByValue = (value: string) =>
 
 const usesNamedAlias = (provider: string) => provider === 'custom' || provider === 'comfyui' || provider === GATEWAY_PROVIDER;
 
-const isHttpUrl = (value: string) => {
-  try { return ['http:', 'https:'].includes(new URL(value).protocol); } catch { return false; }
-};
 
 /** 站点 = 请求地址的 origin。密钥只属于填它时的供应商与站点；地址还不完整时按原文比较。 */
 const siteOf = (value: string) => {
@@ -810,29 +807,24 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
     const run = ++listRun.current;
     setPendingRequest('test');
     setConnectionTest(null);
-    const started = performance.now();
-    try {
-      if (!isHttpUrl(fetchModelsBaseUrl)) throw new Error('请求地址要以 http:// 或 https:// 开头');
-      if (isComfy) {
-        const result = await checkComfyUI(baseUrl);
-        if (run !== listRun.current) return;
-        setConnectionTest({ ok: true, message: result.devices.map(device => `${device.name} · ${(device.vram_total / 1024 ** 3).toFixed(1)} GB`).join('、') || '已连接' });
-        return;
-      }
-      const remote = await previewModels({ alias: editing ? initial?.alias ?? null : null, provider,
-        base_url: fetchModelsBaseUrl, access_key: keyEdited ? accessKey.trim() : null,
-        include_all: false, text_protocol: textProtocol });
-      if (run !== listRun.current) return;
-      setDetected(remote.detected ?? null);
-      setConnectionTest({ ok: true, message: `可用 · ${Math.round(performance.now() - started)} ms` });
-      // 复用连接检测已经拿到的列表。
-      acceptPreview(remote, false);
-    } catch (error) {
-      if (run !== listRun.current) return;
-      const issue = toIssue(error);
-      setConnectionTest({ ok: false, message: issue.message, raw: issue.raw });
+    // 测的是已保存的连接（没改密钥和地址）时，结果记进供应商的健康记录。
+    const storedConnection = editing && initial?.alias && !keyEdited && baseUrl.trim() === (initial.base_url ?? '').trim();
+    const result = await testProviderConnection({ alias: editing ? initial?.alias ?? null : null, provider,
+      baseUrl: fetchModelsBaseUrl, accessKey: keyEdited ? accessKey.trim() : null, textProtocol });
+    if (storedConnection && initial?.alias) reportConnectionResult(initial.alias, result);
+    if (run !== listRun.current) return;
+    setPendingRequest(null);
+    if (!result.ok) {
+      setConnectionTest({ ok: false, message: result.message, raw: result.raw });
       if (provider === 'custom') setDetailsOpen(true);
-    } finally { if (run === listRun.current) setPendingRequest(null); }
+      return;
+    }
+    setConnectionTest({ ok: true, message: result.message });
+    if (result.preview) {
+      setDetected(result.preview.detected ?? null);
+      // 复用连接检测已经拿到的列表。
+      acceptPreview(result.preview, false);
+    }
   };
   // 有未保存的输入时点外面不关、Esc 先问（规格 2.1）；只有「取消」直接放弃。
   // 「显示密钥」取回的原值不算改动：按原来的掩码记入快照。
