@@ -17,7 +17,8 @@ def test_health_reader_recovers_per_alias():
     assert datetime.fromisoformat(valid["at"]).utcoffset() is not None
     path.write_text(json.dumps({"one": valid, "two": {**valid, "future": 1},
                                 "three": {"source": "test"}}), encoding="utf-8")
-    assert provider_health.read_all() == {"one": valid}
+    # 带未知字段的记录照常读出（去掉未知字段）；缺必需字段的丢弃。
+    assert provider_health.read_all() == {"one": valid, "two": valid}
 
 
 def test_concurrent_health_reports_keep_other_aliases():

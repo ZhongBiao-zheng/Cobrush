@@ -13,7 +13,8 @@ from .file_lock import file_lock
 
 
 class HealthRecord(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # 读旧版或新版写下的记录：不认识的字段丢掉，记录照常可用；写入边界在路由的请求模型上收紧。
+    model_config = ConfigDict(extra="ignore")
     at: datetime
     ok: StrictBool
     source: Literal["job", "test"]
