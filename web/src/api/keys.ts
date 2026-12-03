@@ -176,8 +176,6 @@ export interface ModelsPreview {
   total: number;
   /** 判定为「不可生成」而未返回的条数；include_all 下恒为 0。 */
   excluded: number;
-  /** 按自定义接口的目录发现（protocol_id）：发现不代表可用。 */
-  discovered?: boolean;
   /** 自定义供应商、对话接口为自动时的识别结果（ADR-0044 第 3 批）；不存进 KEY。 */
   detected?: { protocol: string | null; family: string; label: string | null; site_name?: string | null };
 }
@@ -189,8 +187,6 @@ export async function previewModels(payload: {
   access_key?: string | null;
   /** 逃生舱：连判定为不可生成的模型也一并返回。 */
   include_all?: boolean;
-  /** 按这份自定义接口的 catalog 发现模型（ADR-0036）。 */
-  protocol_id?: string | null;
   /** 表单上当前选的对话接口：Anthropic 按它的鉴权头列模型。 */
   text_protocol?: string | null;
 }): Promise<ModelsPreview> {
