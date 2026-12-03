@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { ProviderBrandIcon } from '@/components/ProviderBrandIcon';
 import { CheckIcon, ChevronRightIcon } from '@/components/ui/icons';
 import { Switch } from '@/components/ui/switch';
-import { providerLabel } from '@/lib/providerLabels';
+import { keyName, providerLabel } from '@/lib/providerLabels';
 import type { ComfyStatus } from '@/lib/useComfyStatus';
 import type { KeyRow } from './KeyCard';
 import { Hint } from '@/components/ui/tooltip';
@@ -57,7 +57,7 @@ export function ProviderRow({ row, onModels, overdue, pending, saved = false, fa
           : days === null || idle ? 'text-muted-foreground' : 'text-[color:var(--status-done)]';
   const used = row.last_used_at ? new Date(row.last_used_at) : null;
   const today = used?.toDateString() === new Date().toDateString();
-  const title = row.provider === 'chatgpt' ? vendor : row.alias;
+  const title = row.provider === 'chatgpt' ? vendor : keyName(row);
   const rawType = row.provider === 'custom' ? '自定义' : vendor;
   const showType = rawType.trim().toLowerCase() !== title.trim().toLowerCase();
   const host = providerHost(row);
@@ -86,7 +86,7 @@ export function ProviderRow({ row, onModels, overdue, pending, saved = false, fa
         <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary/50 text-xs font-medium transition-colors duration-150 group-hover/row:bg-secondary/80">
           <ProviderBrandIcon size="md" provider={row} />
         </span>
-        <Button variant="bare" type="button" aria-label={`编辑 ${row.alias}`} onClick={onEdit}
+        <Button variant="bare" type="button" aria-label={`编辑 ${keyName(row)}`} onClick={onEdit}
           className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
           <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
             <span className="truncate">{title}</span>
@@ -122,7 +122,7 @@ export function ProviderRow({ row, onModels, overdue, pending, saved = false, fa
           </span></Hint>
         </div>}
         <span ref={switchWrapRef} className="inline-flex">
-          <Switch size="sm" checked={enabled} aria-label={`启用 ${row.alias}`} onCheckedChange={onToggle} />
+          <Switch size="sm" checked={enabled} aria-label={`启用 ${keyName(row)}`} onCheckedChange={onToggle} />
         </span>
         {/* 纯装饰：键盘与读屏走左侧「编辑」按钮，不重复停一次。 */}
         <span aria-hidden onClick={onEdit}

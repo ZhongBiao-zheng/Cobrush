@@ -28,6 +28,8 @@ export interface KeyView {
   text_protocol?: string | null;
   /** 自定义图标（I1）：`brand:<id>` 或 `file:<sha256>`；没有 = 按默认规则。 */
   icon?: string | null;
+  /** 用户改的显示名；没有 = 显示 alias（alias 是身份键，不随改名变）。 */
+  display_name?: string | null;
 }
 
 export interface KeyCreatePayload {
@@ -50,6 +52,8 @@ export interface KeyCreatePayload {
   text_protocol?: string | null;
   /** 自定义图标；PATCH 传 null = 恢复默认。 */
   icon?: string | null;
+  /** 只用于 PATCH：显示名，null = 显示 alias。 */
+  display_name?: string | null;
 }
 
 export interface KeyModel {

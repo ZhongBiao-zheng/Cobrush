@@ -20,7 +20,7 @@ import { normalizeImagePixelSize } from '@/lib/studioSize';
 import { ImageSizeFields } from './ImageSizeFields';
 import { GptImage26Fields } from './GptImage26Fields';
 import { TransparentBackgroundField } from './TransparentBackgroundField';
-import { providerLabel } from '@/lib/providerLabels';
+import { keyName, providerLabel } from '@/lib/providerLabels';
 import { promptVariableError, promptVariableParts, readablePromptVariables, resolvePromptVariables } from '@/lib/promptVariables';
 import { focusEmptyVariable, syncVariableInput, variableInput, variablePromptNodes } from '@/lib/promptVariableEditor';
 import { maxReferenceImages } from '@/lib/referenceLimits';
@@ -156,7 +156,7 @@ const REF_HOVER_LIFT = -5;
 
 function providerName(provider?: KeyView) {
   if (!provider) return '未配置供应商';
-  return providerLabel(provider.provider, provider.alias);
+  return providerLabel(provider.provider, keyName(provider));
 }
 
 /** @引用的素材类目标签。契约（seedance 官方 / happyhorse [Image N]）按「类型 + 序号」指代素材。 */
@@ -1505,7 +1505,7 @@ export function PromptInput({
                     <ProviderBrandIcon provider={item} />
                     <span className="min-w-0">
                       <span className="block truncate text-sm font-medium">{providerName(item)}</span>
-                      <span className="block truncate text-xs text-muted-foreground">{isAutoProvider(item) ? '' : `${item.alias} · `}{item.models.length} 个模型</span>
+                      <span className="block truncate text-xs text-muted-foreground">{isAutoProvider(item) ? '' : `${keyName(item)} · `}{item.models.length} 个模型</span>
                     </span>
                   </Button>
                 ))}

@@ -1,3 +1,4 @@
+import { keyName } from '@/lib/providerLabels';
 import { WorkflowParameters } from '@/components/studio/WorkflowParameters';
 import { useVipResolutionFallback } from '@/lib/jimengVip';
 import type { WorkflowInput } from '@/api/keys';
@@ -719,5 +720,5 @@ function OptionGrid<T extends string>({
 }
 
 function groupLabel(key: KeyView) {
-  return isAutoProvider(key) ? '智能路由' : key.alias;
+  return isAutoProvider(key) ? '智能路由' : keyName(key);
 }

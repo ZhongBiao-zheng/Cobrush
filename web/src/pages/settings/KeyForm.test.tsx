@@ -70,7 +70,8 @@ describe('供应商弹窗', () => {
       base_url: 'https://example.com', access_key: 'sk...mask', enabled: false, models: [] }}
       onCreated={vi.fn()} onCancel={vi.fn()} />);
     expect(screen.getByRole('switch')).not.toBeChecked();
-    expect(screen.getByLabelText('名称')).toHaveAttribute('readonly');
+    // 编辑时名称可改，改的是显示名，alias 不变。
+    expect(screen.getByLabelText('名称')).not.toHaveAttribute('readonly');
     if (toggle) fireEvent.click(screen.getByRole('switch'));
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
     await waitFor(() => expect(patchKey).toHaveBeenCalledWith('custom-key', expect.objectContaining({ enabled: toggle, models: [] })));

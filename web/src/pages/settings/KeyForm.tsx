@@ -179,7 +179,8 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
   const listRun = useRef(0);
   const [connectionTest, setConnectionTest] = useState<{ ok: boolean; message: string; raw?: string | null } | null>(null);
   // 名称：没动过就跟着默认名走（预置名 / 地址识别出的品牌或 host / 网关名，被占用时自动编号，D15）；动过就用输入值。
-  const [aliasInput, setAliasInput] = useState(initial?.alias ?? initialPreset.label);
+  // 编辑时名称框改的是显示名（display_name），alias 是身份键不变。
+  const [aliasInput, setAliasInput] = useState(initial?.display_name?.trim() || (initial?.alias ?? initialPreset.label));
   const [aliasEdited, setAliasEdited] = useState(mode === 'edit');
   const takenAliases = useMemo(() => new Set(existingAliases ?? []), [existingAliases]);
   const [provider, setProvider] = useState(initial?.provider ?? initialPreset.value);
@@ -746,6 +747,9 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
         };
         if (textProtocol !== (initial.text_protocol ?? null)) patch.text_protocol = textProtocol;
         if (icon !== (initial.icon ?? null)) patch.icon = icon;
+        const nextName = displayAlias.trim();
+        const nextDisplayName = !nextName || nextName === initial.alias ? null : nextName;
+        if (nextDisplayName !== (initial.display_name ?? null)) patch.display_name = nextDisplayName;
         if (!keyEdited) delete patch.access_key;
         if (isComfy) delete patch.models;
         await patchKey(initial.alias, patch);
@@ -783,6 +787,8 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
     if (keyMissing) return isGateway ? '填写网关密钥' : '填写密钥';
     if (!editing && !displayAlias.trim()) return '填写名称';
     if (!editing && aliasTaken(submitAlias, takenAliases, reserved)) return `名称「${displayAlias.trim()}」已被使用`;
+    if (editing && aliasTaken(displayAlias, new Set([...takenAliases].filter(name =>
+      name !== initial?.alias && name !== initial?.display_name)))) return `名称「${displayAlias.trim()}」已被使用`;
     if (isGateway) {
       if (connecting) return null;
       if (gatewayInfo && gatewayModels.length === 0) return '这把密钥当前没有可用模型';
@@ -869,7 +875,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
     return () => window.clearTimeout(timer);
   }, [focusPriceModel]); // eslint-disable-line react-hooks/exhaustive-deps
   const typeDot = (modality?: ModelModality | null) => ({ image: 'bg-brand-2', video: 'bg-brand-3', text: 'bg-brand-4', audio: 'bg-muted-foreground' }[modality ?? 'image']);
-  const title = editing ? `编辑 ${initial?.alias && initial.alias !== provider ? initial.alias : (PROVIDER_PRESETS.find(p => p.value === provider)?.label ?? initial?.alias ?? '')}` : preset.label;
+  const title = editing ? `编辑 ${initial?.display_name?.trim() || (initial?.alias && initial.alias !== provider ? initial.alias : (PROVIDER_PRESETS.find(p => p.value === provider)?.label ?? initial?.alias ?? ''))}` : preset.label;
 
   return (
     <Dialog open={open} onOpenChange={next => { if (!next && !saving) onCancel(); }}>
@@ -895,7 +901,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
             {!compact && <>
               <Label htmlFor="key-provider-name" className="pt-2 text-xs text-muted-foreground">名称</Label>
               <Input id="key-provider-name" placeholder={autoAlias || (provider === 'custom' ? '例如：openrouter-image-main' : undefined)}
-                value={aliasEdited ? aliasInput : autoAlias} readOnly={editing || isSubscription} onPaste={pasteInvite}
+                value={aliasEdited ? aliasInput : autoAlias} readOnly={isSubscription} onPaste={pasteInvite}
                 onChange={e => { setAliasInput(e.target.value); setAliasEdited(true); }} />
             </>}
             {isGateway && <>

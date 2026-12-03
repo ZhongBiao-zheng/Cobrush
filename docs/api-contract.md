@@ -1493,6 +1493,8 @@ Agent 侧（Canvas MCP，ADR-0036，只认 Agent 会话、不挂项目；本机�
 - `POST /api/provider-icons`（multipart，字段 `file`，单文件）：校验、重新编码、落盘，返回 `{icon: "file:<sha256>"}`；不改任何 KEY，由表单保存时写进 `icon`。超过 1 MiB 为 413；SVG、HTML、伪装扩展名、截断、边长超过 2048 或长宽比超过 256:1 为 422。`detail` 只有一句原因：`图片超过 1 MB`、`图片尺寸超过 2048×2048`、`图片长宽比过大`、`不支持这种图片格式`、`图片无法识别`。属于供应商管理，只给本机页面。
 - `POST /api/provider-icons/fetch` `{url}`：按网址取站点图标，返回 `{icon}`，同样不改 KEY。全部请求走 `outbound_guard.fetch_bounded`：只 http(s)、不带鉴权头与 Cookie、重定向最多 3 次且逐跳重查，15 秒总时限对每个请求的读取也生效（上游慢速滴流时按时结束）。地址检查：没有配代理时按 DNS 解析结果只连公网地址，并按校验过的 IP 建连；配了代理时交给代理解析，字面量私网 IP 与本机域名仍拒绝，用户亲手填的首个地址按 ADR-0036 既有规则，重定向目标与页面里解析出的候选只放行 https。首个地址按 1 MiB 读：本身是图片时直接用（超过 1 MiB 即失败）；是页面时读到上限为止，取前 512 KiB 解析 `<link rel=icon|apple-touch-icon>`，相对路径与 `<base>` 按重定向后的最终地址解析，按声明尺寸从大到小，再试 `/favicon.ico`；最多 4 个候选、每个 ≤1 MiB，主机名畸形、非图片响应、超限的候选跳过。请求一律带 `Accept-Encoding: identity`，上游仍回压缩内容时这个地址按不可用处理、不解压。读超时、半途断开、坏的分块都按连接失败；候选出错换下一个。网址超过 2048 字符回 `网址过长`。失败为 422，`detail` 只有一句原因：`不能使用本机或内网地址`、`没有找到图标`、`连接失败`、`网址过长`，或上传那一套；预料之外的异常记日志（带异常类型）后回 `连接失败`（上传回 `图片无法识别`），不出现英文的 500。属于供应商管理，只给本机页面。
 - 局域网网关 `GET /gateway/v1/models` 的成员新增可选 `icon`，只在主机为该 KEY 选了内置品牌时出现（`brand:<id>`）；上传的图片（`file:`）是主机本地文件，不下发。成员端在读网关快照时（`atelier_gateway.gateway_models`）只留合法的 `brand:<id>`，其余（含非字符串）按没有处理，不让整次同步失败；`ViaMember` 不加读盘校验。
+- `KeySpec` / `KeyPatchPayload` 新增可选 `display_name`：界面显示的供应商名称；`alias` 仍是身份键，不能改。PATCH 时去首尾空白，超过 80 字为 422，空串或与 alias 相同按 null 存（显示 alias）；不传 = 不改。为 null 时不写盘。画布 Agent 对话模型列表的行只在设了显示名时带 `display_name`。
+- `POST /api/keys/models-preview` 的 `detected` 新增 `site_name`：模型列表识别为 New API 时取站点公开 `/api/status` 的 `system_name`，新建自定义供应商用它作默认名称；拿不到为 null。
 - 图片一律是重新编码后的 128×128 透明底 PNG，文件名为内容 sha256。每次写 `keys.json` 后清理没有引用、修改时间超过 1 小时的文件；清理失败只记日志，不影响保存供应商。
 
 ## 网关共享库（ADR-0034）

@@ -16,3 +16,8 @@ export function providerLabel(provider?: string | null, alias?: string | null): 
   if (provider && PROVIDER_LABELS[provider]) return PROVIDER_LABELS[provider];
   return alias || provider || '未知厂商';
 }
+
+/** 供应商在界面上的名字：用户改过显示名就用它，否则用 alias。 */
+export function keyName(key: { alias: string; display_name?: string | null }): string {
+  return key.display_name?.trim() || key.alias;
+}

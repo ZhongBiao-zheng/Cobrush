@@ -658,6 +658,8 @@ export interface CanvasAgentChatModel {
   provider?: string;
   base_url?: string | null;
   icon?: string | null;
+  /** 供应商改过的显示名；没有 = 显示 alias。 */
+  display_name?: string | null;
   model: string;
   name: string;
   reasoning: boolean | null;

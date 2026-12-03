@@ -1106,6 +1106,8 @@ class _KeyPatchPayload(BaseModel):
     text_protocol: str | None = None
     # 显式传 null = 恢复默认图标；不传 = 不改。
     icon: str | None = None
+    # 显示名；null 或与 alias 相同 = 显示 alias；不传 = 不改。alias 本身不能改。
+    display_name: str | None = None
 
     @field_validator("models", mode="before")
     @classmethod
@@ -1116,6 +1118,16 @@ class _KeyPatchPayload(BaseModel):
                 for item in value
             ]
         return value
+
+
+DISPLAY_NAME_MAX = 80
+
+
+def _checked_display_name(alias: str, value: str | None) -> str | None:
+    name = (value or "").strip()
+    if len(name) > DISPLAY_NAME_MAX:
+        raise HTTPException(422, f"名称不能超过 {DISPLAY_NAME_MAX} 个字")
+    return name if name and name != alias else None
 
 
 @router.get("/announcements")
@@ -1379,6 +1391,8 @@ def patch_key_endpoint(alias: str, payload: _KeyPatchPayload) -> dict:
             [keys.ModelSpec.model_validate(m) for m in current])]
     if "icon" in payload.model_fields_set:
         patch_data["icon"] = _checked_icon(payload.icon)
+    if "display_name" in payload.model_fields_set:
+        patch_data["display_name"] = _checked_display_name(alias, payload.display_name)
     if "access_key" in patch_data and not str(patch_data["access_key"]).strip():
         raise HTTPException(422, "供应商密钥不能为空")
     try:

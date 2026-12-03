@@ -132,6 +132,9 @@ class KeySpec(BaseModel):
     text_protocol: str | None = None
     # 自定义图标（I1）：`brand:<id>` 或 `file:<sha256>`；None = 按默认规则显示。只在 API 写入边界校验。
     icon: str | None = None
+    # 用户改的显示名；None = 显示 alias。alias 是身份键（路由、用量、画布节点都按它引用），改名只改这里。
+    # 只在 API 写入边界校验；旧版本读到这个键会忽略。
+    display_name: str | None = None
 
     @model_validator(mode="after")
     def _subscription_contract(self):
@@ -164,7 +167,7 @@ class KeySpec(BaseModel):
     def _omit_empty_auth_source(self, handler):
         data = handler(self)
         # 没设的可选字段不写进 keys.json / API：旧数据与精确比对的断言保持原样。
-        for field in ("auth_source", "text_protocol", "icon"):
+        for field in ("auth_source", "text_protocol", "icon", "display_name"):
             if data.get(field) is None:
                 data.pop(field, None)
         return data

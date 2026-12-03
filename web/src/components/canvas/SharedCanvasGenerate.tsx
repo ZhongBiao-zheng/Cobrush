@@ -1,3 +1,4 @@
+import { keyName } from '@/lib/providerLabels';
 import { useEffect, useRef, useState } from 'react';
 import { listKeys, modelModality, type KeyView } from '@/api/keys';
 import { remoteProjectPath } from '@/api/collab';
@@ -109,7 +110,7 @@ export function SharedCanvasGenerate({ peerKey, projectId, node, frozen, revisio
           if (operation === 'layer_decomposition') return supportsLayerDecomposition(key, model);
           return !operation || isEditModel(model, key, operation);
         }).map(model => ({
-          channel_id: key.alias, model: model.id, name: model.name, provider: key.provider, provider_label: key.alias, mode, icon: key.icon, key,
+          channel_id: key.alias, model: model.id, name: model.name, provider: key.provider, provider_label: keyName(key), mode, icon: key.icon, key,
         })))),
       allowBorrow ? requestJson<{models: Choice[]}>(base + '/borrowable-models', '读取房主供应商').then(
         result => result.models.filter(model => model.mode === mode && (!operation || model.supported_operations?.includes(operation)))) : Promise.resolve([]),

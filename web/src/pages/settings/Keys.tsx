@@ -5,7 +5,7 @@ import { CloseIcon, SearchIcon } from '@/components/ui/icons';
 
 import { KeyCard, type KeyRow } from '@/components/keys/KeyCard';
 import { ProviderRow, providerHost } from '@/components/keys/ProviderRow';
-import { providerLabel } from '@/lib/providerLabels';
+import { keyName, providerLabel } from '@/lib/providerLabels';
 import { normalizeComfyUrl, useComfyStatuses } from '@/lib/useComfyStatus';
 import { fetchGatewayMembers } from '@/api/gateway';
 import { KEYS_CHANGED_EVENT } from '@/lib/announcements';
@@ -189,7 +189,7 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
     : [];
   const { statuses: comfyStatuses } = useComfyStatuses(comfyUrls);
 
-  const filteredKeys = keys.filter(key => [key.alias, providerLabel(key.provider, key.alias),
+  const filteredKeys = keys.filter(key => [key.alias, key.display_name ?? '', providerLabel(key.provider, key.alias),
     key.provider === 'custom' ? '自定义' : '', providerHost(key)].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
   const activeKeys = filteredKeys.filter(key => !closedAliases.has(key.alias));
   const closedKeys = filteredKeys.filter(key => closedAliases.has(key.alias));
@@ -360,7 +360,7 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
           initial={formView.editing ? toKeyFormInitial(formView.editing) : formView.preset?.initial}
           mode={formView.editing ? 'edit' : 'create'}
           autoDetect
-          existingAliases={keys.map(key => key.alias)}
+          existingAliases={keys.flatMap(key => key.display_name ? [key.alias, key.display_name] : [key.alias])}
           focusPriceModel={formView.editing && formView.editing.alias === deepLink.edit ? deepLink.price ?? undefined : undefined}
           onCreated={onSaved}
           onCancel={closeForm}
@@ -396,7 +396,7 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
   const deleteDialog = shownDeleting && <AlertDialog open={Boolean(deleting)} onOpenChange={next => { if (!next && !removing) setDeleting(null); }}>
     <AlertDialogContent>
       <AlertDialogHeader>
-        <AlertDialogTitle>删除供应商「{shownDeleting.row.alias}」？</AlertDialogTitle>
+        <AlertDialogTitle>删除供应商「{keyName(shownDeleting.row)}」？</AlertDialogTitle>
         <AlertDialogDescription>删除后不能恢复，它的模型会从智能路由里移除。只是暂时不用可以改为停用。</AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>
@@ -444,6 +444,7 @@ function toKeyRow(k: {
   created_at?: string | null;
   icon?: string | null;
   text_protocol?: string | null;
+  display_name?: string | null;
 }): KeyRow {
   return {
     alias: k.alias,
@@ -463,6 +464,7 @@ function toKeyRow(k: {
     created_at: k.created_at ?? null,
     icon: k.icon ?? null,
     text_protocol: k.text_protocol ?? null,
+    display_name: k.display_name ?? null,
   };
 }
 
@@ -483,5 +485,6 @@ function toKeyFormInitial(row: KeyRow): Partial<KeyCreatePayload> {
     notes: row.notes ?? '',
     icon: row.icon ?? null,
     text_protocol: row.text_protocol ?? null,
+    display_name: row.display_name ?? null,
   };
 }

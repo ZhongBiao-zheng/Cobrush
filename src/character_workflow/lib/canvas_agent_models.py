@@ -209,6 +209,8 @@ def _models_for(key: keys.KeySpec, upstream: dict[str, dict]) -> list[dict]:
             "model": model.id,
             "name": model.name or model.id,
             "reasoning": reasoning,
+            # 只在改过显示名时带：没改的行保持原样。
+            **({"display_name": key.display_name} if key.display_name else {}),
         })
     return rows
 

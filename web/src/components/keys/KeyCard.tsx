@@ -1,6 +1,6 @@
 import { CheckIcon, DeleteIcon, EditIcon } from '@/components/ui/icons';
 import { modelModality } from '@/api/keys';
-import { providerLabel } from '@/lib/providerLabels';
+import { keyName, providerLabel } from '@/lib/providerLabels';
 import { Button } from '@/components/ui/button';
 
 export interface KeyRow {
@@ -29,6 +29,8 @@ export interface KeyRow {
   icon?: string | null;
   /** 手动选的对话接口（ADR-0044）；没有 = 自动。 */
   text_protocol?: string | null;
+  /** 用户改的显示名；没有 = 显示 alias。 */
+  display_name?: string | null;
 }
 
 interface Props {
@@ -56,9 +58,9 @@ export function KeyCard({ row, onEdit, onDelete, saved = false }: Props) {
         <div className="flex items-center gap-2">
           <span className="truncate text-sm font-medium text-foreground">{vendorName}</span>
           {saved && <CheckIcon size="sm" role="img" aria-label="已保存" className="shrink-0 text-[color:var(--status-done)]" />}
-          {vendorName !== row.alias && (
+          {vendorName !== keyName(row) && (
             <span className="shrink-0 truncate rounded-sm bg-secondary px-1.5 py-0.5 text-xs text-muted-foreground">
-              {row.alias}
+              {keyName(row)}
             </span>
           )}
         </div>
@@ -103,14 +105,14 @@ export function KeyCard({ row, onEdit, onDelete, saved = false }: Props) {
           type="button"
           onClick={onEdit}
           className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-          aria-label={`编辑 ${row.alias}`}
+          aria-label={`编辑 ${keyName(row)}`}
         >
           <EditIcon size="sm" aria-hidden />
         </Button>
         <Button variant="bare"
           type="button"
           onClick={onDelete}
-          aria-label={`删除 ${row.alias}`}
+          aria-label={`删除 ${keyName(row)}`}
           className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary/60 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive"
         >
           <DeleteIcon size="sm" aria-hidden />

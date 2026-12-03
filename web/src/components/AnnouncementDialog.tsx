@@ -23,7 +23,7 @@ import {
   type Announcement,
   type ModelCandidate,
 } from '@/lib/announcements';
-import { providerLabel } from '@/lib/providerLabels';
+import { keyName, providerLabel } from '@/lib/providerLabels';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Hint } from '@/components/ui/tooltip';
 import { Label } from '@/components/ui/label';
@@ -263,7 +263,7 @@ function AnnouncementBody({ announcement, pager, onClose, className }: {
               {visibleScans(step.scans).map(item => (
                 <section key={item.key.alias} className="space-y-1.5">
                   <h3 className="text-xs text-muted-foreground">
-                    {item.key.alias} · {providerLabel(item.key.provider, item.key.alias)}
+                    {keyName(item.key)} · {providerLabel(item.key.provider, item.key.alias)}
                   </h3>
                   {item.status === 'error' && <Hint label={item.message}><p className="text-xs text-destructive">拉取模型列表失败</p></Hint>}
                   {item.status === 'ok' && item.candidates.map(candidate => {

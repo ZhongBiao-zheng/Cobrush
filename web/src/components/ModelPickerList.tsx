@@ -1,3 +1,4 @@
+import { keyName } from '@/lib/providerLabels';
 import { WorkflowIcon } from '@/components/ui/icons';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -120,7 +121,7 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
             <span className={cn(selected === id ? 'text-foreground' : 'text-muted-foreground', dim)}>{local ? <WorkflowIcon size="lg" aria-hidden /> : <ModelBrandIcon brand={modelBrand(choice.model.id)} size="lg" />}</span>
             <span className="min-w-0 flex-1">
               <span className={cn('block truncate text-sm font-medium', dim)}>{modelDisplayName(choice.model)}</span>
-              {custom && <span className={cn('mt-1 block truncate text-xs text-muted-foreground', dim)}>自定义 · {channel.alias}</span>}
+              {custom && <span className={cn('mt-1 block truncate text-xs text-muted-foreground', dim)}>自定义 · {keyName(channel)}</span>}
               {entry && !subscription && <span className={cn('mt-1 block line-clamp-2 text-xs text-muted-foreground', dim)}>{entry.description}</span>}
               {(seconds != null || cost != null || jimeng || subscription || local || custom) && <span className="mt-2 flex justify-between gap-2 text-xs tabular-nums text-muted-foreground">
                 {seconds != null && <MetaTag className={dim}>{formatModelDuration(seconds)}</MetaTag>}

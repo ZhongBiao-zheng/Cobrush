@@ -5,7 +5,7 @@ import { ModelBrandIcon } from '@/components/ModelBrandIcon';
 import { ProviderBrandIcon } from '@/components/ProviderBrandIcon';
 import { ToolbarPopover } from '@/components/studio/ToolbarPopover';
 import { modelBrand } from '@/lib/modelCatalog';
-import { providerLabel } from '@/lib/providerLabels';
+import { keyName, providerLabel } from '@/lib/providerLabels';
 import { cn } from '@/lib/utils';
 import type { CanvasAgentChatModel, CanvasAgentChatModelList } from '@/schema/canvas';
 import { Input } from '@/components/ui/input';
@@ -87,13 +87,14 @@ export function CanvasAgentModelPicker({ models, alias, model, triggerClassName,
           {models && models.models.length > 0 && matches.length === 0 && <p className="px-3 py-3 text-xs text-muted-foreground">没有匹配的模型</p>}
           {groups.map(([groupAlias, items]) => {
             const head = items[0];
-            const groupLabel = head?.provider ? providerLabel(head.provider, groupAlias) : groupAlias;
+            const shownName = head ? keyName(head) : groupAlias;
+            const groupLabel = head?.provider ? providerLabel(head.provider, shownName) : shownName;
             return (
               <div key={groupAlias} role="group" aria-label={groupAlias} className="flex flex-col gap-0.5 pb-1">
                 <div className="flex items-center gap-1.5 px-2.5 pb-1 pt-2 text-xs text-muted-foreground">
                   <ProviderBrandIcon provider={head} size="sm" />
                   <span className="truncate">{groupLabel}</span>
-                  {groupLabel !== groupAlias && <span className="truncate text-subtle-foreground">· {groupAlias}</span>}
+                  {groupLabel !== shownName && <span className="truncate text-subtle-foreground">· {shownName}</span>}
                 </div>
                 {items.map(item => {
                   const selected = item.alias === alias && item.model === model;
