@@ -235,6 +235,7 @@ function AppShellContent() {
           )}</Route>
           <Route path="/settings">{() => <Redirect to="/settings/providers" replace />}</Route>
           <Route path="/settings/:page">{() => <ConsoleLayout />}</Route>
+          <Route path="/settings/providers/:alias">{() => <ConsoleLayout />}</Route>
           {Kit && <Route path="/kit">{() => <Suspense fallback={null}><Kit /></Suspense>}</Route>}
           <Route>
             <Redirect to="/" replace />

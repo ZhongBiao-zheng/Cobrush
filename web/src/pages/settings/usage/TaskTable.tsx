@@ -125,8 +125,8 @@ export function TaskTable(filters: Filters) {
         ? (task.jimeng_credits == null ? null : `${task.jimeng_credits} 积分`)
         : task.cost_cny === null
         ? (scope !== 'team' && !gatewayAlias && task.alias && task.model
-          // 本机供应商的未计价任务：直接打开那个供应商的表单，展开到该模型的单价框。
-          ? <Hint label="去补单价"><Link href={`/settings/providers?edit=${encodeURIComponent(task.alias)}&price=${encodeURIComponent(task.model)}`}
+          // 本机供应商的未计价任务：进那个供应商的详情页，打开该模型的编辑弹窗并聚焦单价。
+          ? <Hint label="去补单价"><Link href={`/settings/providers/${encodeURIComponent(task.alias)}?model=${encodeURIComponent(task.model)}`}
             onClick={event => event.stopPropagation()} className={`${warning} underline decoration-dotted underline-offset-4`}>未计价</Link></Hint>
           : '未计价')
         : formatGenerationCost(task.cost_cny)}</td>

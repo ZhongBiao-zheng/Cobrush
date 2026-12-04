@@ -79,6 +79,76 @@ function CellPopover({ label, trigger, children, align = 'start' }: {
   );
 }
 
+/** 状态文字（SPEC A2）：有弹层的状态点开看原文与「重新检测」；列表行与详情页页头共用。 */
+export function ProviderStatusCell({ name, status, muted = false, checking = false, onRetest }: {
+  name: string;
+  status: ProviderStatus;
+  /** 已停用：照常显示状态，但一律不用故障色。 */
+  muted?: boolean;
+  checking?: boolean;
+  onRetest: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const tone = muted ? TONE_CLASS.none : TONE_CLASS[status.tone];
+  const statusLabel = <>
+    <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full bg-current transition-colors duration-150', tone)} />
+    <span key={status.value} className={cn('content-swap-in whitespace-nowrap', tone)}>{status.value}</span>
+  </>;
+  const retestButton = (label: string) => (
+    <Button variant="outline" size="sm" type="button" disabled={checking} onClick={onRetest}>
+      <SwapLabel active={checking} on="检测中…" off={label} />
+    </Button>
+  );
+  const copyDetail = (detail: string) => {
+    void navigator.clipboard?.writeText(detail).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    }).catch(() => undefined);
+  };
+  if (!statusHasPopover(status.value)) return <span className="inline-flex items-center gap-1.5 text-xs">{statusLabel}</span>;
+  return (
+    <CellPopover label={`${name}：${status.value}`} trigger={statusLabel}>
+      {status.value === '待配置' ? (
+        <p className="text-xs text-foreground">{status.detail}</p>
+      ) : status.value === '未检测' ? (
+        retestButton('检测连接')
+      ) : (
+        <>
+          {status.detail && <p className="line-clamp-4 select-text break-words text-xs text-foreground">{status.detail}</p>}
+          <div className="flex items-center gap-2">
+            {retestButton('重新检测')}
+            {status.detail && <Button variant="ghost" size="sm" type="button" onClick={() => copyDetail(status.detail!)}>
+              <SwapLabel active={copied} on="已复制" off="复制" />
+            </Button>}
+          </div>
+        </>
+      )}
+    </CellPopover>
+  );
+}
+
+/** 额度数值（SPEC A3）：有数值时点开看更新时间与「刷新」。 */
+export function ProviderBalanceCell({ name, balance, refreshing = false, onRefresh }: {
+  name: string;
+  balance?: KeyBalance | null;
+  refreshing?: boolean;
+  onRefresh: () => void;
+}) {
+  const text = formatBalance(balance);
+  if (balance?.value == null) return <span className="text-xs text-muted-foreground">{text}</span>;
+  return (
+    <CellPopover label={`${name} 额度`} align="end" trigger={<span className="text-foreground">{text}</span>}>
+      {balance.detail && <p className="text-xs text-foreground">{balance.detail}</p>}
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-xs tabular-nums text-muted-foreground">更新于 {formatClock(balance.at)}</span>
+        <Button variant="outline" size="sm" type="button" disabled={refreshing} onClick={onRefresh}>
+          <SwapLabel active={refreshing} on="刷新中…" off="刷新" />
+        </Button>
+      </div>
+    </CellPopover>
+  );
+}
+
 export function ProviderRow({ row, status, balance, checking = false, balanceRefreshing = false, pending, saved = false,
   failedTick = 0, animateHeight = false, onRetest, onRefreshBalance, onEdit, onToggle }: {
   row: KeyRow;
@@ -99,7 +169,6 @@ export function ProviderRow({ row, status, balance, checking = false, balanceRef
   onToggle: (enabled: boolean) => void;
 }) {
   const switchWrapRef = useRef<HTMLSpanElement>(null);
-  const [copied, setCopied] = useState(false);
   useAnimateOnChange(failedTick, next => {
     if (next > 0) shakeOnError(switchWrapRef.current);
   });
@@ -111,63 +180,13 @@ export function ProviderRow({ row, status, balance, checking = false, balanceRef
   const counts = capabilityCounts(row);
   const capabilityHint = CAPABILITIES.filter(item => counts[item.modality] > 0)
     .map(item => `${item.label} ${counts[item.modality]}`).join(' · ');
-  // 已停用不是状态值：照常显示状态，但一律不用故障色（SPEC A2）。
-  const tone = enabled ? TONE_CLASS[status.tone] : TONE_CLASS.none;
   const lastUsed = row.last_used_at ? new Date(row.last_used_at) : null;
-  const balanceText = formatBalance(balance);
 
   const canAnimate = animateHeight && motionAvailable();
   const reduced = prefersReducedMotion();
 
-  const statusLabel = <>
-    <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full bg-current transition-colors duration-150', tone)} />
-    <span key={status.value} className={cn('content-swap-in whitespace-nowrap', tone)}>{status.value}</span>
-  </>;
-  const retestButton = (label: string) => (
-    <Button variant="outline" size="sm" type="button" disabled={checking} onClick={onRetest}>
-      <SwapLabel active={checking} on="检测中…" off={label} />
-    </Button>
-  );
-  const copyDetail = (detail: string) => {
-    void navigator.clipboard?.writeText(detail).then(() => {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    }).catch(() => undefined);
-  };
-  const statusCell = !statusHasPopover(status.value)
-    ? <span className="inline-flex items-center gap-1.5">{statusLabel}</span>
-    : (
-      <CellPopover label={`${keyName(row)}：${status.value}`} trigger={statusLabel}>
-        {status.value === '待配置' ? (
-          <p className="text-xs text-foreground">{status.detail}</p>
-        ) : status.value === '未检测' ? (
-          retestButton('检测连接')
-        ) : (
-          <>
-            {status.detail && <p className="line-clamp-4 select-text break-words text-xs text-foreground">{status.detail}</p>}
-            <div className="flex items-center gap-2">
-              {retestButton('重新检测')}
-              {status.detail && <Button variant="ghost" size="sm" type="button" onClick={() => copyDetail(status.detail!)}>
-                <SwapLabel active={copied} on="已复制" off="复制" />
-              </Button>}
-            </div>
-          </>
-        )}
-      </CellPopover>
-    );
-  const balanceCell = balance?.value == null
-    ? <span className="text-muted-foreground">{balanceText}</span>
-    : (
-      <CellPopover label={`${keyName(row)} 额度`} align="end" trigger={<span className="text-foreground">{balanceText}</span>}>
-        {balance.detail && <p className="text-xs text-foreground">{balance.detail}</p>}
-        <div className="flex items-center justify-between gap-3">
-          <span className="text-xs tabular-nums text-muted-foreground">更新于 {formatClock(balance.at)}</span>
-          <Button variant="outline" size="sm" type="button" disabled={balanceRefreshing} onClick={onRefreshBalance}>
-            <SwapLabel active={balanceRefreshing} on="刷新中…" off="刷新" />
-          </Button>
-        </div>
-      </CellPopover>
-    );
+  const statusCell = <ProviderStatusCell name={keyName(row)} status={status} muted={!enabled} checking={checking} onRetest={onRetest} />;
+  const balanceCell = <ProviderBalanceCell name={keyName(row)} balance={balance} refreshing={balanceRefreshing} onRefresh={onRefreshBalance} />;
 
   // 启停是乐观的：外层 li 保留 opacity-50 语义与高度动画，内层承接进退场淡入淡出，不互相覆盖。
   return (

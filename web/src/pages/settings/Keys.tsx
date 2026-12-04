@@ -1,32 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation } from 'wouter';
 import { useImeGuard } from '@/lib/ime';
 import { AnimatePresence, motion } from 'motion/react';
 import { CloseIcon, SearchIcon } from '@/components/ui/icons';
 
 import { KeyCard, type KeyRow } from '@/components/keys/KeyCard';
 import { ProviderRow, ProviderTableHeader, providerHost } from '@/components/keys/ProviderRow';
-import { JimengCliStatus } from '@/components/keys/JimengCliStatus';
 import { keyName, providerLabel } from '@/lib/providerLabels';
 import { normalizeComfyUrl, useComfyStatuses } from '@/lib/useComfyStatus';
 import { fetchGatewayMembers } from '@/api/gateway';
 import { KEYS_CHANGED_EVENT } from '@/lib/announcements';
 import { openOnboarding } from '@/lib/onboardingGuide';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { KeyForm } from './KeyForm';
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
+import { DeleteProviderDialog } from './providers/DeleteProviderDialog';
 import { errorText } from '@/lib/errorText';
-import { createJimengProvider, listKeys, deleteKey, patchKey, fetchKeyHealth, fetchKeyBalance, getChatGPTSubscription, reportKeyHealth,
+import { createJimengProvider, listKeys, deleteKey, patchKey, fetchKeyHealth, fetchKeyBalance,
   type KeyBalance, type ProviderHealth } from '@/api/keys';
-import { cliStatus, type CliStatus } from '@/api/jimengCli';
+import { probeChatgpt as probeChatgptLive, probeJimeng as probeJimengLive, retestProvider } from '@/lib/providerProbes';
 import { compareProviders, providerStatus, type LiveProbe, type ProviderStatus } from '@/lib/providerStatus';
-import { testProviderConnection } from '@/lib/providerConnectionTest';
 import { fetchKeyLastUsed } from '@/api/usage';
 import type { KeyCreatePayload } from '@/api/keys';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { ProviderCatalogSection } from './ProviderCatalogSection';
-import { PROVIDER_PRESETS, presetInitial, providerPresetId, type ProviderPreset } from './providerPresets';
+import { presetInitial, type ProviderPreset } from './providerPresets';
 import { Button } from '@/components/ui/button';
-import { SwapLabel } from '@/components/ui/swap-label';
 import { notify } from '@/lib/notify';
 import { useRetained } from '@/components/ui/retained';
 import { Collapse } from '@/components/ui/collapse';
@@ -51,8 +49,8 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
   if (error) lastError.current = error;
   const hasLoadedOnce = useRef(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const [, setLocation] = useLocation();
   const [showForm, setShowForm] = useState(mode === 'onboarding');
-  const [editingKey, setEditingKey] = useState<KeyRow | null>(null);
   const [formPreset, setFormPreset] = useState<{ preset: ProviderPreset; initial: Partial<KeyCreatePayload> } | null>(null);
   // 每次打开表单换一个会话号作 key：关闭后表单留着播完退场，再打开时状态从头来。
   const [formSession, setFormSession] = useState(0);
@@ -82,17 +80,10 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
   const [closedAliases, setClosedAliases] = useState<Set<string>>(new Set());
   const [showClosed, setShowClosed] = useState(false);
   // 删除确认：删供应商不可恢复，给更轻的「改为停用」（规格 2.1）。
-  const [deleting, setDeleting] = useState<{ row: KeyRow; fromForm: boolean } | null>(null);
-  const shownDeleting = useRetained(deleting);
+  const [deleting, setDeleting] = useState<KeyRow | null>(null);
   // 删除请求期间确认框留着，按钮显示「删除中…」，成功后再关。
   const [removing, setRemoving] = useState(false);
-  const formView = useRetained(showForm ? { session: formSession, editing: editingKey, preset: formPreset } : null);
-  // 用量页「未计价」带 ?edit=<供应商>&price=<模型> 进来：列表读回后直接打开那条，展开到单价框。
-  const [deepLink] = useState(() => {
-    const query = new URLSearchParams(window.location.search);
-    return { edit: query.get('edit'), price: query.get('price') };
-  });
-  const deepLinkOpened = useRef(false);
+  const formView = useRetained(showForm ? { session: formSession, preset: formPreset } : null);
 
   useEffect(() => {
     if (!loading) {
@@ -141,13 +132,6 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
-  useEffect(() => {
-    if (deepLinkOpened.current || !deepLink.edit) return;
-    const target = keys.find(key => key.alias === deepLink.edit);
-    if (!target) return;
-    deepLinkOpened.current = true;
-    openEdit(target);
-  }, [keys]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function loadBalance(alias: string, refresh = false) {
     if (refresh) setBalanceRefreshing(current => new Set(current).add(alias));
@@ -156,60 +140,35 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
       .catch(() => { if (!refresh) setBalances(current => ({ ...current, [alias]: null })); })
       .finally(() => { if (refresh) setBalanceRefreshing(current => { const next = new Set(current); next.delete(alias); return next; }); });
   }
-  async function probeChatgpt(): Promise<LiveProbe> {
-    const probe: LiveProbe = await getChatGPTSubscription()
-      .then(sub => sub.available ? { state: 'ok' as const } : { state: 'logged_out' as const })
-      .catch(e => ({ state: 'down' as const, error: errorText(e) }));
-    setChatgptLive(probe);
-    return probe;
-  }
-  async function probeJimeng(refresh = false): Promise<LiveProbe> {
-    const probe = await cliStatus(refresh).then(jimengProbe).catch(e => ({ state: 'down' as const, error: errorText(e) }));
-    setJimengLive(probe);
-    return probe;
-  }
+  async function probeChatgpt() { setChatgptLive(await probeChatgptLive()); }
+  async function probeJimeng() { setJimengLive(await probeJimengLive()); }
   /** 「重新检测」：订阅、即梦 CLI 重新探测，其余做一次测试连接；结果记进健康记录。 */
   const retest = async (key: KeyRow) => {
     setChecking(current => new Set(current).add(key.alias));
     try {
-      let ok: boolean;
-      let error: string | null;
-      if (key.provider === 'chatgpt' || key.provider === 'jimeng_cli') {
-        const probe = key.provider === 'chatgpt' ? await probeChatgpt() : await probeJimeng(true);
-        ok = probe.state === 'ok';
-        error = probe.state === 'logged_out' || probe.state === 'down' ? probe.error ?? null : null;
-      } else {
-        const preset = PROVIDER_PRESETS.find(item => item.id === providerPresetId(key));
-        const result = await testProviderConnection({ alias: key.alias, provider: key.provider,
-          baseUrl: key.base_url?.trim() || preset?.defaultBaseUrl || '', textProtocol: key.text_protocol ?? null });
-        ok = result.ok;
-        error = result.ok ? null : result.message;
-      }
-      setHealth(current => ({ ...current, [key.alias]: { at: new Date().toISOString(), ok, source: 'test', error } }));
-      void reportKeyHealth(key.alias, { ok, error }).catch(() => undefined);
+      const record = await retestProvider(key, probe => (key.provider === 'chatgpt' ? setChatgptLive : setJimengLive)(probe));
+      setHealth(current => ({ ...current, [key.alias]: record }));
     } finally {
       setChecking(current => { const next = new Set(current); next.delete(key.alias); return next; });
     }
   };
 
+  /** 新建成功直接进详情页（SPEC B1）。 */
   const onSaved = (alias: string) => {
     window.dispatchEvent(new Event(KEYS_CHANGED_EVENT));
     setShowForm(false);
-    setEditingKey(null);
     setFormPreset(null);
-    setSavedAlias(alias);
-    void refresh();
-    if (mode === 'onboarding' && onComplete && !formView?.editing) onComplete();
+    if (mode === 'onboarding' && onComplete) { setSavedAlias(alias); void refresh(); onComplete(); return; }
+    openDetail(alias);
   };
+  const openDetail = (alias: string) => setLocation(`/settings/providers/${encodeURIComponent(alias)}`);
 
   const openCreate = () => {
-    setEditingKey(null);
     setFormPreset(null);
     setFormSession(session => session + 1);
     setShowForm(true);
   };
   const openPreset = (preset: ProviderPreset) => {
-    setEditingKey(null);
     if (preset.id === 'jimeng_cli') {
       void createJimengProvider().then(row => onSaved(row.alias)).catch(e => setError(errorText(e)));
       return;
@@ -218,17 +177,8 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
     setFormSession(session => session + 1);
     setShowForm(true);
   };
-  const openEdit = (key: KeyRow) => {
-    setEditingKey(key);
-    setFormPreset(null);
-    setFormSession(session => session + 1);
-    setShowForm(true);
-  };
-
   const closeForm = () => {
-    if (editingKey?.provider === 'comfyui' || editingKey?.provider === 'jimeng_cli') void refresh();
     setShowForm(false);
-    setEditingKey(null);
     setFormPreset(null);
   };
 
@@ -289,15 +239,15 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
     onRetest={() => { void retest(key); }}
     onRefreshBalance={() => loadBalance(key.alias, true)}
     onToggle={enabled => { void toggleKey(key, enabled); }}
-    onEdit={() => openEdit(key)} />;
+    onEdit={() => openDetail(key.alias)} />;
 
   const keyRows = keys.map((k) => (
     <KeyCard
       key={k.alias}
       row={k}
       saved={savedAlias === k.alias}
-      onEdit={() => openEdit(k)}
-      onDelete={() => setDeleting({ row: k, fromForm: false })}
+      onEdit={() => openDetail(k.alias)}
+      onDelete={() => setDeleting(k)}
     />
   ));
 
@@ -438,42 +388,28 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
         </Dialog>
       )}
 
-      {formView?.editing?.provider === 'jimeng_cli' ? (
-        <Dialog open={showForm} onOpenChange={open => { if (!open) closeForm(); }}>
-          {/* 唯一的按钮是「删除供应商」：初始焦点放在弹窗本身，回车不会误删 */}
-          <DialogContent onOpenAutoFocus={event => { event.preventDefault(); (event.currentTarget as HTMLElement).focus(); }}>
-            <DialogHeader><DialogTitle>{keyName(formView.editing)}</DialogTitle></DialogHeader>
-            <JimengCliStatus onModels={models => setKeys(rows => rows.map(row => row.provider === 'jimeng_cli' ? { ...row, models } : row))} />
-            {/* 登录后拉回的模型写进列表的行；弹窗按 alias 读最新的那份。 */}
-            <ul>{(keys.find(key => key.alias === formView.editing!.alias) ?? formView.editing).models?.map(model => <li key={model.id}>{model.name || model.id}</li>)}</ul>
-            <DialogFooter><Button variant="outline" onClick={() => setDeleting({ row: formView.editing!, fromForm: true })}>删除供应商</Button></DialogFooter>
-          </DialogContent>
-        </Dialog>
-      ) : formView && (
+      {formView && (
         <KeyForm
           key={formView.session}
           open={showForm}
           presetId={formView.preset?.preset.id}
-          initial={formView.editing ? toKeyFormInitial(formView.editing) : formView.preset?.initial}
-          mode={formView.editing ? 'edit' : 'create'}
+          initial={formView.preset?.initial}
+          mode="create"
           autoDetect
           existingAliases={keys.flatMap(key => key.display_name ? [key.alias, key.display_name] : [key.alias])}
-          focusPriceModel={formView.editing && formView.editing.alias === deepLink.edit ? deepLink.price ?? undefined : undefined}
           onCreated={onSaved}
           onCancel={closeForm}
-          onDelete={formView.editing ? () => setDeleting({ row: formView.editing!, fromForm: true }) : undefined}
-          submitLabel={formView.editing ? '保存修改' : mode === 'onboarding' ? '保存并开始工作' : '保存'}
+          submitLabel={mode === 'onboarding' ? '保存并开始工作' : '保存'}
         />
       )}
     </>
   );
 
-  const removeKey = async (target: KeyRow, fromForm: boolean) => {
+  const removeKey = async (target: KeyRow) => {
     setRemoving(true);
     try {
       await deleteKey(target.alias);
       setDeleting(null);
-      if (fromForm) closeForm();
       window.dispatchEvent(new Event(KEYS_CHANGED_EVENT));
       void refresh();
     } catch (e) {
@@ -484,28 +420,12 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
       setRemoving(false);
     }
   };
-  const disableKey = (target: KeyRow, fromForm: boolean) => {
+  const disableKey = (target: KeyRow) => {
     setDeleting(null);
-    if (fromForm) closeForm();
     void toggleKey(target, false);
   };
-  // 删除请求发出后锁住取消、改为停用与关闭：已发出的 DELETE 不能被另一个选择「盖掉」。
-  const deleteDialog = shownDeleting && <AlertDialog open={Boolean(deleting)} onOpenChange={next => { if (!next && !removing) setDeleting(null); }}>
-    <AlertDialogContent>
-      <AlertDialogHeader>
-        <AlertDialogTitle>删除供应商「{keyName(shownDeleting.row)}」？</AlertDialogTitle>
-        <AlertDialogDescription>删除后不能恢复，它的模型会从智能路由里移除。只是暂时不用可以改为停用。</AlertDialogDescription>
-      </AlertDialogHeader>
-      <AlertDialogFooter>
-        <AlertDialogCancel disabled={removing}>取消</AlertDialogCancel>
-        {shownDeleting.row.enabled !== false && <Button variant="outline" type="button" disabled={removing}
-          onClick={() => disableKey(shownDeleting.row, shownDeleting.fromForm)}>改为停用</Button>}
-        <AlertDialogAction destructive disabled={removing} onClick={event => { event.preventDefault(); void removeKey(shownDeleting.row, shownDeleting.fromForm); }}>
-          <SwapLabel active={removing} on="删除中…" off="删除" />
-        </AlertDialogAction>
-      </AlertDialogFooter>
-    </AlertDialogContent>
-  </AlertDialog>;
+  const deleteDialog = <DeleteProviderDialog target={deleting} removing={removing} onClose={() => setDeleting(null)}
+    onDelete={target => { void removeKey(target); }} onDisable={disableKey} />;
 
   if (embedded) return <>{content}{deleteDialog}</>;
 
@@ -515,12 +435,6 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
       {deleteDialog}
     </div>
   );
-}
-
-function jimengProbe(status: CliStatus): LiveProbe {
-  if (!status.installed) return { state: 'down', error: status.error ?? '未安装' };
-  if (status.error) return { state: 'down', error: status.error };
-  return status.logged_in ? { state: 'ok' } : { state: 'logged_out' };
 }
 
 function toKeyRow(k: {
@@ -568,26 +482,5 @@ function toKeyRow(k: {
     icon: k.icon ?? null,
     text_protocol: k.text_protocol ?? null,
     display_name: k.display_name ?? null,
-  };
-}
-
-function toKeyFormInitial(row: KeyRow): Partial<KeyCreatePayload> {
-  return {
-    alias: row.alias,
-    enabled: row.enabled !== false,
-    provider: row.provider,
-    base_url: row.base_url ?? null,
-    billing_group: row.billing_group ?? null,
-    access_key: row.masked_secret,
-    capabilities: row.capabilities ?? ['portrait', 'promo', 'turnaround'],
-    models: row.models ?? [],
-    homepage_url: row.homepage_url ?? null,
-    docs_url: row.docs_url ?? null,
-    api_key_url: row.api_key_url ?? null,
-    modalities: row.modalities ?? [],
-    notes: row.notes ?? '',
-    icon: row.icon ?? null,
-    text_protocol: row.text_protocol ?? null,
-    display_name: row.display_name ?? null,
   };
 }

@@ -1,0 +1,52 @@
+/** 订阅与即梦 CLI 的实时探测、「重新检测」：供应商列表与详情页共用。 */
+import { getChatGPTSubscription, reportKeyHealth, type ProviderHealth } from '@/api/keys';
+import { cliStatus, type CliStatus } from '@/api/jimengCli';
+import { errorText } from '@/lib/errorText';
+import { testProviderConnection } from '@/lib/providerConnectionTest';
+import type { LiveProbe } from '@/lib/providerStatus';
+import { PROVIDER_PRESETS, providerPresetId } from '@/pages/settings/providerPresets';
+
+export function jimengProbe(status: CliStatus): LiveProbe {
+  if (!status.installed) return { state: 'down', error: status.error ?? '未安装' };
+  if (status.error) return { state: 'down', error: status.error };
+  return status.logged_in ? { state: 'ok' } : { state: 'logged_out' };
+}
+
+export function probeChatgpt(): Promise<LiveProbe> {
+  return getChatGPTSubscription()
+    .then(sub => sub.available ? { state: 'ok' as const } : { state: 'logged_out' as const })
+    .catch(e => ({ state: 'down' as const, error: errorText(e) }));
+}
+
+export function probeJimeng(refresh = false): Promise<LiveProbe> {
+  return cliStatus(refresh).then(jimengProbe).catch(e => ({ state: 'down' as const, error: errorText(e) }));
+}
+
+export interface RetestTarget {
+  alias: string;
+  provider: string;
+  base_url?: string | null;
+  homepage_url?: string | null;
+  text_protocol?: string | null;
+}
+
+/** 「重新检测」：订阅、即梦 CLI 重新探测，其余做一次测试连接；结果记进健康记录并返回给调用方。
+ *  onLive 带回订阅与即梦 CLI 的探测结果，供状态里的实时探测一起更新。 */
+export async function retestProvider(key: RetestTarget, onLive?: (probe: LiveProbe) => void): Promise<ProviderHealth> {
+  let ok: boolean;
+  let error: string | null;
+  if (key.provider === 'chatgpt' || key.provider === 'jimeng_cli') {
+    const probe = key.provider === 'chatgpt' ? await probeChatgpt() : await probeJimeng(true);
+    onLive?.(probe);
+    ok = probe.state === 'ok';
+    error = probe.state === 'logged_out' || probe.state === 'down' ? probe.error ?? null : null;
+  } else {
+    const preset = PROVIDER_PRESETS.find(item => item.id === providerPresetId(key));
+    const result = await testProviderConnection({ alias: key.alias, provider: key.provider,
+      baseUrl: key.base_url?.trim() || preset?.defaultBaseUrl || '', textProtocol: key.text_protocol ?? null });
+    ok = result.ok;
+    error = result.ok ? null : result.message;
+  }
+  void reportKeyHealth(key.alias, { ok, error }).catch(() => undefined);
+  return { at: new Date().toISOString(), ok, source: 'test', error };
+}

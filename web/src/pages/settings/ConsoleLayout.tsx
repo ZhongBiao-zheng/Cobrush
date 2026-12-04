@@ -6,6 +6,7 @@ import { fetchGateway, fetchGatewayProviderMe, type GatewayState } from '@/api/g
 import { subscribeGatewayEvents } from '@/api/gatewayEvents';
 import { RelayAdminPage, useAdminGateways } from './RelayAdminPage';
 import { ProvidersPage } from './ProvidersPage';
+import { ProviderDetailPage } from './providers/ProviderDetailPage';
 import { RoutesPage } from './RoutesPage';
 import { GatewayPage } from './GatewayPage';
 import { GATEWAY_HINT } from './LanSharingSection';
@@ -49,6 +50,11 @@ export const CONSOLE_NAV: {
   // 顶栏齿轮叫「设置」，这里叫「通用」并换图标，避免进来后看到两个同名同图标的入口。
   { group: '', items: [{ path: '/settings/preferences', label: '通用', page: PreferencesPage, icon: ParamsIcon }] },
 ];
+/** 地址栏里手改出的坏转义（%E0 一类）不让整页崩掉：原样当 alias，找不到就回列表。 */
+function decodeAlias(raw: string) {
+  try { return decodeURIComponent(raw); } catch { return raw; }
+}
+
 let lastCreativeLocation = '/';
 export function rememberCreativeLocation(path: string) {
   if (!path.split('?')[0].startsWith('/settings')) lastCreativeLocation = path;
@@ -163,7 +169,9 @@ export function ConsoleLayout() {
   const [location] = useLocation();
   const desktop = shellStorage() !== null;
   const nav = CONSOLE_NAV.map(group => ({ ...group, items: group.items.filter(item => desktop || !item.desktopOnly) }));
-  const current = nav.flatMap(group => group.items).find(item => location === item.path);
+  // 供应商详情页 /settings/providers/<alias> 是供应商的子页面：侧栏仍高亮「供应商」。
+  const detailAlias = location.startsWith('/settings/providers/') ? location.slice('/settings/providers/'.length) : null;
+  const current = nav.flatMap(group => group.items).find(item => location === item.path || (detailAlias && item.path === '/settings/providers'));
   if (!current) return <Redirect to="/settings/providers" replace />;
   const Page = current.page;
   const groupLabel = nav.find(group => group.items.includes(current))?.group;
@@ -202,7 +210,7 @@ export function ConsoleLayout() {
     </aside>
     <main className="console-panel m-2 min-w-0 flex-1 rounded-2xl border border-border bg-panel p-4 md:p-6">
       {/* 换页时正文 150ms 淡入；侧栏的选中滑块交代方向，正文不位移。 */}
-      <div key={current.path} className="content-swap-in space-y-6">
+      <div key={location} className="content-swap-in space-y-6">
       {!['/settings/providers', '/settings/routes'].includes(current.path) && <div aria-label="面包屑" className="flex items-center gap-1.5 text-sm">
         {groupLabel && <span className="text-subtle-foreground">{groupLabel} /</span>}
         <h1 className="text-sm font-semibold">{current.label}</h1>
@@ -211,7 +219,7 @@ export function ConsoleLayout() {
           <HelpIcon size="sm" aria-hidden />
         </Button></Hint>}
       </div>}
-      <Page />
+      {detailAlias ? <ProviderDetailPage alias={decodeAlias(detailAlias)} /> : <Page />}
       </div>
     </main>
   </div>;

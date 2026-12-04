@@ -89,13 +89,13 @@ const withRowIds = (rows: EditableModel[]) => rows.some(row => row._rowId == nul
   ? rows.map(row => (row._rowId == null ? { ...row, _rowId: ++nextRowId } : row))
   : rows;
 
-const PRICE_HELP = '没有同步价时按此价估算，并计入团队网关额度；留空为未计价';
+export const PRICE_HELP = '没有同步价时按此价估算，并计入团队网关额度；留空为未计价';
 // 输入中的文本优先（允许「0.」这类中间态），否则回显已存的单价。
 const priceText = (model: EditableModel) => model._price ?? (model.per_call_cny != null ? String(model.per_call_cny) : '');
-const TEXT_PRICE_HELP = '没有同步价时按此价估算，并计入团队网关额度；输入、输出都填才生效，留空为未计价';
+export const TEXT_PRICE_HELP = '没有同步价时按此价估算，并计入团队网关额度；输入、输出都填才生效，留空为未计价';
 const priceInText = (model: EditableModel) => model._priceIn ?? (model.input_cny_per_m != null ? String(model.input_cny_per_m) : '');
 const priceOutText = (model: EditableModel) => model._priceOut ?? (model.output_cny_per_m != null ? String(model.output_cny_per_m) : '');
-function parsePrice(text: string): number | null | undefined {
+export function parsePrice(text: string): number | null | undefined {
   const value = text.trim();
   if (!value) return null;
   const number = Number(value);
@@ -110,7 +110,6 @@ interface Props {
   /** 保存成功，带回供应商名称（别名）。 */
   onCreated: (alias: string) => void;
   onCancel: () => void;
-  onDelete?: () => void;
   submitLabel?: string;
   mode?: 'create' | 'edit';
   /** 粘贴密钥后自动校验（免费探针）并拉模型：新建时预选本仓认得的图片 / 视频模型；
@@ -120,20 +119,18 @@ interface Props {
   guided?: boolean;
   /** 已有供应商的名称：新建时据此给同一预置的第二把密钥自动编号（D15）、提前拦下重名。 */
   existingAliases?: readonly string[];
-  /** 从用量页「未计价」进来：展开模型详情，把这个模型的单价框带到眼前。 */
-  focusPriceModel?: string;
 }
 
 /** 只有文本模型的预置（如 Anthropic），手动添加的模型默认就是文本。 */
 const defaultManualType = (preset: { modalities: readonly string[] }): ModelModality =>
   preset.modalities.length === 1 && preset.modalities[0] === 'llm' ? 'text' : 'image';
 
-const AUTO_INTERFACE = 'auto';
-const INTERFACE_OPTIONS: [string, string][] = [
+export const AUTO_INTERFACE = 'auto';
+export const INTERFACE_OPTIONS: [string, string][] = [
   [AUTO_INTERFACE, '自动'], ['openai-chat', 'OpenAI Chat'], ['openai-responses', 'OpenAI Responses'],
   ['anthropic-messages', 'Anthropic'], ['gemini-generate-content', 'Gemini'],
 ];
-const INTERFACE_HELP = '对话模型的调用格式，按供应商文档选。自动：按地址与模型列表识别，识别不出按 OpenAI Chat 调用。经中转站走 Gemini 格式时不进 Agent，手动选 Gemini 后可用。';
+export const INTERFACE_HELP = '对话模型的调用格式，按供应商文档选。自动：按地址与模型列表识别，识别不出按 OpenAI Chat 调用。经中转站走 Gemini 格式时不进 Agent，手动选 Gemini 后可用。';
 const INTERFACE_LABELS = new Map(INTERFACE_OPTIONS);
 
 /** 「自动」后面跟的识别结果：本次检测到的优先，否则按已存模型的协议汇总（识别结果不存进 KEY）。 */
@@ -154,7 +151,7 @@ const AGENT_UNVERIFIED_HELP = '经中转站走 Gemini 格式时工具调用未�
 const AUTO_DETECT_DELAY_MS = 500;
 const MIN_KEY_LENGTH = 8;
 
-export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, onDelete, submitLabel = '保存', mode = 'create', autoDetect = false, guided = false, existingAliases, focusPriceModel }: Props) {
+export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, submitLabel = '保存', mode = 'create', autoDetect = false, guided = false, existingAliases }: Props) {
   const initialPreset = PROVIDER_PRESETS.find(p => p.id === presetId) ?? providerByValue(providerPresetId(initial ?? { provider: 'openai' }));
   const [activePresetId, setActivePresetId] = useState(initialPreset.id);
   const [enabled, setEnabled] = useState(initial?.enabled !== false);
@@ -826,17 +823,6 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
     textProtocol, icon, enabled, activePresetId, models, preview ? [...fetchedChecked] : null, modalityPick]);
   const initialSnapshot = useRef(formSnapshot);
   const dirty = !saving && formSnapshot !== initialSnapshot.current;
-  useEffect(() => {
-    const index = focusPriceModel ? models.findIndex(model => model.id === focusPriceModel) : -1;
-    if (index < 0) return;
-    setDetailsOpen(true);
-    const timer = window.setTimeout(() => {
-      const field = formBodyRef.current?.querySelector<HTMLElement>(`[aria-label="单价 ${index + 1}"], [aria-label="输入单价 ${index + 1}"]`);
-      field?.scrollIntoView({ block: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
-      field?.focus({ preventScroll: true });
-    }, MOTION_DURATION.slow * 1000);
-    return () => window.clearTimeout(timer);
-  }, [focusPriceModel]); // eslint-disable-line react-hooks/exhaustive-deps
   const typeDot = (modality?: ModelModality | null) => ({ image: 'bg-brand-2', video: 'bg-brand-3', text: 'bg-brand-4', audio: 'bg-muted-foreground' }[modality ?? 'image']);
   const title = editing ? `编辑 ${initial?.display_name?.trim() || (initial?.alias && initial.alias !== provider ? initial.alias : (PROVIDER_PRESETS.find(p => p.value === provider)?.label ?? initial?.alias ?? ''))}` : preset.label;
 
@@ -1208,7 +1194,6 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
         </div>
         <Collapse open={Boolean(error)}><IssueText issue={shownError} className="px-6 pb-3" /></Collapse>
         <footer className="flex shrink-0 items-center gap-2 border-t border-border px-6 py-4">
-          {onDelete && <Button variant="bare" type="button" onClick={onDelete} disabled={saving} className="rounded-md px-3 py-2 text-sm text-destructive">删除</Button>}
           <span className="flex-1" />
           {blockedReason && <span className="text-xs text-muted-foreground">{blockedReason}</span>}
           <Button variant="ghost" size="sm" type="button" onClick={onCancel} disabled={saving}>取消</Button>
@@ -1220,7 +1205,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, o
 }
 
 /** 表单报错：一句原因；有上游原文时收进「查看技术详情」（规格 2.2）。 */
-function IssueText({ issue, className }: { issue: FormIssue | null; className?: string }) {
+export function IssueText({ issue, className }: { issue: FormIssue | null; className?: string }) {
   if (!issue) return null;
   return <div role="alert" className={cn('space-y-1 text-sm text-destructive', className)}>
     <p>{issue.message}</p>
