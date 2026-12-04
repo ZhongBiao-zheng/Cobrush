@@ -17,7 +17,7 @@ export interface ParameterReuseContext {
 export interface ParameterPatch {
   alias?: string;
   model?: string;
-  kind?: 'image' | 'video';
+  kind?: 'image' | 'video' | 'audio';
   sizeParams?: JobParams;
   quality?: RoundConfig['quality'];
   count?: number;
@@ -37,7 +37,7 @@ export function reuseRoundParameter(config: RoundConfig, parameter: RoundParamet
     const selected = key?.models.find(item => item.id === config.model);
     if (!key || key.enabled === false || !selected) return null;
     const modality = modelModality(selected, key);
-    if (modality !== 'image' && modality !== 'video') return null;
+    if (modality !== 'image' && modality !== 'video' && modality !== 'audio') return null;
     return { alias: key.alias, model: selected.id, kind: modality };
   }
   if ((config.kind ?? 'image') !== kind || !model) return null;

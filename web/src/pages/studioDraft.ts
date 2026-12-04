@@ -37,6 +37,7 @@ export interface StudioDraft {
   videoCount: number;
   generateAudio: boolean;
   videoSeed?: number;
+  audioParams?: JobParams;
 }
 
 let draft: StudioDraft | null = null;
@@ -138,7 +139,7 @@ function syncUnsaved(): void {
   markUnsavedChanges('studio-input', unsaved);
 }
 
-export type StudioInputMode = 'agent' | 'image' | 'video';
+export type StudioInputMode = 'agent' | 'image' | 'video' | 'audio';
 export const DEFAULT_STUDIO_SESSION_ID = 'session-default-studio';
 type StudioView = { inputMode: StudioInputMode; activeSessionId: string | null };
 
@@ -146,8 +147,12 @@ export function readStudioView(): StudioView {
   try {
     const saved = JSON.parse(sessionStorage.getItem('studio:view') ?? '{}');
     // 没切换过模式时默认 Agent（2026-11-26 飙哥定：所有人默认对话式创作）。
-    return { inputMode: saved.inputMode === 'video' || saved.inputMode === 'image' ? saved.inputMode : 'agent',
-      activeSessionId: typeof saved.activeSessionId === 'string' || saved.activeSessionId === null ? saved.activeSessionId : DEFAULT_STUDIO_SESSION_ID };
+    return {
+      inputMode: saved.inputMode === 'video' || saved.inputMode === 'image' || saved.inputMode === 'audio'
+        ? saved.inputMode
+        : 'agent',
+      activeSessionId: typeof saved.activeSessionId === 'string' || saved.activeSessionId === null ? saved.activeSessionId : DEFAULT_STUDIO_SESSION_ID,
+    };
   } catch { return { inputMode: 'agent', activeSessionId: DEFAULT_STUDIO_SESSION_ID }; }
 }
 

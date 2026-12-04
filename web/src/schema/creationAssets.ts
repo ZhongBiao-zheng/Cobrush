@@ -44,7 +44,7 @@ export interface RecipeInput {
 
 /** 生成资产的冻结配方：模型用模型 id，alias 只是出图那台机器的 key 名。 */
 export interface GenerationRecipe {
-  mode: 'image' | 'video';
+  mode: 'image' | 'video' | 'audio';
   model: string;
   provider: string | null;
   alias: string | null;

@@ -3,7 +3,7 @@ import type { Job } from '@/schema/jobs';
 import type { RoundState } from '@/components/studio/RoundList';
 import { isGalleryFavorited, isGalleryHidden } from '@/api/gallery';
 
-export type GenMode = 'image' | 'video' | 'agent';
+export type GenMode = 'image' | 'video' | 'audio' | 'agent';
 export type TimeFilter = 'all' | '1w' | '1m' | '3m';
 
 export interface HistoryFilters {
@@ -78,6 +78,7 @@ export function hasHistoryFilters(filters: HistoryFilters) {
 export function deriveGenMode(job: Job): GenMode {
   if (job.studio_agent_turn_id) return 'agent';
   if (job.kind === 'video') return 'video';
+  if (job.kind === 'audio') return 'audio';
   return 'image';
 }
 
@@ -102,7 +103,9 @@ export function filterRounds<T extends TimelineRound>(
       if (!Number.isFinite(t) || t < now - TIME_WINDOWS[filters.time]) return false;
     }
     if (filters.modes.length > 0) {
-      const mode: GenMode = r.kind === 'agent' ? 'agent' : r.mode ?? (r.config?.kind === 'video' ? 'video' : 'image');
+      const mode: GenMode = r.kind === 'agent'
+        ? 'agent'
+        : r.mode ?? (r.config?.kind === 'video' ? 'video' : r.config?.kind === 'audio' ? 'audio' : 'image');
       if (!filters.modes.includes(mode)) return false;
     }
     if (filters.op) {

@@ -77,4 +77,12 @@ describe('StudioQueryBar', () => {
     fireEvent.click(screen.getByRole('option', { name: /喜欢/ }));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ op: 'favorite' }));
   });
+
+  it('生成模式包含音频筛选项', () => {
+    const onChange = vi.fn();
+    render(<StudioQueryBar filters={DEFAULT_HISTORY_FILTERS} onChange={onChange} />);
+    fireEvent.click(screen.getByRole('button', { name: '筛选' }));
+    fireEvent.click(screen.getByRole('option', { name: /音频/ }));
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ modes: ['audio'] }));
+  });
 });
