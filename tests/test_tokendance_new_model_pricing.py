@@ -138,3 +138,13 @@ def test_saving_tokendance_models_starts_backfill(monkeypatch, isolated_data_roo
         "base_url": "https://example.com/v1", "models": [],
     }).status_code == 201
     assert started == [True, True]
+
+
+def test_configured_origin_keeps_base_url_port():
+    """base_url 带端口时，价格接口按同一个 host:port 查（之前拼 origin 时丢了端口，请求打到 :80）。"""
+    keys.add_key(keys.KeySpec(alias="td-port", provider="tokendance", base_url="http://127.0.0.1:5292/v1",
+                              created_at="test", models=[keys.ModelSpec(id="kling-3.0", name="kling-3.0", modality="video")]))
+    keys.add_key(keys.KeySpec(alias="td-default", provider="tokendance", created_at="test",
+                              models=[keys.ModelSpec(id="minimax-h3", name="minimax-h3", modality="video")]))
+    assert tokendance_prices._configured_models() == {
+        "kling-3.0": "http://127.0.0.1:5292", "minimax-h3": "https://tokendance.space"}
