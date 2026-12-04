@@ -78,6 +78,14 @@ export const variantUnusable = (entries: SeriesView['entries'], id: string) =>
   entries[id]?.remote?.category === 'excluded' && !entries[id]?.enabled;
 export const seriesUnusable = (view: SeriesView) => view.full.variants.every(variant => variantUnusable(view.entries, variant.id));
 
+/** 家族行里的系列短名：去掉开头的家族名（「GPT Image 2.6 Flare」→「Flare」），去完为空叫「标准」；不以家族名开头的原样保留。 */
+export function familyShortName(name: string, familyName: string) {
+  if (!name.toLowerCase().startsWith(familyName.toLowerCase())) return name;
+  const rest = name.slice(familyName.length);
+  if (rest && !/^[\s·\-_:]/.test(rest)) return name;
+  return rest.replace(/^[\s·\-_:]+/, '').trim() || '标准';
+}
+
 /** 一组行里的全部系列（家族展开成它要显示的系列）。 */
 export function groupSeries(groups: readonly ModelGroup[]): SeriesView[] {
   return groups.flatMap(group => group.kind === 'series' ? [group.view] : group.family.members);
@@ -85,8 +93,10 @@ export function groupSeries(groups: readonly ModelGroup[]): SeriesView[] {
 
 /** 一个页签的两段：已启用（系列至少一个变体启用；家族至少一个系列启用）、未启用。目录条目按排名在前，其余按名称；
  *  家族排在它排名最靠前的系列的位置。当前供应商在某家族下只有一个系列时不出家族行。
- *  搜索匹配家族名、系列名、显示名和原始 id：家族名命中保留整个家族，系列名命中保留全部变体，否则只留命中的变体。 */
-export function buildSections(entries: readonly ModelEntry[], tab: ModelTab, query: string, onlyEnabled: boolean): ModelSections {
+ *  搜索匹配家族名、系列名、显示名和原始 id：家族名命中保留整个家族，系列名命中保留全部变体，否则只留命中的变体。
+ *  pinned：行 key → 是否在已启用段。给了就按它放（页面上开关后行不在两段之间跳），没给的行按启用状态算。 */
+export function buildSections(entries: readonly ModelEntry[], tab: ModelTab, query: string, onlyEnabled: boolean,
+  pinned?: ReadonlyMap<string, boolean>): ModelSections {
   const inTab = entries.filter(entry => entry.tab === tab);
   const byId = Object.fromEntries(inTab.map(entry => [entry.id, entry]));
   const needle = query.trim().toLowerCase();
@@ -132,7 +142,8 @@ export function buildSections(entries: readonly ModelEntry[], tab: ModelTab, que
   const sections: ModelSections = { enabled: [], disabled: [] };
   for (const group of ordered) {
     if (group.kind === 'family' && !group.family.members.length) continue;
-    const on = group.kind === 'series' ? group.view.enabledCount > 0 : group.family.enabledSeries > 0;
+    const on = pinned?.get(group.key)
+      ?? (group.kind === 'series' ? group.view.enabledCount > 0 : group.family.enabledSeries > 0);
     (on ? sections.enabled : sections.disabled).push(group);
   }
   return sections;

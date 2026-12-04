@@ -8,7 +8,7 @@ import { Switch } from '@/components/ui/switch';
 import { Hint } from '@/components/ui/tooltip';
 import { modelDisplayName } from '@/lib/modelCatalog';
 import { cn } from '@/lib/utils';
-import { seriesUnusable, variantUnusable, type SeriesView } from './modelSections';
+import { familyShortName, seriesUnusable, variantUnusable, type SeriesView } from './modelSections';
 
 const UNUSABLE_REASON = '不能用于生成';
 
@@ -29,15 +29,18 @@ export interface SeriesRowProps {
   onSeries: (on: boolean, el: HTMLElement | null) => void;
   onVariant: (id: string, on: boolean, el: HTMLElement | null) => void;
   onEdit: (id: string) => void;
+  /** 在家族行里时：显示去掉家族名前缀的短名（读屏标签仍用完整名）。 */
+  familyName?: string;
 }
 
 /** 系列行（SPEC B3）：品牌图标、显示名、「已启用 M / N」、一句话描述、系列开关；多个版本时展开出变体子行。 */
-export function ModelSeriesRow({ view, expanded, onExpand, locked, batch, seriesSelected, onSelectSeries, selected, onSelect, priceOf, onSeries, onVariant, onEdit }: SeriesRowProps) {
+export function ModelSeriesRow({ view, expanded, onExpand, locked, batch, seriesSelected, onSelectSeries, selected, onSelect, priceOf, onSeries, onVariant, onEdit, familyName }: SeriesRowProps) {
   const { series, full, entries, enabledCount } = view;
   const multi = full.variants.length > 1;
   const single = full.variants[0];
   const singleModel = entries[single.id]?.enabled;
   const name = !multi && singleModel ? modelDisplayName(singleModel) : series.name;
+  const label = familyName ? familyShortName(name, familyName) : name;
   const switchRef = useRef<HTMLSpanElement>(null);
   const unusable = (id: string) => variantUnusable(entries, id);
   const wholeUnusable = seriesUnusable(view);
@@ -60,7 +63,7 @@ export function ModelSeriesRow({ view, expanded, onExpand, locked, batch, series
       <div className={cn('min-w-0 flex-1', multi && 'cursor-pointer')} onClick={multi ? () => onExpand(!expanded) : undefined}>
         {/* 窄屏时计数换到名称下一行，名称不被挤成省略号。 */}
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-          <span className="min-w-0 max-w-full truncate text-sm font-medium text-foreground">{name}</span>
+          <span className="min-w-0 max-w-full truncate text-sm font-medium text-foreground">{label}</span>
           <span className={cn('shrink-0 text-xs tabular-nums', enabledCount > 0 ? 'text-foreground' : 'text-muted-foreground')}>
             已启用 {enabledCount} / {full.variants.length}
           </span>

@@ -263,6 +263,25 @@ describe('未计价模型的单价', () => {
     expect(second).not.toHaveProperty('per_call_cny');
   });
 
+  it('视频模型按秒：单位是「元/秒」，回显并写 per_second_cny，不写 per_call_cny', async () => {
+    vi.mocked(patchKey).mockResolvedValue(undefined);
+    const video = { id: 'kling-3.0', name: 'kling-3.0', modality: 'video' as const, unpriced: true, per_second_cny: 0.4 };
+    render(<KeyForm mode="edit" initial={{ ...initial, models: [video, initial.models[0]] }} onCreated={vi.fn()} onCancel={vi.fn()} />);
+    fireEvent.click(screen.getByText('模型详情'));
+    expect(screen.getByLabelText('单价 1')).toHaveValue('0.4');
+    expect(screen.getByText('元/秒')).toBeInTheDocument();
+    expect(screen.getByText('元/次')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('单价 1'), { target: { value: '0.5' } });
+    fireEvent.change(screen.getByLabelText('单价 2'), { target: { value: '0.3' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(patchKey).toHaveBeenCalled());
+    const [first, second] = vi.mocked(patchKey).mock.calls[0][1].models!;
+    expect(first).toMatchObject({ id: 'kling-3.0', per_second_cny: 0.5 });
+    expect(first).not.toHaveProperty('per_call_cny');
+    expect(second).toMatchObject({ id: 'cheap', per_call_cny: 0.3 });
+    expect(second).not.toHaveProperty('per_second_cny');
+  });
+
   it('回显已存单价，清空后不再提交', async () => {
     vi.mocked(patchKey).mockResolvedValue(undefined);
     render(<KeyForm mode="edit" initial={{ ...initial, models: [{ ...initial.models[0], per_call_cny: 0.5 }] }}

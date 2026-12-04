@@ -626,3 +626,41 @@ it('?model=<视频 id> 聚焦「元/秒」，保存写 per_second_cny；已存�
       per_call_cny: 2, per_second_cny: 0.5 },
   ]);
 });
+
+it('家族里的系列显示去掉家族名的短名，去完为空叫「标准」；搜索仍按完整系列名匹配', async () => {
+  useFamilies();
+  renderDetail(tuzi());
+  await openDisabled();
+  const area = await models();
+  fireEvent.click(within(area).getByRole('button', { name: '展开 GPT Image 2.6' }));
+  fireEvent.click(within(area).getByRole('button', { name: '展开 Nano Banana' }));
+  const title = (series: string) => area.querySelector<HTMLElement>(`[data-series="${series}"] span.font-medium`)!.textContent;
+  expect(['gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'gpt-image-2.6', 'nano-banana-pro', 'nano-banana-2'].map(title))
+    .toEqual(['Sunburst', 'Flare', '标准', 'Pro', '2']);
+  // 读屏标签仍是完整名；家族外单独显示的系列不缩写。
+  expect(within(area).getByRole('switch', { name: '启用 GPT Image 2.6 Flare' })).toBeInTheDocument();
+  expect(title('gpt-image-2')).toBe('GPT Image 2');
+  fireEvent.change(within(area).getByRole('textbox', { name: '搜索模型' }), { target: { value: '2.6 flare' } });
+  expect(await within(area).findByRole('switch', { name: '启用 GPT Image 2.6 Flare' })).toBeInTheDocument();
+  expect(within(area).queryByRole('switch', { name: '启用 GPT Image 2.6 Sunburst' })).not.toBeInTheDocument();
+});
+
+it('开关不让行跳段：关掉已启用的系列仍留在已启用段、开关显示关；改搜索后段归属重算', async () => {
+  renderDetail(tuzi());
+  const area = await models();
+  await within(area).findByRole('button', { name: /未启用/ });
+  const enabledSection = () => within(area).queryByRole('heading', { name: '已启用' })?.nextElementSibling as HTMLElement | undefined;
+  fireEvent.click(within(enabledSection()!).getByRole('switch', { name: '启用 GPT Image 2' }));
+  await waitFor(() => expect(keys.patchKey).toHaveBeenCalledTimes(1));
+  expect(sentModels(0)).toEqual([]);
+  await waitFor(() => expect(within(enabledSection()!).getByRole('switch', { name: '启用 GPT Image 2' })).not.toBeChecked());
+  expect(within(area).getByRole('button', { name: /未启用/ })).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(within(enabledSection()!).getByRole('switch', { name: '启用 GPT Image 2' }));
+  await waitFor(() => expect(keys.patchKey).toHaveBeenCalledTimes(2));
+  expect(within(enabledSection()!).getByRole('switch', { name: '启用 GPT Image 2' })).toBeChecked();
+  fireEvent.click(within(enabledSection()!).getByRole('switch', { name: '启用 GPT Image 2' }));
+  await waitFor(() => expect(keys.patchKey).toHaveBeenCalledTimes(3));
+  fireEvent.change(within(area).getByRole('textbox', { name: '搜索模型' }), { target: { value: 'gpt image 2' } });
+  await waitFor(() => expect(enabledSection()).toBeUndefined());
+  expect(within(area).getByRole('switch', { name: '启用 GPT Image 2' })).not.toBeChecked();
+});

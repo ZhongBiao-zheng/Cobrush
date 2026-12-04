@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { KeyModel, RemoteModel } from '@/api/keys';
-import { buildSections, groupSeries, modelEntries, type ModelGroup } from './modelSections';
+import { buildSections, familyShortName, groupSeries, modelEntries, type ModelGroup } from './modelSections';
 
 const remote = (id: string): RemoteModel =>
   ({ id, name: id, category: 'image', modality: 'image', protocol: null, input_modalities: [] });
@@ -50,4 +50,29 @@ describe('buildSections 家族', () => {
     expect(shape([group])).toEqual(['family:gpt-image-2.6[gpt-image-2.6-flare]']);
     expect(group.kind === 'family' && group.family.autoOpen).toBe(true);
   });
+});
+
+it.each([
+  ['GPT Image 2.6 Flare', 'GPT Image 2.6', 'Flare'],
+  ['GPT Image 2.6', 'GPT Image 2.6', '标准'],
+  ['Nano Banana Pro', 'Nano Banana', 'Pro'],
+  ['Seedream 5.0 Pro', 'Seedream', '5.0 Pro'],
+  ['Vidu Q3', 'Vidu Q3', '标准'],
+  ['GPT-4o mini TTS', 'OpenAI TTS', 'GPT-4o mini TTS'],
+  ['GPT Image 2.65', 'GPT Image 2.6', 'GPT Image 2.65'],
+])('familyShortName(%s, %s) → %s', (name, family, short) => {
+  expect(familyShortName(name, family)).toBe(short);
+});
+
+it('Vidu 分 Q4、Q3 两个家族：Q4 只有一个系列时直接显示系列行', () => {
+  const ids = ['viduq4-preview', 'viduq3', 'viduq3-pro'];
+  const video = ids.map(id => ({ ...remote(id), category: 'video' as const, modality: 'video' as const }));
+  expect(shape(buildSections(modelEntries([], video, false), 'video', '', false).disabled))
+    .toEqual(['viduq4-preview', 'family:vidu-q3[viduq3-pro,viduq3]']);
+});
+
+it('pinned 给了的行按它放段，不看当前启用状态；没给的照常算', () => {
+  const entries = modelEntries([stored('seedream-5.5')], ['gpt-image-2', 'seedream-5.5'].map(remote), false);
+  const { enabled, disabled } = buildSections(entries, 'image', '', false, new Map([['gpt-image-2', true]]));
+  expect([shape(enabled), shape(disabled)]).toEqual([['gpt-image-2', 'seedream-5.5'], []]);
 });

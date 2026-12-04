@@ -91,7 +91,10 @@ const withRowIds = (rows: EditableModel[]) => rows.some(row => row._rowId == nul
 
 export const PRICE_HELP = '没有同步价时按此价估算，并计入团队网关额度；留空为未计价';
 // 输入中的文本优先（允许「0.」这类中间态），否则回显已存的单价。
-const priceText = (model: EditableModel) => model._price ?? (model.per_call_cny != null ? String(model.per_call_cny) : '');
+// 视频按秒手设（per_second_cny），其余非对话模型按次（per_call_cny）。
+const isVideoModel = (model: EditableModel) => (model.modality ?? 'image') === 'video';
+const storedPrice = (model: EditableModel) => (isVideoModel(model) ? model.per_second_cny : model.per_call_cny);
+const priceText = (model: EditableModel) => model._price ?? (storedPrice(model) != null ? String(storedPrice(model)) : '');
 export const TEXT_PRICE_HELP = '没有同步价时按此价估算，并计入团队网关额度；输入、输出都填才生效，留空为未计价';
 const priceInText = (model: EditableModel) => model._priceIn ?? (model.input_cny_per_m != null ? String(model.input_cny_per_m) : '');
 const priceOutText = (model: EditableModel) => model._priceOut ?? (model.output_cny_per_m != null ? String(model.output_cny_per_m) : '');
@@ -671,7 +674,8 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
             modality,
             protocol: model.protocol ?? null,
             input_modalities: inputModalities,
-            ...(modality !== 'text' && parsePrice(priceText(model)) != null ? { per_call_cny: parsePrice(priceText(model)) } : {}),
+            ...(modality !== 'text' && parsePrice(priceText(model)) != null
+              ? { [modality === 'video' ? 'per_second_cny' : 'per_call_cny']: parsePrice(priceText(model)) } : {}),
             ...(modality === 'text' && parsePrice(priceInText(model)) != null ? { input_cny_per_m: parsePrice(priceInText(model)) } : {}),
             ...(modality === 'text' && parsePrice(priceOutText(model)) != null ? { output_cny_per_m: parsePrice(priceOutText(model)) } : {}),
           };
@@ -1174,7 +1178,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
                               placeholder="单价"
                               className="h-7 w-20 text-xs"
                             />
-                            <span className="text-xs text-muted-foreground">元/次</span>
+                            <span className="text-xs text-muted-foreground">{isVideoModel(model) ? '元/秒' : '元/次'}</span>
                             <Hint label={PRICE_HELP}><span tabIndex={0} aria-label="单价说明" className="text-muted-foreground"><HelpIcon size="sm" /></span></Hint>
                           </div>
                         )}

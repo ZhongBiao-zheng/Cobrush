@@ -145,7 +145,18 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
   useEffect(() => { if (settled && tab === null) setTab(current); }, [settled, tab, current]);
   const locked = current === '3d';
   const searching = query.trim() !== '';
-  const sections = useMemo(() => buildSections(entries, current, query, onlyEnabled), [entries, current, query, onlyEnabled]);
+  // 段归属：进页面、切页签、改搜索、切「仅看已启用」时重算；页面上开关不让行在「已启用 / 未启用」之间跳。
+  // 新出现的行（上游列表到了）第一次出现时按启用状态放，之后同样固定。
+  const placement = useRef<{ scope: string; pinned: Map<string, boolean> }>({ scope: '', pinned: new Map() });
+  const sections = useMemo(() => {
+    const scope = JSON.stringify([alias, current, query, onlyEnabled]);
+    if (placement.current.scope !== scope) placement.current = { scope, pinned: new Map() };
+    const { pinned } = placement.current;
+    const built = buildSections(entries, current, query, onlyEnabled, pinned);
+    for (const group of built.enabled) if (!pinned.has(group.key)) pinned.set(group.key, true);
+    for (const group of built.disabled) if (!pinned.has(group.key)) pinned.set(group.key, false);
+    return built;
+  }, [alias, entries, current, query, onlyEnabled]);
 
   const familyOpen = (group: Extract<ModelGroup, { kind: 'family' }>) => expanded.has(group.key) || group.family.autoOpen;
   // 单价：已启用的模型，加上看得见的系列里展开着的（和单版本系列的）上游模型。
@@ -314,7 +325,7 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
     return next;
   });
 
-  const seriesRow = (view: SeriesView) => <ModelSeriesRow key={view.full.key} view={view}
+  const seriesRow = (view: SeriesView, familyName?: string) => <ModelSeriesRow key={view.full.key} view={view} familyName={familyName}
       // 搜索只命中部分变体时直接展开，命中的那几行看得见。
       expanded={expanded.has(view.full.key) || (searching && view.series.variants.length < view.full.variants.length)}
       onExpand={open => setOpen(view.full.key, open)}
@@ -329,7 +340,7 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
         onExpand={open => setOpen(group.key, open)} batch={batch}
         selected={pickable.length > 0 && pickable.every(view => selectedSeries.has(view.full.key))}
         selectDisabled={locked || !pickable.length} onSelect={checked => selectFamily(group.family, checked)}>
-        {group.family.members.map(seriesRow)}
+        {group.family.members.map(view => seriesRow(view, group.family.name))}
       </ModelFamilyRow>;
     })}
   </ul>;
