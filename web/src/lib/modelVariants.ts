@@ -9,6 +9,8 @@ export interface ModelSeries {
   description?: string;
   /** `modelCatalog` 排名；未命中目录为 undefined。 */
   rank?: number;
+  /** 目录里的家族 key；未命中目录或不设家族为 undefined。 */
+  family?: string;
   variants: ModelVariant[];
 }
 
@@ -70,6 +72,7 @@ function buildSeries(key: string, members: Parsed[]): ModelSeries {
     brand: catalog?.brand ?? modelBrand(head.stem),
     description: catalog?.description,
     rank: catalog?.rank,
+    family: catalog?.family,
     variants,
   };
 }

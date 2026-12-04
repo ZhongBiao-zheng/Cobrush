@@ -499,3 +499,65 @@ it('alias 不存在时回到供应商列表', async () => {
   render(<Router hook={location.hook}><ProviderDetailPage alias="gone" /></Router>);
   await waitFor(() => expect(location.history.at(-1)).toBe('/settings/providers'));
 });
+
+// 未启用段默认折叠：等上游列表到了（段出现）再展开。
+const openDisabled = async () => {
+  fireEvent.click(await within(await models()).findByRole('button', { name: /未启用/ }));
+};
+
+const FAMILY_UPSTREAM: RemoteModel[] = ['gpt-image-2.6', 'gpt-image-2.6-flare', 'gpt-image-2.6-flare-2k', 'gpt-image-2.6-sunburst',
+  'nano-banana-pro', 'nano-banana-pro-2k', 'nano-banana-2'].map(id => remote(id, 'image', 'image'));
+const useFamilies = () => vi.mocked(keys.previewModels)
+  .mockResolvedValue({ models: FAMILY_UPSTREAM, total: FAMILY_UPSTREAM.length, excluded: 0 });
+
+it('家族 → 系列 → 变体：展开家族看到系列，再展开系列看到尺寸变体；家族行没有开关', async () => {
+  useFamilies();
+  renderDetail(tuzi({ models: [] }));
+  await openDisabled();
+  const area = await models();
+  const family = area.querySelector<HTMLElement>('[data-family="gpt-image-2.6"]')!;
+  expect(within(family.firstElementChild as HTMLElement).getByText('已启用 0 / 3')).toBeVisible();
+  expect(within(family.firstElementChild as HTMLElement).queryByRole('switch')).not.toBeInTheDocument();
+  expect(within(area).queryByRole('switch', { name: '启用 GPT Image 2.6 Flare' })).not.toBeInTheDocument();
+  fireEvent.click(within(area).getByRole('button', { name: '展开 GPT Image 2.6' }));
+  expect(await within(area).findByRole('switch', { name: '启用 GPT Image 2.6 Flare' })).toBeInTheDocument();
+  expect(within(area).getByRole('switch', { name: '启用 GPT Image 2.6 Sunburst' })).toBeInTheDocument();
+  expect(within(area).queryByText('gpt-image-2.6-flare-2k')).not.toBeInTheDocument();
+  fireEvent.click(within(area).getByRole('button', { name: '展开 GPT Image 2.6 Flare' }));
+  expect(await within(area).findByRole('switch', { name: '启用 gpt-image-2.6-flare-2k' })).toBeInTheDocument();
+});
+
+it('搜索系列名自动展开所在家族，只留命中的系列', async () => {
+  useFamilies();
+  renderDetail(tuzi({ models: [] }));
+  const area = await models();
+  await within(area).findByRole('button', { name: /未启用/ });
+  fireEvent.change(within(area).getByRole('textbox', { name: '搜索模型' }), { target: { value: 'sunburst' } });
+  expect(await within(area).findByRole('switch', { name: '启用 GPT Image 2.6 Sunburst' })).toBeInTheDocument();
+  expect(within(area).queryByRole('switch', { name: '启用 GPT Image 2.6 Flare' })).not.toBeInTheDocument();
+  expect(within(area).getByRole('button', { name: '收起 GPT Image 2.6' })).toHaveAttribute('aria-expanded', 'true');
+});
+
+it('?model=<id> 指向家族里的尺寸变体：展开家族与系列，那一行在页面上，并打开编辑弹窗', async () => {
+  useFamilies();
+  const flare2k: KeyModel = { ...enabled, id: 'gpt-image-2.6-flare-2k', name: 'gpt-image-2.6-flare-2k', unpriced: true };
+  renderDetail(tuzi({ models: [flare2k] }), 'model=gpt-image-2.6-flare-2k');
+  const dialog = await screen.findByRole('dialog', { name: '编辑模型' });
+  expect(within(dialog).getByDisplayValue('gpt-image-2.6-flare-2k')).toHaveAttribute('readonly');
+  const area = screen.getByRole('region', { name: '模型', hidden: true });
+  expect(area.querySelector('[data-family="gpt-image-2.6"] [aria-label="收起 GPT Image 2.6"]')).not.toBeNull();
+  expect(area.querySelector('[aria-label="收起 GPT Image 2.6 Flare"]')).not.toBeNull();
+  expect(area.querySelector('[data-model="gpt-image-2.6-flare-2k"]')).not.toBeNull();
+});
+
+it('批量管理：勾家族 = 勾它下面的全部系列，每个系列只开默认变体，按系列计数', async () => {
+  useFamilies();
+  renderDetail(tuzi({ models: [] }));
+  await openDisabled();
+  fireEvent.keyDown(screen.getByRole('button', { name: '模型操作' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('menuitem', { name: '批量管理' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '选择 GPT Image 2.6' }));
+  fireEvent.click(screen.getByRole('button', { name: '启用 3' }));
+  await waitFor(() => expect(keys.patchKey).toHaveBeenCalledTimes(1));
+  expect(sentModels(0)).toEqual(['gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'gpt-image-2.6']);
+});
