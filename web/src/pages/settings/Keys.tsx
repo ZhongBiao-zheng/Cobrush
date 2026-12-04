@@ -23,6 +23,7 @@ import { fetchKeyLastUsed } from '@/api/usage';
 import type { KeyCreatePayload } from '@/api/keys';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { ProviderCatalogSection } from './ProviderCatalogSection';
+import { AddProviderForm } from './providers/AddProviderForm';
 import { presetInitial, type ProviderPreset } from './providerPresets';
 import { Button } from '@/components/ui/button';
 import { notify } from '@/lib/notify';
@@ -74,6 +75,8 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
   const [chatgptLive, setChatgptLive] = useState<LiveProbe>();
   const [jimengLive, setJimengLive] = useState<LiveProbe>();
   const [showAdd, setShowAdd] = useState(false);
+  // 添加弹窗里选中的预置：有值时弹窗切到精简表单（SPEC C1）。
+  const [adding, setAdding] = useState<ProviderPreset | null>(null);
   const [pending, setPending] = useState<Set<string>>(new Set());
   const [failedTicks, setFailedTicks] = useState<Record<string, number>>({});
   // 按加载时的启用状态分组：页面内刚关掉的行留在原位，开关点完不会跳走。
@@ -380,10 +383,18 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
       )}
 
       {embedded && (
-        <Dialog open={showAdd} onOpenChange={setShowAdd}>
+        <Dialog open={showAdd} onOpenChange={open => { setShowAdd(open); if (!open) setAdding(null); }}>
           <DialogContent className="max-w-2xl">
             <DialogHeader><DialogTitle>添加供应商</DialogTitle></DialogHeader>
-            <ProviderCatalogSection keys={keys} onSelect={preset => { setShowAdd(false); openPreset(preset); }} />
+            {adding
+              ? <AddProviderForm key={adding.id} preset={adding} onBack={() => setAdding(null)}
+                taken={new Set(keys.flatMap(key => key.display_name ? [key.alias, key.display_name] : [key.alias]))}
+                onCreated={alias => { setShowAdd(false); setAdding(null); onSaved(alias); }} />
+              : <ProviderCatalogSection keys={keys} onSelect={preset => {
+                // 即梦 CLI 直接建；团队网关要粘邀请、等连接，仍用完整表单。
+                if (preset.id === 'jimeng_cli' || preset.kind === 'team') { setShowAdd(false); openPreset(preset); return; }
+                setAdding(preset);
+              }} />}
           </DialogContent>
         </Dialog>
       )}

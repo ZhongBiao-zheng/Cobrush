@@ -12,6 +12,7 @@ vi.mock('@/api/keys', async original => ({
   fetchKeyBalance: vi.fn().mockResolvedValue({ value: null, unit: null, detail: null, at: '2026-12-03T05:00:00Z' }),
   reportKeyHealth: vi.fn().mockResolvedValue(undefined),
   previewModels: vi.fn(),
+  createKey: vi.fn(),
   getChatGPTSubscription: vi.fn().mockResolvedValue({ available: true, email: null, plan: null }),
 }));
 vi.mock('@/api/usage', () => ({ fetchKeyLastUsed: async () => ({ recent: new Date().toISOString() }) }));
@@ -108,5 +109,26 @@ describe('供应商列表', () => {
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('region', { name: '添加供应商' })).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: '其他中转' })).toBeInTheDocument();
+  });
+
+  it('选中卡片切到精简表单，「返回」回目录；已添加的再加一个，验证后进它的详情页', async () => {
+    vi.mocked(keys.listKeys).mockResolvedValue({ keys: [key('tuzi', { base_url: 'https://api.tu-zi.com/v1' })] });
+    vi.mocked(keys.previewModels).mockResolvedValue({ models: [], total: 0, excluded: 0 });
+    vi.mocked(keys.createKey).mockImplementation(async payload => ({ alias: payload.alias }));
+    render(<KeysPage embedded />);
+    await screen.findByRole('list', { name: '供应商列表' });
+    fireEvent.click(screen.getByRole('button', { name: '添加供应商' }));
+    const dialog = await screen.findByRole('dialog');
+    const card = () => within(dialog).getByRole('button', { name: /Tuzi/ });
+    expect(within(card()).getByText('已添加')).toBeInTheDocument();
+    fireEvent.click(card());
+    expect(within(dialog).getByRole('form', { name: '添加 Tuzi' })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: '返回' }));
+    fireEvent.click(card());
+    fireEvent.change(within(dialog).getByLabelText('密钥'), { target: { value: 'sk-test-1234' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '验证并添加' }));
+    await waitFor(() => expect(window.location.pathname).toBe(`/settings/providers/${encodeURIComponent('Tuzi 2')}`));
+    expect(vi.mocked(keys.createKey).mock.calls[0][0]).toMatchObject({ alias: 'Tuzi 2', access_key: 'sk-test-1234' });
+    window.history.replaceState(null, '', '/');
   });
 });

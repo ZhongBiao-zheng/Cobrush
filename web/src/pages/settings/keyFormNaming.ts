@@ -38,6 +38,22 @@ export function aliasTaken(name: string, taken: ReadonlySet<string>, reserved?: 
   return Boolean(reserved && key === reserved.label.toLowerCase() && aliasTaken(reserved.provider, taken));
 }
 
+/** 名称就是 alias 的供应商：自己填地址的、ComfyUI、团队网关。其余预置的第一把沿用 provider 作 alias。 */
+export const usesNamedAlias = (provider: string) => provider === 'custom' || provider === 'comfyui' || provider === 'atelier';
+
+/** 预置名被占用的判定要连 provider 一起看（见 aliasTaken）；自己起名的供应商没有这层。 */
+export const reservedName = (provider: string, label: string) =>
+  usesNamedAlias(provider) ? undefined : { label, provider };
+
+/** 新建时实际写进 KEY 的 alias：订阅用 provider；自带 provider 的预置第一把沿用 provider
+ *  （路由、用量里已有的写法），再加的按名称存。 */
+export function newProviderAlias(name: string, provider: string, presetLabel: string, taken: ReadonlySet<string>): string {
+  const trimmed = name.trim();
+  if (provider === 'chatgpt') return provider;
+  if (usesNamedAlias(provider)) return trimmed;
+  return trimmed.toLowerCase() === presetLabel.toLowerCase() && !aliasTaken(provider, taken) ? provider : trimmed;
+}
+
 /** 同一预置多把密钥（D15）：「TokenDance」被占用就依次试「TokenDance 2」「TokenDance 3」…… */
 export function nextFreeAlias(base: string, taken: ReadonlySet<string>, reserved?: { label: string; provider: string }): string {
   if (!base) return '';

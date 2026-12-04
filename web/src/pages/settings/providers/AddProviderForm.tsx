@@ -1,0 +1,118 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { getChatGPTSubscription } from '@/api/keys';
+import { ProviderBrandIcon } from '@/components/ProviderBrandIcon';
+import { Button } from '@/components/ui/button';
+import { Collapse } from '@/components/ui/collapse';
+import { HideIcon, ShowIcon } from '@/components/ui/icons';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { useRetained } from '@/components/ui/retained';
+import { SecretInput } from '@/components/ui/secret-input';
+import { SwapIcon } from '@/components/ui/swap-icon';
+import { SwapLabel } from '@/components/ui/swap-label';
+import { errorText } from '@/lib/errorText';
+import { isHttpUrl, testProviderConnection } from '@/lib/providerConnectionTest';
+import { IssueText } from '../KeyForm';
+import { toIssue, type FormIssue } from '../keyFormNaming';
+import type { ProviderPreset } from '../providerPresets';
+import { verifyAndCreate, VerifyError } from './addProvider';
+
+const fieldGrid = 'grid grid-cols-1 items-start gap-x-4 gap-y-3 sm:grid-cols-[72px_minmax(0,1fr)]';
+const fieldLabel = 'pt-2 text-xs text-muted-foreground';
+
+interface Props {
+  preset: ProviderPreset;
+  /** 已有供应商的 alias 与显示名。 */
+  taken: ReadonlySet<string>;
+  onBack: () => void;
+  onCreated: (alias: string) => void;
+}
+
+/** 添加弹窗里选中卡片后的精简表单（SPEC C1）：只有必填项，「验证并添加」通过才保存。 */
+export function AddProviderForm({ preset, taken, onBack, onCreated }: Props) {
+  const custom = preset.id === 'custom';
+  const subscription = preset.value === 'chatgpt';
+  const comfy = preset.value === 'comfyui';
+  const [baseUrl, setBaseUrl] = useState(preset.defaultBaseUrl ?? '');
+  const [accessKey, setAccessKey] = useState('');
+  const [showKey, setShowKey] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [error, setError] = useState<FormIssue | null>(null);
+  const shownError = useRetained(error);
+  const [note, setNote] = useState<string | null>(null);
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+
+  // 订阅型显示登录状态；本机型打开就探测一次默认地址。
+  useEffect(() => {
+    if (subscription) {
+      void getChatGPTSubscription().then(status => {
+        if (alive.current) setNote(status.available ? [status.email, status.plan].filter(Boolean).join(' · ') : '请先在 Codex 里用 ChatGPT 登录');
+      }, e => { if (alive.current) setNote(errorText(e)); });
+    }
+    if (comfy && isHttpUrl(baseUrl)) {
+      void testProviderConnection({ provider: 'comfyui', baseUrl }).then(result => { if (alive.current) setNote(result.message); });
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- 打开时探测一次
+
+  const needsUrl = !subscription;
+  const needsKey = !subscription && !comfy;
+  const ready = (!needsUrl || baseUrl.trim()) && (!needsKey || accessKey.trim());
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!ready || verifying) return;
+    setVerifying(true);
+    setError(null);
+    try {
+      const alias = await verifyAndCreate({ preset, baseUrl, accessKey, taken });
+      onCreated(alias);
+    } catch (e) {
+      if (alive.current) setError(e instanceof VerifyError ? e.issue : toIssue(e));
+    } finally {
+      if (alive.current) setVerifying(false);
+    }
+  };
+
+  const label = custom ? '其他中转' : preset.label;
+  const urlField = <>
+    <Label htmlFor="add-provider-url" className={fieldLabel}>请求地址</Label>
+    <Input id="add-provider-url" value={baseUrl} autoFocus={custom || comfy} placeholder={custom ? 'https://api.example.com/v1' : undefined}
+      onChange={event => setBaseUrl(event.target.value)} className="font-mono" />
+  </>;
+
+  return <form aria-label={`添加 ${label}`} autoComplete="off" onSubmit={event => { void submit(event); }} className="space-y-5">
+    <div className="flex items-center gap-2.5">
+      <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary/60">
+        <ProviderBrandIcon size="md" provider={{ provider: preset.value, base_url: baseUrl || preset.defaultBaseUrl, alias: label }} />
+      </span>
+      <span className="truncate text-sm font-medium text-foreground">{label}</span>
+    </div>
+
+    {(needsUrl || needsKey) && <div className={fieldGrid}>
+      {(custom || comfy) && urlField}
+      {needsKey && <>
+        <Label htmlFor="add-provider-key" className={fieldLabel}>密钥</Label>
+        <div className="relative">
+          <SecretInput id="add-provider-key" revealed={showKey} value={accessKey} autoFocus={!custom}
+            onChange={event => setAccessKey(event.target.value)} className="pr-10 font-mono" />
+          <Button variant="ghost" size="icon" type="button" aria-label={showKey ? '隐藏密钥' : '显示密钥'} onClick={() => setShowKey(value => !value)}
+            className="absolute inset-y-0 right-0 h-full w-10 text-muted-foreground">
+            <SwapIcon swapKey={showKey}>{showKey ? <HideIcon /> : <ShowIcon />}</SwapIcon>
+          </Button>
+        </div>
+      </>}
+      {!custom && !comfy && urlField}
+    </div>}
+
+    {note && <p className="text-xs text-muted-foreground">{note}</p>}
+    <Collapse open={Boolean(error)}><IssueText issue={shownError} /></Collapse>
+
+    <div className="flex items-center justify-end gap-2">
+      <Button variant="ghost" type="button" onClick={onBack} disabled={verifying}>返回</Button>
+      <Button type="submit" disabled={!ready || verifying}>
+        <SwapLabel active={verifying} on="验证中…" off="验证并添加" />
+      </Button>
+    </div>
+  </form>;
+}

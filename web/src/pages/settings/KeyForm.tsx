@@ -24,8 +24,9 @@ import { AnimatePresence, motion } from 'motion/react';
 import { cn } from '@/lib/utils';
 
 import { PROVIDER_KIND_LABELS, PROVIDER_PRESETS, providerPresetId } from './providerPresets';
-import { aliasTaken, defaultAliasBase, nextFreeAlias, type FormIssue, toIssue } from './keyFormNaming';
+import { aliasTaken, defaultAliasBase, newProviderAlias, nextFreeAlias, reservedName, type FormIssue, toIssue } from './keyFormNaming';
 import { DiagnosticsExport } from './DiagnosticsExport';
+import { presetModelsFromPreview } from './providers/addProvider';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Switch } from '@/components/ui/switch';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -41,7 +42,6 @@ const GATEWAY_PROVIDER = 'atelier';
 const providerByValue = (value: string) =>
   PROVIDER_PRESETS.find((preset) => preset.id === value) ?? PROVIDER_PRESETS[0];
 
-const usesNamedAlias = (provider: string) => provider === 'custom' || provider === 'comfyui' || provider === GATEWAY_PROVIDER;
 
 
 /** 站点 = 请求地址的 origin。密钥只属于填它时的供应商与站点；地址还不完整时按原文比较。 */
@@ -349,7 +349,6 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
       }
       // 新建时顺手拉模型并预选；地址还没填（自定义供应商）就先只校验密钥。
       if (!editing && fetchModelsBaseUrl && run === listRun.current) {
-        const presetModels = new Map(preset.defaultModels.map(model => [model.id, model]));
         setPendingRequest('list');
         setFetchError(null);
         previewModels({ alias: null, provider: provider || null, base_url: fetchModelsBaseUrl, access_key: key, include_all: false, text_protocol: textProtocol })
@@ -359,18 +358,10 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
             // 不替用户预选，直接摆出列表让人挑。
             if (activePresetId === 'custom') { acceptPreview(remote, false); return; }
             setDetected(remote.detected ?? null);
-            // 预置自带的模型（含推荐的对话模型）照预置的写法选上；其余只预选认识的图片、视频模型。
-            const picked = remote.models.filter(m => presetModels.has(m.id)
-              || ((m.modality === 'image' || m.modality === 'video') && modelCatalog(m.id) !== undefined));
-            if (picked.length > 0) {
-              setModels(picked.map((m): EditableModel => {
-                const own = presetModels.get(m.id);
-                return own?.modality === 'text' ? { ...own }
-                  : { name: m.name, id: m.id, modality: m.modality, protocol: m.protocol, input_modalities: m.input_modalities };
-              }));
-            }
+            const picked = presetModelsFromPreview(preset, remote);
+            if (picked) setModels(picked);
             setPreview(null);
-            if (guided) void recordOnboardingEvent({ event: 'models_detected', count: picked.length });
+            if (guided) void recordOnboardingEvent({ event: 'models_detected', count: picked?.length ?? 0 });
           })
           .catch(e => {
             if (run !== listRun.current) return;
@@ -731,17 +722,14 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
     }
   };
 
-  const reserved = usesNamedAlias(provider) ? undefined : { label: preset.label, provider };
+  const reserved = reservedName(provider, preset.label);
   const autoAlias = nextFreeAlias(isGateway ? gatewayName?.trim() || '团队网关'
     : defaultAliasBase({ presetId: activePresetId, presetLabel: preset.label, baseUrl: baseUrl.trim(), siteName: detected?.site_name }), takenAliases, reserved);
   const displayAlias = aliasEdited ? aliasInput : autoAlias;
   const submitAlias = (() => {
     const name = displayAlias.trim();
     if (editing) return initial?.alias ?? name;
-    if (isSubscription) return provider;
-    if (usesNamedAlias(provider)) return name;
-    // 自带 provider 的预置：第一把沿用 provider 作别名（路由、用量里已有的写法），再加的按名称存。
-    return name.toLowerCase() === preset.label.toLowerCase() && !aliasTaken(provider, takenAliases) ? provider : name;
+    return newProviderAlias(name, provider, preset.label, takenAliases);
   })();
   // 保存禁用时，第一项缺什么写在按钮旁（规格：禁用要说明原因）。
   const blockedReason = (() => {
