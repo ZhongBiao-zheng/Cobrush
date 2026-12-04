@@ -2,7 +2,8 @@ import { WorkflowIcon } from '@/components/ui/icons';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { modelModality, type ModelModality } from '@/api/keys';
-import { modelBrand, modelCatalog, modelDisplayName, sortModels } from '@/lib/modelCatalog';
+import { modelBrand, modelCatalog, sortModels } from '@/lib/modelCatalog';
+import { modelPickerName } from '@/lib/modelVariants';
 import { useModelPickerMetrics, type ModelPickerChoice } from '@/lib/useModelPickerMetrics';
 import type { JobParams } from '@/schema/jobs';
 import { ModelBrandIcon } from './ModelBrandIcon';
@@ -17,6 +18,8 @@ import { prefersReducedMotion } from '@/lib/motion';
 import { Hint } from '@/components/ui/tooltip';
 import { VIP_ONLY_HINT, jimengModelVipOnly, useJimengVip } from '@/lib/jimengVip';
 import { cn } from '@/lib/utils';
+
+const KIND_LABELS: Record<ModelModality, string> = { image: '图片', video: '视频', text: '对话', audio: '音频' };
 
 export function ModelPickerList({ choices, selected, initialKind, sections = false, params = {}, onSelect }: {
   choices: ModelPickerChoice[];
@@ -59,7 +62,7 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
     {tabs && <Tabs activationMode="manual" value={active} onValueChange={value => goTo(value as ModelModality)}>
       <TabsList aria-label="模型类型" className="grid w-full shrink-0 grid-cols-2">
         {groups.map(group => <TabsTrigger key={group.kind} value={group.kind} className="text-xs">
-          {group.kind === 'image' ? 'Image' : 'Video'}
+          {KIND_LABELS[group.kind]}
         </TabsTrigger>)}
       </TabsList>
     </Tabs>}
@@ -91,7 +94,7 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
       }}>
       {groups.map(group => <section key={group.kind} className="flex flex-col gap-1">
         {sections && <div ref={element => { headers.current[group.kind] = element; }} className="px-3 pb-1 pt-3 text-xs text-muted-foreground">
-          {group.kind === 'image' ? 'Image' : 'Video'}
+          {KIND_LABELS[group.kind]}
         </div>}
         {group.choices.map(choice => {
           const id = `${choice.key.alias}:${choice.model.id}`;
@@ -103,6 +106,7 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
           const dim = vipOnly ? 'opacity-50' : undefined;
           const subscription = channel.provider === 'chatgpt';
           const entry = modelCatalog(choice.model.id);
+          const name = modelPickerName(choice.model, (choice.key.models ?? []).map(model => model.id));
           const media = group.kind === 'image' || group.kind === 'video';
           const seconds = media ? durations[id] : null;
           const cost = media || group.kind === 'audio' ? prices[id] : null;
@@ -110,14 +114,14 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
           const costUnit = group.kind !== 'audio' ? ''
             : audioCapsOf(channelModel.id, channel.provider, channelModel.protocol)?.family === 'music' ? '/首' : '/千字';
           const option = <Button variant="bare" key={id} type="button" role="option" aria-selected={selected === id}
-            aria-label={modelDisplayName(choice.model)} aria-disabled={vipOnly || undefined}
+            aria-label={name} aria-disabled={vipOnly || undefined}
             tabIndex={selected === id || (!flat.some(item => `${item.key.alias}:${item.model.id}` === selected) && flat[0] === choice) ? 0 : -1}
             onClick={() => { if (!vipOnly) onSelect(choice); }}
             className={cn('flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left transition-colors duration-150 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary aria-selected:bg-secondary aria-selected:ring-1 aria-selected:ring-inset aria-selected:ring-primary/60',
               vipOnly && 'cursor-not-allowed hover:bg-transparent')}>
             <span className={cn(selected === id ? 'text-foreground' : 'text-muted-foreground', dim)}>{local ? <WorkflowIcon size="lg" aria-hidden /> : <ModelBrandIcon brand={modelBrand(choice.model.id)} size="lg" />}</span>
             <span className="min-w-0 flex-1">
-              <span className={cn('block truncate text-sm font-medium', dim)}>{modelDisplayName(choice.model)}</span>
+              <span className={cn('block truncate text-sm font-medium', dim)}>{name}</span>
               {entry && !subscription && <span className={cn('mt-1 block line-clamp-2 text-xs text-muted-foreground', dim)}>{entry.description}</span>}
               {(seconds != null || cost != null || jimeng || subscription || local) && <span className="mt-2 flex justify-between gap-2 text-xs tabular-nums text-muted-foreground">
                 {seconds != null && <MetaTag className={dim}>{formatModelDuration(seconds)}</MetaTag>}

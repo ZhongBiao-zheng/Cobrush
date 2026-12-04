@@ -38,3 +38,16 @@ it('lists every model a guided key preselected', () => {
   expect(options).toHaveLength(images.length + videos.length);
   expect(new Set(options.map(option => option.textContent)).size).toBe(options.length);
 });
+
+it('tells size variants apart and labels sections in Chinese', () => {
+  const tuzi = key('Tuzi', [
+    { id: 'gemini-3-pro-image-preview', name: 'gemini-3-pro-image-preview', modality: 'image' },
+    { id: 'gemini-3-pro-image-preview-2k', name: 'gemini-3-pro-image-preview-2k', modality: 'image' },
+    { id: 'sora-2', name: 'sora-2', modality: 'video' },
+  ]);
+  render(<ModelPickerList selected="" sections initialKind="image" onSelect={vi.fn()} choices={tuzi.models.map(model => ({ key: tuzi, model }))} />);
+  expect(screen.getByRole('option', { name: 'Nano Banana Pro' })).toBeInTheDocument();
+  expect(screen.getByRole('option', { name: 'Nano Banana Pro · 2K' })).toBeInTheDocument();
+  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['图片', '视频']);
+  expect(screen.queryByText('Image')).toBeNull();
+});

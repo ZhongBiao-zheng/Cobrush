@@ -330,6 +330,16 @@ describe('PromptInput 模型按分类过滤（模型级 modality 优先，key �
     expect(screen.getByRole('option', { name: /Seedance/ })).toBeInTheDocument();
     cleanup();
   });
+
+  it('底栏按钮的模型名带变体标签', () => {
+    const sized: KeyView = { ...mixedKey, models: [
+      { name: 'gemini-3-pro-image-preview', id: 'gemini-3-pro-image-preview', modality: 'image' },
+      { name: 'gemini-3-pro-image-preview-2k', id: 'gemini-3-pro-image-preview-2k', modality: 'image' },
+    ] };
+    render(<PromptInput onSubmit={vi.fn()} providers={[sized]} providerAlias="mixed" model="gemini-3-pro-image-preview-2k" />);
+    expect(screen.getByLabelText('选择模型')).toHaveTextContent('Nano Banana Pro · 2K');
+    cleanup();
+  });
 });
 
 describe('PromptInput @引用参考素材', () => {

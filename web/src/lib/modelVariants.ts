@@ -1,4 +1,4 @@
-import { modelBrand, modelCatalog, type ModelBrand } from './modelCatalog';
+import { modelBrand, modelCatalog, modelDisplayName, type ModelBrand } from './modelCatalog';
 
 /** 供应商详情页模型区：把一个供应商的模型 id 归成「系列 + 变体」。规则见供应商改版 SPEC B3。 */
 export interface ModelVariant { id: string; label: string; isDefault: boolean }
@@ -84,4 +84,17 @@ export function groupModelVariants(ids: readonly string[]): ModelSeries[] {
   }
   return [...groups].map(([key, members]) => buildSeries(key, members)).sort((a, b) =>
     (a.rank ?? Infinity) - (b.rank ?? Infinity) || a.name.localeCompare(b.name));
+}
+
+/**
+ * 创作台 / 画布模型菜单与底栏按钮的模型名：命中目录、且在同一供应商的模型里解析出的变体标签不是「默认」时，
+ * 名称后加「 · 标签」（Nano Banana Pro · 2K）。`siblings` 传同一供应商的全部模型 id，菜单与按钮按同一组解析。
+ */
+export function modelPickerName(model: { id: string; name?: string | null }, siblings: readonly string[]): string {
+  const name = modelDisplayName(model);
+  if (!modelCatalog(model.id)) return name;
+  const label = groupModelVariants([...siblings, model.id]).flatMap(series => series.variants)
+    .find(variant => variant.id === model.id)?.label;
+  if (!label || label === '默认' || name.toLowerCase().includes(label.toLowerCase())) return name;
+  return `${name} · ${label}`;
 }

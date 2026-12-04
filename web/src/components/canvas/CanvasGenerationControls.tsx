@@ -9,7 +9,8 @@ import { HelpIcon, ImagesIcon, ParamsIcon, WorkflowIcon } from '@/components/ui/
 
 import { prefetchModelPickerMetrics } from '@/lib/useModelPickerMetrics';
 import { ModelPickerList } from '@/components/ModelPickerList';
-import { modelBrand, modelDisplayName, sortModels } from '@/lib/modelCatalog';
+import { modelBrand, sortModels } from '@/lib/modelCatalog';
+import { modelPickerName } from '@/lib/modelVariants';
 import { modelModality, type KeyView } from '@/api/keys';
 import { AUTO_PROVIDER_ALIAS, isAutoProvider } from '@/lib/modelRoutes';
 import { ImageSizeFields } from '@/components/studio/ImageSizeFields';
@@ -119,7 +120,7 @@ export function CanvasModelPicker({ choices, alias, model, onSelect, params = {}
         onFocus={() => void prefetchModelPickerMetrics(models, pickerParams)}
         onClick={() => setOpen(open === 'model' ? null : 'model')} className={buttonClass}>
         {selected?.model.id.startsWith('comfyui-') ? <WorkflowIcon size="sm" aria-hidden /> : <ModelBrandIcon brand={modelBrand(selected?.model.id ?? '')} size="sm" />}
-        <span className="truncate">{selected ? modelDisplayName(selected.model) : '选择模型'}</span>
+        <span className="truncate">{selected ? modelPickerName(selected.model, (selected.key.models ?? []).map(item => item.id)) : '选择模型'}</span>
       </Button>
       <ToolbarPopover open={open === 'model'} onClose={() => setOpen(null)} anchorRef={modelRef}
         autoFocus direction={menuDirection} portalContainerRef={portalContainerRef}

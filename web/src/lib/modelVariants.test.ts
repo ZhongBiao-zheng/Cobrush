@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { groupModelVariants } from './modelVariants';
+import { groupModelVariants, modelPickerName } from './modelVariants';
 
 const labels = (ids: string[]) => groupModelVariants(ids).map(series => ({
   key: series.key, labels: series.variants.map(variant => variant.label),
@@ -58,5 +58,28 @@ describe('groupModelVariants', () => {
   it('orders catalog series by rank before uncatalogued ones by name', () => {
     expect(groupModelVariants(['zeta-model', 'alpha-model', 'seedance-2.0', 'gpt-image-2']).map(series => series.key))
       .toEqual(['gpt-image-2', 'seedance-2.0', 'alpha-model', 'zeta-model']);
+  });
+});
+
+describe('modelPickerName', () => {
+  const preview = 'gemini-3-pro-image-preview';
+  const siblings = [preview, `${preview}-2k`, 'gpt-image-2.5', 'gpt-image-2.5-1k'];
+
+  it.each([
+    [preview, 'Nano Banana Pro'],
+    [`${preview}-2k`, 'Nano Banana Pro · 2K'],
+    ['gpt-image-2.5', 'GPT Image 2.5'],
+    ['gpt-image-2.5-1k', 'GPT Image 2.5 · 1K'],
+  ])('%s is %s', (id, name) => {
+    expect(modelPickerName({ id }, siblings)).toBe(name);
+  });
+
+  it('labels a sized model even when it is the only one of its series', () => {
+    expect(modelPickerName({ id: `${preview}-4k` }, [`${preview}-4k`])).toBe('Nano Banana Pro · 4K');
+  });
+
+  it('leaves models outside the catalog and names that already carry the label alone', () => {
+    expect(modelPickerName({ id: 'hidream-i1-full-2k' }, ['hidream-i1-full', 'hidream-i1-full-2k'])).toBe('hidream-i1-full-2k');
+    expect(modelPickerName({ id: `${preview}-2k`, name: 'Nano Banana Pro 2K' }, siblings)).toBe('Nano Banana Pro 2K');
   });
 });

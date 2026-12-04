@@ -11,7 +11,8 @@ import { AddIcon, AiIcon, ArrowUpIcon, StopIcon, AspectRatioIcon, AudioIcon, Che
 import { prefetchModelPickerMetrics } from '@/lib/useModelPickerMetrics';
 import { Segmented, SegmentedItem } from '@/components/ui/segmented';
 import { ModelPickerList } from '@/components/ModelPickerList';
-import { modelBrand, modelDisplayName, sortModels } from '@/lib/modelCatalog';
+import { modelBrand, sortModels } from '@/lib/modelCatalog';
+import { modelPickerName } from '@/lib/modelVariants';
 import { modelModality, type KeyView } from '@/api/keys';
 import { hasImageSizeSelection, imageSizeMode, imageSizeSummary, imageSizeError, normalizeImageSizeParams } from '@/lib/imageSizeMode';
 import { isAutoProvider, sizeContext } from '@/lib/modelRoutes';
@@ -1520,7 +1521,7 @@ export function PromptInput({
               onFocus={() => void prefetchModelPickerMetrics(pickerChoices, pickerParams)}
               onClick={() => !provider || models.length === 0 ? openOnboarding('model_chip') : setOpenPanel(openPanel === 'model' ? null : 'model')}
             >
-              {selectedModel?.id.startsWith('comfyui-') ? <WorkflowIcon size="sm" aria-hidden /> : <ModelBrandIcon brand={modelBrand(selectedModel?.id ?? '')} size="sm" />} {selectedModel ? modelDisplayName(selectedModel) : models.length > 0 ? '选择模型' : '未配置模型'}
+              {selectedModel?.id.startsWith('comfyui-') ? <WorkflowIcon size="sm" aria-hidden /> : <ModelBrandIcon brand={modelBrand(selectedModel?.id ?? '')} size="sm" />} {selectedModel ? modelPickerName(selectedModel, (provider?.models ?? []).map(item => item.id)) : models.length > 0 ? '选择模型' : '未配置模型'}
             </ControlButton>
             <ToolbarPopover
               open={openPanel === 'model'}

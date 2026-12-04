@@ -30,6 +30,14 @@ function key(alias: string, provider: string, model: string): KeyView {
 }
 
 describe('CanvasModelPicker', () => {
+  it('模型按钮的名称带变体标签', () => {
+    const tuzi = key('Tuzi', 'custom', 'gemini-3-pro-image-preview');
+    tuzi.models.push({ id: 'gemini-3-pro-image-preview-4k', name: 'gemini-3-pro-image-preview-4k', modality: 'image' });
+    const choices = tuzi.models.map(model => ({ key: tuzi, model }));
+    render(<CanvasModelPicker choices={choices} alias="Tuzi" model="gemini-3-pro-image-preview-4k" onSelect={vi.fn()} />);
+    expect(screen.getByRole('button', { name: '选择生成模型' })).toHaveTextContent('Nano Banana Pro · 4K');
+  });
+
   it('智能路由按钮和列表显示同一标签与分流图标', () => {
     const auto = key('@auto', 'auto', 'gpt-image-2');
     render(<CanvasModelPicker choices={[{ key: auto, model: auto.models[0] }]} alias={null} model="gpt-image-2" onSelect={vi.fn()} />);
