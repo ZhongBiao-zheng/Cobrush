@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { previewModels, type KeyModel, type KeyView, type ModelModality, type RemoteModel } from '@/api/keys';
+import { modelModality, previewModels, type KeyModel, type KeyView, type ModelModality, type RemoteModel } from '@/api/keys';
 import { ModelBrandIcon } from '@/components/ModelBrandIcon';
 import { Button } from '@/components/ui/button';
 import { Disclosure } from '@/components/ui/disclosure';
@@ -19,6 +19,7 @@ import { modelBrand, modelDisplayName } from '@/lib/modelCatalog';
 import { shakeOnError } from '@/lib/motion';
 import { formatClock } from '@/lib/providerStatus';
 import { useModelPickerMetrics, type ModelPickerChoice } from '@/lib/useModelPickerMetrics';
+import { useVideoRates, videoRateLabel, videoRateRows, type VideoRate } from '@/lib/videoRates';
 import { ComfyWorkflows } from '../ComfyWorkflows';
 import { PROVIDER_PRESETS, providerPresetId } from '../providerPresets';
 import { ModelEditDialog, type ModelEditTarget } from './ModelEditDialog';
@@ -78,6 +79,15 @@ function ReadOnlyModels({ models }: { models: readonly KeyModel[] }) {
 
 function Unpriced() {
   return <span className="text-[color:var(--status-running)]">未计价</span>;
+}
+
+function VideoRateTable({ rate }: { rate: VideoRate }) {
+  return <div className="grid grid-cols-[auto_auto_auto] gap-x-3 gap-y-0.5 text-xs tabular-nums">
+    <span /><span>无声</span><span>有声</span>
+    {videoRateRows(rate).map(row => <div key={row.resolution} className="contents">
+      <span>{row.resolution}</span><span>{row.silent}</span><span>{row.sound}</span>
+    </div>)}
+  </div>;
 }
 
 function EditableModels({ provider, focusModel, previewTick, onModelsChange }: Props) {
@@ -150,7 +160,10 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
       .map(entry => storedFromRemote(entry.remote!, entry.remote!.modality!));
     return [...saver.models, ...shown].map(model => ({ key: provider, model }));
   }, [saver.models, sections, expanded, provider]);
-  const { prices } = useModelPickerMetrics(choices, {});
+  // 视频按秒出价（/api/pricing/video-rates），其余模态照旧按次估价。
+  const isVideo = (choice: ModelPickerChoice) => modelModality(choice.model, choice.key) === 'video';
+  const { prices } = useModelPickerMetrics(choices.filter(choice => !isVideo(choice)), {});
+  const videoRates = useVideoRates(choices.filter(isVideo).map(choice => ({ alias, model_id: choice.model.id })));
 
   const priceOf = (id: string): ReactNode => {
     const entry = entryOf.get(id);
@@ -160,6 +173,12 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
         return <Hint label="元/百万 token"><span className="text-muted-foreground">{model.input_cny_per_m} / {model.output_cny_per_m}</span></Hint>;
       }
       return model?.unpriced ? <Unpriced /> : null;
+    }
+    if (entry?.tab === 'video') {
+      // 「未计价」只看接口返回 null；还没取到时不显示。
+      const rate = videoRates[`${alias}:${id}`];
+      if (rate) return <Hint label={<VideoRateTable rate={rate} />}><span className="text-muted-foreground">{videoRateLabel(rate)}</span></Hint>;
+      return model && rate === null ? <Unpriced /> : null;
     }
     const price = prices[`${alias}:${id}`];
     if (price != null) {

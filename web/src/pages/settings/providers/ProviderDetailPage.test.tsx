@@ -39,6 +39,12 @@ vi.mock('@/api/gateway', async original => ({
 }));
 // 单价接口另有测试；这里只看开关与分段。
 vi.mock('@/lib/useModelPickerMetrics', () => ({ useModelPickerMetrics: () => ({ prices: {}, durations: {} }) }));
+// 视频每秒价：用例里直接给接口结果。
+const videoRates = vi.hoisted(() => ({ values: {} as Record<string, unknown> }));
+vi.mock('@/lib/videoRates', async original => ({
+  ...await original<typeof import('@/lib/videoRates')>(),
+  useVideoRates: () => videoRates.values,
+}));
 
 const remote = (id: string, category: RemoteModel['category'], modality: RemoteModel['modality'] = null): RemoteModel =>
   ({ id, name: id, category, modality, protocol: null, input_modalities: [] });
@@ -77,7 +83,7 @@ beforeEach(() => {
   vi.mocked(keys.previewModels).mockResolvedValue({ models: UPSTREAM, total: UPSTREAM.length, excluded: 3 });
   vi.mocked(keys.patchKey).mockResolvedValue(undefined as never);
 });
-afterEach(() => { vi.clearAllMocks(); });
+afterEach(() => { vi.clearAllMocks(); videoRates.values = {}; });
 
 it('开关一个变体立即保存一次，models 多了这个 id', async () => {
   renderDetail(tuzi());
@@ -560,4 +566,63 @@ it('批量管理：勾家族 = 勾它下面的全部系列，每个系列只开�
   fireEvent.click(screen.getByRole('button', { name: '启用 3' }));
   await waitFor(() => expect(keys.patchKey).toHaveBeenCalledTimes(1));
   expect(sentModels(0)).toEqual(['gpt-image-2.6-sunburst', 'gpt-image-2.6-flare', 'gpt-image-2.6']);
+});
+
+const rate = (resolution: string, silent: number | null, sound: number | null, perSecondSound = false) => ({
+  default_resolution: resolution, per_second: silent ?? sound, per_second_sound: perSecondSound,
+  by_resolution: [{ resolution, silent, sound }], source: 'synced',
+});
+const videoModel = (id: string): KeyModel => ({ ...enabled, id, name: id, modality: 'video' });
+
+it('视频行按秒显示价格：非 720p 带分辨率、只有有声价带「含声」，接口返回 null 才显示未计价', async () => {
+  const ids = ['kling-3.0', 'minimax-h3', 'veo-3.1', 'sora-2-pro'];
+  vi.mocked(keys.previewModels).mockResolvedValue({ models: ids.map(id => remote(id, 'video', 'video')), total: 4, excluded: 0 });
+  videoRates.values = {
+    'tuzi:kling-3.0': { ...rate('720p', 0.48, 0.72), by_resolution: [{ resolution: '720p', silent: 0.48, sound: 0.72 },
+      { resolution: '1080p', silent: 0.8, sound: 1.2 }, { resolution: '4k', silent: 1.6, sound: null }] },
+    'tuzi:minimax-h3': rate('768p', 0.425, null),
+    'tuzi:veo-3.1': rate('720p', null, 0.72, true),
+    'tuzi:sora-2-pro': null,
+  };
+  renderDetail(tuzi({ models: ids.map(videoModel) }));
+  const area = await models();
+  const row = (series: string) => area.querySelector<HTMLElement>(`[data-series="${series}"]`)!;
+  await within(area).findByText('0.48¥/秒');
+  expect(within(row('kling-3.0')).getByText('0.48¥/秒')).toBeVisible();
+  expect(within(row('minimax-h3')).getByText('0.43¥/秒 · 768P')).toBeVisible();
+  expect(within(row('veo-3.1')).getByText('0.72¥/秒 · 含声')).toBeVisible();
+  expect(within(row('sora-2-pro')).getByText('未计价')).toBeVisible();
+  expect(within(area).queryByText(/\/次/)).not.toBeInTheDocument();
+});
+
+it('多变体系列收起时只启用了默认变体：系列行显示默认变体的每秒价', async () => {
+  vi.mocked(keys.previewModels).mockResolvedValue({ models: [remote('seedance-2.0', 'video', 'video'),
+    remote('seedance-2.0:save', 'video', 'video')], total: 2, excluded: 0 });
+  videoRates.values = { 'tuzi:seedance-2.0': rate('720p', 0.6, 0.6) };
+  renderDetail(tuzi({ models: [videoModel('seedance-2.0')] }));
+  const area = await models();
+  fireEvent.mouseDown(await within(area).findByRole('tab', { name: /视频/ }));
+  const series = area.querySelector<HTMLElement>('[data-series="seedance-2.0"]')!;
+  expect(await within(series).findByText('0.6¥/秒')).toBeVisible();
+  fireEvent.click(within(series).getByRole('button', { name: '展开 Seedance 2.0' }));
+  // 展开后价格只在变体行里。
+  expect(within(series).getAllByText('0.6¥/秒')).toHaveLength(1);
+  expect(within(series.querySelector<HTMLElement>('[data-model="seedance-2.0"]')!).getByText('0.6¥/秒')).toBeVisible();
+});
+
+it('?model=<视频 id> 聚焦「元/秒」，保存写 per_second_cny；已存的 per_call_cny 原样保留', async () => {
+  vi.mocked(keys.previewModels).mockResolvedValue({ models: [remote('kling-3.0', 'video', 'video')], total: 1, excluded: 0 });
+  videoRates.values = { 'tuzi:kling-3.0': null };
+  renderDetail(tuzi({ models: [{ ...videoModel('kling-3.0'), unpriced: true, per_call_cny: 2 }] }), 'model=kling-3.0');
+  const dialog = await screen.findByRole('dialog', { name: '编辑模型' });
+  await waitFor(() => expect(within(dialog).getByLabelText('单价')).toHaveFocus());
+  expect(within(dialog).getByText('元/秒')).toBeVisible();
+  expect(within(dialog).getByLabelText('单价')).toHaveValue('');
+  fireEvent.change(within(dialog).getByLabelText('单价'), { target: { value: '0.5' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '保存' }));
+  await waitFor(() => expect(keys.patchKey).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(keys.patchKey).mock.calls[0][1].models).toEqual([
+    { id: 'kling-3.0', name: 'kling-3.0', modality: 'video', protocol: null, input_modalities: [],
+      per_call_cny: 2, per_second_cny: 0.5 },
+  ]);
 });

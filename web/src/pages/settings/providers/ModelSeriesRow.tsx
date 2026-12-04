@@ -41,6 +41,8 @@ export function ModelSeriesRow({ view, expanded, onExpand, locked, batch, series
   const switchRef = useRef<HTMLSpanElement>(null);
   const unusable = (id: string) => variantUnusable(entries, id);
   const wholeUnusable = seriesUnusable(view);
+  const defaultId = full.variants.find(variant => variant.isDefault)!.id;
+  const onlyDefault = enabledCount === 1 && Boolean(entries[defaultId]?.enabled);
 
   return <li data-series={full.key} data-model={multi ? undefined : single.id} className="border-b border-border last:border-b-0">
     <div className="flex items-center gap-3 px-4 py-3">
@@ -67,6 +69,11 @@ export function ModelSeriesRow({ view, expanded, onExpand, locked, batch, series
         {!full.description && !multi && single.id !== name && <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{single.id}</p>}
       </div>
       {!multi && <VariantMeta id={single.id} enabled={Boolean(singleModel)} priceOf={priceOf} onEdit={onEdit} />}
+      {/* 收起时只启用了默认变体：价格列显示默认变体的价格（编辑在展开后的变体行里）。 */}
+      {multi && !expanded && onlyDefault && <div className="flex shrink-0 items-center gap-1">
+        <span className="text-xs tabular-nums">{priceOf(defaultId)}</span>
+        <span aria-hidden className="size-7" />
+      </div>}
       <Hint label={wholeUnusable ? UNUSABLE_REASON : undefined}><span ref={switchRef} className="inline-flex shrink-0">
         <Switch size="sm" checked={enabledCount > 0} disabled={locked || wholeUnusable} aria-label={`启用 ${name}`}
           className={wholeUnusable ? 'pointer-events-none' : undefined}

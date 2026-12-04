@@ -43,6 +43,8 @@ export function ModelEditDialog({ target, open, existingIds, onClose, onSave, on
   const [id, setId] = useState(model?.id ?? '');
   const [modality, setModality] = useState<ModelModality>(model?.modality ?? target.defaultModality);
   const [price, setPrice] = useState(priceText(model?.per_call_cny));
+  // 视频按秒手设（per_second_cny）；已存的 per_call_cny 对视频不再参与估价，原样保留不删。
+  const [perSecond, setPerSecond] = useState(priceText(model?.per_second_cny));
   const [priceIn, setPriceIn] = useState(priceText(model?.input_cny_per_m));
   const [priceOut, setPriceOut] = useState(priceText(model?.output_cny_per_m));
   const [error, setError] = useState<string | null>(null);
@@ -54,13 +56,14 @@ export function ModelEditDialog({ target, open, existingIds, onClose, onSave, on
   }, [open, target.focusPrice]);
 
   const text = modality === 'text';
+  const video = modality === 'video';
   const invalid = (value: string) => parsePrice(value) === undefined;
   const save = () => {
     const nextId = id.trim();
     if (!nextId) { setError('填写模型 ID'); return; }
     if (nextId !== model?.id && existingIds.has(nextId)) { setError(`模型「${nextId}」已存在`); return; }
-    if ([price, priceIn, priceOut].some(invalid)) { setError('单价请填 0 到 10000 之间的数字'); return; }
-    const { per_call_cny: _call, input_cny_per_m: _in, output_cny_per_m: _out, ...rest } = model ?? { name: '', id: '' };
+    if ([price, perSecond, priceIn, priceOut].some(invalid)) { setError('单价请填 0 到 10000 之间的数字'); return; }
+    const { per_call_cny: call, per_second_cny: _second, input_cny_per_m: _in, output_cny_per_m: _out, ...rest } = model ?? { name: '', id: '' };
     const next: KeyModel = {
       ...rest,
       id: nextId,
@@ -69,7 +72,9 @@ export function ModelEditDialog({ target, open, existingIds, onClose, onSave, on
       modality,
       protocol: model && model.modality === modality ? model.protocol ?? null : null,
       input_modalities: withTextInput(modality, model?.modality === modality ? model.input_modalities : []),
-      ...(!text && parsePrice(price) != null ? { per_call_cny: parsePrice(price) } : {}),
+      ...(video && call != null && model?.modality === 'video' ? { per_call_cny: call } : {}),
+      ...(video && parsePrice(perSecond) != null ? { per_second_cny: parsePrice(perSecond) } : {}),
+      ...(!text && !video && parsePrice(price) != null ? { per_call_cny: parsePrice(price) } : {}),
       ...(text && parsePrice(priceIn) != null ? { input_cny_per_m: parsePrice(priceIn) } : {}),
       ...(text && parsePrice(priceOut) != null ? { output_cny_per_m: parsePrice(priceOut) } : {}),
     };
@@ -100,6 +105,10 @@ export function ModelEditDialog({ target, open, existingIds, onClose, onSave, on
             <Input aria-label="输出单价" aria-invalid={invalid(priceOut) || undefined} inputMode="decimal"
               value={priceOut} onChange={event => setPriceOut(event.target.value)} placeholder="输出" className="w-20" />
             <span className="text-xs text-muted-foreground">元/百万 token</span>
+          </> : video ? <>
+            <Input id="model-edit-price" ref={priceRef} aria-invalid={invalid(perSecond) || undefined} inputMode="decimal"
+              value={perSecond} onChange={event => setPerSecond(event.target.value)} className="w-24" />
+            <span className="text-xs text-muted-foreground">元/秒</span>
           </> : <>
             <Input id="model-edit-price" ref={priceRef} aria-invalid={invalid(price) || undefined} inputMode="decimal"
               value={price} onChange={event => setPrice(event.target.value)} className="w-24" />
