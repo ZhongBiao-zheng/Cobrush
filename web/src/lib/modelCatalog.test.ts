@@ -86,3 +86,12 @@ describe('catalog size suffixes and preview ids', () => {
     expect(modelCatalog('nano-banana-2-1k')?.key).toBe('nano-banana-2');
   });
 });
+
+describe('catalog descriptions', () => {
+  it.each(['gpt-image-2', 'gpt-image-2.6-1k', 'nano-banana-pro', 'seedance-2.5', 'kling-4.0', 'viduq3', 'tts-1'])(
+    '%s has a Chinese description without relay-specific wording', id => {
+      const description = modelCatalog(id)?.description ?? '';
+      expect(description).toMatch(/[一-鿿]/);
+      expect(description).not.toMatch(/tuzi|on [A-Z]/i);
+    });
+});
