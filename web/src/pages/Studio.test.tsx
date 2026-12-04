@@ -2996,7 +2996,7 @@ describe('Studio「自动」供应商', () => {
     fireEvent.click(await screen.findByRole('button', { name: '选择模型' }));
     const list = await screen.findByRole('listbox', { name: '选择模型列表' });
     expect(list).toHaveTextContent('GPT Image 2');
-    expect(list).toHaveTextContent('Reliable all-rounder with strong text rendering.');
+    expect(list).toHaveTextContent('稳定的全能型，文字渲染强。');
   });
 
   it('选了具体厂商仍按该 KEY 提交', async () => {
