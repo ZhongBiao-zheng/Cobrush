@@ -72,3 +72,17 @@ describe('modelDisplayName vendor prefix', () => {
     expect(modelDisplayName({ id: 'x', name })).toBe(shown);
   });
 });
+
+describe('catalog size suffixes and preview ids', () => {
+  it.each([
+    'gemini-3-pro-image-preview', 'gemini-3-pro-image-preview-2k', 'gemini-3-pro-image-preview-4k',
+    'gemini-3-pro-image-preview-vip', 'gemini-3-pro-image-preview-2k-vip', 'gemini-3-pro-image-preview-4k-vip',
+  ])('%s is Nano Banana Pro', id => {
+    expect(modelCatalog(id)?.key).toBe('nano-banana-pro');
+  });
+
+  it('strips -1k like modelVariants does', () => {
+    expect(modelCatalog('seedream-5.5-1k')?.key).toBe('seedream-5.5');
+    expect(modelCatalog('nano-banana-2-1k')?.key).toBe('nano-banana-2');
+  });
+});

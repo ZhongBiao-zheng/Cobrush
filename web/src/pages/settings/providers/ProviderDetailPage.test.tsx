@@ -141,6 +141,18 @@ it('推荐段只放命中目录且未启用的系列，其他段默认折叠；�
   expect(within(area).queryByRole('tab', { name: /未识别/ })).not.toBeInTheDocument();
 });
 
+it('gemini-3-pro-image-preview 的尺寸变体归到 Nano Banana Pro，进推荐段', async () => {
+  vi.mocked(keys.previewModels).mockResolvedValue({ total: 3, excluded: 0, models: [
+    remote('gemini-3-pro-image-preview', 'image', 'image'), remote('gemini-3-pro-image-preview-2k', 'image', 'image'),
+    remote('gemini-3-pro-image-preview-4k-vip', 'image', 'image'),
+  ] });
+  renderDetail(tuzi({ models: [] }));
+  const area = await models();
+  const recommended = (await within(area).findByRole('heading', { name: '推荐' })).nextElementSibling as HTMLElement;
+  expect(within(recommended).getByText('Nano Banana Pro')).toBeVisible();
+  expect(within(area).queryByRole('button', { name: /其他/ })).not.toBeInTheDocument();
+});
+
 it('搜索匹配原始 id 时只留命中的变体并自动展开', async () => {
   renderDetail(tuzi());
   await screen.findByText('Seedream 5.5');

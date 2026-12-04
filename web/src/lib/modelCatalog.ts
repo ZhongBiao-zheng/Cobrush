@@ -14,7 +14,7 @@ const catalog: CatalogEntry[] = [
   { key: 'gpt-image-2.5', name: 'GPT Image 2.5', brand: 'openai', description: "OpenAI's latest image model.", match: /^gpt-image-2\.5$/ },
   { key: 'gpt-image-2', name: 'GPT Image 2', brand: 'openai', description: 'Reliable all-rounder with strong text rendering.', match: /^gpt-image-2$/ },
   { key: 'nano-banana-2.1', name: 'Nano Banana 2.1', brand: 'gemini', description: 'Flash-speed Gemini model, better text and consistency.', match: /^(gemini-)?nano-banana-2\.1$/ },
-  { key: 'nano-banana-pro', name: 'Nano Banana Pro', brand: 'gemini', description: "Gemini's pro model for detailed, high-fidelity images.", match: /^(nano-banana(-pro)?|gemini-3-pro-image)$/ },
+  { key: 'nano-banana-pro', name: 'Nano Banana Pro', brand: 'gemini', description: "Gemini's pro model for detailed, high-fidelity images.", match: /^(nano-banana(-pro)?|gemini-3-pro-image(-preview)?)$/ },
   { key: 'nano-banana-2', name: 'Nano Banana 2', brand: 'gemini', description: 'Fast, low-cost Gemini generation and editing.', match: /^(nano-banana-2|gemini-3\.1-flash-image)$/ },
   { key: 'seedream-5.5', name: 'Seedream 5.5', brand: 'bytedance', description: 'Newest Seedream: steadier multi-round edits, transparent PNG.', match: /^(doubao-)?seedream-5[.-]5(-\d+)?$/ },
   { key: 'seedream-5.0-pro', name: 'Seedream 5.0 Pro', brand: 'bytedance', description: 'ByteDance flagship for design, layouts and precise edits.', match: /^(doubao-)?seedream-5[.-]0-pro(-\d+)?$/ },
@@ -57,7 +57,8 @@ function identity(id: string) {
   // Video automatic route ids can carry a protocol prefix; :save is a suffix.
   return normalizedModelId(id).replace(/^[^:]+:(?=.+:|(?:seedance|veo|sora|kling|happyhorse|minimax|doubao)-)/, '');
 }
-function baseId(id: string) { return identity(id).replace(/(?:(?:-(?:2k|4k|hd|vip))|:save)+$/g, ''); }
+// 尺寸 / 档位后缀与 modelVariants 的 SUFFIXES 一致：-1k、-2k、-4k、-hd、-vip、:save。
+function baseId(id: string) { return identity(id).replace(/(?:(?:-(?:1k|2k|4k|hd|vip))|:save)+$/g, ''); }
 export function modelCatalog(id: string) {
   const rank = catalog.findIndex(entry => entry.match.test(baseId(id)));
   return rank < 0 ? undefined : { ...catalog[rank], rank };
