@@ -21,7 +21,7 @@ from tests.test_studio_agent_tools import CHAT, VIDEO, send, studio as studio
 
 def add_video_channel(vendor, alias):
     spec = keys.ModelSpec(
-        id="kling-v2", name="Video", modality="video", protocol="kling", per_call_cny=4
+        id="kling-v2", name="Video", modality="video", protocol="kling", per_second_cny=0.8
     )
     keys.add_key(
         keys.KeySpec(

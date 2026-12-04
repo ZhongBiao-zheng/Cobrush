@@ -41,18 +41,18 @@ VIDEO = {"duration": 5, "resolution": "720p", "ratio": "16:9"}
 # ---------------------------------------------------------------- 部分参数
 
 
-def test_video_priced_only_without_reference_video_is_flagged():
+def test_video_priced_only_without_reference_video_is_not_flagged():
     key = _video_key()
     assert estimate_submission(key, SEEDANCE, "video", dict(VIDEO), manual=False) is not None
     assert estimate_submission(key, SEEDANCE, "video", {**VIDEO, "reference_videos": ["r.mp4"]},
                                manual=False) is None
-    assert has_no_synced_price(key, key.models[0]) is True
+    assert has_no_synced_price(key, key.models[0]) is False
     row = next(r for r in keys.keys_for_api() if r["alias"] == "ark")
-    assert row["models"][0]["unpriced"] is True
+    assert "unpriced" not in row["models"][0]
 
 
 def test_manual_price_covers_only_the_unpriced_combination():
-    key = _video_key(per_call_cny=2.5)
+    key = _video_key(per_second_cny=0.5)
     synced = estimate_submission(key, SEEDANCE, "video", dict(VIDEO))
     assert synced is not None and synced != 2.5  # 同步价优先
     assert estimate_submission(key, SEEDANCE, "video", {**VIDEO, "reference_videos": ["r.mp4"]}) == 2.5
@@ -61,24 +61,25 @@ def test_manual_price_covers_only_the_unpriced_combination():
 def test_gateway_charges_the_manual_price_for_the_unpriced_combination(monkeypatch):
     from character_workflow.lib import callers
 
-    _video_key(per_call_cny=2.5)
+    _video_key(per_second_cny=0.5)
     monkeypatch.setattr(gateway_tasks, "pump", lambda: None)
     owner = gateway_keys.create_key("小王")[0]
     task = gateway_tasks.submit(owner, idempotency_key="v", model=f"seedance:{SEEDANCE}",
-                                prompt="灯塔", n=1, size=None, params=dict(VIDEO),
+                                prompt="灯塔", n=2, size=None, params=dict(VIDEO),
                                 files={"video": [("ref.mp4", MP4)]}, kind="video")
-    assert (task.estimated_cny, task.reserved_cny) == (2.5, 2.5)
+    assert (task.estimated_cny, task.reserved_cny) == (5, 5)
 
-    def render(*, output_dir, **_kwargs):
-        path = output_dir / "out.mp4"
-        path.write_bytes(MP4)
-        return [str(path)]
+    def render(*, output_dir, n, **_kwargs):
+        paths = [output_dir / f"out-{index}.mp4" for index in range(n)]
+        for path in paths:
+            path.write_bytes(MP4)
+        return [str(path) for path in paths]
 
     monkeypatch.setattr(callers, "dispatch_video", render)
     monkeypatch.setattr("character_workflow.lib.job_runner.is_valid_video", lambda _p: True)
     done = gateway_tasks.run_task(gateway_tasks._update(task.task_id, status="running"))
     assert done.status == "done", done.error
-    assert done.charged_cny == 2.5
+    assert done.charged_cny == 5
 
 
 def test_model_priced_in_every_probed_combination_is_not_flagged():

@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from character_workflow.lib import canvas_projects, gateway_keys, gateway_tasks, jobs
+from character_workflow.lib.generation_pricing import VideoRate, video_rate
 from character_workflow.lib.schemas import JobParams, UsageResponse, UsageTasksResponse
 from character_workflow.lib.usage_stats import (
     aggregate_usage, mine_records, range_start, team_records, usage_tasks,
@@ -31,6 +32,32 @@ class PricingBatchRequest(BaseModel):
     kind: Literal["image", "video", "audio"]
     params: JobParams = Field(default_factory=JobParams)
     items: list[PricingBatchItem] = Field(max_length=500)
+
+
+class VideoRateItem(BaseModel):
+    alias: str
+    model_id: str
+
+
+class VideoRatesRequest(BaseModel):
+    items: list[VideoRateItem] = Field(max_length=200)
+
+
+class VideoRatesResponse(BaseModel):
+    rates: dict[str, VideoRate | None]
+
+
+@usage_router.post("/pricing/video-rates")
+def pricing_video_rates(body: VideoRatesRequest) -> VideoRatesResponse:
+    from character_workflow.lib.keys import read_keys_db
+
+    models = {(key.alias, model.id): (key, model) for key in read_keys_db().keys
+              for model in key.models}
+    rates = {}
+    for item in body.items:
+        selected = models.get((item.alias, item.model_id))
+        rates[f"{item.alias}:{item.model_id}"] = video_rate(*selected) if selected else None
+    return VideoRatesResponse(rates=rates)
 
 
 @usage_router.get("/models/durations")

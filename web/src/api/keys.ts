@@ -73,10 +73,11 @@ export interface KeyModel {
   retired_interface?: boolean;
   /** 主机手设的每次调用价格（元 / 次）：没有同步价时用于估价与网关扣费。 */
   per_call_cny?: number | null;
+  per_second_cny?: number | null;
   /** 文本模型的手设单价（元 / 百万 token，输入、输出各一个，两个都填才生效）：没有同步价时用。 */
   input_cny_per_m?: number | null;
   output_cny_per_m?: number | null;
-  /** 服务端算出的只读标记：至少有一种参数组合拿不到同步价。只在为 true 时出现。 */
+  /** 视频没有可展示的每秒价，或其他模态缺少同步价时为 true。 */
   unpriced?: boolean;
   /** 服务端算出的只读标记：文本模型的协议调不了（ADR-0044）。只在为 true 时出现；前端不另抄协议表。 */
   text_unsupported?: boolean;

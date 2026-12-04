@@ -94,6 +94,7 @@ class ModelSpec(BaseModel):
     _stored_retired_row: dict | None = PrivateAttr(default=None)
     # 主机手设的每次调用价格（元 / 次）：只在没有同步价时用于估价与网关扣费（第三批，2026-11-18）。
     per_call_cny: float | None = Field(default=None, ge=0, le=10_000, allow_inf_nan=False)
+    per_second_cny: float | None = Field(default=None, ge=0, le=10_000, allow_inf_nan=False)
     # 文本模型的手设单价（元 / 百万 token，输入、输出各一个）：只在没有同步价时用（第 5 批 5-5，2026-11-19）。
     input_cny_per_m: float | None = Field(default=None, ge=0, le=10_000, allow_inf_nan=False)
     output_cny_per_m: float | None = Field(default=None, ge=0, le=10_000, allow_inf_nan=False)
@@ -110,7 +111,7 @@ class ModelSpec(BaseModel):
         data = handler(self)
         if self.retired_interface:
             data.pop("protocol", None)
-        for field in ("via", "workflow_inputs", "per_call_cny",
+        for field in ("via", "workflow_inputs", "per_call_cny", "per_second_cny",
                       "input_cny_per_m", "output_cny_per_m"):
             if data.get(field) is None:
                 data.pop(field, None)
@@ -241,6 +242,10 @@ class DuplicateAliasError(Exception):
 
 
 class DuplicateJimengCliError(ValueError):
+    pass
+
+
+class InvalidVideoPriceError(ValueError):
     pass
 
 
@@ -557,7 +562,14 @@ def find_by_alias(alias: str) -> KeySpec | None:
     return None
 
 
+def _check_video_prices(spec: KeySpec) -> None:
+    if any(model.per_second_cny is not None and model_modality(model, spec) != "video"
+           for model in spec.models):
+        raise InvalidVideoPriceError("只有视频模型可以设置每秒单价")
+
+
 def add_key(spec: KeySpec) -> None:
+    _check_video_prices(spec)
     with keys_lock():
         db = read_keys_db()
         if any(k.alias == spec.alias for k in db.keys):
@@ -575,6 +587,8 @@ def patch_key(alias: str, patch: dict) -> None:
             if k.alias == alias:
                 updated = KeySpec.model_validate({**k.model_dump(), **patch})
                 updated.models = updated.active_models
+                if "models" in patch or "modalities" in patch:
+                    _check_video_prices(updated)
                 db.keys[i] = updated
                 write_keys_db(db)
                 return

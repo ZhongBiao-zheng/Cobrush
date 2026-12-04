@@ -652,8 +652,8 @@ def _freeze_estimated_cost(job: Job, params: dict[str, Any]) -> None:
         layer_decomposition=bool(params.get("layer_decomposition")),
         text_length=len(job.prompt.strip()) if job.kind.value == "audio" else None,
     )
-    # 主机手设的每次调用价格：没有同步价时也用于本机任务的估价（第三批，2026-11-18）。
-    estimate = with_manual_price(estimate, model)
+    estimate = with_manual_price(estimate, model, kind=job.kind.value,
+                                 duration=params.get("duration"), n=params.get("n") or 1)
     if estimate is not None:
         params["estimated_cost_cny"] = estimate
         update_job_params(job.job_id, params)

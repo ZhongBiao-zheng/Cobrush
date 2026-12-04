@@ -24,6 +24,7 @@ import requests
 
 from character_workflow.lib import keys as _keys
 from character_workflow.lib.callers import task_submission, video_poll
+from character_workflow.lib.video_caps import KLING_DEFAULT_DURATION
 
 _SUCCESS = {"SUCCEED", "SUCCEEDED", "SUCCESS"}
 _FAILURE = {"FAILED", "FAIL", "ERROR", "CANCELED", "CANCELLED", "TIMEOUT", "REJECTED"}
@@ -120,7 +121,7 @@ def _act_and_body(prompt: str, model: str, params: dict[str, Any]) -> tuple[str,
         body["aspect_ratio"] = str(ratio)
     if params.get("cfg_scale") is not None:
         body["cfg_scale"] = float(params["cfg_scale"])
-    duration = int(params.get("duration") or 5)
+    duration = int(params.get("duration") or KLING_DEFAULT_DURATION)
     if "v2-6" in model.lower():
         body["sound"] = "on" if params.get("generate_audio") else "off"
 

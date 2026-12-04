@@ -388,10 +388,8 @@ def submit(
 
 def _estimate(picked, n: int, size: str | None, params: dict, kind="image",
               has_reference_video=False, text_length: int | None = None) -> float | None:
-    from character_workflow.lib.generation_pricing import estimate_cost_cny
+    from character_workflow.lib.generation_pricing import estimate_cost_cny, with_manual_price
     from character_workflow.lib.image_size import normalize_image_size_params
-
-    from character_workflow.lib.generation_pricing import with_manual_price
 
     member, model = picked
     effective = {**params, "n": n}
@@ -411,7 +409,7 @@ def _estimate(picked, n: int, size: str | None, params: dict, kind="image",
         generate_audio=effective.get("generate_audio", False),
         has_reference_video=has_reference_video, image_edit=kind == "image_edit",
         text_length=text_length,
-    ), model)
+    ), model, kind=modality_for(kind), duration=effective.get("duration"), n=n)
 
 
 def get_task(key_id: str, task_id: str) -> GatewayTask:
