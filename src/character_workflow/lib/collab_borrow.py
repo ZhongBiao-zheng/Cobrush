@@ -76,7 +76,7 @@ def _price(key, model, kind):
         synced = estimate_submission(key, model.id, kind, {}, manual=False)
         if synced is not None and caps:
             if caps.family == "speech":
-                return {"cost_unit": "1000_chars", "unit_cost_cny": synced, "cost_cny": None}
+                return {"cost_unit": caps.price_unit, "unit_cost_cny": synced, "cost_cny": None}
             return {"cost_unit": "song", "cost_cny": synced}
     options = {"duration": 5, "resolution": "720p", "ratio": "16:9"} if kind == "video" else {}
     return {"cost_unit": "request", "cost_cny": estimate_submission(key, model.id, kind, options)}

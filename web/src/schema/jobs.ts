@@ -160,6 +160,9 @@ export interface JobParams {
   voice?: string;
   speed?: number;
   response_format?: string;
+  audio_task?: 'generate' | 'separate';
+  audio_tracks?: { type: string; description: string }[];
+  billed_duration_ms?: number;
   instructions?: string;
   /** 音乐：自定义歌词（不填由模型作词）、纯音乐；music_tracks 为厂商返回的每首歌名与歌词，顺序同 output_paths。 */
   lyrics?: string;

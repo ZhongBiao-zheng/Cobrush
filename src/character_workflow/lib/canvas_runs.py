@@ -9,6 +9,7 @@ import secrets
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Literal
 
 from character_workflow.lib import data_root
@@ -729,7 +730,7 @@ def _uses_video_frame_slots(draft: CanvasGenerationDraft) -> bool:
 # 与前端 canvasMentions.ACCEPTED_INPUT_NODE_TYPES 是同一张表，改一边必须改另一边。
 _ACCEPTED_INPUT_NODE_TYPES: dict[str, set[str]] = {
     "image": {"text", "image"},
-    "audio": {"text"},
+    "audio": {"text", "image", "audio"},
 }
 
 
@@ -1076,8 +1077,10 @@ def _validate_input_capabilities(
                 )
         return
     if kind == JobKind.AUDIO:
-        if any(counts.values()):
-            raise ValueError("当前音频生成只支持文本输入")
+        from character_workflow.lib.audio_caps import audio_caps, validate_audio_inputs
+
+        caps = audio_caps(SimpleNamespace(provider=provider), model)
+        validate_audio_inputs(caps, provider=provider, separate=params.audio_task == "separate", **counts)
         return
     if kind == JobKind.IMAGE:
         if counts["video"] or counts["audio"]:
@@ -1249,6 +1252,8 @@ def _normalized_params(
             audio_caps, normalize_music_params, normalize_speech_params,
         )
 
+        if key.provider == "atelier" and draft.params.audio_task == "separate":
+            raise ValueError("局域网网关暂只支持文生音频")
         caps = audio_caps(key, model)
         if caps is None:
             raise ValueError("当前音频模型没有可用的语音生成协议")
@@ -3609,7 +3614,12 @@ def _finalize_canvas_run_under_locks(
 
     versions: list[CanvasContentVersion] = []
     candidates: list[CanvasResultCandidate] = []
-    for index, candidate in enumerate(context.candidates):
+    slots = list(context.candidates)
+    if job.params.audio_task == "separate" and len(job.output_paths) > len(slots):
+        slots.extend(CanvasResultCandidate(candidate_id=f"candidate-{secrets.token_hex(10)}",
+                                           index=index, status="pending")
+                     for index in range(len(slots), len(job.output_paths)))
+    for index, candidate in enumerate(slots):
         if index >= len(job.output_paths):
             candidates.append(candidate.model_copy(update={
                 "status": "canceled" if job.cancel_requested_at else "failed",

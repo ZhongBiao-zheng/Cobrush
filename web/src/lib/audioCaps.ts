@@ -19,6 +19,10 @@ interface RawAudioCaps {
   max_count?: number;
   max_lyrics_chars?: number;
   no_instrumental_models?: string[];
+  tasks?: string[];
+  max_reference_audios?: number;
+  max_reference_images?: number;
+  price_unit?: AudioCaps['priceUnit'];
 }
 
 export interface AudioCaps {
@@ -38,6 +42,10 @@ export interface AudioCaps {
   maxCount: number;
   maxLyricsChars: number;
   noInstrumentalModels: readonly string[];
+  tasks: readonly string[];
+  maxReferenceAudios: number;
+  maxReferenceImages: number;
+  priceUnit: '1000_chars' | 'song' | 'minute';
   /** 自定义接口按模板声明：没声明的控件不出现；语速只有离散档位；可能没有纯音乐。 */
   controls: ReadonlySet<'voice' | 'speed' | 'format'>;
   speeds: readonly number[];
@@ -62,6 +70,10 @@ export const AUDIO_CAPS: Readonly<Record<string, AudioCaps>> = Object.fromEntrie
     maxCount: caps.max_count ?? 1,
     maxLyricsChars: caps.max_lyrics_chars ?? 0,
     noInstrumentalModels: caps.no_instrumental_models ?? [],
+    tasks: caps.tasks ?? ['generate'],
+    maxReferenceAudios: caps.max_reference_audios ?? 0,
+    maxReferenceImages: caps.max_reference_images ?? 0,
+    priceUnit: caps.price_unit ?? (caps.family === 'music' ? 'song' : '1000_chars'),
     controls: ALL_CONTROLS,
     speeds: [],
     instrumentalSupported: true,
@@ -112,6 +124,7 @@ export function isCustomVoice(caps: AudioCaps, value: string) {
 }
 
 export type SpeechParams = {
+  audio_task?: 'separate';
   voice?: string;
   response_format?: string;
   speed?: number;
@@ -140,6 +153,10 @@ export function normalizeSpeechParams(caps: AudioCaps, params: Record<string, un
   if (caps.controls.has('voice')) normalized.voice = voice;
   if (caps.controls.has('format')) normalized.response_format = responseFormat;
   if (caps.controls.has('speed')) normalized.speed = clamped;
+  if (caps.tasks.includes('separate') && params.audio_task === 'separate') {
+    normalized.audio_task = 'separate';
+    normalized.speed = 1;
+  }
   const instructions = String(params.instructions ?? '').trim();
   if (caps.instructions && instructions) normalized.instructions = instructions;
   return normalized;

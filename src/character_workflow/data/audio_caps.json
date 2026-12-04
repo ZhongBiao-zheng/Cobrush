@@ -1,4 +1,19 @@
 {
+  "ark-audio": {
+    "family": "speech",
+    "voices": [],
+    "default_voice": "",
+    "custom_voice": false,
+    "speed": [0.5, 2],
+    "formats": ["wav", "mp3"],
+    "default_format": "wav",
+    "max_chars": 10000,
+    "instructions": false,
+    "tasks": ["generate", "separate"],
+    "max_reference_audios": 6,
+    "max_reference_images": 1,
+    "price_unit": "minute"
+  },
   "openai-speech": {
     "family": "speech",
     "voices": [

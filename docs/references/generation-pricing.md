@@ -1,5 +1,9 @@
 # 生成价格清单维护
 
+## 火山方舟 Seed Audio 1.5（2026-12-04，待计费实测）
+
+来源：[方舟模型价格 · 音频生成模型](https://ark.volcengine.com/region:cn-beijing/docs/model-pricing.md)。`doubao-seed-audio-1-5`（含六位日期后缀）在官方入口按分钟计费：文本、音频或图片参考生成 ¥1.00，分轨 ¥0.35。实付按 `单价 × usage.duration_ms / 60000`；分轨返回的是所有音轨合计毫秒数，不再乘音轨数。倍速不影响计费时长。提交前没有总价；不把菜单的每分钟单价当作任务总价，不套用于第三方主机。
+
 静态渠道的单价维护在 [generation_prices.json](../../src/character_workflow/data/generation_prices.json)。
 Tuzi、OpenAI-HK 与 TokenDance 使用本机同步快照；Tuzi 和 OpenAI-HK 仅在服务端估价。
 

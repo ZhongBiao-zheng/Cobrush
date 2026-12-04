@@ -1,5 +1,6 @@
 {
   "protocol": [
+    {"provider": "seedream", "model_id": "doubao-seed-audio-1-5-261128", "protocol": "ark-audio", "expected": "ark-audio"},
     {
       "provider": "tokendance",
       "model_id": "minimax-speech-2.8-turbo",
@@ -68,6 +69,8 @@
     }
   ],
   "normalize": [
+    {"protocol": "ark-audio", "params": {"audio_task": "generate"}, "expected": {"voice": "", "response_format": "wav", "speed": 1}},
+    {"protocol": "ark-audio", "params": {"audio_task": "separate", "speed": 2, "response_format": "MP3"}, "expected": {"voice": "", "response_format": "mp3", "speed": 1, "audio_task": "separate"}},
     {
       "protocol": "minimax-t2a",
       "params": {},

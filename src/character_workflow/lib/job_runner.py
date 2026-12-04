@@ -1192,7 +1192,8 @@ def _run_audio_job(job: Job, *, park_gateway_wait: bool = False) -> Job:
             output_paths: list[str] = []
             with asset_output_lock(output_dir):
                 # 语音一次一条；音乐按请求的首数（厂商可能只成功一部分）。
-                for source in valid[:max(1, int(params.get("n") or 1))]:
+                limit = len(valid) if params.get("audio_task") == "separate" else max(1, int(params.get("n") or 1))
+                for source in valid[:limit]:
                     target = next_asset_path(output_dir, source.suffix)
                     shutil.move(str(source), target)
                     output_paths.append(str(target))
