@@ -4,7 +4,7 @@ import { fetchGatewayMembers } from '@/api/gateway';
 import { deleteKey, fetchKeyBalance, fetchKeyHealth, listKeys, patchKey, type KeyBalance, type KeyView,
   type ModelsPreview, type ProviderHealth } from '@/api/keys';
 import { defaultIconUrl } from '@/api/providerIcons';
-import { ProviderBalanceCell, ProviderStatusCell } from '@/components/keys/ProviderRow';
+import { ProviderBalanceCell } from '@/components/keys/ProviderRow';
 import { ProviderIconPicker } from '@/components/keys/ProviderIconPicker';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -184,6 +184,7 @@ export function ProviderDetailPage({ alias }: { alias: string }) {
       </DropdownMenu>
     </nav>
 
+    {/* 连接状态只在连接卡片里（挨着「重新检测」）；页头留额度、启用开关和 ⋯。 */}
     <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <ProviderIconPicker icon={key.icon ?? null} onChange={icon => { void changeIcon(icon); }}
@@ -193,7 +194,6 @@ export function ProviderDetailPage({ alias }: { alias: string }) {
           size="lg" disabled={key.provider === 'chatgpt'} className="min-w-0 font-semibold" />
       </div>
       <div className="flex shrink-0 items-center gap-4 text-xs">
-        <ProviderStatusCell name={name} status={status} muted={!enabled} checking={checking} onRetest={() => { void retest(); }} />
         <ProviderBalanceCell name={name} balance={balance} refreshing={balanceRefreshing} onRefresh={refreshBalance} />
         <span ref={switchRef} className="inline-flex">
           <Switch size="sm" checked={enabled} aria-label={`启用 ${name}`} onCheckedChange={next => { void toggle(next); }} />

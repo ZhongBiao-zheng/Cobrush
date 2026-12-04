@@ -172,6 +172,24 @@ it('批量管理：勾选后一次启用，完成后收起勾选框', async () =
   expect(screen.queryByRole('checkbox', { name: '选择 Seedream 5.5' })).not.toBeInTheDocument();
 });
 
+it('批量管理：勾系列只启用默认变体（同系列开关），按系列计数', async () => {
+  renderDetail(tuzi());
+  fireEvent.mouseDown(await screen.findByRole('tab', { name: /视频/ }));
+  fireEvent.keyDown(screen.getByRole('button', { name: '模型操作' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('menuitem', { name: '批量管理' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '选择 HappyHorse 1.0' }));
+  fireEvent.click(screen.getByRole('button', { name: '启用 1' }));
+  await waitFor(() => expect(keys.patchKey).toHaveBeenCalledTimes(1));
+  expect(sentModels(0)).toEqual(['gpt-image-2', 'happyhorse-1.0-i2v']);
+});
+
+it('连接状态只在连接卡片里，页头不重复显示', async () => {
+  renderDetail(tuzi());
+  const card = await screen.findByRole('region', { name: '连接' });
+  expect(within(card).getByText('未检测')).toBeVisible();
+  expect(screen.getAllByText('未检测')).toHaveLength(1);
+});
+
 // 下面四条由原编辑弹窗的用例搬来：同样的规则，现在落在详情页页头与连接卡片上。
 it('连接卡片改请求地址：只 PATCH 改了的字段、不重发掩码密钥，保存后自动测试连接', async () => {
   renderDetail(tuzi());

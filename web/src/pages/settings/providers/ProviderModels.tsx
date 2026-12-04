@@ -30,6 +30,8 @@ const EMPTY_REMOTE: RemoteModel[] = [];
 // 模型由网关、订阅或即梦 CLI 决定，这里只列出来（团队网关在连接卡片里重新连接后更新）。
 const READ_ONLY_PROVIDERS = new Set(['atelier', 'chatgpt', 'jimeng_cli']);
 const MODALITY_TABS = new Set<ModelTab>(['image', 'video', 'audio', 'text']);
+/** 批量里勾中的系列：启用时只加默认变体，停用时关掉它已启用的全部变体（同系列开关）。 */
+interface BatchSeries { defaultId: string; ids: readonly string[] }
 
 interface Props {
   provider: KeyView;
@@ -109,6 +111,7 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [batch, setBatch] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [selectedSeries, setSelectedSeries] = useState<ReadonlyMap<string, BatchSeries>>(new Map());
   const [edit, setEdit] = useState<{ target: ModelEditTarget; session: number } | null>(null);
   const [editOpen, setEditOpen] = useState(false);
 
@@ -224,14 +227,33 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 数据到齐后只跑一次
   }, [focusModel, entryOf]);
 
-  const select = (ids: readonly string[], checked: boolean) => setSelected(previous => {
+  const select = (id: string, checked: boolean) => setSelected(previous => {
     const next = new Set(previous);
-    for (const id of ids) { if (checked) next.add(id); else next.delete(id); }
+    if (checked) next.add(id); else next.delete(id);
     return next;
   });
+  const selectSeries = (view: SeriesView, checked: boolean) => setSelectedSeries(previous => {
+    const next = new Map(previous);
+    if (checked) next.set(view.full.key, { defaultId: view.full.variants.find(variant => variant.isDefault)!.id,
+      ids: view.full.variants.map(variant => variant.id) });
+    else next.delete(view.full.key);
+    return next;
+  });
+  const clearSelection = () => { setSelected(new Set()); setSelectedSeries(new Map()); };
   const enabledIds = new Set(saver.models.map(model => model.id));
-  const toEnable = [...selected].filter(id => !enabledIds.has(id) && entryOf.get(id)?.remote?.modality);
-  const toDisable = [...selected].filter(id => enabledIds.has(id));
+  const enableable = (id: string) => !enabledIds.has(id) && Boolean(entryOf.get(id)?.remote?.modality);
+  // 勾系列和系列开关一致：未启用的系列启用默认变体，已启用的系列停用全部变体；按系列计数。
+  const seriesPicked = [...selectedSeries.values()];
+  const seriesToEnable = seriesPicked.filter(item => !item.ids.some(id => enabledIds.has(id)) && enableable(item.defaultId));
+  const seriesToDisable = seriesPicked.filter(item => item.ids.some(id => enabledIds.has(id)));
+  // 已被勾选的系列覆盖的变体不重复计。
+  const covered = new Set(seriesPicked.flatMap(item => item.ids));
+  const variantsToEnable = [...selected].filter(id => !covered.has(id) && enableable(id));
+  const variantsToDisable = [...selected].filter(id => !covered.has(id) && enabledIds.has(id));
+  const toEnable = [...seriesToEnable.map(item => item.defaultId), ...variantsToEnable];
+  const toDisable = [...seriesToDisable.flatMap(item => item.ids.filter(id => enabledIds.has(id))), ...variantsToDisable];
+  const enableCount = seriesToEnable.length + variantsToEnable.length;
+  const disableCount = seriesToDisable.length + variantsToDisable.length;
 
   const hidden = hiddenCount(remote, cache?.preview.excluded ?? 0, showUnsupported);
   const syncHint = cache ? `上次同步 ${formatClock(cache.at)} · 已隐藏 ${hidden} 个不支持的模型` : undefined;
@@ -248,7 +270,8 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
       // 搜索只命中部分变体时直接展开，命中的那几行看得见。
       expanded={expanded.has(view.full.key) || (searching && view.series.variants.length < view.full.variants.length)}
       onExpand={open => setOpen(view.full.key, open)}
-      locked={locked} batch={batch} selected={selected} onSelect={select} priceOf={priceOf}
+      locked={locked} batch={batch} seriesSelected={selectedSeries.has(view.full.key)}
+      onSelectSeries={checked => selectSeries(view, checked)} selected={selected} onSelect={select} priceOf={priceOf}
       onSeries={(on, el) => toggleSeries(view, on, el)} onVariant={toggleVariant} onEdit={id => openEdit(editTargetOf(id))} />)}
   </ul>;
   const sectionTitle = 'mb-2 text-xs text-muted-foreground';
@@ -317,13 +340,13 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
 
     {batch && <div role="toolbar" aria-label="批量管理"
       className="sticky bottom-4 z-10 mx-auto flex w-fit items-center gap-2 rounded-xl border border-border bg-glass p-2 backdrop-blur-glass">
-      <Button variant="outline" size="sm" type="button" disabled={!toEnable.length} onClick={() => { enable(toEnable, null); setSelected(new Set()); }}>
-        启用 {toEnable.length}
+      <Button variant="outline" size="sm" type="button" disabled={!enableCount} onClick={() => { enable(toEnable, null); clearSelection(); }}>
+        启用 {enableCount}
       </Button>
-      <Button variant="outline" size="sm" type="button" disabled={!toDisable.length} onClick={() => { disable(toDisable, null); setSelected(new Set()); }}>
-        停用 {toDisable.length}
+      <Button variant="outline" size="sm" type="button" disabled={!disableCount} onClick={() => { disable(toDisable, null); clearSelection(); }}>
+        停用 {disableCount}
       </Button>
-      <Button variant="ghost" size="sm" type="button" onClick={() => { setBatch(false); setSelected(new Set()); }}>完成</Button>
+      <Button variant="ghost" size="sm" type="button" onClick={() => { setBatch(false); clearSelection(); }}>完成</Button>
     </div>}
 
     {edit && <ModelEditDialog key={edit.session} target={edit.target} open={editOpen}

@@ -16,8 +16,11 @@ export interface SeriesRowProps {
   /** 3D：开关禁用（当前不支持 3D 生成）。 */
   locked: boolean;
   batch: boolean;
+  /** 批量里勾系列 = 选它的默认变体（同系列开关）；变体子行单独勾。 */
+  seriesSelected: boolean;
+  onSelectSeries: (checked: boolean) => void;
   selected: ReadonlySet<string>;
-  onSelect: (ids: readonly string[], checked: boolean) => void;
+  onSelect: (id: string, checked: boolean) => void;
   priceOf: (id: string) => ReactNode;
   /** 开关操作；el 是开关外层，保存失败时在它上面抖动。 */
   onSeries: (on: boolean, el: HTMLElement | null) => void;
@@ -26,20 +29,18 @@ export interface SeriesRowProps {
 }
 
 /** 系列行（SPEC B3）：品牌图标、显示名、「已启用 M / N」、一句话描述、系列开关；多个版本时展开出变体子行。 */
-export function ModelSeriesRow({ view, expanded, onExpand, locked, batch, selected, onSelect, priceOf, onSeries, onVariant, onEdit }: SeriesRowProps) {
+export function ModelSeriesRow({ view, expanded, onExpand, locked, batch, seriesSelected, onSelectSeries, selected, onSelect, priceOf, onSeries, onVariant, onEdit }: SeriesRowProps) {
   const { series, full, entries, enabledCount } = view;
   const multi = full.variants.length > 1;
   const single = full.variants[0];
   const singleModel = entries[single.id]?.enabled;
   const name = !multi && singleModel ? modelDisplayName(singleModel) : series.name;
   const switchRef = useRef<HTMLSpanElement>(null);
-  const ids = series.variants.map(variant => variant.id);
-  const chosen = ids.filter(id => selected.has(id)).length;
 
   return <li data-series={full.key} data-model={multi ? undefined : single.id} className="border-b border-border last:border-b-0">
     <div className="flex items-center gap-3 px-4 py-3">
-      {batch && <Checkbox aria-label={`选择 ${name}`} checked={chosen > 0 && chosen === ids.length}
-        disabled={locked} onCheckedChange={next => onSelect(ids, next === true)} />}
+      {batch && <Checkbox aria-label={`选择 ${name}`} checked={seriesSelected}
+        disabled={locked} onCheckedChange={next => onSelectSeries(next === true)} />}
       {multi
         ? <Button variant="ghost" size="icon" type="button" aria-expanded={expanded} aria-label={`${expanded ? '收起' : '展开'} ${name}`}
           onClick={() => onExpand(!expanded)} className="size-5 shrink-0 text-muted-foreground">
@@ -70,7 +71,7 @@ export function ModelSeriesRow({ view, expanded, onExpand, locked, batch, select
       <ul className="pb-2">
         {series.variants.map(variant => <VariantRow key={variant.id} id={variant.id} label={variant.label}
           enabled={Boolean(entries[variant.id]?.enabled)} locked={locked} batch={batch} checked={selected.has(variant.id)}
-          onSelect={checked => onSelect([variant.id], checked)} priceOf={priceOf} onVariant={onVariant} onEdit={onEdit} />)}
+          onSelect={checked => onSelect(variant.id, checked)} priceOf={priceOf} onVariant={onVariant} onEdit={onEdit} />)}
       </ul>
     </Collapse>}
   </li>;
