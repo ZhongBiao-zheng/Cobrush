@@ -69,8 +69,10 @@
     }
   ],
   "normalize": [
+    {"protocol": "ark-audio", "params": {"audio_task": "future", "loudness": -80, "pitch": 2.6, "dub_language": "zh"}, "expected": {"voice": "", "speed": 1, "response_format": "wav", "loudness": -50, "pitch": 3}},
+    {"protocol": "ark-audio", "params": {"audio_task": "dub", "voice": "unused", "speed": 2, "pitch": 7, "dub_language": "missing", "subtitles": true, "dub_video": false}, "expected": {"audio_task": "dub", "response_format": "wav", "subtitles": true, "dub_video": false}},
     {"protocol": "ark-audio", "params": {"audio_task": "generate"}, "expected": {"voice": "", "response_format": "wav", "speed": 1}},
-    {"protocol": "ark-audio", "params": {"audio_task": "separate", "speed": 2, "response_format": "MP3"}, "expected": {"voice": "", "response_format": "mp3", "speed": 1, "audio_task": "separate"}},
+    {"protocol": "ark-audio", "params": {"audio_task": "separate", "speed": 2, "response_format": "MP3"}, "expected": {"response_format": "mp3", "audio_task": "separate"}},
     {
       "protocol": "minimax-t2a",
       "params": {},

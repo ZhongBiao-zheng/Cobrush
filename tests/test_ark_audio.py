@@ -67,7 +67,8 @@ def test_text_payload_and_usage(tmp_path, key, upstream):
     assert Path(paths[0]).read_bytes() == WAV
     assert params["billed_duration_ms"] == 25080
     assert params["actual_cost_cny"] == pytest.approx(0.418)
-    changed.assert_called_once()
+    assert changed.call_count == 2
+    assert params["output_roles"] == ["audio"]
 
 
 @pytest.mark.parametrize("sources,field,mime", [(["a.wav", "b.WAV"], "audio", "audio/wav"),
@@ -180,8 +181,8 @@ def test_price_and_catalog(key):
                                           task="generate", duration_ms=60000) == expected
     assert collab_borrow._price(key, model, "audio") == {"cost_unit": "minute", "cost_cny": None, "unit_cost_cny": 1}
     row, = canvas_model_catalog.model_rows("audio")
-    assert row["capabilities"]["tasks"] == ["generate", "separate"]
-    assert row["reference_limits"] == {"image": 1, "audio": 6, "video": 0}
+    assert row["capabilities"]["tasks"] == ["generate", "separate", "dub"]
+    assert row["reference_limits"] == {"image": 1, "audio": 6, "video": 1}
     assert row["estimated_cost_cny"] is None
 
 
@@ -189,12 +190,13 @@ def test_price_and_catalog(key):
     ("ark-tts", "seedream", ["image"], None, "当前音频生成只支持文本输入"),
     ("ark-audio", "seedream", ["audio"] * 7, None, "最多参考 6 段音频"),
     ("ark-audio", "seedream", ["image"] * 2, None, "最多参考 1 张图片"),
-    ("ark-audio", "seedream", ["image", "audio"], None, "参考图片不能与参考音频同时使用"),
-    ("ark-audio", "seedream", ["video"], None, "暂不支持视频输入"),
+    ("ark-audio", "seedream", ["image", "audio"], None, "参考图片不能与参考音频或视频同时使用"),
+    ("ark-audio", "seedream", ["video", "video"], None, "最多参考 1 段视频"),
     ("ark-audio", "seedream", [], "separate", "分轨需要连入 1 段音频"),
     ("ark-audio", "seedream", ["audio", "audio"], "separate", "分轨需要连入 1 段音频"),
-    ("ark-audio", "atelier", ["audio"], None, "局域网网关暂只支持文生音频"),
-    ("ark-audio", "atelier", [], "separate", "局域网网关暂只支持文生音频"),
+    ("ark-audio", "seedream", [], "dub", "翻配需要连入 1 段视频"),
+    ("ark-audio", "seedream", ["audio", "video"], "dub", "翻配不能连入音频或图片"),
+    ("ark-audio", "seedream", ["video"], "dub", "请选择翻配语言"),
 ])
 def test_canvas_input_errors(key, protocol, provider, kinds, task, error):
     model = key.models[0].model_copy(update={"protocol": protocol})
@@ -230,7 +232,9 @@ def test_canvas_separation_from_input_to_versions(key, upstream):
     document = canvas_projects.read_canvas_document(project_id)
     result = next(node for node in document.nodes if node.id == finalized.canvas_run.result_node_id)
     slots = finalized.canvas_run.candidates
-    assert [slot.index for slot in slots] == [0, 1, 2]
-    assert len({slot.version_id for slot in slots}) == 3
+    assert [slot.index for slot in slots] == [0]
+    tracks = [node for node in document.nodes if node.id.startswith("audio-track-")]
+    assert [node.title for node in tracks] == ["轨 2", "轨 3"]
+    assert all(node.type == "audio" for node in tracks)
     assert result.data.current_version_id == slots[0].version_id
     assert all(document.content_versions[slot.version_id].origin.candidate_id == slot.candidate_id for slot in slots)
