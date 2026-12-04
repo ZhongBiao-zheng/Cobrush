@@ -242,6 +242,44 @@ it('未支持的预置：连接卡片保存后的自动检测走免费探针，�
   expect(keys.previewModels).not.toHaveBeenCalled();
 });
 
+const failedHealth = { at: '2026-12-04T05:00:00Z', ok: false, source: 'job' as const, error: '上游 401：invalid key' };
+
+it('连接卡片：调用失败的健康记录晚于挂载到达时自动展开', async () => {
+  let resolveHealth!: (records: Record<string, keys.ProviderHealth>) => void;
+  vi.mocked(keys.fetchKeyHealth).mockReturnValueOnce(new Promise(resolve => { resolveHealth = resolve; }));
+  renderDetail(tuzi());
+  const card = await screen.findByRole('region', { name: '连接' });
+  expect(within(card).getByRole('button', { name: '编辑' })).toBeVisible();
+  await act(async () => { resolveHealth({ tuzi: failedHealth }); });
+  await waitFor(() => expect(within(card).queryByRole('button', { name: '编辑' })).not.toBeInTheDocument());
+  expect(within(card).getByRole('textbox', { name: '密钥' })).toBeVisible();
+});
+
+it('连接卡片：用户点「取消」收起后，再次检测失败也不自动展开', async () => {
+  vi.mocked(keys.fetchKeyHealth).mockResolvedValueOnce({ tuzi: failedHealth });
+  vi.mocked(keys.previewModels).mockRejectedValue(new Error('上游 401：invalid key'));
+  renderDetail(tuzi());
+  const card = await screen.findByRole('region', { name: '连接' });
+  fireEvent.click(await within(card).findByRole('button', { name: '取消' }));
+  expect(await within(card).findByRole('button', { name: '编辑' })).toBeVisible();
+  fireEvent.click(within(card).getByRole('button', { name: '重新检测' }));
+  await waitFor(() => expect(keys.reportKeyHealth).toHaveBeenCalledWith('tuzi', expect.objectContaining({ ok: false })));
+  expect(within(card).getByRole('button', { name: '编辑' })).toBeVisible();
+});
+
+it('连接卡片：保存后自动检测失败时不收起，错误显示在表单下方', async () => {
+  vi.mocked(keys.previewModels).mockRejectedValue(new Error('上游 401：invalid key'));
+  renderDetail(tuzi());
+  const card = await screen.findByRole('region', { name: '连接' });
+  fireEvent.click(within(card).getByRole('button', { name: '编辑' }));
+  fireEvent.change(within(card).getByRole('textbox', { name: '密钥' }), { target: { value: 'sk-wrong' } });
+  fireEvent.click(within(card).getByRole('button', { name: '保存' }));
+  await waitFor(() => expect(keys.patchKey).toHaveBeenCalledWith('tuzi', { access_key: 'sk-wrong' }));
+  expect(await within(card).findByText(/^已保存，检测未通过：/)).toBeVisible();
+  expect(within(card).getByRole('textbox', { name: '密钥' })).toBeVisible();
+  expect(within(card).queryByRole('button', { name: '编辑' })).not.toBeInTheDocument();
+});
+
 it('页头 ⋯ 菜单里的检测叫「重新检测」，和连接卡片一致', async () => {
   vi.mocked(keys.previewModels).mockResolvedValue({ models: [], total: 0, excluded: 0 });
   renderDetail(tuzi());

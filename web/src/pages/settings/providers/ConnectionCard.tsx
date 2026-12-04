@@ -58,10 +58,15 @@ export function ConnectionCard(props: Props) {
   const { provider: key, status } = props;
   const kind = kindOf(key.provider);
   const editable = kind === 'keyed' || kind === 'gateway' || kind === 'comfy';
-  const [open, setOpen] = useState(() => editable && (status.value === '待配置' || status.value === '调用失败'));
+  const failing = editable && (status.value === '待配置' || status.value === '调用失败');
+  const [open, setOpen] = useState(failing);
+  // 健康记录晚于挂载到达、或之后检测失败时也展开；用户点「取消」收起过就不再自动展开。
+  const [dismissed, setDismissed] = useState(false);
+  useEffect(() => { if (failing && !dismissed) setOpen(true); }, [failing, dismissed]);
   // 每次展开换一个会话号：取消后再展开，字段从已保存的值重新开始。
   const [session, setSession] = useState(0);
   const close = () => { setOpen(false); setSession(value => value + 1); };
+  const cancel = () => { setDismissed(true); close(); };
 
   const right = <div className="flex shrink-0 items-center gap-3">
     <ProviderStatusCell name={key.display_name || key.alias} status={status} muted={key.enabled === false}
@@ -82,9 +87,9 @@ export function ConnectionCard(props: Props) {
     </div>
     {editable && <Collapse open={open}>
       <div className="border-t border-border px-4 py-4">
-        {kind === 'keyed' ? <KeyedFields key={session} {...props} onDone={close} />
-          : kind === 'gateway' ? <GatewayFields key={session} {...props} onDone={close} />
-          : <ComfyFields key={session} {...props} onDone={close} />}
+        {kind === 'keyed' ? <KeyedFields key={session} {...props} onDone={close} onCancel={cancel} />
+          : kind === 'gateway' ? <GatewayFields key={session} {...props} onDone={close} onCancel={cancel} />
+          : <ComfyFields key={session} {...props} onDone={close} onCancel={cancel} />}
       </div>
     </Collapse>}
   </section>;
@@ -112,7 +117,8 @@ function SubscriptionSummary() {
   return <span>{[subscription.email, subscription.plan].filter(Boolean).join(' · ')}</span>;
 }
 
-type FieldsProps = Props & { onDone: () => void };
+/** onDone：保存并检测通过后收起；onCancel：用户取消（之后不再自动展开）。 */
+type FieldsProps = Props & { onDone: () => void; onCancel: () => void };
 
 /** 底部操作：「保存」只在有改动时出现（详情页唯一的 primary 按钮），「取消」收起并放弃改动。 */
 function Actions({ dirty, saving, blocked, onSave, onCancel }: {
@@ -131,7 +137,7 @@ const fieldGrid = 'grid grid-cols-1 items-start gap-x-4 gap-y-3 sm:grid-cols-[10
 const fieldLabel = 'pt-2 text-xs text-muted-foreground';
 
 /** 填密钥的供应商：密钥（自定义的请求地址与对话接口在上），「高级」里放请求地址与计费分组。 */
-function KeyedFields({ provider: key, onSaved, onHealth, onPreview, onDone }: FieldsProps) {
+function KeyedFields({ provider: key, onSaved, onHealth, onPreview, onDone, onCancel }: FieldsProps) {
   const preset = PROVIDER_PRESETS.find(item => item.id === providerPresetId(key)) ?? PROVIDER_PRESETS[0];
   const custom = key.provider === 'custom' && preset.id === 'custom';
   const initialBaseUrl = key.base_url ?? preset.defaultBaseUrl ?? '';
@@ -200,6 +206,7 @@ function KeyedFields({ provider: key, onSaved, onHealth, onPreview, onDone }: Fi
     }
     // 保存后自动测一次已保存的连接，结果写健康记录（SPEC B2）。
     // 未支持生成的预置只走免费探针，探不出结果（unknown）不写健康记录。
+    let failure: FormIssue | null = null;
     const unsupported = await probeUnsupported({ alias: key.alias, provider: key.provider, base_url: effective(baseUrl) });
     if (unsupported === undefined) {
       const result = await testProviderConnection({ alias: key.alias, provider: key.provider,
@@ -207,10 +214,16 @@ function KeyedFields({ provider: key, onSaved, onHealth, onPreview, onDone }: Fi
       reportConnectionResult(key.alias, result);
       onHealth({ at: new Date().toISOString(), ok: result.ok, source: 'test', error: result.ok ? null : result.message });
       if (result.ok && result.preview) onPreview(result.preview);
-    } else if (unsupported) onHealth(unsupported);
+      if (!result.ok) failure = { message: result.message, raw: result.raw, code: null };
+    } else if (unsupported) {
+      onHealth(unsupported);
+      if (!unsupported.ok) failure = { message: unsupported.error ?? '密钥无效', raw: null, code: null };
+    }
     setSaving(false);
     onSaved();
-    onDone();
+    // 检测失败不收起：已经保存了，错误留在表单下方，改完再保存。
+    if (failure) setError({ ...failure, message: `已保存，检测未通过：${failure.message}` });
+    else onDone();
   };
 
   const baseUrlField = <div className="space-y-1">
@@ -265,12 +278,12 @@ function KeyedFields({ provider: key, onSaved, onHealth, onPreview, onDone }: Fi
       </div>
     </Disclosure>
     <Collapse open={Boolean(error)}><IssueText issue={error} /></Collapse>
-    <Actions dirty={dirty} saving={saving} blocked={blocked} onSave={() => { void save(); }} onCancel={onDone} />
+    <Actions dirty={dirty} saving={saving} blocked={blocked} onSave={() => { void save(); }} onCancel={onCancel} />
   </div>;
 }
 
 /** 团队网关：地址 + 网关密钥；保存时先连一次网关，模型以网关给的为准。 */
-function GatewayFields({ provider: key, onSaved, onHealth, onDone }: FieldsProps) {
+function GatewayFields({ provider: key, onSaved, onHealth, onDone, onCancel }: FieldsProps) {
   const [baseUrl, setBaseUrl] = useState(key.base_url ?? '');
   const [accessKey, setAccessKey] = useState(key.access_key ?? '');
   const [saving, setSaving] = useState(false);
@@ -315,12 +328,12 @@ function GatewayFields({ provider: key, onSaved, onHealth, onDone }: FieldsProps
         onChange={event => setAccessKey(event.target.value)} className="font-mono" placeholder="留空则保留原密钥" />
     </div>
     <Collapse open={Boolean(error)}><IssueText issue={error} /></Collapse>
-    <Actions dirty={dirty} saving={saving} blocked={blocked} onSave={() => { void save(); }} onCancel={onDone} />
+    <Actions dirty={dirty} saving={saving} blocked={blocked} onSave={() => { void save(); }} onCancel={onCancel} />
   </div>;
 }
 
 /** ComfyUI：只有地址；保存后自动检测一次。 */
-function ComfyFields({ provider: key, onSaved, onRetest, onDone }: FieldsProps) {
+function ComfyFields({ provider: key, onSaved, onRetest, onDone, onCancel }: FieldsProps) {
   const [baseUrl, setBaseUrl] = useState(key.base_url ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<FormIssue | null>(null);
@@ -347,6 +360,6 @@ function ComfyFields({ provider: key, onSaved, onRetest, onDone }: FieldsProps) 
       <Input id="connection-comfy-url" value={baseUrl} onChange={event => setBaseUrl(event.target.value)} className="font-mono" />
     </div>
     <Collapse open={Boolean(error)}><IssueText issue={error} /></Collapse>
-    <Actions dirty={dirty} saving={saving} blocked={blocked} onSave={() => { void save(); }} onCancel={onDone} />
+    <Actions dirty={dirty} saving={saving} blocked={blocked} onSave={() => { void save(); }} onCancel={onCancel} />
   </div>;
 }
