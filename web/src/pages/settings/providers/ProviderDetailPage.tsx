@@ -194,7 +194,8 @@ export function ProviderDetailPage({ alias }: { alias: string }) {
           size="lg" disabled={key.provider === 'chatgpt'} className="min-w-0 font-semibold" />
       </div>
       <div className="flex shrink-0 items-center gap-4 text-xs">
-        <ProviderBalanceCell name={name} balance={balance} refreshing={balanceRefreshing} onRefresh={refreshBalance} />
+        {/* 没有额度值时不留孤立的「—」。 */}
+        {balance?.value != null && <ProviderBalanceCell name={name} balance={balance} refreshing={balanceRefreshing} onRefresh={refreshBalance} />}
         <span ref={switchRef} className="inline-flex">
           <Switch size="sm" checked={enabled} aria-label={`启用 ${name}`} onCheckedChange={next => { void toggle(next); }} />
         </span>

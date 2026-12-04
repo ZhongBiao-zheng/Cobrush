@@ -199,6 +199,19 @@ it('未支持的预置：模型区只有「当前不支持生成」，不拉模�
   expect(keys.previewModels).not.toHaveBeenCalled();
 });
 
+it('页头额度：没有额度值时不显示「—」，有值时照常显示', async () => {
+  renderDetail(tuzi());
+  await screen.findByRole('region', { name: '连接' });
+  await waitFor(() => expect(keys.fetchKeyBalance).toHaveBeenCalled());
+  expect(screen.queryByText('—')).not.toBeInTheDocument();
+});
+
+it('页头额度：有值时显示', async () => {
+  vi.mocked(keys.fetchKeyBalance).mockResolvedValueOnce({ value: 12.5, unit: 'cny', detail: null, at: '2026-12-03T05:00:00Z' });
+  renderDetail(tuzi());
+  expect(await screen.findByText('¥12.50')).toBeVisible();
+});
+
 // 下面四条由原编辑弹窗的用例搬来：同样的规则，现在落在详情页页头与连接卡片上。
 it('连接卡片改请求地址：只 PATCH 改了的字段、不重发掩码密钥，保存后自动测试连接', async () => {
   renderDetail(tuzi());
