@@ -194,8 +194,9 @@ export async function revealKey(alias: string): Promise<{ access_key: string }> 
 /** 上游模型分类（后端 _classify_model 的瀑布结果）：
  * - `text` / `image` / `video` / `audio`：能直接当 modality 用
  * - `unknown`：认不出（协议词汇各厂自造，词表追不完）——**不等于垃圾**，要画师自己确认
+ * - `3d`：3D 生成模型；当前不支持生成，只读显示，不能写进已启用模型
  * - `excluded`：明确不能生成上述内容，默认不返回，只在 include_all 逃生舱下出现 */
-export type ModelCategory = 'text' | 'image' | 'video' | 'audio' | 'unknown' | 'excluded';
+export type ModelCategory = 'text' | 'image' | 'video' | 'audio' | '3d' | 'unknown' | 'excluded';
 
 /** 上游模型列表条目（/api/keys/models-preview 归一化结果）；modality null = 分类未定（见 category）。 */
 export interface RemoteModel {

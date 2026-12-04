@@ -67,6 +67,7 @@ const CATEGORY_LABELS: Record<ModelCategory, string> = {
   image: '图片',
   video: '视频',
   audio: '音频',
+  '3d': '3D',
   unknown: '未识别',
   excluded: '不可生成',
 };
