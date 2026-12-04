@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useLocation } from 'wouter';
+import { Link, useLocation, useSearch } from 'wouter';
 import { fetchGatewayMembers } from '@/api/gateway';
 import { deleteKey, fetchKeyBalance, fetchKeyHealth, listKeys, patchKey, type KeyBalance, type KeyView,
   type ModelsPreview, type ProviderHealth } from '@/api/keys';
@@ -22,6 +22,7 @@ import { aliasTaken } from '../keyFormNaming';
 import { PROVIDER_PRESETS, providerPresetId } from '../providerPresets';
 import { ConnectionCard } from './ConnectionCard';
 import { DeleteProviderDialog } from './DeleteProviderDialog';
+import { ProviderModels } from './ProviderModels';
 import { rememberPreview } from './modelStore';
 
 const LIST_PATH = '/settings/providers';
@@ -31,6 +32,7 @@ const titleOf = (key: KeyView) => key.provider === 'chatgpt' ? providerLabel(key
 /** 供应商详情（SPEC B1）：面包屑、页头、连接卡片、模型区。 */
 export function ProviderDetailPage({ alias }: { alias: string }) {
   const [, setLocation] = useLocation();
+  const focusModel = new URLSearchParams(useSearch()).get('model');
   const [keys, setKeys] = useState<KeyView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [health, setHealth] = useState<ProviderHealth | undefined>();
@@ -41,7 +43,7 @@ export function ProviderDetailPage({ alias }: { alias: string }) {
   const [checking, setChecking] = useState(false);
   const [deleting, setDeleting] = useState<KeyView | null>(null);
   const [removing, setRemoving] = useState(false);
-  const [, setPreviewTick] = useState(0);
+  const [previewTick, setPreviewTick] = useState(0);
   const switchRef = useRef<HTMLSpanElement>(null);
   // 页面卸载后晚到的回包丢弃，不落进别的页面（或下一条用例）。
   const alive = useRef(true);
@@ -214,6 +216,8 @@ export function ProviderDetailPage({ alias }: { alias: string }) {
 
     <ConnectionCard provider={key} status={status} checking={checking} onRetest={() => { void retest(); }}
       onSaved={() => { void load(); }} onHealth={setHealth} onPreview={(preview: ModelsPreview) => { rememberPreview(alias, preview); setPreviewTick(tick => tick + 1); }} />
+
+    <ProviderModels provider={key} focusModel={focusModel} previewTick={previewTick} onModelsChange={models => replaceKey({ models })} />
 
     <DeleteProviderDialog target={deleting} removing={removing} onClose={() => setDeleting(null)}
       onDelete={target => { void remove(target); }}

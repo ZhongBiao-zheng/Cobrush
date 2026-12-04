@@ -1,0 +1,332 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { previewModels, type KeyModel, type KeyView, type ModelModality, type RemoteModel } from '@/api/keys';
+import { ModelBrandIcon } from '@/components/ModelBrandIcon';
+import { Button } from '@/components/ui/button';
+import { Disclosure } from '@/components/ui/disclosure';
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { MoreIcon, SearchIcon } from '@/components/ui/icons';
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
+import { Label } from '@/components/ui/label';
+import { Switch } from '@/components/ui/switch';
+import { SwapLabel } from '@/components/ui/swap-label';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Hint } from '@/components/ui/tooltip';
+import { audioCapsOf } from '@/lib/audioCaps';
+import { errorText } from '@/lib/errorText';
+import { formatGenerationCost } from '@/lib/generationCost';
+import { useImeGuard } from '@/lib/ime';
+import { modelBrand, modelDisplayName } from '@/lib/modelCatalog';
+import { shakeOnError } from '@/lib/motion';
+import { formatClock } from '@/lib/providerStatus';
+import { useModelPickerMetrics, type ModelPickerChoice } from '@/lib/useModelPickerMetrics';
+import { ComfyWorkflows } from '../ComfyWorkflows';
+import { ModelEditDialog, type ModelEditTarget } from './ModelEditDialog';
+import { ModelSeriesRow } from './ModelSeriesRow';
+import { buildSections, defaultTab, hiddenCount, modelEntries, tabCounts, TAB_LABELS, TAB_ORDER, type ModelTab, type SeriesView } from './modelSections';
+import { cachedPreview, rememberPreview, storedFromRemote, useModelSaver } from './modelStore';
+
+const EMPTY: KeyModel[] = [];
+const EMPTY_REMOTE: RemoteModel[] = [];
+// 模型由网关、订阅或即梦 CLI 决定，这里只列出来（团队网关在连接卡片里重新连接后更新）。
+const READ_ONLY_PROVIDERS = new Set(['atelier', 'chatgpt', 'jimeng_cli']);
+const MODALITY_TABS = new Set<ModelTab>(['image', 'video', 'audio', 'text']);
+
+interface Props {
+  provider: KeyView;
+  /** 用量页「未计价」跳来时带的模型 id：打开它的编辑弹窗并聚焦单价。 */
+  focusModel: string | null;
+  /** 连接卡片测试连接时更新了上游列表缓存：递增后重读缓存。 */
+  previewTick: number;
+  onModelsChange: (models: KeyModel[]) => void;
+}
+
+/** 详情页模型区（SPEC B3）。ComfyUI 是工作流；网关、订阅、即梦 CLI 只读列出。 */
+export function ProviderModels(props: Props) {
+  const { provider } = props;
+  if (provider.provider === 'comfyui') {
+    return <section aria-label="工作流" className="space-y-3"><ComfyWorkflows alias={provider.alias} /></section>;
+  }
+  if (READ_ONLY_PROVIDERS.has(provider.provider)) return <ReadOnlyModels models={provider.models ?? EMPTY} />;
+  return <EditableModels {...props} />;
+}
+
+function ReadOnlyModels({ models }: { models: readonly KeyModel[] }) {
+  if (!models.length) return null;
+  return <section aria-label="模型">
+    <ul className="rounded-lg border border-border bg-card">
+      {models.map(model => <li key={model.id} className="flex items-center gap-3 border-b border-border px-4 py-3 last:border-b-0">
+        <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary/50">
+          <ModelBrandIcon brand={modelBrand(model.id)} size="md" />
+        </span>
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">{modelDisplayName(model)}</span>
+        <span className="shrink-0 text-xs text-muted-foreground">{TAB_LABELS[model.modality ?? 'image']}</span>
+      </li>)}
+    </ul>
+  </section>;
+}
+
+function Unpriced() {
+  return <span className="text-[color:var(--status-running)]">未计价</span>;
+}
+
+function EditableModels({ provider, focusModel, previewTick, onModelsChange }: Props) {
+  const alias = provider.alias;
+  const saver = useModelSaver(alias, provider.models ?? EMPTY, onModelsChange);
+  const { reset } = saver;
+  useEffect(() => { reset(provider.models ?? EMPTY); }, [provider.models, reset]);
+
+  const [cache, setCache] = useState(() => cachedPreview(alias));
+  useEffect(() => { if (previewTick > 0) setCache(cachedPreview(alias)); }, [alias, previewTick]);
+  const [syncing, setSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [showUnsupported, setShowUnsupported] = useState(() => cache?.includeAll ?? false);
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+
+  const sync = useCallback(async (includeAll: boolean) => {
+    setSyncing(true);
+    setSyncError(null);
+    try {
+      // 不发密钥：服务端按 alias 取存储的密钥（同 KeyForm 编辑态）。
+      const preview = await previewModels({ alias, provider: provider.provider, base_url: provider.base_url ?? null,
+        access_key: null, include_all: includeAll, text_protocol: provider.text_protocol ?? null });
+      const entry = rememberPreview(alias, preview, includeAll);
+      if (alive.current) setCache(entry);
+    } catch (e) {
+      if (alive.current) setSyncError(errorText(e));
+    } finally {
+      if (alive.current) setSyncing(false);
+    }
+  }, [alias, provider.provider, provider.base_url, provider.text_protocol]);
+  // 进详情页没有缓存才拉一次；之后由「同步模型」刷新。
+  useEffect(() => { if (!cachedPreview(alias)) void sync(false); }, [alias, sync]);
+
+  const [tab, setTab] = useState<ModelTab | null>(null);
+  const [query, setQuery] = useState('');
+  const ime = useImeGuard();
+  const [onlyEnabled, setOnlyEnabled] = useState(false);
+  const [otherOpen, setOtherOpen] = useState(false);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [batch, setBatch] = useState(false);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [edit, setEdit] = useState<{ target: ModelEditTarget; session: number } | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+
+  const remote = cache?.preview.models ?? EMPTY_REMOTE;
+  const entries = useMemo(() => modelEntries(saver.models, remote, showUnsupported), [saver.models, remote, showUnsupported]);
+  const entryOf = useMemo(() => new Map(entries.map(entry => [entry.id, entry])), [entries]);
+  const counts = tabCounts(entries);
+  const tabs = TAB_ORDER.filter(item => counts[item] > 0);
+  const current: ModelTab = tab && counts[tab] > 0 ? tab : defaultTab(entries);
+  // 上游列表到了（或拉失败）就把默认页签定下来：之后停用完一类模型，页签也不跟着跳走。
+  const settled = Boolean(cache) || syncError !== null;
+  useEffect(() => { if (settled && tab === null) setTab(current); }, [settled, tab, current]);
+  const locked = current === '3d';
+  const searching = query.trim() !== '';
+  const sections = useMemo(() => buildSections(entries, current, query, onlyEnabled), [entries, current, query, onlyEnabled]);
+
+  // 单价：已启用的模型，加上展开着的系列（和单版本系列）里的上游模型。
+  const choices = useMemo<ModelPickerChoice[]>(() => {
+    const ids = new Set(saver.models.map(model => model.id));
+    const shown = [...sections.enabled, ...sections.recommended, ...sections.other]
+      .filter(view => expanded.has(view.full.key) || view.full.variants.length === 1)
+      .flatMap(view => view.full.variants.map(variant => view.entries[variant.id]))
+      .filter(entry => !ids.has(entry.id) && entry.remote?.modality)
+      .map(entry => storedFromRemote(entry.remote!, entry.remote!.modality!));
+    return [...saver.models, ...shown].map(model => ({ key: provider, model }));
+  }, [saver.models, sections, expanded, provider]);
+  const { prices } = useModelPickerMetrics(choices, {});
+
+  const priceOf = (id: string): ReactNode => {
+    const entry = entryOf.get(id);
+    const model = entry?.enabled;
+    if (entry?.tab === 'text') {
+      if (model?.input_cny_per_m != null && model.output_cny_per_m != null) {
+        return <Hint label="元/百万 token"><span className="text-muted-foreground">{model.input_cny_per_m} / {model.output_cny_per_m}</span></Hint>;
+      }
+      return model?.unpriced ? <Unpriced /> : null;
+    }
+    const price = prices[`${alias}:${id}`];
+    if (price != null) {
+      const unit = entry?.tab === 'image' ? '/张' : entry?.tab === 'audio'
+        ? (audioCapsOf(id, provider.provider, model?.protocol ?? entry.remote?.protocol)?.family === 'music' ? '/首' : '/千字') : '/次';
+      return <span className="text-muted-foreground">{formatGenerationCost(price)}{unit}</span>;
+    }
+    return model && (model.unpriced || price === null) ? <Unpriced /> : null;
+  };
+
+  const editTargetOf = (id: string, focusPrice = false): ModelEditTarget | null => {
+    const model = saver.models.find(item => item.id === id);
+    if (!model) return null;
+    const upstream = entryOf.get(id)?.remote;
+    return { model, manual: !upstream, typeLocked: Boolean(upstream?.modality), defaultModality: model.modality ?? 'image', focusPrice };
+  };
+  const openEdit = (target: ModelEditTarget | null) => {
+    if (!target) return;
+    setEdit(previous => ({ target, session: (previous?.session ?? 0) + 1 }));
+    setEditOpen(true);
+  };
+
+  const enable = (ids: readonly string[], el: HTMLElement | null) => {
+    const adding = ids.map(id => entryOf.get(id)?.remote).filter((model): model is RemoteModel => Boolean(model?.modality));
+    if (!adding.length) return;
+    void saver.commit(list => [...list, ...adding.filter(model => !list.some(item => item.id === model.id))
+      .map(model => storedFromRemote(model, model.modality!))], () => shakeOnError(el));
+  };
+  const disable = (ids: readonly string[], el: HTMLElement | null) => {
+    const removing = new Set(ids);
+    void saver.commit(list => list.filter(model => !removing.has(model.id)), () => shakeOnError(el));
+  };
+  const toggleVariant = (id: string, on: boolean, el: HTMLElement | null) => {
+    if (!on) { disable([id], el); return; }
+    const upstream = entryOf.get(id)?.remote;
+    // 上游没判出类型：先在弹窗里选类型再启用。
+    if (upstream && !upstream.modality) {
+      openEdit({ model: { id, name: upstream.name, input_modalities: [] }, manual: false, typeLocked: false, defaultModality: 'image' });
+      return;
+    }
+    enable([id], el);
+  };
+  const toggleSeries = (view: SeriesView, on: boolean, el: HTMLElement | null) => {
+    if (!on) { disable(view.full.variants.map(variant => variant.id), el); return; }
+    toggleVariant(view.full.variants.find(variant => variant.isDefault)!.id, true, el);
+  };
+
+  const saveModel = (model: KeyModel, previousId: string | null) => {
+    setEditOpen(false);
+    void saver.commit(list => previousId !== null && list.some(item => item.id === previousId)
+      ? list.map(item => item.id === previousId ? model : item) : [...list, model]);
+  };
+  const deleteModel = (id: string) => {
+    setEditOpen(false);
+    void saver.commit(list => list.filter(item => item.id !== id));
+  };
+
+  // 用量页「未计价」跳来：切到它所在的页签、展开它的系列、滚到那一行，打开编辑弹窗并聚焦单价。
+  const focused = useRef(false);
+  useEffect(() => {
+    if (focused.current || !focusModel) return;
+    const entry = entryOf.get(focusModel);
+    if (!entry) return;
+    focused.current = true;
+    setTab(entry.tab);
+    const owner = buildSections(entries, entry.tab, '', false);
+    const view = [...owner.enabled, ...owner.recommended, ...owner.other].find(item => item.entries[focusModel]);
+    if (view) {
+      setExpanded(previous => new Set(previous).add(view.full.key));
+      if (!view.enabledCount && view.full.rank === undefined) setOtherOpen(true);
+    }
+    window.requestAnimationFrame(() => {
+      const row = [...document.querySelectorAll<HTMLElement>('[data-model]')].find(item => item.dataset.model === focusModel);
+      row?.scrollIntoView?.({ block: 'center' });
+    });
+    openEdit(editTargetOf(focusModel, true));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 数据到齐后只跑一次
+  }, [focusModel, entryOf]);
+
+  const select = (ids: readonly string[], checked: boolean) => setSelected(previous => {
+    const next = new Set(previous);
+    for (const id of ids) { if (checked) next.add(id); else next.delete(id); }
+    return next;
+  });
+  const enabledIds = new Set(saver.models.map(model => model.id));
+  const toEnable = [...selected].filter(id => !enabledIds.has(id) && entryOf.get(id)?.remote?.modality);
+  const toDisable = [...selected].filter(id => enabledIds.has(id));
+
+  const hidden = hiddenCount(remote, cache?.preview.excluded ?? 0, showUnsupported);
+  const syncHint = cache ? `上次同步 ${formatClock(cache.at)} · 已隐藏 ${hidden} 个不支持的模型` : undefined;
+  const addTarget = (): ModelEditTarget => ({ model: null, manual: true, typeLocked: false,
+    defaultModality: MODALITY_TABS.has(current) ? current as ModelModality : 'image' });
+  const setOpen = (key: string, open: boolean) => setExpanded(previous => {
+    const next = new Set(previous);
+    if (open) next.add(key); else next.delete(key);
+    return next;
+  });
+
+  const rows = (views: SeriesView[]) => <ul className="rounded-lg border border-border bg-card">
+    {views.map(view => <ModelSeriesRow key={view.full.key} view={view}
+      // 搜索只命中部分变体时直接展开，命中的那几行看得见。
+      expanded={expanded.has(view.full.key) || (searching && view.series.variants.length < view.full.variants.length)}
+      onExpand={open => setOpen(view.full.key, open)}
+      locked={locked} batch={batch} selected={selected} onSelect={select} priceOf={priceOf}
+      onSeries={(on, el) => toggleSeries(view, on, el)} onVariant={toggleVariant} onEdit={id => openEdit(editTargetOf(id))} />)}
+  </ul>;
+  const sectionTitle = 'mb-2 text-xs text-muted-foreground';
+  const otherShown = otherOpen || searching;
+  const otherRendered = useRef(false);
+  if (otherShown) otherRendered.current = true;
+
+  return <section aria-label="模型" className="space-y-4">
+    {tabs.length > 0 && <Tabs value={current} onValueChange={value => setTab(value as ModelTab)}>
+      <TabsList variant="line">
+        {tabs.map(item => <TabsTrigger key={item} variant="line" value={item}>
+          {TAB_LABELS[item]}<span className="tabular-nums text-muted-foreground">{counts[item]}</span>
+        </TabsTrigger>)}
+      </TabsList>
+    </Tabs>}
+
+    <div className="flex flex-wrap items-center gap-3">
+      <InputGroup className="w-56">
+        <InputGroupAddon><SearchIcon aria-hidden /></InputGroupAddon>
+        <InputGroupInput aria-label="搜索模型" placeholder="搜索模型" value={query} onChange={event => setQuery(event.target.value)}
+          {...ime.compositionProps}
+          onKeyDown={event => {
+            if (event.key !== 'Escape' || ime.isComposing(event) || !query) return;
+            event.preventDefault();
+            setQuery('');
+          }} />
+      </InputGroup>
+      <div className="flex items-center gap-2">
+        <Switch id="models-only-enabled" size="sm" checked={onlyEnabled} onCheckedChange={setOnlyEnabled} />
+        <Label htmlFor="models-only-enabled" className="text-xs text-muted-foreground">仅看已启用</Label>
+      </div>
+      <div className="ml-auto flex items-center gap-1">
+        <Hint label={syncHint}>
+          <Button variant="outline" size="sm" type="button" disabled={syncing} onClick={() => { void sync(showUnsupported); }}>
+            <SwapLabel active={syncing} on="同步中…" off="同步模型" />
+          </Button>
+        </Hint>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon" aria-label="模型操作" className="size-8"><MoreIcon size="sm" /></Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuCheckboxItem checked={showUnsupported} onCheckedChange={next => {
+              setShowUnsupported(next);
+              // 服务端过滤掉的那些要带 include_all 重新拉一次才有。
+              if (next && !cache?.includeAll) void sync(true);
+            }}>显示不支持的模型</DropdownMenuCheckboxItem>
+            <DropdownMenuItem onSelect={() => openEdit(addTarget())}>手动添加</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setBatch(true)}>批量管理</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </div>
+
+    {syncError && <p role="alert" className="text-sm text-destructive">{syncError}</p>}
+    {saver.error && <p role="alert" className="text-sm text-destructive">{saver.error}</p>}
+    {locked && <p className="text-xs text-muted-foreground">当前不支持 3D 生成</p>}
+
+    {sections.enabled.length > 0 && <div><h3 className={sectionTitle}>已启用</h3>{rows(sections.enabled)}</div>}
+    {sections.recommended.length > 0 && <div><h3 className={sectionTitle}>推荐</h3>{rows(sections.recommended)}</div>}
+    {/* 其他段可能有几百行：展开过一次才渲染。 */}
+    {sections.other.length > 0 && <Disclosure open={otherShown} onOpenChange={setOtherOpen} triggerClassName="mb-2"
+      summary={<>其他 <span className="tabular-nums">{sections.other.length}</span></>}>
+      {(otherShown || otherRendered.current) && rows(sections.other)}
+    </Disclosure>}
+
+    {batch && <div role="toolbar" aria-label="批量管理"
+      className="sticky bottom-4 z-10 mx-auto flex w-fit items-center gap-2 rounded-xl border border-border bg-glass p-2 backdrop-blur-glass">
+      <Button variant="outline" size="sm" type="button" disabled={!toEnable.length} onClick={() => { enable(toEnable, null); setSelected(new Set()); }}>
+        启用 {toEnable.length}
+      </Button>
+      <Button variant="outline" size="sm" type="button" disabled={!toDisable.length} onClick={() => { disable(toDisable, null); setSelected(new Set()); }}>
+        停用 {toDisable.length}
+      </Button>
+      <Button variant="ghost" size="sm" type="button" onClick={() => { setBatch(false); setSelected(new Set()); }}>完成</Button>
+    </div>}
+
+    {edit && <ModelEditDialog key={edit.session} target={edit.target} open={editOpen}
+      existingIds={enabledIds} onClose={() => setEditOpen(false)} onSave={saveModel} onDelete={deleteModel} />}
+  </section>;
+}

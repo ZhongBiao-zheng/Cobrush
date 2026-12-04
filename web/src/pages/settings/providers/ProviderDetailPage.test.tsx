@@ -1,0 +1,238 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { Router } from 'wouter';
+import { memoryLocation } from 'wouter/memory-location';
+import * as keys from '@/api/keys';
+import type { KeyModel, KeyView, RemoteModel } from '@/api/keys';
+import { ProviderDetailPage } from './ProviderDetailPage';
+import { forgetPreview } from './modelStore';
+
+vi.mock('@/api/keys', async original => ({
+  ...await original<typeof import('@/api/keys')>(),
+  listKeys: vi.fn(),
+  patchKey: vi.fn(),
+  previewModels: vi.fn(),
+  deleteKey: vi.fn(),
+  fetchKeyHealth: vi.fn().mockResolvedValue({}),
+  fetchKeyBalance: vi.fn().mockResolvedValue({ value: null, unit: null, detail: null, at: '2026-12-03T05:00:00Z' }),
+  reportKeyHealth: vi.fn().mockResolvedValue(undefined),
+  getChatGPTSubscription: vi.fn().mockResolvedValue({ available: false, email: null, plan: null }),
+}));
+vi.mock('@/api/gateway', async original => ({
+  ...await original<typeof import('@/api/gateway')>(),
+  fetchGatewayMembers: vi.fn().mockResolvedValue({ members: [], unavailable_routes: [] }),
+}));
+// 单价接口另有测试；这里只看开关与分段。
+vi.mock('@/lib/useModelPickerMetrics', () => ({ useModelPickerMetrics: () => ({ prices: {}, durations: {} }) }));
+
+const remote = (id: string, category: RemoteModel['category'], modality: RemoteModel['modality'] = null): RemoteModel =>
+  ({ id, name: id, category, modality, protocol: null, input_modalities: [] });
+const GEMINI = 'gemini-3-pro-image-preview';
+const UPSTREAM: RemoteModel[] = [
+  remote('gpt-image-2', 'image', 'image'),
+  remote('seedream-5.5', 'image', 'image'),
+  ...['', '-2k', '-2k-vip', '-4k', '-4k-vip', '-vip'].map(suffix => remote(`${GEMINI}${suffix}`, 'image', 'image')),
+  ...['-i2v', '-t2v', '-r2v', '-video-edit'].map(suffix => remote(`happyhorse-1.0${suffix}`, 'video', 'video')),
+  remote('tripo-3.0', '3d'),
+  remote('mystery-model', 'unknown'),
+];
+const enabled: KeyModel = { id: 'gpt-image-2', name: 'gpt-image-2', modality: 'image', protocol: null, input_modalities: [] };
+const tuzi = (overrides: Partial<KeyView> = {}): KeyView => ({
+  alias: 'tuzi', provider: 'custom', base_url: 'https://api.tu-zi.com/v1', access_key: 'sk-****8a2f', secret_key: null,
+  capabilities: [], models: [enabled], notes: '', created_at: '', ...overrides,
+} as KeyView);
+
+const sentModels = (call: number) => (vi.mocked(keys.patchKey).mock.calls[call][1].models ?? []).map(model => model.id);
+
+function renderDetail(key: KeyView, search = '') {
+  vi.mocked(keys.listKeys).mockResolvedValue({ keys: [key] } as Awaited<ReturnType<typeof keys.listKeys>>);
+  const location = memoryLocation({ path: `/settings/providers/${encodeURIComponent(key.alias)}`, searchPath: search, record: true });
+  render(<Router hook={location.hook} searchHook={location.searchHook}><ProviderDetailPage alias={key.alias} /></Router>);
+  return location;
+}
+const models = () => screen.findByRole('region', { name: '模型' });
+const openOther = async () => {
+  fireEvent.click(within(await models()).getByRole('button', { name: /其他/ }));
+};
+
+beforeEach(() => {
+  forgetPreview('tuzi');
+  vi.mocked(keys.previewModels).mockResolvedValue({ models: UPSTREAM, total: UPSTREAM.length, excluded: 3 });
+  vi.mocked(keys.patchKey).mockResolvedValue(undefined as never);
+});
+afterEach(() => { vi.clearAllMocks(); });
+
+it('开关一个变体立即保存一次，models 多了这个 id', async () => {
+  renderDetail(tuzi());
+  await screen.findByText('Seedream 5.5');
+  await openOther();
+  fireEvent.click(screen.getByRole('button', { name: `展开 ${GEMINI}` }));
+  fireEvent.click(screen.getByRole('switch', { name: `启用 ${GEMINI}-2k` }));
+  await waitFor(() => expect(keys.patchKey).toHaveBeenCalledTimes(1));
+  expect(sentModels(0)).toEqual(['gpt-image-2', `${GEMINI}-2k`]);
+  expect(vi.mocked(keys.patchKey).mock.calls[0][1].modalities).toEqual(['image']);
+  expect(screen.getByRole('switch', { name: `启用 ${GEMINI}-2k` })).toBeChecked();
+});
+
+it('连续点两个变体：两次请求串行，后一次带上前一次的结果', async () => {
+  let release!: () => void;
+  vi.mocked(keys.patchKey).mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(undefined as never); }));
+  renderDetail(tuzi());
+  await screen.findByText('Seedream 5.5');
+  await openOther();
+  fireEvent.click(screen.getByRole('button', { name: `展开 ${GEMINI}` }));
+  fireEvent.click(screen.getByRole('switch', { name: `启用 ${GEMINI}-2k` }));
+  await waitFor(() => expect(keys.patchKey).toHaveBeenCalledTimes(1));
+  fireEvent.click(screen.getByRole('switch', { name: `启用 ${GEMINI}-4k` }));
+  // 第一次还在途：第二次排队，不发。
+  await act(async () => { await Promise.resolve(); });
+  expect(keys.patchKey).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('switch', { name: `启用 ${GEMINI}-4k` })).toBeChecked();
+  expect(sentModels(0)).toEqual(['gpt-image-2', `${GEMINI}-2k`]);
+  await act(async () => { release(); });
+  await waitFor(() => expect(keys.patchKey).toHaveBeenCalledTimes(2));
+  expect(sentModels(1)).toEqual(['gpt-image-2', `${GEMINI}-2k`, `${GEMINI}-4k`]);
+});
+
+it('保存失败回滚到服务端确认的列表并报错', async () => {
+  vi.mocked(keys.patchKey).mockRejectedValueOnce(new Error('写入失败'));
+  renderDetail(tuzi());
+  await screen.findByText('Seedream 5.5');
+  fireEvent.click(screen.getByRole('switch', { name: '启用 Seedream 5.5' }));
+  expect(await screen.findByText('写入失败')).toBeVisible();
+  expect(screen.getByRole('switch', { name: '启用 Seedream 5.5' })).not.toBeChecked();
+});
+
+it('系列开关：关闭移除这个系列的全部变体，打开只加默认变体', async () => {
+  renderDetail(tuzi({ models: [enabled, { ...enabled, id: 'happyhorse-1.0-r2v', name: 'happyhorse-1.0-r2v', modality: 'video' },
+    { ...enabled, id: 'happyhorse-1.0-t2v', name: 'happyhorse-1.0-t2v', modality: 'video' }] }));
+  fireEvent.mouseDown(await screen.findByRole('tab', { name: /视频/ }));
+  fireEvent.click(screen.getByRole('switch', { name: '启用 HappyHorse 1.0' }));
+  await waitFor(() => expect(keys.patchKey).toHaveBeenCalledTimes(1));
+  expect(sentModels(0)).toEqual(['gpt-image-2']);
+  fireEvent.click(screen.getByRole('switch', { name: '启用 HappyHorse 1.0' }));
+  await waitFor(() => expect(keys.patchKey).toHaveBeenCalledTimes(2));
+  // 默认变体：都有后缀时取字典序第一个。
+  expect(sentModels(1)).toEqual(['gpt-image-2', 'happyhorse-1.0-i2v']);
+});
+
+it('推荐段只放命中目录且未启用的系列，其他段默认折叠；未识别的默认不显示', async () => {
+  renderDetail(tuzi());
+  const area = await models();
+  const recommended = (await within(area).findByRole('heading', { name: '推荐' })).nextElementSibling as HTMLElement;
+  expect(within(recommended).getByText('Seedream 5.5')).toBeVisible();
+  expect(within(recommended).queryByText('GPT Image 2')).not.toBeInTheDocument();
+  const enabledSection = within(area).getByRole('heading', { name: '已启用' }).nextElementSibling as HTMLElement;
+  expect(within(enabledSection).getByText('GPT Image 2')).toBeVisible();
+  expect(within(area).getByRole('button', { name: /其他/ })).toHaveAttribute('aria-expanded', 'false');
+  expect(within(area).queryByText(GEMINI)).not.toBeInTheDocument();
+  expect(within(area).getByRole('tab', { name: /图片\s*8/ })).toHaveAttribute('aria-selected', 'true');
+  expect(within(area).queryByRole('tab', { name: /未识别/ })).not.toBeInTheDocument();
+});
+
+it('搜索匹配原始 id 时只留命中的变体并自动展开', async () => {
+  renderDetail(tuzi());
+  await screen.findByText('Seedream 5.5');
+  fireEvent.change(screen.getByRole('textbox', { name: '搜索模型' }), { target: { value: '4k-vip' } });
+  expect(await screen.findByText(`${GEMINI}-4k-vip`)).toBeVisible();
+  expect(screen.queryByText(`${GEMINI}-2k`)).not.toBeInTheDocument();
+  expect(screen.queryByText('Seedream 5.5')).not.toBeInTheDocument();
+});
+
+it('?model=<id> 打开这个模型的编辑弹窗并聚焦单价', async () => {
+  renderDetail(tuzi({ models: [{ ...enabled, unpriced: true }] }), 'model=gpt-image-2');
+  const dialog = await screen.findByRole('dialog', { name: '编辑模型' });
+  await waitFor(() => expect(within(dialog).getByLabelText('单价')).toHaveFocus());
+  fireEvent.change(within(dialog).getByLabelText('单价'), { target: { value: '0.24' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '保存' }));
+  await waitFor(() => expect(keys.patchKey).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(keys.patchKey).mock.calls[0][1].models).toEqual([
+    { id: 'gpt-image-2', name: 'gpt-image-2', modality: 'image', protocol: null, input_modalities: [], per_call_cny: 0.24 },
+  ]);
+});
+
+it('3D 页签只读：开关禁用，顶部提示当前不支持', async () => {
+  renderDetail(tuzi());
+  fireEvent.mouseDown(await screen.findByRole('tab', { name: /3D/ }));
+  expect(screen.getByText('当前不支持 3D 生成')).toBeVisible();
+  await openOther();
+  expect(screen.getByRole('switch', { name: '启用 tripo-3.0' })).toBeDisabled();
+});
+
+it('批量管理：勾选后一次启用，完成后收起勾选框', async () => {
+  renderDetail(tuzi());
+  await screen.findByText('Seedream 5.5');
+  fireEvent.keyDown(screen.getByRole('button', { name: '模型操作' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('menuitem', { name: '批量管理' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: '选择 Seedream 5.5' }));
+  fireEvent.click(screen.getByRole('button', { name: '启用 1' }));
+  await waitFor(() => expect(keys.patchKey).toHaveBeenCalledTimes(1));
+  expect(sentModels(0)).toEqual(['gpt-image-2', 'seedream-5.5']);
+  fireEvent.click(screen.getByRole('button', { name: '完成' }));
+  expect(screen.queryByRole('checkbox', { name: '选择 Seedream 5.5' })).not.toBeInTheDocument();
+});
+
+// 下面四条由原编辑弹窗的用例搬来：同样的规则，现在落在详情页页头与连接卡片上。
+it('连接卡片改请求地址：只 PATCH 改了的字段、不重发掩码密钥，保存后自动测试连接', async () => {
+  renderDetail(tuzi());
+  const card = await screen.findByRole('region', { name: '连接' });
+  expect(within(card).getByText(/sk-••••8a2f · api\.tu-zi\.com/)).toBeVisible();
+  fireEvent.click(within(card).getByRole('button', { name: '编辑' }));
+  fireEvent.change(within(card).getByLabelText('请求地址'), { target: { value: 'https://api.tu-zi.com/v2' } });
+  fireEvent.click(within(card).getByRole('button', { name: '保存' }));
+  await waitFor(() => expect(keys.patchKey).toHaveBeenCalledWith('tuzi', { base_url: 'https://api.tu-zi.com/v2' }));
+  await waitFor(() => expect(keys.reportKeyHealth).toHaveBeenCalledWith('tuzi', { ok: true, error: null }));
+  expect(keys.previewModels).toHaveBeenLastCalledWith(expect.objectContaining({ alias: 'tuzi', base_url: 'https://api.tu-zi.com/v2' }));
+});
+
+it('连接卡片显示已选的对话接口，没改动时不出现保存', async () => {
+  // 自定义地址（不是预置站点）才有对话接口。
+  renderDetail(tuzi({ base_url: 'https://relay.example/v1', text_protocol: 'anthropic-messages' }));
+  const card = await screen.findByRole('region', { name: '连接' });
+  fireEvent.click(within(card).getByRole('button', { name: '编辑' }));
+  expect(within(card).getByRole('combobox', { name: '对话接口' })).toHaveTextContent('Anthropic');
+  expect(within(card).queryByRole('button', { name: '保存' })).not.toBeInTheDocument();
+});
+
+it('页头显示 KEY 的图标', async () => {
+  const sha = 'd'.repeat(64);
+  renderDetail(tuzi({ icon: `file:${sha}` }));
+  await waitFor(() => expect(screen.getByRole('button', { name: '更换图标' }).querySelector('img'))
+    .toHaveAttribute('src', `/api/provider-icons/${sha}`));
+});
+
+it('即梦 CLI：安装与授权在连接卡片里完成，拉到的模型显示在模型区', async () => {
+  const cli = await import('@/api/jimengCli');
+  const row = { alias: '本机即梦', provider: 'jimeng_cli', access_key: '', secret_key: null, base_url: null,
+    capabilities: [], models: [], notes: '', created_at: '' } as unknown as KeyView;
+  const initial = { installed: false, logged_in: false, version: null, account: null, error: null };
+  // 页头探测一次、卡片挂载一次，都是未安装；之后重新检测装好，授权后登录。
+  const status = vi.spyOn(cli, 'cliStatus').mockResolvedValueOnce(initial).mockResolvedValueOnce(initial)
+    .mockResolvedValueOnce({ ...initial, installed: true })
+    .mockResolvedValue({ ...initial, installed: true, logged_in: true, account: { membership: 'VIP', credits: 120 } });
+  const login = vi.spyOn(cli, 'cliLogin').mockResolvedValueOnce({ state: 'idle' }).mockResolvedValue({ state: 'logged_in' });
+  const pulled = [{ id: 'i', name: '图片', modality: 'image' as const }, { id: 'v', name: '视频', modality: 'video' as const }];
+  const refresh = vi.spyOn(cli, 'refreshModels').mockResolvedValue({ models: pulled });
+  try {
+    renderDetail(row);
+    await screen.findByRole('region', { name: '连接' });
+    // 拉到模型后页面重读 KEY：这时 KEY 上已经存了模型。
+    vi.mocked(keys.listKeys).mockResolvedValue({ keys: [{ ...row, models: pulled }] } as never);
+    const card = await screen.findByRole('region', { name: '连接' });
+    fireEvent.click(await within(card).findByRole('button', { name: '安装方法' }));
+    const install = (await screen.findAllByRole('dialog')).at(-1)!;
+    fireEvent.click(within(install).getByRole('button', { name: '重新检测' }));
+    fireEvent.click(await within(card).findByRole('button', { name: '授权登录' }));
+    expect(await within(card).findByText('VIP · 120 积分')).toBeVisible();
+    const rows = await within(await models()).findAllByRole('listitem');
+    expect(rows.map(row => row.textContent)).toEqual(['图片图片', '视频视频']);
+    expect(refresh).toHaveBeenCalledOnce();
+  } finally { status.mockRestore(); login.mockRestore(); refresh.mockRestore(); }
+});
+
+it('alias 不存在时回到供应商列表', async () => {
+  vi.mocked(keys.listKeys).mockResolvedValue({ keys: [] } as never);
+  const location = memoryLocation({ path: '/settings/providers/gone', record: true });
+  render(<Router hook={location.hook}><ProviderDetailPage alias="gone" /></Router>);
+  await waitFor(() => expect(location.history.at(-1)).toBe('/settings/providers'));
+});
