@@ -2,6 +2,8 @@ import { beforeEach, describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { ProviderRow } from '@/components/keys/ProviderRow';
 import { providerStatus } from '@/lib/providerStatus';
+import { Router } from 'wouter';
+import { memoryLocation } from 'wouter/memory-location';
 import { KeysPage } from './Keys';
 import { ModelRoutesSection } from './ModelRoutesSection';
 import * as keys from '@/api/keys';
@@ -193,31 +195,20 @@ it('供应商列表探测已启用的 ComfyUI 并在切回窗口时静默刷新�
   expect(comfyui.checkComfyUI).toHaveBeenCalledTimes(2);
 });
 
-it('即梦供应商行内只显示状态，安装与授权在编辑弹窗里完成并带回模型', async () => {
+// 安装与授权搬到了详情页的连接卡片，见 providers/ProviderDetailPage.test.tsx。
+it('即梦供应商行内只显示状态，点行进入详情页', async () => {
   const cli = await import('@/api/jimengCli');
   const row = { alias: '本机即梦', provider: 'jimeng_cli', access_key: '', secret_key: null, base_url: null,
     capabilities: [], models: [], notes: '', created_at: '' };
-  const initial = { installed: false, logged_in: false, version: null, account: null, error: null };
   vi.spyOn(keys, 'listKeys').mockResolvedValue({ keys: [row] });
-  // 列表探测一次、弹窗挂载一次，都是未安装；之后重新检测装好，授权后登录。
-  const status = vi.spyOn(cli, 'cliStatus').mockResolvedValueOnce(initial).mockResolvedValueOnce(initial)
-    .mockResolvedValueOnce({ ...initial, installed: true })
-    .mockResolvedValue({ ...initial, installed: true, logged_in: true, account: { membership: 'VIP', credits: 120 } });
-  const login = vi.spyOn(cli, 'cliLogin').mockResolvedValueOnce({ state: 'idle' }).mockResolvedValue({ state: 'logged_in' });
-  const models = vi.spyOn(cli, 'refreshModels').mockResolvedValue({ models: [{ id: 'i', name: '图片' }, { id: 'v', name: '视频' }] });
+  const status = vi.spyOn(cli, 'cliStatus').mockResolvedValue({ installed: false, logged_in: false, version: null, account: null, error: null });
+  const location = memoryLocation({ path: '/settings/providers', record: true });
   try {
-    render(<KeysPage embedded />);
+    render(<Router hook={location.hook}><KeysPage embedded /></Router>);
     const list = await screen.findByRole('list', { name: '供应商列表' });
     expect(await within(list).findByText('未启动')).toBeVisible();
     expect(within(list).queryByRole('button', { name: '安装方法' })).not.toBeInTheDocument();
     fireEvent.click(within(list).getByRole('button', { name: '编辑 本机即梦' }));
-    const edit = await screen.findByRole('dialog');
-    fireEvent.click(await within(edit).findByRole('button', { name: '安装方法' }));
-    const install = (await screen.findAllByRole('dialog')).at(-1)!;
-    fireEvent.click(within(install).getByRole('button', { name: '重新检测' }));
-    fireEvent.click(await within(edit).findByRole('button', { name: '授权登录' }));
-    expect(await within(edit).findByText('VIP · 120 积分')).toBeVisible();
-    expect(await within(edit).findByText('视频')).toBeVisible();
-    expect(models).toHaveBeenCalledOnce();
-  } finally { status.mockRestore(); login.mockRestore(); models.mockRestore(); vi.mocked(keys.listKeys).mockRestore(); }
+    expect(location.history.at(-1)).toBe(`/settings/providers/${encodeURIComponent('本机即梦')}`);
+  } finally { status.mockRestore(); vi.mocked(keys.listKeys).mockRestore(); }
 });

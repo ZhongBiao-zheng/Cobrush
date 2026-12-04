@@ -2,6 +2,8 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { chooseOption } from '@/test/select';
 
+import { Router } from 'wouter';
+import { memoryLocation } from 'wouter/memory-location';
 import { KeysPage } from './Keys';
 import { KeyForm } from './KeyForm';
 
@@ -93,7 +95,7 @@ describe('KeysPage', () => {
     expect(screen.getAllByText('+ 新建供应商').length).toBeGreaterThan(0);
   });
 
-  it('shows success feedback without revealing the created key', async () => {
+  it('新建成功直接进详情页，不显示刚填的密钥', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce({
         ok: true,
@@ -102,17 +104,11 @@ describe('KeysPage', () => {
       .mockResolvedValueOnce({
         ok: true,
         json: async () => ({ alias: 'seedream' }),
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          keys: [{ ...mockKey, alias: 'seedream', provider: 'seedream', access_key: 'sk...ret' }],
-          default_alias: null,
-        }),
       });
     globalThis.fetch = fetchMock as any;
+    const location = memoryLocation({ path: '/settings/providers', record: true });
 
-    render(<KeysPage />);
+    render(<Router hook={location.hook}><KeysPage /></Router>);
 
     await waitFor(() => expect(screen.getByText(/还没有配置供应商/)).toBeInTheDocument());
     fireEvent.click(screen.getAllByText('+ 新建供应商')[0]);
@@ -120,8 +116,7 @@ describe('KeysPage', () => {
     fireEvent.change(screen.getByLabelText('密钥'), { target: { value: 'sk-created-secret' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
-    // 成功不发文字提示，刚保存的那一行原位打勾。
-    expect(await screen.findByRole('img', { name: '已保存' })).toBeInTheDocument();
+    await waitFor(() => expect(location.history.at(-1)).toBe('/settings/providers/seedream'));
     expect(screen.queryByText('新 Key 已创建')).not.toBeInTheDocument();
     expect(screen.queryByText('sk-created-secret')).not.toBeInTheDocument();
   });
@@ -171,43 +166,15 @@ describe('KeysPage', () => {
     await waitFor(() => expect(screen.getByRole('link', { name: 'https://api.openai-hk.com' })).toBeInTheDocument());
   });
 
-  it('opens an edit form and PATCHes key updates without resending an unchanged masked secret', async () => {
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          keys: [{
-            ...mockKey,
-            alias: 'openai-hk',
-            provider: 'custom',
-            base_url: 'https://api.openai-hk.com',
-            access_key: 'sk-...old',
-            homepage_url: null,
-            models: [{ name: 'GPT Image 2', id: 'gpt-image-2' }],
-          }],
-          default_alias: null,
-        }),
-      })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ alias: 'openai-hk' }) })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ keys: [{ ...mockKey, alias: 'openai-hk', provider: 'custom',
-          base_url: 'https://api.openai-hk.com/v1', access_key: 'sk-...old', homepage_url: null,
-          models: [{ name: 'GPT Image 2', id: 'gpt-image-2' }] }], default_alias: null }),
-      });
-    globalThis.fetch = fetchMock as any;
-
-    render(<KeysPage />);
-
+  it('点供应商行进入它的详情页', async () => {
+    (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ keys: [{ ...mockKey, alias: 'openai-hk', provider: 'custom', base_url: 'https://api.openai-hk.com' }], default_alias: null }),
+    });
+    const location = memoryLocation({ path: '/settings/providers', record: true });
+    render(<Router hook={location.hook}><KeysPage /></Router>);
     fireEvent.click(await screen.findByLabelText('编辑 openai-hk'));
-    fireEvent.change(screen.getByLabelText('请求地址'), { target: { value: 'https://api.openai-hk.com/v1' } });
-    fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
-
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/keys/openai-hk', expect.objectContaining({ method: 'PATCH' })));
-    const body = JSON.parse(fetchMock.mock.calls[1][1].body);
-    expect(body.base_url).toBe('https://api.openai-hk.com/v1');
-    expect(body.access_key).toBeUndefined();
-    expect(await screen.findByRole('img', { name: '已保存' })).toBeInTheDocument();
+    expect(location.history.at(-1)).toBe('/settings/providers/openai-hk');
   });
 });
 
@@ -771,9 +738,9 @@ describe('KeyForm 模型选择器', () => {
   });
 });
 
-// I1：列表与编辑表单都要拿到 /api/keys 的 icon（逐字段转换时不能丢）。
+// I1：列表要拿到 /api/keys 的 icon（逐字段转换时不能丢）；详情页页头的图标见 providers/ProviderDetailPage.test.tsx。
 describe('供应商图标经过列表转换', () => {
-  it('供应商页（embedded）列表显示 KEY 的图标，编辑表单头部也是它', async () => {
+  it('供应商页（embedded）列表显示 KEY 的图标', async () => {
     const sha = 'd'.repeat(64);
     (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
       ok: true,
@@ -782,33 +749,6 @@ describe('供应商图标经过列表转换', () => {
     });
     const { container } = render(<KeysPage embedded />);
     await waitFor(() => expect(container.querySelector(`img[src="/api/provider-icons/${sha}"]`)).not.toBeNull());
-    fireEvent.click(await screen.findByLabelText('编辑 relay'));
-    expect(screen.getByRole('button', { name: '更换图标' }).querySelector('img'))
-      .toHaveAttribute('src', `/api/provider-icons/${sha}`);
   });
 });
 
-// ADR-0044 补漏：已选的对话接口要带进编辑表单，否则重开时下拉显示「自动」。
-it('编辑表单显示 KEY 已选的对话接口，不改动保存时既不提交接口也不改模型协议', async () => {
-  const listed = { keys: [{ ...mockKey, alias: 'relay', provider: 'custom', base_url: 'https://relay.example/v1',
-    text_protocol: 'anthropic-messages', models: [{ id: 'claude-x', name: 'Claude', modality: 'text', protocol: 'anthropic-messages' }] }],
-  default_alias: 'relay' };
-  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-    const known = init?.method === 'PATCH' || url === '/api/keys';
-    // 列表页顺带读的「最近使用」「成员状态」不在这条用例里：回 404，页面按读不到处理。
-    return { ok: known, status: known ? 200 : 404, statusText: '',
-      json: async () => (init?.method === 'PATCH' ? { alias: 'relay' } : known ? listed : {}) };
-  });
-  globalThis.fetch = fetchMock as unknown as typeof fetch;
-  render(<KeysPage embedded />);
-  fireEvent.click(await screen.findByLabelText('编辑 relay'));
-  expect(screen.getByRole('combobox', { name: '对话接口' })).toHaveTextContent('Anthropic');
-  expect(screen.getByRole('combobox', { name: '对话接口' })).not.toHaveTextContent('自动');
-  fireEvent.click(screen.getByRole('button', { name: '保存修改' }));
-  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/keys/relay', expect.objectContaining({ method: 'PATCH' })));
-  const patch = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH')!;
-  const body = JSON.parse(String(patch[1]!.body));
-  expect(body).not.toHaveProperty('text_protocol');
-  expect(body.models.map((model: { id: string; protocol: string }) => [model.id, model.protocol]))
-    .toEqual([['claude-x', 'anthropic-messages']]);
-});
