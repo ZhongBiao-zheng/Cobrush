@@ -59,10 +59,11 @@ def test_openrouter_balance_is_credits_minus_usage(upstream):
 
 def test_new_api_unlimited_token_has_no_value(upstream):
     url, routes, seen = upstream
+    routes["/api/status"] = (200, {"data": {"quota_per_unit": 500000}})
     routes["/api/usage/token"] = (200, {"code": True, "data": {"unlimited_quota": True, "total_available": -5}})
     result = provider_balance.get_balance(_key("custom", url))
     assert (result["value"], result["unit"], result["detail"]) == (None, None, "令牌不限额度")
-    assert [path for path, _ in seen] == ["/api/usage/token"]
+    assert [path for path, _ in seen] == ["/api/status", "/api/usage/token"]
 
 
 def test_new_api_limited_token_converts_quota_to_usd(upstream):
@@ -71,13 +72,14 @@ def test_new_api_limited_token_converts_quota_to_usd(upstream):
     routes["/api/status"] = (200, {"data": {"quota_per_unit": 500000}})
     result = provider_balance.get_balance(_key("custom", url))
     assert (result["value"], result["unit"], result["detail"]) == (12.4, "usd", None)
-    # 站点状态是公开接口，不带密钥。
-    assert seen == [("/api/usage/token", "Bearer sk-test-only"), ("/api/status", None)]
+    # 先不带密钥认站点，再带密钥查令牌额度。
+    assert seen == [("/api/status", None), ("/api/usage/token", "Bearer sk-test-only")]
 
 
 @pytest.mark.parametrize("provider", ["custom", "openrouter"])
 def test_upstream_failure_returns_null_with_status(upstream, provider):
     url, routes, _seen = upstream
+    routes["/api/status"] = (200, {"data": {"quota_per_unit": 500000}})
     routes["/api/usage/token"] = (401, {"code": False})
     routes["/api/v1/credits"] = (401, {"error": "invalid"})
     result = provider_balance.get_balance(_key(provider, url))
@@ -85,11 +87,12 @@ def test_upstream_failure_returns_null_with_status(upstream, provider):
 
 
 def test_new_api_without_quota_unit_returns_null(upstream):
-    url, routes, _seen = upstream
+    url, routes, seen = upstream
     routes["/api/usage/token"] = (200, {"code": True, "data": {"unlimited_quota": False, "total_available": 100}})
     routes["/api/status"] = (200, "<html></html>")
     result = provider_balance.get_balance(_key("custom", url))
-    assert result["value"] is None and result["detail"]
+    assert result["value"] is None and result["detail"] is None
+    assert seen == [("/api/status", None)]
 
 
 def test_unsupported_relay_is_not_queried(upstream):
