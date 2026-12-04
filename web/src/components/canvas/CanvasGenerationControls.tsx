@@ -341,16 +341,21 @@ export function CanvasTextSettings({
   );
 }
 
+const AUDIO_TASK_LABELS: Record<string, string> = { generate: '生成', separate: '分轨' };
+
 export function CanvasAudioSettings({
   caps,
   params,
   onPatch,
+  rememberedOnly = false,
   menuDirection = 'up',
   portalContainerRef,
 }: {
   caps: AudioCaps;
   params: JobParams;
   onPatch: (patch: JobParams) => void;
+  /** 生成偏好里不出现任务切换：生成还是分轨是每次的决定。 */
+  rememberedOnly?: boolean;
 } & ToolbarPopoverMenuProps) {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
@@ -358,9 +363,13 @@ export function CanvasAudioSettings({
   const voice = settings.voice ?? '';
   const format = settings.response_format ?? '';
   const speed = settings.speed ?? 1;
-  const hasVoice = caps.controls.has('voice');
+  const separating = settings.audio_task === 'separate';
+  const hasTasks = !rememberedOnly && caps.tasks.length > 1;
+  // 音色只靠参考音频决定的模型（Seed Audio）没有可选音色。
+  const hasVoice = caps.controls.has('voice') && (caps.voices.length > 0 || caps.customVoice);
   const hasFormat = caps.controls.has('format');
-  const hasSpeed = caps.controls.has('speed');
+  // 分轨不调语速（官方：分轨传语速报错）。
+  const hasSpeed = caps.controls.has('speed') && !separating;
   const discreteSpeeds = caps.speeds.length > 0;
   const instructions = settings.instructions ?? '';
   const builtinVoice = caps.voices.some(item => item.id === voice);
@@ -430,6 +439,7 @@ export function CanvasAudioSettings({
     ? caps.speeds
     : AUDIO_SPEED_PRESETS.filter(value => value >= caps.speedMin && value <= caps.speedMax);
   const summary = [
+    hasTasks && separating ? AUDIO_TASK_LABELS.separate : null,
     hasVoice ? audioVoiceLabel(caps, voice) : null,
     hasFormat ? audioFormatLabel(format) : null,
     hasSpeed ? audioSpeedLabel(speed) : null,
@@ -463,6 +473,15 @@ export function CanvasAudioSettings({
         )}
       >
         <div className="space-y-4">
+          {hasTasks && <SettingsSection title="任务">
+            <OptionTrack
+              label="选择音频任务"
+              values={caps.tasks}
+              selected={separating ? 'separate' : 'generate'}
+              getLabel={value => AUDIO_TASK_LABELS[value] ?? value}
+              onSelect={value => onPatch({ audio_task: value === 'separate' ? 'separate' : undefined })}
+            />
+          </SettingsSection>}
           {hasVoice && <SettingsSection title="音色">
             <OptionGrid
               label="选择音色"

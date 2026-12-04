@@ -188,6 +188,29 @@ describe('CanvasAudioSettings', () => {
     expect(onPatch).toHaveBeenNthCalledWith(3, { speed: 1.25 });
   });
 
+  it('Seed Audio：没有音色区，可切到分轨，分轨时不出语速', () => {
+    const onPatch = vi.fn();
+    const caps = AUDIO_CAPS['ark-audio'];
+    const { rerender } = render(<CanvasAudioSettings caps={caps} params={{}} onPatch={onPatch} />);
+    fireEvent.click(screen.getByRole('button', { name: '音频设置' }));
+    expect(screen.queryByLabelText('选择音色')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('选择语速预设')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: '分轨' }));
+    expect(onPatch).toHaveBeenLastCalledWith({ audio_task: 'separate' });
+
+    rerender(<CanvasAudioSettings caps={caps} params={{ audio_task: 'separate' }} onPatch={onPatch} />);
+    expect(screen.queryByLabelText('选择语速预设')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '音频设置' })).toHaveTextContent('分轨');
+    fireEvent.click(screen.getByRole('radio', { name: '生成' }));
+    expect(onPatch).toHaveBeenLastCalledWith({ audio_task: undefined });
+  });
+
+  it('生成偏好里不出现任务切换', () => {
+    render(<CanvasAudioSettings caps={AUDIO_CAPS['ark-audio']} params={{}} rememberedOnly onPatch={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: '音频设置' }));
+    expect(screen.queryByLabelText('选择音频任务')).not.toBeInTheDocument();
+  });
+
   it('commits clamped custom speed and trimmed instructions on blur', () => {
     const onPatch = vi.fn();
     render(<CanvasAudioSettings

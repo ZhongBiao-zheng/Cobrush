@@ -1180,7 +1180,7 @@ export function canCreateCanvasInputConnection(
     || !target
     || !canvasNodeProvidesOutput(source)
     || !canvasNodeAcceptsInput(target)
-    // 图片生成不收视频 / 音频，音频生成只收文本：连上了也进不了模型，直接不让连。
+    // 图片生成不收视频 / 音频，音频生成不收视频：连上了也进不了模型，直接不让连。
     || !canvasTargetAcceptsSource(target, source)
   ) {
     return false;

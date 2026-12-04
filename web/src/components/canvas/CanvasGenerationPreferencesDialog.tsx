@@ -360,6 +360,7 @@ export function CanvasGenerationPreferencesDialog({
                   <CanvasAudioSettings
                     caps={audioCaps}
                     params={params}
+                    rememberedOnly
                     menuDirection="up"
                     portalContainerRef={dialogContentRef}
                     onPatch={patch => patchParams(patch)}

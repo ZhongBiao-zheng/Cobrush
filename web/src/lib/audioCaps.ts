@@ -174,6 +174,15 @@ export function audioFormatLabel(format: string) {
   return FORMAT_LABELS[format] ?? format.toUpperCase();
 }
 
+const PRICE_UNIT_LABELS: Record<AudioCaps['priceUnit'], string> = {
+  '1000_chars': '/千字', song: '/首', minute: '/分钟',
+};
+
+/** 模型菜单单价的单位：语音按千字、音乐按首、Seed Audio 按输出时长。 */
+export function audioPriceUnitLabel(caps: AudioCaps | null | undefined) {
+  return PRICE_UNIT_LABELS[caps?.priceUnit ?? '1000_chars'];
+}
+
 export function audioSpeedLabel(speed: number) {
   return `${speed}x`;
 }

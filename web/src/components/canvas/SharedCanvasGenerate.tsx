@@ -48,6 +48,7 @@ function priceLabel(model: Choice) {
   if (model.cost_cny != null) return formatGenerationCost(model.cost_cny)
     + (model.cost_unit === 'song' ? '/首' : model.mode === 'video' ? '（5 秒 720p 示例）' : '/次');
   if (model.cost_unit === '1000_chars' && model.unit_cost_cny != null) return formatGenerationCost(model.unit_cost_cny) + '/千字';
+  if (model.cost_unit === 'minute' && model.unit_cost_cny != null) return formatGenerationCost(model.unit_cost_cny) + '/分钟';
   if (model.cost_unit === 'million_tokens') {
     const rates = [];
     if (model.input_cny_per_m != null) rates.push('输入 ' + formatGenerationCost(model.input_cny_per_m));

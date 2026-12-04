@@ -2840,7 +2840,11 @@ export function CanvasGenerationComposer({
           : draft.mode === 'audio'
             ? audioCaps?.family === 'music'
               ? '描述风格、情绪、乐器，输入 @ 引用已连接内容'
-              : '输入需要朗读的文本，输入 @ 引用已连接内容'
+              : draft.params.audio_task === 'separate'
+                ? '描述怎么分轨，例如人声一轨、背景音乐一轨'
+                : audioCaps?.tasks.includes('separate')
+                  ? '写清台词、说话人、音效与配乐，输入 @ 引用已连接内容'
+                  : '输入需要朗读的文本，输入 @ 引用已连接内容'
             : draft.mode === 'text'
               ? '描述要创作的文案、脚本或内容，输入 @ 引用已连接内容'
               : '描述任何你想要生成的内容，输入 @ 引用已连接内容'}
