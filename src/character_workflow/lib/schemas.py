@@ -61,6 +61,11 @@ ProviderTaskId = Annotated[
 ]
 
 
+class AudioTrack(BaseModel):
+    type: str = Field(max_length=32)
+    description: str = Field(max_length=200)
+
+
 class MusicTrack(BaseModel):
     """音乐生成一首的厂商回报：歌名与歌词，顺序与 output_paths 一致。"""
 
@@ -300,6 +305,9 @@ class JobParams(BaseModel):
     voice: str | None = None
     speed: float | None = None
     response_format: str | None = None
+    audio_task: Literal["generate", "separate"] | None = None
+    audio_tracks: list[AudioTrack] | None = Field(default=None, max_length=6)
+    billed_duration_ms: int | None = Field(default=None, ge=0)
     instructions: str | None = None
     # 音乐生成参数：自定义歌词（不填由模型作词）、纯音乐；music_tracks 是厂商返回的每首歌名与歌词。
     lyrics: str | None = Field(default=None, max_length=5000)
@@ -858,7 +866,7 @@ CANVAS_DRAFT_PARAM_FIELDS: dict[str, frozenset[str]] = {
         "creation_asset_source_title",
     }),
     "audio": frozenset({
-        "voice", "response_format", "speed", "instructions", "lyrics", "instrumental", "n",
+        "voice", "response_format", "speed", "instructions", "lyrics", "instrumental", "n", "audio_task",
         "creation_asset_source_title",
     }),
 }

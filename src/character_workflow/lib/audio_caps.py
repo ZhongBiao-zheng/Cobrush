@@ -41,6 +41,10 @@ class AudioCaps:
     max_count: int
     max_lyrics_chars: int
     no_instrumental_models: tuple[str, ...]
+    tasks: tuple[str, ...]
+    max_reference_audios: int
+    max_reference_images: int
+    price_unit: Literal["1000_chars", "song", "minute"]
 
 
 def _caps(protocol: str, raw: dict[str, Any]) -> AudioCaps:
@@ -60,6 +64,10 @@ def _caps(protocol: str, raw: dict[str, Any]) -> AudioCaps:
         max_count=int(raw.get("max_count", 1)),
         max_lyrics_chars=int(raw.get("max_lyrics_chars", 0)),
         no_instrumental_models=tuple(raw.get("no_instrumental_models") or []),
+        tasks=tuple(raw.get("tasks", ["generate"])),
+        max_reference_audios=raw.get("max_reference_audios", 0),
+        max_reference_images=raw.get("max_reference_images", 0),
+        price_unit=raw.get("price_unit", "song" if raw["family"] == "music" else "1000_chars"),
     )
 
 
@@ -129,6 +137,8 @@ def normalize_speech_params(caps: AudioCaps, params: dict[str, Any]) -> dict[str
         speed = 1.0
     speed = round(max(caps.speed_min, min(caps.speed_max, speed)), 2)
     normalized: dict[str, Any] = {"voice": voice, "response_format": response_format, "speed": speed}
+    if "separate" in caps.tasks and params.get("audio_task") == "separate":
+        normalized.update(audio_task="separate", speed=1)
     instructions = str(params.get("instructions") or "").strip()
     if caps.instructions and instructions:
         normalized["instructions"] = instructions
