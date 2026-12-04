@@ -79,7 +79,7 @@ AUTO不承诺跟随参考图，不能据固定像素估价；保留真实账单�
 
 - `GET /gateway/v1/health` 无需密钥，只返回 `{ok: true, version: string}`，不包含任何配置或用量。
 
-- `GET /gateway/v1/info` → `{name, version, protocol: 2}`。协议版本不一致时接入端直接报错，不做兼容。
+- `GET /gateway/v1/info` → `{name, version, protocol: 2, features: ["audio_inputs"]}`。协议版本不一致时接入端直接报错，不做兼容。
 - `GET /gateway/v1/models` → 返回 `{models: [{id, name, modality, members}]}`，成员为供应商公开信息，含全部模态；控制台专用的 `mode / candidate_alias / estimate_cny` 不属于此目录协议；按当前密钥的模型与 alias 权限过滤，排除 atelier 成员，视频成员保留 `protocol`。
 - `GET /gateway/v1/me` → `{id, role, name, quota: {period, cap_cny, used_cny, reserved_cny, left_cny, resets_at} | null, limits: [...], month_charged_cny, month_calls}`，只读当前密钥。`quota.period` 为 day|week|month|none，none 时 `resets_at` 为 null。`limits` 是给第 7 批前成员的兼容层（与 quota 同一条，none 时为空列表，字段同 quota 但 period 只有 day|week|month），下次改 PROTOCOL_VERSION 时删（ADR-0025）。可选 `?call_tag=<标记>`（格式 `^[A-Za-z0-9:_-]{1,128}$`）时多回 `call_tag: {requests, charged_cny}`：近 40 天里这把密钥名下带这个标记的文本调用次数与结算额，别的密钥的行一律不算；格式不对当没带，不回该字段。
 - `POST /gateway/v1/tasks`：multipart，字段 `request`（JSON：`kind`、`model` 路由 id、`prompt`、`n`、`size`、`params`）+ 素材文件。
@@ -90,12 +90,13 @@ AUTO不承诺跟随参考图，不能据固定像素估价；保留真实账单�
   请求头 `Idempotency-Key` 必填（同一把密钥下同一个 key 返回同一个任务）。返回 202 `{task_id}`。
   模型不存在 404、无权使用 403；`params` 只收白名单控制字段，出现路径类字段 422；金额窗口超限 429（`中转额度已用完`），`Retry-After` 为最晚重置时间距现在的秒数。编辑仅收 mode/x/y/width/height，inpaint/outpaint 都要求源图和蒙版，outpaint 必须给宽高；
   layer_split 要求 layer_decomposition=true 和一张源图。视频仅收 duration/resolution/ratio/mode/frame_mode/generate_audio/watermark；
-  音频仅收 voice/speed/response_format/instructions。
+  音频参数为 voice/speed/response_format/instructions/lyrics/instrumental/audio_task/loudness/pitch/subtitles/dub_language/dub_video。
+  音频任务只收 ref_0、audio_0…audio_5、video_0；分轨音频可达 90 MiB。发送带参考、音色、分轨、翻配或新输出选项的任务前，成员检查主机 features，不含 audio_inputs 不提交。
 - `GET /gateway/v1/tasks/{id}` → `{task_id, status: pending|running|done|failed|canceled, phase, member_alias,
   warnings, actual_size, actual_cost_cny, outputs: 产物数量, error, error_kind, kind, output_types: MIME[],
-  extras: [{role, index}], layer_result}`。`error_kind`：`unavailable`（全部成员都因
+  extras: [{role, index}], layer_result, output_roles, audio_tracks}`。`error_kind`：`unavailable`（全部成员都因
   确定没执行的原因失败）、`unconfirmed`（网关重启等，可能已执行）、`failed`（其他）。
-- `GET /gateway/v1/tasks/{id}/outputs/{i}` → 第 i 个产物的字节（对应 MIME）；`POST /gateway/v1/tasks/{id}/cancel` → 取消。
+- `GET /gateway/v1/tasks/{id}/outputs/{i}` → 第 i 个产物的字节（字幕 MIME 为 application/x-subrip）；`POST /gateway/v1/tasks/{id}/cancel` → 取消。
 - `GET /gateway/v1/tasks/{id}/extras/{i}` → 编辑过程图；layer_result 为无路径的图层元数据，图层产物不按 n 截断。
 - 视频上游订单号/提交诊断仅存在网关；已获订单号或提交未确认后禁止换供应商重发。
 - 任务只对创建它的密钥可见（其他密钥 404）；已结束的任务与文件自创建起保留 24 小时，没结束的（排队、执行、待续查）不清理。
@@ -113,7 +114,7 @@ AUTO不承诺跟随参考图，不能据固定像素估价；保留真实账单�
   排队中的重启后保持排队、能续查的（`gateway_tasks.resumable`）重启后凭已存订单接着查，都不拦更新。更新期间 `pump()` 不启动排队任务；
   更新取消或失败、留在原进程时接着调度。桌面外壳的 `/api/shell/active-work` 仍按全部非终态网关任务计数（外壳退出后服务不会自动起来）。
 - 任务参数补充：`prompt` 最多 32,000 字符，除 layer_split 外不能为空；`n` 为 1–8。生成任务最多同时运行 8 个、每把密钥最多 4 个，剩余已受理任务排队。
-  各类型允许的文件组：image 为 ref/mj_sref/mj_cref/mj_oref，image_edit 为 ref/mask，layer_split 为 ref，video 为 ref/video/audio，audio 不接受文件。
+  各类型允许的文件组：image 为 ref/mj_sref/mj_cref/mj_oref，image_edit 为 ref/mask，layer_split 为 ref，video 为 ref/video/audio；audio 为 ref（≤1）、video（≤1）、audio（≤6），另外按任务校验素材组合。
   图片控制字段白名单为 size/size_mode/custom_size/ratio/resolution/quality/background/complexity/output_format/frame_count/frame_duration_ms/steps/cfg_scale/requested_size、
   bot_type/mj_version/mj_stylize/mj_chaos/mj_weird/mj_seed/mj_no/mj_tile/mj_style_raw/mj_hd/mj_iw/mj_sref_code/mj_profile/mj_sw/mj_cw/mj_ow/mj_flags；
   image_edit 额外接收 image_edit 对象，layer_split 额外接收 layer_decomposition。未声明字段返回 422。
@@ -352,7 +353,7 @@ server 启动建好监听后对每个库各起一条后台线程补扫一次（�
 
 `error_code`（2026-11-25）是失败分类码，取值 `insufficient_balance` / `invalid_key` / `model_unavailable` / `content_rejected` / `timeout` / `submission_unconfirmed` / `network` / `bad_endpoint` / `service_unavailable` / `unknown`（`schemas.JobErrorCode` ↔ `schema/jobs.ts`）。`job_runner` 写 `error` 时同时写（`_fail` / `_error_code`：先看异常类型与 HTTP 状态，再按报文关键词），写别的 `error` 或清空 `error` 时一并清掉；`error` 为空时接口不返回它。落盘位置是 `params._error_code`（读盘时搬回顶层），不进项目包：旧版顶层拒收未知字段，数据须可被旧版读取（ADR-0030）。前端只用它选文案与修复动作（`lib/errorPresentation.ts` 的 `presentJobError`），不参与换家与重发判断。`service_unavailable` 只给前端连接层用，runner 不写。
 
-`POST /api/studio/jobs` 手动提交图片或视频时，可传顶层字段 `studio_agent_session_id`，格式沿用 `CanvasAgentSessionId`。格式无效返回 422，指定的普通会话不存在返回 404。传入有效 ID 时保存会话归属，省略时会话字段留空，查询时计入默认会话。手动任务的 `studio_agent_turn_id` 始终为空。
+`POST /api/studio/jobs` 手动提交图片、视频或音频时，可传顶层字段 `studio_agent_session_id`，格式沿用 `CanvasAgentSessionId`。格式无效返回 422，指定的普通会话不存在返回 404。传入有效 ID 时保存会话归属，省略时会话字段留空，查询时计入默认会话。手动任务的 `studio_agent_turn_id` 始终为空。
 
 `POST /api/studio/jobs` 可带 `client_request_id`（`<UTC YYYYmmddHHMMSS><8 位十六进制>`，一次提交意图一个，重试沿用）：任务 ID 取 `job-<client_request_id>`，同一 ID 再发返回已建的任务，不再下单、不再排运行。回包途中断开时前端先 `GET /api/studio/jobs/by-request/{client_request_id}` 核对（有则返回任务，没有 404），查到就接上原任务，绝不自动重发。`POST /api/studio/jobs/{job_id}/requery` 把上游已有任务号的失败任务放回 `pending` 续查（判据同服务重启后的续查 `is_resumable_studio_job`），没有可续查的任务号返回 409。
 
@@ -1365,14 +1366,11 @@ timeout_seconds`；超时默认 1800 秒，允许 1–86400 秒。inspect 不写
 - `provider_task_protocol` 新增 `yinchao`：音潮任务号先落盘再轮询，服务重启后凭它续查（画布与创作台）。
 - 能力表 `src/character_workflow/data/audio_caps.json` 前后端共用：协议 → 族（speech / music）、音色、语速范围、格式、上限。
   可执行协议：`openai-speech`、`minimax-t2a`、`ark-tts`、`yinchao-song`、`ark-audio`。
-- 画布生成偏好 `generation_defaults` 新增 `music` 槽位，`params` 只收 `instrumental`；`audio` 槽位是语音，`voice` 为 1–200 字的字符串。
-- 局域网网关音频任务参数白名单：`voice / speed / response_format / instructions / lyrics / instrumental`，首数走任务的 `n`。
-
-**Seed Audio 1.5（`ark-audio`）**：`audio_task` 可选 `generate`（默认）或 `separate`，只保存在当次 Draft，不记入生成偏好。提示词必填，最多 10000 字。生成时可连入最多 6 段 WAV/MP3（每段 ≤15 MB），或 1 张图片，不能混用；分轨必须连入 1 段 WAV/MP3（≤90 MB），不传语速。局域网网关只支持文生音频，不转发素材或 `audio_task`。
-
-同步请求显式指定 `watermark=false`、44100 Hz 和 WAV（默认）或 MP3。接口没有任务号，只有确定未送达才重发。分轨产生 1–6 个版本，首轨为主版本；只读 `audio_tracks` 按 `output_paths` 顺序保存 `{type, description}`（最多 32 / 200 字）。只读 `billed_duration_ms` 来自 `usage.duration_ms`，不是变速后的成片时长；没有时长参数，提交前不估总价。
-
-本版不接视频参考与翻配：视频只收公网 URL 或 TOS，翻配另需语言设置、视频产物与独立计价；不接字幕（缺字幕节点和产物白名单）、预置或注册音色（需音色列表或 Files API 流程）、音量和音调（无对应控件和需求）。不开放裸 PCM（浏览器不能直接播放）及 `ogg_opus`；创作台音频模式另行设计。
+- 画布与创作台共用音频能力表。创作台以 `kind: audio` 建任务，参考素材来自 `/api/uploads`，使用 `reference_audios / reference_images / reference_videos`；语音一次一条，音乐按模型限制。音乐偏好只记纯音乐开关；Seed Audio 偏好可记音色、格式、语速、音量、音调。
+- **Seed Audio 1.5（ark-audio）**：`audio_task` 缺省为 generate。生成需要提示词（最多 10000 字），可用 ≤6 段 WAV/MP3（每段 ≤15 MB，音色占一个名额）和 ≤1 段 MP4/MOV，或单独 1 张图片。空音色为自动；预置 ID 用 speaker://，已注册的 file- ID 用 file://。可调 speed、loudness（−50…100）、pitch（−12…12）；要求成品视频时不发语速，以免音画不同步。
+- separate 需要分轨提示词和恰好 1 段音频（≤90 MB），只选输出格式。dub 需要恰好 1 段视频和能力表内的目标语言（30 种），不发送提示词。两者都不接受音色。视频 URL 原样传递；本机视频经 OSS 中转，走网关时使用主机的 OSS。
+- 输出 WAV（默认）或 MP3、44100 Hz，无水印。generate 和 dub 可开字幕；有视频时默认输出成品视频（dub_video=false 可关）。产物顺序为音频（分轨 1–6 条）、可选视频、可选 SRT 字幕、可选 SRT 原文字幕（仅 dub）。服务端写 output_roles，与 output_paths 对齐；audio_tracks 只对应音轨。画布首轨留在结果节点，其余轨、视频、字幕各自建普通节点，从结果节点连 input 线；同位置产物重新生成复用节点 ID，已锁位置保留。本轮缺少的旧节点不删除。字幕文本超过 40000 字时只截断画布版本，原始 SRT 可下载。
+- 同步请求无上游任务号，不做重启续查，仅确定未送达时重发。按 usage.duration_ms 记 billed_duration_ms，不按变速后的时长；无时长参数，提交前不估总价。暂不接自定义字幕、术语表、人声增强、音色注册（需要额外输入流程），也不开放裸 PCM、ogg_opus 或未经验证的第三方渠道。
 
 ## 供应商模型可用性与手设单价
 
