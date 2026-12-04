@@ -53,7 +53,7 @@ export function providerStatus(input: ProviderStatusInput): ProviderStatus {
   return status('未检测');
 }
 
-/** 有弹层的状态：失败类给原文与「重新检测」，未检测给「检测连接」，待配置给缺项。 */
+/** 有弹层的状态：失败类给原文与「重新检测」，未检测也给「重新检测」，待配置给缺项。 */
 export function statusHasPopover(value: ProviderStatusValue) {
   return value !== '可用';
 }

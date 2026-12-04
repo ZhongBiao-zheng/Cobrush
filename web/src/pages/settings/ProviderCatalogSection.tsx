@@ -69,6 +69,7 @@ function matchesQuery(preset: ProviderPreset, keyword: string): boolean {
     preset.label.toLowerCase().includes(keyword)
     || preset.id.toLowerCase().includes(keyword)
     || baseUrlHostname(preset.defaultBaseUrl).toLowerCase().includes(keyword)
+    || (preset.searchAliases ?? []).some(alias => alias.toLowerCase().includes(keyword))
   );
 }
 

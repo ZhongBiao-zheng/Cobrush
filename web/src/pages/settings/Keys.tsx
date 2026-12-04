@@ -229,7 +229,7 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
   const reduced = prefersReducedMotion();
   const updateQuery = (next: string) => {
     setListMotion('instant');
-    // 开始查找时展开已关闭的分组；之后折叠与否听用户的。
+    // 开始搜索时展开已关闭的分组；之后折叠与否听用户的。
     if (next.trim() && !query.trim()) setShowClosed(true);
     setQuery(next);
   };
@@ -265,7 +265,7 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
           {embedded ? (
             <InputGroup className="w-56">
               <InputGroupAddon><SearchIcon aria-hidden /></InputGroupAddon>
-              <InputGroupInput ref={searchRef} aria-label="查找供应商" placeholder="查找供应商" value={query}
+              <InputGroupInput ref={searchRef} aria-label="搜索供应商" placeholder="搜索供应商" value={query}
                 onChange={event => updateQuery(event.target.value)}
                 {...ime.compositionProps}
                 onKeyDown={event => {
@@ -287,7 +287,7 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
                         variant="ghost"
                         size="icon"
                         type="button"
-                        aria-label="清空查找"
+                        aria-label="清空搜索"
                         onClick={() => { updateQuery(''); searchRef.current?.focus(); }}
                         className="size-6 rounded-sm border-0 text-muted-foreground hover:border-transparent hover:bg-secondary/70 hover:text-foreground hover:backdrop-blur-none"
                       >

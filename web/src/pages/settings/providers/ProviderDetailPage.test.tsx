@@ -242,6 +242,16 @@ it('未支持的预置：连接卡片保存后的自动检测走免费探针，�
   expect(keys.previewModels).not.toHaveBeenCalled();
 });
 
+it('页头 ⋯ 菜单里的检测叫「重新检测」，和连接卡片一致', async () => {
+  vi.mocked(keys.previewModels).mockResolvedValue({ models: [], total: 0, excluded: 0 });
+  renderDetail(tuzi());
+  await screen.findByRole('region', { name: '连接' });
+  fireEvent.keyDown(screen.getByRole('button', { name: '更多操作' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('menuitem', { name: '重新检测' }));
+  expect(screen.queryByRole('menuitem', { name: '测试连接' })).not.toBeInTheDocument();
+  await waitFor(() => expect(keys.reportKeyHealth).toHaveBeenCalledWith('tuzi', { ok: true, error: null }));
+});
+
 it('页头额度：没有额度值时不显示「—」，有值时照常显示', async () => {
   renderDetail(tuzi());
   await screen.findByRole('region', { name: '连接' });

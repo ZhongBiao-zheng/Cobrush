@@ -46,6 +46,16 @@ describe('ProviderCatalogSection', () => {
     expect(screen.queryByRole('button', { name: /Anthropic/ })).not.toBeInTheDocument();
   });
 
+  it.each(['火山', '方舟', '豆包'])('搜索「%s」能找到火山方舟（显示名不变）', async query => {
+    const user = userEvent.setup();
+    render(<ProviderCatalogSection keys={[]} onSelect={vi.fn()} />);
+
+    await user.type(screen.getByPlaceholderText('搜索供应商'), query);
+
+    expect(screen.getByRole('button', { name: /Volcengine Ark/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Anthropic/ })).not.toBeInTheDocument();
+  });
+
   it('切到「中转」页签只剩 kind === relay 的卡片', async () => {
     const user = userEvent.setup();
     render(<ProviderCatalogSection keys={[]} onSelect={vi.fn()} />);

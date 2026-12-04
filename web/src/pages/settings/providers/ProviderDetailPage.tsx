@@ -204,7 +204,7 @@ export function ProviderDetailPage({ alias }: { alias: string }) {
             <Button variant="ghost" size="icon" aria-label="更多操作" className="size-8"><MoreIcon size="sm" /></Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem disabled={checking} onSelect={() => { void retest(); }}>测试连接</DropdownMenuItem>
+            <DropdownMenuItem disabled={checking} onSelect={() => { void retest(); }}>重新检测</DropdownMenuItem>
             {homepage && <DropdownMenuItem onSelect={() => window.open(homepage, '_blank', 'noopener,noreferrer')}>官网</DropdownMenuItem>}
             <DropdownMenuSeparator />
             <DropdownMenuItem destructive onSelect={() => setDeleting(key)}>删除</DropdownMenuItem>

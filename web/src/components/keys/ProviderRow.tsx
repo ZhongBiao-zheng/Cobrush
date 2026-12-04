@@ -111,7 +111,7 @@ export function ProviderStatusCell({ name, status, muted = false, checking = fal
       {status.value === '待配置' ? (
         <p className="text-xs text-foreground">{status.detail}</p>
       ) : status.value === '未检测' ? (
-        retestButton('检测连接')
+        retestButton('重新检测')
       ) : (
         <>
           {status.detail && <p className="line-clamp-4 select-text break-words text-xs text-foreground">{status.detail}</p>}

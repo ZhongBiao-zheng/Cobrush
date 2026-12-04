@@ -50,6 +50,8 @@ export interface ProviderPreset {
   textProtocol?: string;
   /** 聚合商的计费分组：不填就不计价，预置按首启引导里让用户选的分组预先填上。 */
   billingGroup?: string;
+  /** 目录搜索额外认的词（中文名、产品名），不显示。 */
+  searchAliases?: string[];
   /** 仓库里还没有这家的调用代码：可以保存密钥，不能拉模型、不能生成（目录标「未支持」）。缺省为可生成。 */
   executable?: boolean;
 }
@@ -66,7 +68,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: 'zhipu', value: 'custom', label: '智谱', kind: 'official', modalities: ['llm'], homepageUrl: 'https://bigmodel.cn', docsUrl: 'https://docs.bigmodel.cn/cn/guide/start/quick-start', apiKeyUrl: 'https://bigmodel.cn/usercenter/proj-mgmt/apikeys', defaultBaseUrl: 'https://open.bigmodel.cn/api/paas/v4', defaultModels: [] },
   { id: 'qwen', value: 'custom', label: '通义', kind: 'official', modalities: ['llm'], docsUrl: 'https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope', apiKeyUrl: 'https://bailian.console.aliyun.com/model/settings/api-key', defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', defaultModels: [{ name: 'Qwen Plus', id: 'qwen-plus', modality: 'text', protocol: 'openai-chat', input_modalities: ['text'] }] },
   { id: 'siliconflow', value: 'custom', label: '硅基流动', kind: 'relay', modalities: ['llm'], docsUrl: 'https://docs.siliconflow.cn/cn/userguide/quickstart', apiKeyUrl: 'https://cloud.siliconflow.cn/account/ak', defaultBaseUrl: 'https://api.siliconflow.cn/v1', defaultModels: [] },
-  { id: 'seedream', value: 'seedream', label: 'Volcengine Ark', kind: 'official', modalities: ['image', 'llm'], homepageUrl: 'https://www.volcengine.com', docsUrl: 'https://www.volcengine.com/docs/82379/1399008', apiKeyUrl: 'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey', defaultBaseUrl: 'https://ark.cn-beijing.volces.com/api/v3', defaultModels: [{ name: '图片 5.0', id: 'doubao-seedream-5-0-260128' }, { name: '豆包 Seed 1.8', id: 'doubao-seed-1-8-251228', modality: 'text', protocol: 'openai-chat', input_modalities: ['text'] }] },
+  { id: 'seedream', value: 'seedream', label: 'Volcengine Ark', kind: 'official', modalities: ['image', 'llm'], searchAliases: ['火山方舟', '火山引擎', '豆包'], homepageUrl: 'https://www.volcengine.com', docsUrl: 'https://www.volcengine.com/docs/82379/1399008', apiKeyUrl: 'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey', defaultBaseUrl: 'https://ark.cn-beijing.volces.com/api/v3', defaultModels: [{ name: '图片 5.0', id: 'doubao-seedream-5-0-260128' }, { name: '豆包 Seed 1.8', id: 'doubao-seed-1-8-251228', modality: 'text', protocol: 'openai-chat', input_modalities: ['text'] }] },
   // 12-03 起扩充的官方预置：地址与鉴权照 .scratch 核实表（官方文档 + 免费探针）。
   // executable: false 的这几家，现有 caller 只接中转站或完全没有，接入时按 docs/agents/model-onboarding.md 单独做。
   { id: 'kling', value: 'custom', label: '可灵', kind: 'official', modalities: ['video', 'image', 'audio'], executable: false, homepageUrl: 'https://klingai.com', docsUrl: 'https://klingai.com/document-api', apiKeyUrl: 'https://klingai.com/dev/api-key', defaultBaseUrl: 'https://api-beijing.klingai.com', defaultModels: [] },
