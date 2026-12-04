@@ -42,7 +42,7 @@ vi.mock('@/lib/useModelPickerMetrics', () => ({ useModelPickerMetrics: () => ({ 
 
 const remote = (id: string, category: RemoteModel['category'], modality: RemoteModel['modality'] = null): RemoteModel =>
   ({ id, name: id, category, modality, protocol: null, input_modalities: [] });
-// 目录外的图片系列（带尺寸变体），用来测「其他」段。
+// 目录外的图片系列（带尺寸变体），用来测「未启用」段里目录外的系列。
 const UNLISTED = 'hidream-i1-full';
 const UPSTREAM: RemoteModel[] = [
   remote('gpt-image-2', 'image', 'image'),
@@ -67,8 +67,9 @@ function renderDetail(key: KeyView, search = '') {
   return location;
 }
 const models = () => screen.findByRole('region', { name: '模型' });
-const openOther = async () => {
-  fireEvent.click(within(await models()).getByRole('button', { name: /其他/ }));
+// 未启用段默认折叠：等上游列表到了（段出现）再展开。
+const openDisabled = async () => {
+  fireEvent.click(await within(await models()).findByRole('button', { name: /未启用/ }));
 };
 
 beforeEach(() => {
@@ -80,8 +81,7 @@ afterEach(() => { vi.clearAllMocks(); });
 
 it('开关一个变体立即保存一次，models 多了这个 id', async () => {
   renderDetail(tuzi());
-  await screen.findByText('Seedream 5.5');
-  await openOther();
+  await openDisabled();
   fireEvent.click(screen.getByRole('button', { name: `展开 ${UNLISTED}` }));
   fireEvent.click(screen.getByRole('switch', { name: `启用 ${UNLISTED}-2k` }));
   await waitFor(() => expect(keys.patchKey).toHaveBeenCalledTimes(1));
@@ -94,8 +94,7 @@ it('连续点两个变体：两次请求串行，后一次带上前一次的结�
   let release!: () => void;
   vi.mocked(keys.patchKey).mockImplementationOnce(() => new Promise(resolve => { release = () => resolve(undefined as never); }));
   renderDetail(tuzi());
-  await screen.findByText('Seedream 5.5');
-  await openOther();
+  await openDisabled();
   fireEvent.click(screen.getByRole('button', { name: `展开 ${UNLISTED}` }));
   fireEvent.click(screen.getByRole('switch', { name: `启用 ${UNLISTED}-2k` }));
   await waitFor(() => expect(keys.patchKey).toHaveBeenCalledTimes(1));
@@ -113,7 +112,7 @@ it('连续点两个变体：两次请求串行，后一次带上前一次的结�
 it('保存失败回滚到服务端确认的列表并报错', async () => {
   vi.mocked(keys.patchKey).mockRejectedValueOnce(new Error('写入失败'));
   renderDetail(tuzi());
-  await screen.findByText('Seedream 5.5');
+  await openDisabled();
   fireEvent.click(screen.getByRole('switch', { name: '启用 Seedream 5.5' }));
   expect(await screen.findByText('写入失败')).toBeVisible();
   expect(screen.getByRole('switch', { name: '启用 Seedream 5.5' })).not.toBeChecked();
@@ -126,42 +125,47 @@ it('系列开关：关闭移除这个系列的全部变体，打开只加默认�
   fireEvent.click(screen.getByRole('switch', { name: '启用 HappyHorse 1.0' }));
   await waitFor(() => expect(keys.patchKey).toHaveBeenCalledTimes(1));
   expect(sentModels(0)).toEqual(['gpt-image-2']);
+  // 关掉后系列进了折叠的未启用段。
+  await openDisabled();
   fireEvent.click(screen.getByRole('switch', { name: '启用 HappyHorse 1.0' }));
   await waitFor(() => expect(keys.patchKey).toHaveBeenCalledTimes(2));
   // 默认变体：都有后缀时取字典序第一个。
   expect(sentModels(1)).toEqual(['gpt-image-2', 'happyhorse-1.0-i2v']);
 });
 
-it('推荐段只放命中目录且未启用的系列，其他段默认折叠；未识别的默认不显示', async () => {
+it('分「已启用 / 未启用」两段，没有推荐段；未启用默认折叠，目录条目在前；未识别的默认不显示', async () => {
   renderDetail(tuzi());
   const area = await models();
-  const recommended = (await within(area).findByRole('heading', { name: '推荐' })).nextElementSibling as HTMLElement;
-  expect(within(recommended).getByText('Seedream 5.5')).toBeVisible();
-  expect(within(recommended).queryByText('GPT Image 2')).not.toBeInTheDocument();
+  const toggle = await within(area).findByRole('button', { name: /未启用/ });
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(within(area).queryByRole('heading', { name: '推荐' })).not.toBeInTheDocument();
   const enabledSection = within(area).getByRole('heading', { name: '已启用' }).nextElementSibling as HTMLElement;
   expect(within(enabledSection).getByText('GPT Image 2')).toBeVisible();
-  expect(within(area).getByRole('button', { name: /其他/ })).toHaveAttribute('aria-expanded', 'false');
+  expect(within(area).queryByText('Seedream 5.5')).not.toBeInTheDocument();
   expect(within(area).queryByText(UNLISTED)).not.toBeInTheDocument();
+  fireEvent.click(toggle);
+  const order = [...area.querySelectorAll<HTMLElement>('[data-series]')].map(row => row.dataset.series);
+  expect(order.indexOf('seedream-5.5')).toBeLessThan(order.indexOf(UNLISTED));
   expect(within(area).getByRole('tab', { name: /图片\s*8/ })).toHaveAttribute('aria-selected', 'true');
   expect(within(area).queryByRole('tab', { name: /未识别/ })).not.toBeInTheDocument();
 });
 
-it('gemini-3-pro-image-preview 的尺寸变体归到 Nano Banana Pro，进推荐段', async () => {
+it('gemini-3-pro-image-preview 的尺寸变体归到 Nano Banana Pro，进未启用段', async () => {
   vi.mocked(keys.previewModels).mockResolvedValue({ total: 3, excluded: 0, models: [
     remote('gemini-3-pro-image-preview', 'image', 'image'), remote('gemini-3-pro-image-preview-2k', 'image', 'image'),
     remote('gemini-3-pro-image-preview-4k-vip', 'image', 'image'),
   ] });
   renderDetail(tuzi({ models: [] }));
   const area = await models();
-  const recommended = (await within(area).findByRole('heading', { name: '推荐' })).nextElementSibling as HTMLElement;
-  expect(within(recommended).getByText('Nano Banana Pro')).toBeVisible();
-  expect(within(area).queryByRole('button', { name: /其他/ })).not.toBeInTheDocument();
+  await openDisabled();
+  expect(within(area).getByText('Nano Banana Pro')).toBeVisible();
+  expect(within(area).getByRole('button', { name: /未启用\s*1/ })).toBeInTheDocument();
 });
 
 it('模型区搜索或「仅看已启用」没有结果时显示「没有匹配的模型」', async () => {
   renderDetail(tuzi({ models: [] }));
   const area = await models();
-  await within(area).findByText('Seedream 5.5');
+  await within(area).findByRole('button', { name: /未启用/ });
   expect(within(area).queryByText('没有匹配的模型')).not.toBeInTheDocument();
   fireEvent.change(within(area).getByRole('textbox', { name: '搜索模型' }), { target: { value: 'no-such-model' } });
   expect(within(area).getByText('没有匹配的模型')).toBeVisible();
@@ -172,7 +176,7 @@ it('模型区搜索或「仅看已启用」没有结果时显示「没有匹配�
 
 it('搜索匹配原始 id 时只留命中的变体并自动展开', async () => {
   renderDetail(tuzi());
-  await screen.findByText('Seedream 5.5');
+  await within(await models()).findByRole('button', { name: /未启用/ });
   fireEvent.change(screen.getByRole('textbox', { name: '搜索模型' }), { target: { value: '4k-vip' } });
   expect(await screen.findByText(`${UNLISTED}-4k-vip`)).toBeVisible();
   expect(screen.queryByText(`${UNLISTED}-2k`)).not.toBeInTheDocument();
@@ -209,11 +213,11 @@ it('「显示不支持的模型」后，embedding 这类不可生成的模型开
     total: UPSTREAM.length + 1, excluded: 0 });
   renderDetail(tuzi());
   const area = await models();
-  await within(area).findByText('Seedream 5.5');
+  await within(area).findByRole('button', { name: /未启用/ });
   fireEvent.keyDown(within(area).getByRole('button', { name: '模型操作' }), { key: 'ArrowDown' });
   fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: '显示不支持的模型' }));
   fireEvent.mouseDown(await within(area).findByRole('tab', { name: /未识别/ }));
-  await openOther();
+  await openDisabled();
   const embedding = await within(area).findByRole('switch', { name: '启用 text-embedding-3-large' });
   expect(embedding).toBeDisabled();
   // 认不出类型的照常可以开（先在弹窗里选类型）。
@@ -228,13 +232,13 @@ it('3D 页签只读：开关禁用，顶部提示当前不支持', async () => {
   renderDetail(tuzi());
   fireEvent.mouseDown(await screen.findByRole('tab', { name: /3D/ }));
   expect(screen.getByText('当前不支持 3D 生成')).toBeVisible();
-  await openOther();
+  await openDisabled();
   expect(screen.getByRole('switch', { name: '启用 tripo-3.0' })).toBeDisabled();
 });
 
 it('批量管理：勾选后一次启用，完成后收起勾选框', async () => {
   renderDetail(tuzi());
-  await screen.findByText('Seedream 5.5');
+  await openDisabled();
   fireEvent.keyDown(screen.getByRole('button', { name: '模型操作' }), { key: 'ArrowDown' });
   fireEvent.click(await screen.findByRole('menuitem', { name: '批量管理' }));
   fireEvent.click(screen.getByRole('checkbox', { name: '选择 Seedream 5.5' }));
@@ -248,6 +252,7 @@ it('批量管理：勾选后一次启用，完成后收起勾选框', async () =
 it('批量管理：勾系列只启用默认变体（同系列开关），按系列计数', async () => {
   renderDetail(tuzi());
   fireEvent.mouseDown(await screen.findByRole('tab', { name: /视频/ }));
+  await openDisabled();
   fireEvent.keyDown(screen.getByRole('button', { name: '模型操作' }), { key: 'ArrowDown' });
   fireEvent.click(await screen.findByRole('menuitem', { name: '批量管理' }));
   fireEvent.click(screen.getByRole('checkbox', { name: '选择 HappyHorse 1.0' }));
@@ -499,11 +504,6 @@ it('alias 不存在时回到供应商列表', async () => {
   render(<Router hook={location.hook}><ProviderDetailPage alias="gone" /></Router>);
   await waitFor(() => expect(location.history.at(-1)).toBe('/settings/providers'));
 });
-
-// 未启用段默认折叠：等上游列表到了（段出现）再展开。
-const openDisabled = async () => {
-  fireEvent.click(await within(await models()).findByRole('button', { name: /未启用/ }));
-};
 
 const FAMILY_UPSTREAM: RemoteModel[] = ['gpt-image-2.6', 'gpt-image-2.6-flare', 'gpt-image-2.6-flare-2k', 'gpt-image-2.6-sunburst',
   'nano-banana-pro', 'nano-banana-pro-2k', 'nano-banana-2'].map(id => remote(id, 'image', 'image'));
