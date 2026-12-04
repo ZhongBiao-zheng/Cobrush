@@ -725,6 +725,28 @@ def test_friendly_error_no_endpoints_reads_as_model_not_enabled_not_transient():
     assert "瞬时" not in msg
 
 
+def test_friendly_error_ark_model_not_open_says_activate():
+    # 实测（方舟 Seed Audio 1.5，12-04）：账号未开通模型回 404，旧版兜底成「找不到这个接口或模型」。
+    err = Exception(
+        "audio api 404 ModelNotOpen: Your account 1 has not activated the model "
+        "doubao-seed-audio-1-5-261128. Please activate the model service in the Ark Console."
+    )
+    msg = job_runner._friendly_error(err)
+    assert msg.startswith("当前账号还没有开通这个模型")
+    assert "ModelNotOpen" in msg
+    assert job_runner._error_code(err) == "model_unavailable"
+
+
+def test_friendly_error_seed_audio_asks_for_full_speech_text():
+    err = Exception(
+        "audio api 400 SpeechContentNotSpecifiedByPrompt: The speech content to be synthesized "
+        "is not fully specified in your prompt."
+    )
+    msg = job_runner._friendly_error(err)
+    assert msg.startswith("提示词里要写出完整的台词原文")
+    assert "SpeechContentNotSpecifiedByPrompt" in msg
+
+
 def test_friendly_error_volcengine_account_overdue_points_to_balance():
     err = Exception(
         'text api 403: {"error":{"code":"AccountOverdueError",'

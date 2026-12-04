@@ -509,6 +509,12 @@ def _error_hint(low: str) -> str | None:
         return "提示词未通过供应商内容审核，请修改后再试。"
     if "no available upstream" in low:
         return "供应商暂时没有可用的上游渠道，请稍后再试。"
+    # 实测方舟（12-04）：账号未开通模型时回 404 ModelNotOpen，按 HTTP 码兜底会说成「找不到接口」。
+    if "modelnotopen" in low or "has not activated the model" in low:
+        return "当前账号还没有开通这个模型：请用这把密钥所属的账号到供应商控制台开通后重试。"
+    # 实测 Seed Audio 1.5（12-04）：提示词里只写「加一句旁白」不给原文，会回 400 拒收。
+    if "speechcontentnotspecifiedbyprompt" in low:
+        return "提示词里要写出完整的台词原文：模型不会替你编要说的话。"
     if "no_endpoints_available" in low or "无可用端点" in low:
         return (
             "该模型在供应商网关下没有可用端点：通常是账号未开通这个模型，或它不支持当前"
