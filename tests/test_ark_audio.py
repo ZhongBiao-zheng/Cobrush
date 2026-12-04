@@ -6,9 +6,10 @@ from unittest.mock import Mock
 import pytest
 import requests
 
-from character_workflow.lib import collab_borrow
+from character_workflow.lib import canvas_model_catalog, canvas_projects, canvas_runs, collab_borrow
 from character_workflow.lib import generation_pricing as pricing, keys, model_routes
 from character_workflow.lib.callers import ark_audio, dispatch_audio
+from character_workflow.lib.schemas import CanvasDocument, CanvasSnapshotInput, JobKind, JobParams, JobStatus
 
 MODEL = "doubao-seed-audio-1-5-261128"
 BASE = "https://ark.cn-beijing.volces.com/api/v3"
@@ -167,7 +168,7 @@ def test_invalid_request_never_sends(tmp_path, key, upstream, prompt, params, er
     upstream.assert_not_called()
 
 
-def test_price(key):
+def test_price_and_catalog(key):
     model = key.models[0]
     assert pricing.audio_unit_cost_cny(key, model) == 1
     assert pricing.has_no_synced_price(key, model) is False
@@ -178,3 +179,58 @@ def test_price(key):
         assert pricing.ark_audio_cost_cny(provider=provider, base_url=base, model_id=MODEL,
                                           task="generate", duration_ms=60000) == expected
     assert collab_borrow._price(key, model, "audio") == {"cost_unit": "minute", "cost_cny": None, "unit_cost_cny": 1}
+    row, = canvas_model_catalog.model_rows("audio")
+    assert row["capabilities"]["tasks"] == ["generate", "separate"]
+    assert row["reference_limits"] == {"image": 1, "audio": 6, "video": 0}
+    assert row["estimated_cost_cny"] is None
+
+
+@pytest.mark.parametrize("protocol,provider,kinds,task,error", [
+    ("ark-tts", "seedream", ["image"], None, "当前音频生成只支持文本输入"),
+    ("ark-audio", "seedream", ["audio"] * 7, None, "最多参考 6 段音频"),
+    ("ark-audio", "seedream", ["image"] * 2, None, "最多参考 1 张图片"),
+    ("ark-audio", "seedream", ["image", "audio"], None, "参考图片不能与参考音频同时使用"),
+    ("ark-audio", "seedream", ["video"], None, "暂不支持视频输入"),
+    ("ark-audio", "seedream", [], "separate", "分轨需要连入 1 段音频"),
+    ("ark-audio", "seedream", ["audio", "audio"], "separate", "分轨需要连入 1 段音频"),
+    ("ark-audio", "atelier", ["audio"], None, "局域网网关暂只支持文生音频"),
+    ("ark-audio", "atelier", [], "separate", "局域网网关暂只支持文生音频"),
+])
+def test_canvas_input_errors(key, protocol, provider, kinds, task, error):
+    model = key.models[0].model_copy(update={"protocol": protocol})
+    inputs = [CanvasSnapshotInput(order=index, node_id=str(index), version_id=str(index),
+                                  source="input_connection", kind=kind) for index, kind in enumerate(kinds)]
+    with pytest.raises(ValueError, match=error):
+        canvas_runs._validate_input_capabilities(model, JobKind.AUDIO, inputs, JobParams(audio_task=task), provider)
+
+
+def test_canvas_separation_from_input_to_versions(key, upstream):
+    from character_workflow.lib.collab_sanitize import draft_public_params
+
+    upstream.return_value = success("speaker", "sfx", "bgm")
+    project = canvas_projects.create_canvas_project("分轨")
+    project_id = project.project_id
+    current = canvas_projects.read_canvas_document(project_id)
+    data = current.model_dump()
+    draft = {"mode": "audio", "prompt": "分离人声和背景音", "alias": key.alias, "model": MODEL,
+             "updated_at": NOW, "params": {"audio_task": "separate", "speed": 2}}
+    assert draft_public_params(draft["params"], key.alias, MODEL) == draft["params"]
+    data["nodes"] = [{"id": name, "type": "audio", "title": name, "position": {"x": index * 300, "y": 0},
+                      "data": {"generation_draft": draft} if index else {}}
+                     for index, name in enumerate(("source", "surface"))]
+    data["connections"] = [{"id": "edge", "role": "input", "source_node_id": "source", "target_node_id": "surface"}]
+    saved = canvas_projects.save_canvas_document(project_id, CanvasDocument.model_validate(data), current.revision)
+    _, saved, _ = canvas_projects.replace_canvas_node_media(project_id, "source", "source.wav", ".wav", WAV,
+                                                           "audio", saved.revision)
+    job, _ = canvas_runs.submit_canvas_run(project_id, "surface", saved.revision)
+    assert len(job.canvas_run.candidates) == 1
+    finalized = canvas_runs.run_canvas_job(job.job_id)
+    assert finalized.status == JobStatus.DONE
+    assert len(finalized.output_paths) == len(finalized.params.audio_tracks) == 3
+    document = canvas_projects.read_canvas_document(project_id)
+    result = next(node for node in document.nodes if node.id == finalized.canvas_run.result_node_id)
+    slots = finalized.canvas_run.candidates
+    assert [slot.index for slot in slots] == [0, 1, 2]
+    assert len({slot.version_id for slot in slots}) == 3
+    assert result.data.current_version_id == slots[0].version_id
+    assert all(document.content_versions[slot.version_id].origin.candidate_id == slot.candidate_id for slot in slots)
