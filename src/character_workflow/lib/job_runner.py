@@ -241,6 +241,11 @@ def record_terminal_health(job: Job, error: BaseException | None = None) -> None
         return
     if error is not None and (isinstance(error, JobCanceled) or never_sent(error)):
         return
+    # 内容审核拒绝是提示词或素材的问题，接口已移除是本机配置的问题：都不代表供应商故障。
+    from character_workflow.lib.keys import RETIRED_INTERFACE_ERROR
+
+    if job.error_code == "content_rejected" or job.error == RETIRED_INTERFACE_ERROR:
+        return
     try:
         provider_health.record_if_configured(job.alias, job.status == JobStatus.DONE, "job", job.error)
     except (OSError, KeysConfigError):

@@ -827,6 +827,36 @@ def test_job_records_provider_health_after_settlement(project, monkeypatch, outc
             assert job.status == JobStatus.FAILED and "403" in job.error
 
 
+def test_content_rejected_job_keeps_provider_health(project, monkeypatch):
+    from character_workflow.lib import keys, provider_health
+
+    keys.add_key(keys.KeySpec(alias="oa", provider="openai", created_at="today"))
+    previous = provider_health.record("oa", True, "test", None)
+    save_job(_studio_job("rejected-prompt", JobKind.IMAGE))
+
+    def dispatch(**_kwargs):
+        raise RuntimeError("HTTP 400: Your request was rejected by the content policy")
+
+    monkeypatch.setattr(job_runner, "dispatch", dispatch)
+    with pytest.raises(job_runner.JobRunnerError):
+        job_runner.run_job("rejected-prompt")
+    job = read_job("rejected-prompt")
+    assert job.status == JobStatus.FAILED and job.error_code == "content_rejected"
+    # 提示词被审核拒绝不把供应商记成调用失败。
+    assert provider_health.read_all()["oa"] == previous
+
+
+def test_retired_interface_failure_keeps_provider_health(project):
+    from character_workflow.lib import keys, provider_health
+
+    keys.add_key(keys.KeySpec(alias="oa", provider="openai", created_at="today"))
+    previous = provider_health.record("oa", True, "test", None)
+    job = _studio_job("retired", JobKind.IMAGE).model_copy(
+        update={"status": JobStatus.FAILED, "error": keys.RETIRED_INTERFACE_ERROR})
+    job_runner.record_terminal_health(job)
+    assert provider_health.read_all()["oa"] == previous
+
+
 def test_run_job_cancel_requested_before_dispatch_lands_canceled_without_calling_provider(
     project, monkeypatch,
 ):
