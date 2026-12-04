@@ -2,7 +2,7 @@ import { fireEvent, render } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ProviderBrandIcon } from './ProviderBrandIcon';
 import { PROVIDER_BRANDS, brandOfIcon } from './providerBrands';
-import { providerPresetId } from '@/pages/settings/providerPresets';
+import { PROVIDER_PRESETS, providerPresetId } from '@/pages/settings/providerPresets';
 
 // 这里测单色 SVG 的绘制；缺省已改为彩色（11-30），按选过黑白的设备来测。
 beforeEach(() => { localStorage.setItem('atelier:brand-icons', 'mono'); });
@@ -78,6 +78,14 @@ describe('自定义图标与首字母兜底', () => {
     expect(container.querySelector('[data-icon="initial"]')).toBeNull();
     expect(container.querySelector('svg')).toHaveAttribute('fill', 'currentColor');
   });
+
+  it.each(['kling', 'vidu', 'minimax', 'xai', 'hunyuan', 'runway', 'luma', 'pixverse', 'ideogram', 'recraft', 'bfl', 'fal', 'replicate'])(
+    '预置 %s 用品牌图标，不退回首字母', id => {
+      const preset = PROVIDER_PRESETS.find(item => item.id === id)!;
+      const { container } = render(<ProviderBrandIcon provider={{ provider: preset.value, base_url: preset.defaultBaseUrl, alias: preset.label }} />);
+      expect(container.querySelector('[data-icon="initial"]')).toBeNull();
+      expect(container.querySelector('svg path')).not.toBeNull();
+    });
 
   it('品牌清单里每个 id 都能画出来', () => {
     for (const { id } of PROVIDER_BRANDS) {
