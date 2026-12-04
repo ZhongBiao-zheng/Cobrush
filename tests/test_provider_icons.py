@@ -4,12 +4,14 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import socket
 import struct
 import threading
 import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
+from urllib.parse import urlsplit
 
 import pytest
 import requests
@@ -917,3 +919,44 @@ def test_unexpected_errors_still_show_one_agreed_sentence(client, monkeypatch, c
 def test_an_overlong_address_says_so(client):
     response = _fetch(client, "https://site.example/" + "a" * 2048)
     assert response.status_code == 422 and response.json()["detail"] == "网址过长"
+
+
+@pytest.mark.parametrize(("scheme", "answers", "allowed"), [
+    # mihomo 开 IPv6 时同一域名同时给出 v4、v6 两个 Fake-IP（tu-zi.com → 198.18.1.15 + fdfe:dcba:9876::f9）。
+    ("https", ["198.18.1.15", "fdfe:dcba:9876::f9"], True),
+    ("https", ["fdfe:dcba:9876::f9"], True),
+    ("http", ["198.18.1.15", "fdfe:dcba:9876::f9"], False),
+    ("https", ["198.18.1.15", "fd00::1"], False),
+    ("https", ["198.18.1.15", "::1"], False),
+])
+def test_dual_stack_fake_ip_is_treated_like_the_v4_fake_ip(monkeypatch, scheme, answers, allowed):
+    from character_workflow.lib import outbound_guard
+
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+    # macOS 上环境变量为空时 requests 会读系统代理；绕过全部代理才测得到直连分支。
+    monkeypatch.setenv("NO_PROXY", "*")
+    monkeypatch.setattr(outbound_guard.socket, "getaddrinfo", lambda *_args, **_kwargs: [
+        (socket.AF_INET6 if ":" in address else socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 443))
+        for address in answers])
+    sent = []
+
+    def fake_get(self, url, **_kwargs):
+        sent.append(url)
+        response = requests.Response()
+        response.status_code = 200
+        response._content, response._content_consumed = b"", True
+        return response
+
+    monkeypatch.setattr(requests.Session, "get", fake_get)
+    url = f"{scheme}://tu-zi.example/"
+    if allowed:
+        with outbound_guard._open_public(url, urlsplit(url), (1, 1)) as response:
+            assert response.status_code == 200
+        assert sent == [url]  # Fake-IP 交给 TUN：按原域名请求，不固定到假地址
+    else:
+        with pytest.raises(outbound_guard.OutboundBlocked):
+            with outbound_guard._open_public(url, urlsplit(url), (1, 1)):
+                pass
+        assert sent == []

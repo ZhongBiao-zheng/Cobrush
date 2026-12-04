@@ -3,7 +3,8 @@
 结果地址来自第三方响应，不可信：只允许 http(s)、公网地址；按已校验的 IP 建连防 DNS 重绑定；
 重定向逐跳重查；不带任何鉴权头。例外两种：
 - 与供应商 base_url 同源（本机推理服务 / 自建网关会把结果放在自己身上）；
-- 走用户配置的代理，或 Clash 等 TUN 模式的 Fake-IP（198.18.0.0/15，仅 https）——这两种情况
+- 走用户配置的代理，或 Clash 等 TUN 模式的 Fake-IP（198.18.0.0/15 与 mihomo 默认的
+  fdfe:dcba:9876::/64，仅 https）——这两种情况
   本机拿不到真实 IP，只能交给代理 / TUN，否则开着代理的用户所有境外结果都下不来。
 """
 from __future__ import annotations
@@ -20,7 +21,13 @@ from urllib.parse import SplitResult, urljoin, urlsplit, urlunsplit
 import requests
 import urllib3
 
-FAKE_IP_NETWORK = ipaddress.ip_network("198.18.0.0/15")
+# Clash / mihomo 的 Fake-IP 段：开 IPv6 时同一域名会同时解析出 v4、v6 两个假地址。
+FAKE_IP_NETWORKS = (ipaddress.ip_network("198.18.0.0/15"), ipaddress.ip_network("fdfe:dcba:9876::/64"))
+
+
+def is_fake_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return any(ip.version == network.version and ip in network for network in FAKE_IP_NETWORKS)
+
 _LOCAL_NAMES = ("localhost",)
 _LOCAL_SUFFIXES = (".localhost", ".local", ".internal")
 _MAX_REDIRECTS = 3
@@ -135,7 +142,7 @@ def _open_public(url: str, parts: SplitResult, timeout,
         addresses = list(dict.fromkeys(ipaddress.ip_address(a[4][0]) for a in answers))
         public = all(ip.is_global and not ip.is_multicast for ip in addresses)
         fake = parts.scheme == "https" and all(
-            (ip.is_global and not ip.is_multicast) or ip in FAKE_IP_NETWORK for ip in addresses)
+            (ip.is_global and not ip.is_multicast) or is_fake_ip(ip) for ip in addresses)
         if not addresses or not (public or fake):
             raise OutboundBlocked("结果地址不能指向本机或私有网络")
         if not public:
