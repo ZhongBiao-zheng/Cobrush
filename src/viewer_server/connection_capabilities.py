@@ -121,6 +121,7 @@ GET /api/pricing/tokendance
 GET /api/announcements
 POST /api/pricing/estimate
 POST /api/pricing/estimate-batch
+POST /api/pricing/video-rates
 GET /api/models/durations
 POST /api/gateway/check
 POST /api/gateway/providers/{alias}/sync
@@ -319,7 +320,7 @@ LOCAL_MANAGEMENT = frozenset({
     "/api/gateway-shares", "/api/gateway-shares/{library_id}",
     "/api/gateway/keys/{key_id}/reset", "/api/gateway/providers/{alias}/admin/keys/{key_id}/reset",
     "/api/team-library-gateway-share", "/api/team-library-gateway-share/{library_id}",
-    "/api/models/durations", "/api/pricing/estimate-batch",
+    "/api/models/durations", "/api/pricing/estimate-batch", "/api/pricing/video-rates",
     "/api/update/state", "/api/update/notes", "/api/update/result", "/api/update/check",
     "/api/update/apply", "/api/update/cancel",
     "/api/gateway/audit",

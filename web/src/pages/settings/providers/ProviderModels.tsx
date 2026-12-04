@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { previewModels, type KeyModel, type KeyView, type ModelModality, type RemoteModel } from '@/api/keys';
+import { modelModality, previewModels, type KeyModel, type KeyView, type ModelModality, type RemoteModel } from '@/api/keys';
 import { ModelBrandIcon } from '@/components/ModelBrandIcon';
 import { Button } from '@/components/ui/button';
 import { Disclosure } from '@/components/ui/disclosure';
@@ -19,11 +19,14 @@ import { modelBrand, modelDisplayName } from '@/lib/modelCatalog';
 import { shakeOnError } from '@/lib/motion';
 import { formatClock } from '@/lib/providerStatus';
 import { useModelPickerMetrics, type ModelPickerChoice } from '@/lib/useModelPickerMetrics';
+import { useVideoRates, videoRateLabel, videoRateRows, type VideoRate } from '@/lib/videoRates';
 import { ComfyWorkflows } from '../ComfyWorkflows';
 import { PROVIDER_PRESETS, providerPresetId } from '../providerPresets';
 import { ModelEditDialog, type ModelEditTarget } from './ModelEditDialog';
+import { ModelFamilyRow } from './ModelFamilyRow';
 import { ModelSeriesRow } from './ModelSeriesRow';
-import { buildSections, defaultTab, hiddenCount, modelEntries, tabCounts, TAB_LABELS, TAB_ORDER, type ModelTab, type SeriesView } from './modelSections';
+import { buildSections, defaultTab, hiddenCount, modelEntries, seriesUnusable, tabCounts, TAB_LABELS, TAB_ORDER,
+  type FamilyView, type ModelGroup, type ModelTab, type SeriesView } from './modelSections';
 import { cachedPreview, rememberPreview, storedFromRemote, useModelSaver } from './modelStore';
 
 const EMPTY: KeyModel[] = [];
@@ -78,6 +81,15 @@ function Unpriced() {
   return <span className="text-[color:var(--status-running)]">未计价</span>;
 }
 
+function VideoRateTable({ rate }: { rate: VideoRate }) {
+  return <div className="grid grid-cols-[auto_auto_auto] gap-x-3 gap-y-0.5 text-xs tabular-nums">
+    <span /><span>无声</span><span>有声</span>
+    {videoRateRows(rate).map(row => <div key={row.resolution} className="contents">
+      <span>{row.resolution}</span><span>{row.silent}</span><span>{row.sound}</span>
+    </div>)}
+  </div>;
+}
+
 function EditableModels({ provider, focusModel, previewTick, onModelsChange }: Props) {
   const alias = provider.alias;
   const saver = useModelSaver(alias, provider.models ?? EMPTY, onModelsChange);
@@ -114,7 +126,7 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
   const [query, setQuery] = useState('');
   const ime = useImeGuard();
   const [onlyEnabled, setOnlyEnabled] = useState(false);
-  const [otherOpen, setOtherOpen] = useState(false);
+  const [disabledOpen, setDisabledOpen] = useState(false);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [batch, setBatch] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
@@ -133,19 +145,36 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
   useEffect(() => { if (settled && tab === null) setTab(current); }, [settled, tab, current]);
   const locked = current === '3d';
   const searching = query.trim() !== '';
-  const sections = useMemo(() => buildSections(entries, current, query, onlyEnabled), [entries, current, query, onlyEnabled]);
+  // 段归属：进页面、切页签、改搜索、切「仅看已启用」时重算；页面上开关不让行在「已启用 / 未启用」之间跳。
+  // 新出现的行（上游列表到了）第一次出现时按启用状态放，之后同样固定。
+  const placement = useRef<{ scope: string; pinned: Map<string, boolean> }>({ scope: '', pinned: new Map() });
+  const sections = useMemo(() => {
+    const scope = JSON.stringify([alias, current, query, onlyEnabled]);
+    if (placement.current.scope !== scope) placement.current = { scope, pinned: new Map() };
+    const { pinned } = placement.current;
+    const built = buildSections(entries, current, query, onlyEnabled, pinned);
+    for (const group of built.enabled) if (!pinned.has(group.key)) pinned.set(group.key, true);
+    for (const group of built.disabled) if (!pinned.has(group.key)) pinned.set(group.key, false);
+    return built;
+  }, [alias, entries, current, query, onlyEnabled]);
 
-  // 单价：已启用的模型，加上展开着的系列（和单版本系列）里的上游模型。
+  const familyOpen = (group: Extract<ModelGroup, { kind: 'family' }>) => expanded.has(group.key) || group.family.autoOpen;
+  // 单价：已启用的模型，加上看得见的系列里展开着的（和单版本系列的）上游模型。
   const choices = useMemo<ModelPickerChoice[]>(() => {
     const ids = new Set(saver.models.map(model => model.id));
-    const shown = [...sections.enabled, ...sections.recommended, ...sections.other]
+    const shown = [...sections.enabled, ...sections.disabled]
+      .flatMap(group => group.kind === 'series' ? [group.view]
+        : expanded.has(group.key) || group.family.autoOpen ? group.family.members : [])
       .filter(view => expanded.has(view.full.key) || view.full.variants.length === 1)
       .flatMap(view => view.full.variants.map(variant => view.entries[variant.id]))
       .filter(entry => !ids.has(entry.id) && entry.remote?.modality)
       .map(entry => storedFromRemote(entry.remote!, entry.remote!.modality!));
     return [...saver.models, ...shown].map(model => ({ key: provider, model }));
   }, [saver.models, sections, expanded, provider]);
-  const { prices } = useModelPickerMetrics(choices, {});
+  // 视频按秒出价（/api/pricing/video-rates），其余模态照旧按次估价。
+  const isVideo = (choice: ModelPickerChoice) => modelModality(choice.model, choice.key) === 'video';
+  const { prices } = useModelPickerMetrics(choices.filter(choice => !isVideo(choice)), {});
+  const videoRates = useVideoRates(choices.filter(isVideo).map(choice => ({ alias, model_id: choice.model.id })));
 
   const priceOf = (id: string): ReactNode => {
     const entry = entryOf.get(id);
@@ -155,6 +184,12 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
         return <Hint label="元/百万 token"><span className="text-muted-foreground">{model.input_cny_per_m} / {model.output_cny_per_m}</span></Hint>;
       }
       return model?.unpriced ? <Unpriced /> : null;
+    }
+    if (entry?.tab === 'video') {
+      // 「未计价」只看接口返回 null；还没取到时不显示。
+      const rate = videoRates[`${alias}:${id}`];
+      if (rate) return <Hint label={<VideoRateTable rate={rate} />}><span className="text-muted-foreground">{videoRateLabel(rate)}</span></Hint>;
+      return model && rate === null ? <Unpriced /> : null;
     }
     const price = prices[`${alias}:${id}`];
     if (price != null) {
@@ -212,7 +247,7 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
     void saver.commit(list => list.filter(item => item.id !== id));
   };
 
-  // 用量页「未计价」跳来：切到它所在的页签、展开它的系列、滚到那一行，打开编辑弹窗并聚焦单价。
+  // 用量页「未计价」跳来：切到它所在的页签、展开它的家族和系列、滚到那一行，打开编辑弹窗并聚焦单价。
   // 等上游列表到了（或拉失败）再开：之前开的话，同步来的模型会被当成手动模型（ID 可改、能删）。
   const focused = useRef(false);
   useEffect(() => {
@@ -222,10 +257,16 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
     focused.current = true;
     setTab(entry.tab);
     const owner = buildSections(entries, entry.tab, '', false);
-    const view = [...owner.enabled, ...owner.recommended, ...owner.other].find(item => item.entries[focusModel]);
-    if (view) {
-      setExpanded(previous => new Set(previous).add(view.full.key));
-      if (!view.enabledCount && view.full.rank === undefined) setOtherOpen(true);
+    const seriesOf = (group: ModelGroup) => (group.kind === 'series' ? [group.view] : group.family.all)
+      .find(item => item.entries[focusModel]);
+    const group = [...owner.enabled, ...owner.disabled].find(item => seriesOf(item));
+    if (group) {
+      setExpanded(previous => {
+        const next = new Set(previous).add(seriesOf(group)!.full.key);
+        if (group.kind === 'family') next.add(group.key);
+        return next;
+      });
+      if (owner.disabled.includes(group)) setDisabledOpen(true);
     }
     window.requestAnimationFrame(() => {
       const row = [...document.querySelectorAll<HTMLElement>('[data-model]')].find(item => item.dataset.model === focusModel);
@@ -245,6 +286,17 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
     if (checked) next.set(view.full.key, { defaultId: view.full.variants.find(variant => variant.isDefault)!.id,
       ids: view.full.variants.map(variant => variant.id) });
     else next.delete(view.full.key);
+    return next;
+  });
+  // 勾家族 = 勾它下面的全部系列（不能生成的除外）；每个系列照旧只开默认变体。
+  const familyPickable = (family: FamilyView) => family.all.filter(view => !seriesUnusable(view));
+  const selectFamily = (family: FamilyView, checked: boolean) => setSelectedSeries(previous => {
+    const next = new Map(previous);
+    for (const view of familyPickable(family)) {
+      if (checked) next.set(view.full.key, { defaultId: view.full.variants.find(variant => variant.isDefault)!.id,
+        ids: view.full.variants.map(variant => variant.id) });
+      else next.delete(view.full.key);
+    }
     return next;
   });
   const clearSelection = () => { setSelected(new Set()); setSelectedSeries(new Map()); };
@@ -273,19 +325,29 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
     return next;
   });
 
-  const rows = (views: SeriesView[]) => <ul className="rounded-lg border border-border bg-card">
-    {views.map(view => <ModelSeriesRow key={view.full.key} view={view}
+  const seriesRow = (view: SeriesView, familyName?: string) => <ModelSeriesRow key={view.full.key} view={view} familyName={familyName}
       // 搜索只命中部分变体时直接展开，命中的那几行看得见。
       expanded={expanded.has(view.full.key) || (searching && view.series.variants.length < view.full.variants.length)}
       onExpand={open => setOpen(view.full.key, open)}
       locked={locked} batch={batch} seriesSelected={selectedSeries.has(view.full.key)}
       onSelectSeries={checked => selectSeries(view, checked)} selected={selected} onSelect={select} priceOf={priceOf}
-      onSeries={(on, el) => toggleSeries(view, on, el)} onVariant={toggleVariant} onEdit={id => openEdit(editTargetOf(id))} />)}
+      onSeries={(on, el) => toggleSeries(view, on, el)} onVariant={toggleVariant} onEdit={id => openEdit(editTargetOf(id))} />;
+  const rows = (groups: ModelGroup[]) => <ul className="rounded-lg border border-border bg-card">
+    {groups.map(group => {
+      if (group.kind === 'series') return seriesRow(group.view);
+      const pickable = familyPickable(group.family);
+      return <ModelFamilyRow key={group.key} family={group.family} expanded={familyOpen(group)}
+        onExpand={open => setOpen(group.key, open)} batch={batch}
+        selected={pickable.length > 0 && pickable.every(view => selectedSeries.has(view.full.key))}
+        selectDisabled={locked || !pickable.length} onSelect={checked => selectFamily(group.family, checked)}>
+        {group.family.members.map(view => seriesRow(view, group.family.name))}
+      </ModelFamilyRow>;
+    })}
   </ul>;
   const sectionTitle = 'mb-2 text-xs text-muted-foreground';
-  const otherShown = otherOpen || searching;
-  const otherRendered = useRef(false);
-  if (otherShown) otherRendered.current = true;
+  const disabledShown = disabledOpen || searching;
+  const disabledRendered = useRef(false);
+  if (disabledShown) disabledRendered.current = true;
 
   return <section aria-label="模型" className="space-y-4">
     {tabs.length > 0 && <Tabs value={current} onValueChange={value => setTab(value as ModelTab)}>
@@ -337,15 +399,14 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
     {syncError && <p role="alert" className="text-sm text-destructive">{syncError}</p>}
     {saver.error && <p role="alert" className="text-sm text-destructive">{saver.error}</p>}
     {locked && <p className="text-xs text-muted-foreground">当前不支持 3D 生成</p>}
-    {(searching || onlyEnabled) && !sections.enabled.length && !sections.recommended.length && !sections.other.length
+    {(searching || onlyEnabled) && !sections.enabled.length && !sections.disabled.length
       && <p className="text-sm text-muted-foreground">没有匹配的模型</p>}
 
     {sections.enabled.length > 0 && <div><h3 className={sectionTitle}>已启用</h3>{rows(sections.enabled)}</div>}
-    {sections.recommended.length > 0 && <div><h3 className={sectionTitle}>推荐</h3>{rows(sections.recommended)}</div>}
-    {/* 其他段可能有几百行：展开过一次才渲染。 */}
-    {sections.other.length > 0 && <Disclosure open={otherShown} onOpenChange={setOtherOpen} triggerClassName="mb-2"
-      summary={<>其他 <span className="tabular-nums">{sections.other.length}</span></>}>
-      {(otherShown || otherRendered.current) && rows(sections.other)}
+    {/* 未启用段可能有几百行：展开过一次才渲染。 */}
+    {sections.disabled.length > 0 && <Disclosure open={disabledShown} onOpenChange={setDisabledOpen} triggerClassName="mb-2"
+      summary={<>未启用 <span className="tabular-nums">{sections.disabled.length}</span></>}>
+      {(disabledShown || disabledRendered.current) && rows(sections.disabled)}
     </Disclosure>}
 
     {batch && <div role="toolbar" aria-label="批量管理"

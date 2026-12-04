@@ -74,7 +74,8 @@ def _configured_models() -> dict[str, str]:
         if key.provider != "tokendance":
             continue
         parsed = urlsplit(key.base_url or "https://tokendance.space")
-        origin = f"{parsed.scheme or 'https'}://{parsed.hostname or 'tokendance.space'}"
+        # 保留端口：base_url 带端口时（本机假上游、自建代理）价格接口在同一个端口上。
+        origin = f"{parsed.scheme or 'https'}://{parsed.netloc or 'tokendance.space'}"
         for model in key.models:
             models.setdefault(model.id, origin)
     return models

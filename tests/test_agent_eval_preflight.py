@@ -27,7 +27,7 @@ def test_preflight_without_sync_uses_only_selected_local_prices(tmp_path, monkey
             chat["input_cny_per_m"],
             chat["output_cny_per_m"],
             image["per_call_cny"],
-            video["per_call_cny"],
+            video["per_second_cny"],
         )
         _source(tmp_path, vendor.keys)
         args = [

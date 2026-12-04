@@ -4,6 +4,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+KLING_DEFAULT_DURATION = 5
+
 
 @dataclass(frozen=True)
 class VideoModelLimits:

@@ -368,7 +368,7 @@ class FakeProvider(ThreadingHTTPServer):
                 "name": "Eval Video",
                 "modality": "video",
                 "protocol": "kling",
-                "per_call_cny": 1.0,
+                "per_second_cny": 0.2,
             }
         )
         self.token = "eval-fixture-" + secrets.token_hex(20)

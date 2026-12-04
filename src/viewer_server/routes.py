@@ -1368,7 +1368,7 @@ def create_key(payload: _KeyCreatePayload) -> dict:
     try:
         with _provider_config_io():
             keys.add_key(spec)
-    except keys.DuplicateJimengCliError as error:
+    except (keys.DuplicateJimengCliError, keys.InvalidVideoPriceError) as error:
         raise HTTPException(422, str(error)) from None
     except keys.DuplicateAliasError:
         raise HTTPException(
@@ -1445,6 +1445,8 @@ def patch_key_endpoint(alias: str, payload: _KeyPatchPayload) -> dict:
     try:
         with _provider_config_io():
             keys.patch_key(alias, patch_data)
+    except keys.InvalidVideoPriceError as error:
+        raise HTTPException(422, str(error)) from None
     except keys.NoSuchAliasError:
         raise HTTPException(404, f"找不到别名「{alias}」的密钥（可能已被删除）") from None
     except ValidationError as error:

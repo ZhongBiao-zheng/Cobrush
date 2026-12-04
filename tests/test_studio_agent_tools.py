@@ -40,7 +40,7 @@ def studio(isolated_data_root, monkeypatch):
             keys.ModelSpec(id="gpt-test", name="Chat", modality="text", protocol="openai-chat"),
             keys.ModelSpec(id="gpt-image-1", name="Image", modality="image", protocol="openai"),
             keys.ModelSpec(
-                id="kling-v2", name="Video", modality="video", protocol="kling", per_call_cny=4
+                id="kling-v2", name="Video", modality="video", protocol="kling", per_second_cny=0.8
             ),
         ]
         keys.write_keys_db(

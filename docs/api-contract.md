@@ -1326,6 +1326,10 @@ Tuzi GPT Image 2.5 与 2.6 系列在 Studio 与 Canvas 提供五档质量：低/
 
 - `GET /api/models/durations` → `{ "<alias>:<model_id>": seconds }`。仅统计成功 Job；Studio 从 `submitted_at`、Canvas 从 `runner_started_at` 算至 `completed_at`，无有效起止时间跳过。每组按完成时间取最近 50 条，至少 3 条才返回中位数；`@auto:<route_id>` 合并成员记录后按同一规则计算。进程缓存有效期 60 秒，按 data root 隔离。
 - `POST /api/pricing/estimate-batch` 请求 `{ kind: "image" | "video", params: JobParams, items: [{ alias, model }] }`（最多 500 项），响应 `{ "<alias>:<model>": number | null }`，单位 CNY。复用 `estimate_submission`；未知渠道、模型或无法计价返回 null。`@auto` 只预览当前路由成员，不消费轮询游标。菜单请求设 `n: 1`，视频携带当前时长与分辨率；参数变化防抖 300ms。
+- `POST /api/pricing/video-rates` 同为本机接口。请求 `{ items: [{ alias, model_id }] }`（最多 200 项），响应 `{ rates: { "<alias>:<model_id>": VideoRate | null } }`。未知渠道、非视频或无可用价格返回 null。
+  `VideoRate` 含 `default_resolution`、`per_second`（元/秒）、`per_second_sound`、`by_resolution: [{ resolution, silent, sound }]`、`source: "synced" | "manual"`。
+  按 16:9、1 秒、1 条、无参考视频估价，从 480p、720p、768p、1080p、2k、4k 中依次列出任一声档有价的分辨率，缺价的声档返回 null。
+  默认选 720p，否则选最低有价档；默认档只有有声价时取有声价，`per_second_sound` 为 true。没有同步价时，手设价只列 720p，`silent` 为手设价，`sound` 为 null，`per_second_sound` 为 false。
 - 展示热度顺序由前端 `modelCatalog.ts` 管理，仅影响菜单及切换供应商的默认模型，不改变 `/api/models/order` 的路由优先级。Studio 的 Image/Video 标签滚动到同一列表内对应分段；Canvas 按节点模态展示供应商与模型两个控件。
 ## ComfyUI 本机工作流（A 批，2026-11-02）
 
@@ -1375,12 +1379,9 @@ timeout_seconds`；超时默认 1800 秒，允许 1–86400 秒。inspect 不写
 ## 供应商模型可用性与手设单价
 
 - `GET /api/keys` 的旧模型行可带只读 `retired_interface: true`。模型菜单、路由和生成入口跳过这些行。保存该供应商时丢弃这些行。
-- 主机手设单价（2026-11-18）：`ModelSpec.per_call_cny`（元 / 次，0–10000，null 不序列化）只在没有同步价时
-  用于估价（本机任务、模型菜单、网关受理预占与结算），同步价优先；按「每次调用」计，不乘张数。`GET /api/keys`
-  对「至少有一种参数组合拿不到同步价」的模型给只读 `unpriced: true`（定价的不出现该字段；局域网 Atelier 供应商不给），
-  供应商页据此显示单价框。图片 / 视频按代表性参数（图片默认尺寸、视频 5 秒 720p 16:9）加逐维变体探测：视频带参考视频
-  （模型声明支持时）/ 生成音频，图片带参考图 / 图片编辑 / 图层拆分（模型支持时）；分辨率与时长不枚举。音频取单价，
-  文本按 1000 / 1000 token 估一次（2026-11-19，第 5 批 5-5）。
+- 图片与音频的手设 `ModelSpec.per_call_cny`（元/次，0–10000，null 不序列化）仅在该次请求无同步价时使用，不乘张数。
+- 视频的手设 `ModelSpec.per_second_cny`（元/秒，有限数，0–10000，null 不序列化）仅在该次请求无同步价时使用：估价 = 单价 × 时长（秒）× 条数。确认卡、本机任务、网关预占和按估价结算共用此规则。非视频模型写入每秒单价返回 422；视频旧字段 `per_call_cny` 保留但不参与估价。
+- `GET /api/keys` 的视频模型仅在上述每秒价接口返回 null 时带只读 `unpriced: true`。其他模态沿用同步价探测（局域网 Atelier 除外）：图片默认尺寸加参考图、编辑、支持时的图层拆分；音频取单价；文本按输入、输出各 1000 token。
 - 文本模型手设单价（2026-11-19）：`ModelSpec.input_cny_per_m` / `output_cny_per_m`（元 / 百万 token，0–10000，
   null 不序列化），两个都填才生效，只在没有同步价时用；网关文本中转受理预占与结算、本机分镜解析的
   花费都按它算（`generation_pricing.estimate_text_cost_cny` 一处兜底）。结算来源记 `price_table`：成功才扣，失败扣 0；

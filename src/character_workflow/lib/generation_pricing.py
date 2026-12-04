@@ -9,8 +9,10 @@ import json
 import math
 import re
 from importlib.resources import files
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
+
+from typing_extensions import TypedDict
 
 _PRICES = json.loads(
     files("character_workflow").joinpath("data/generation_prices.json").read_text(encoding="utf-8")
@@ -433,10 +435,20 @@ def _synced_text_cost(model_id: str, input_tokens: int, output_tokens: int, *, k
 AUDIO_UNIT_CHARACTERS = 1000
 
 
-def with_manual_price(estimate: float | None, model) -> float | None:
-    """没有同步价时用主机手设的每次调用价格（`ModelSpec.per_call_cny`，元 / 次）；同步价优先。"""
+def with_manual_price(estimate: float | None, model, *, kind: str,
+                      duration: float | None = None, n: int = 1) -> float | None:
+    """没有同步价时用主机手设价：视频按 `per_second_cny × 时长 × 条数`，其他按 `per_call_cny`（元 / 次）。"""
     if estimate is not None or model is None:
         return estimate
+    if kind == "video":
+        from character_workflow.lib.video_caps import KLING_DEFAULT_DURATION
+
+        if duration is None and model.protocol == "kling":
+            duration = KLING_DEFAULT_DURATION
+        if (model.per_second_cny is None or duration is None
+                or not math.isfinite(duration) or duration <= 0):
+            return None
+        return _priced(model.per_second_cny * duration * max(1, n))
     return getattr(model, "per_call_cny", None)
 
 
@@ -446,7 +458,7 @@ def audio_unit_cost_cny(key, model, *, manual: bool = True) -> float | None:
 
     caps = audio_caps(key, model)
     if caps is None:
-        return with_manual_price(None, model) if manual else None
+        return with_manual_price(None, model, kind="audio") if manual else None
     common = {"kind": "audio", "provider": key.provider, "base_url": key.base_url,
               "model_id": model.id, "protocol": model.protocol}
     if caps.price_unit == "minute":
@@ -456,65 +468,84 @@ def audio_unit_cost_cny(key, model, *, manual: bool = True) -> float | None:
         synced = estimate_cost_cny(**common, n=1)
     else:
         synced = estimate_cost_cny(**common, text_length=AUDIO_UNIT_CHARACTERS)
-    return with_manual_price(synced, model) if manual else synced
+    return with_manual_price(synced, model, kind="audio") if manual else synced
 
 
-# 判断「有没有同步价」用的代表性参数：图片按默认尺寸，视频按 5 秒 720p 16:9。
-_PROBE_PARAMS = {"image": {}, "video": {"duration": 5, "resolution": "720p", "ratio": "16:9"}}
+_VIDEO_RESOLUTIONS = ("480p", "720p", "768p", "1080p", "2k", "4k")
 # 文本按 1000 / 1000 token 估一次。
 _TEXT_PROBE_TOKENS = 1000
 
 
-def _probe_variants(key, model, modality: str) -> list[dict]:
-    """代表性参数 + 逐维变体（每次只变一维）。只取会让定价分支返回无价、且该模型声明支持的功能开关：
-    视频带参考视频 / 生成音频，图片带参考图 / 图片编辑 / 图层拆分。分辨率、时长后端没有统一能力表，不枚举。"""
-    base = dict(_PROBE_PARAMS[modality])
-    variants = [base]
-    if modality == "video":
-        variants.append({**base, "generate_audio": True})
-        if _accepts_reference_video(key, model):
-            variants.append({**base, "reference_videos": ["probe.mp4"]})
-        return variants
-    variants.append({**base, "reference_images": ["probe.png"]})
-    variants.append({**base, "image_edit": {"mode": "inpaint"}, "reference_images": ["probe.png"]})
+def _image_probe_variants(key, model) -> list[dict]:
     from character_workflow.lib.callers.openai_image import supports_layer_decomposition
 
+    variants = [{}, {"reference_images": ["probe.png"]},
+                {"image_edit": {"mode": "inpaint"}, "reference_images": ["probe.png"]}]
     if supports_layer_decomposition(key, model.id):
-        variants.append({**base, "layer_decomposition": True, "reference_images": ["probe.png"]})
+        variants.append({"layer_decomposition": True, "reference_images": ["probe.png"]})
     return variants
 
 
-def _accepts_reference_video(key, model) -> bool:
-    from character_workflow.lib.callers import _effective_protocol
-    from character_workflow.lib.video_caps import kling_spec, seedance_limits
+class ResolutionRate(TypedDict):
+    resolution: str
+    silent: float | None
+    sound: float | None
 
-    protocol = _effective_protocol(key, model.id)
-    if protocol == "seedance":
-        return seedance_limits(model.id).max_videos > 0
-    if protocol in ("klingai", "evolink"):
-        spec = kling_spec(model.id)
-        return bool(spec and spec.max_videos > 0)
-    return False
+
+class VideoRate(TypedDict):
+    default_resolution: str
+    per_second: float
+    per_second_sound: bool
+    by_resolution: list[ResolutionRate]
+    source: Literal["manual", "synced"]
+
+
+def video_rate(key, model) -> VideoRate | None:
+    from character_workflow.lib.keys import model_modality, size_channel
+
+    if model.uses_retired_interface or model_modality(model, key) != "video":
+        return None
+    channel, member = size_channel(key, model)
+    rows: list[ResolutionRate] = []
+    for resolution in _VIDEO_RESOLUTIONS:
+        silent, sound = (estimate_cost_cny(
+            kind="video", provider=channel.provider, base_url=channel.base_url,
+            billing_group=channel.billing_group, model_id=member.id, protocol=member.protocol,
+            ratio="16:9", duration=1, n=1, resolution=resolution, generate_audio=audio,
+        ) for audio in (False, True))
+        if silent is not None or sound is not None:
+            rows.append({"resolution": resolution, "silent": silent, "sound": sound})
+    if not rows:
+        if model.per_second_cny is None:
+            return None
+        return {"default_resolution": "720p", "per_second": model.per_second_cny,
+                "per_second_sound": False, "source": "manual", "by_resolution": [
+                    {"resolution": "720p", "silent": model.per_second_cny, "sound": None}]}
+    default = next((row for row in rows if row["resolution"] == "720p"), rows[0])
+    sound_only = default["silent"] is None
+    price = default["sound"] if sound_only else default["silent"]
+    assert price is not None
+    return {"default_resolution": default["resolution"], "per_second_sound": sound_only,
+            "per_second": price, "by_resolution": rows, "source": "synced"}
 
 
 def has_no_synced_price(key, model) -> bool | None:
-    """供应商页「单价」框的显示判据：至少有一种参数组合拿不到同步价，就是未定价（第 5 批 5-5）。
-
-    图片 / 视频按代表性参数 + 逐维变体探测（`_probe_variants`），例如 Ark 视频带参考视频时不估价；
-    文本按 1000 / 1000 token 估一次；局域网 Atelier 供应商（价格在主机那边）返回 None，不给这个标记。
-    """
+    """视频按可展示的每秒价格判断；其他模态按代表性参数判断同步价。"""
     from character_workflow.lib.keys import model_modality
 
     modality = model_modality(model, key)
+    # 局域网 Atelier 供应商的价格在主机那边，不给这个标记。
     if key.provider == "atelier" or modality not in ("image", "video", "audio", "text"):
         return None
+    if modality == "video":
+        return video_rate(key, model) is None
     if modality == "audio":
         return audio_unit_cost_cny(key, model, manual=False) is None
     if modality == "text":
         return estimate_text_cost_cny(model.id, _TEXT_PROBE_TOKENS, _TEXT_PROBE_TOKENS, key=key,
                                       manual=False) is None
     return any(estimate_submission(key, model.id, modality, params, manual=False) is None
-               for params in _probe_variants(key, model, modality))
+               for params in _image_probe_variants(key, model))
 
 
 def estimate_submission(key, model_id: str, kind: str, params: dict, *,
@@ -552,4 +583,5 @@ def estimate_submission(key, model_id: str, kind: str, params: dict, *,
                                   1 if values.get("image_edit") else 0),
         layer_decomposition=bool(values.get("layer_decomposition")),
     )
-    return with_manual_price(synced, priced_model) if manual else synced
+    return with_manual_price(synced, priced_model, kind=kind, duration=values.get("duration"),
+                             n=values.get("n") or 1) if manual else synced
