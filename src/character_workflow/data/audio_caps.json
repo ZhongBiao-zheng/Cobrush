@@ -1,15 +1,97 @@
 {
   "ark-audio": {
     "family": "speech",
-    "voices": [],
+    "voices": [
+      {
+        "id": "zh_female_vv_uranus_bigtts",
+        "label": "Vivi"
+      },
+      {
+        "id": "zh_female_xiaohe_uranus_bigtts",
+        "label": "小何"
+      },
+      {
+        "id": "zh_male_m191_uranus_bigtts",
+        "label": "云舟"
+      },
+      {
+        "id": "zh_male_taocheng_uranus_bigtts",
+        "label": "小天"
+      },
+      {
+        "id": "zh_female_qingxinnvsheng_uranus_bigtts",
+        "label": "清新女声"
+      },
+      {
+        "id": "zh_female_cancan_uranus_bigtts",
+        "label": "知性灿灿"
+      },
+      {
+        "id": "zh_female_tianmeixiaoyuan_uranus_bigtts",
+        "label": "甜美小源"
+      },
+      {
+        "id": "zh_female_shuangkuaisisi_uranus_bigtts",
+        "label": "爽快思思"
+      },
+      {
+        "id": "zh_female_linjianvhai_uranus_bigtts",
+        "label": "邻家女孩"
+      },
+      {
+        "id": "zh_male_shaonianzixin_uranus_bigtts",
+        "label": "少年梓辛"
+      },
+      {
+        "id": "zh_male_ruyayichen_uranus_bigtts",
+        "label": "儒雅逸辰"
+      },
+      {
+        "id": "zh_male_jieshuoxiaoming_uranus_bigtts",
+        "label": "解说小明"
+      },
+      {
+        "id": "zh_male_yizhipiannan_uranus_bigtts",
+        "label": "译制片男"
+      },
+      {
+        "id": "zh_female_xiaoxue_uranus_bigtts",
+        "label": "儿童绘本"
+      },
+      {
+        "id": "zh_male_naiqimengwa_uranus_bigtts",
+        "label": "奶气萌娃"
+      },
+      {
+        "id": "zh_female_popo_uranus_bigtts",
+        "label": "婆婆"
+      },
+      {
+        "id": "zh_male_dayi_uranus_bigtts",
+        "label": "大壹"
+      },
+      {
+        "id": "en_male_tim_uranus_bigtts",
+        "label": "英文男声"
+      },
+      {
+        "id": "en_female_dacey_uranus_bigtts",
+        "label": "英文女声"
+      }
+    ],
     "default_voice": "",
-    "custom_voice": false,
+    "custom_voice": true,
     "speed": [0.5, 2],
     "formats": ["wav", "mp3"],
     "default_format": "wav",
     "max_chars": 10000,
     "instructions": false,
-    "tasks": ["generate", "separate"],
+    "tasks": ["generate", "separate", "dub"],
+    "max_reference_videos": 1,
+    "dub_languages": ["zh", "en", "ja", "ko", "de", "fr", "pt-BR", "th", "id", "vi", "ms", "fil", "it", "ru", "nl", "pl", "tr", "sv", "es-ES", "es-MX", "ar", "pt-PT", "fi", "da", "no", "cs", "hu", "el", "ro", "hi"],
+    "loudness": [-50, 100],
+    "pitch": [-12, 12],
+    "subtitles": true,
     "max_reference_audios": 6,
     "max_reference_images": 1,
     "price_unit": "minute"

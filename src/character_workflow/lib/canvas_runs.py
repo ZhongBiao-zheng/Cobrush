@@ -110,6 +110,7 @@ _OUTPUT_MIME = {
     ".opus": "audio/ogg",
     ".aac": "audio/aac",
     ".pcm": "audio/pcm",
+    ".srt": "application/x-subrip",
 }
 _REVERSE_PROMPT_PRESET_ID = "canvas.reverse_prompt"
 _REVERSE_PROMPT_PRESET_VERSION = 1
@@ -730,7 +731,7 @@ def _uses_video_frame_slots(draft: CanvasGenerationDraft) -> bool:
 # 与前端 canvasMentions.ACCEPTED_INPUT_NODE_TYPES 是同一张表，改一边必须改另一边。
 _ACCEPTED_INPUT_NODE_TYPES: dict[str, set[str]] = {
     "image": {"text", "image"},
-    "audio": {"text", "image", "audio"},
+    "audio": {"text", "image", "audio", "video"},
 }
 
 
@@ -784,7 +785,8 @@ def canvas_input_sources(
             if edge.annotated:
                 annotated_ids.add(edge.source_node_id)
         connected_ids = list(roles)
-        mentioned_ids = list(dict.fromkeys(_MENTION.findall(draft.prompt)))
+        prompt = "" if draft.mode == "audio" and draft.params.audio_task == "dub" else draft.prompt
+        mentioned_ids = list(dict.fromkeys(_MENTION.findall(prompt)))
         unknown_mentions = [node_id for node_id in mentioned_ids if node_id not in connected_ids]
         if unknown_mentions:
             raise ValueError("提示词引用了未连接到当前节点的内容")
@@ -898,6 +900,8 @@ def _render_final_prompt(
     draft: CanvasGenerationDraft,
     inputs: list[CanvasSnapshotInput],
 ) -> str:
+    if draft.mode == "audio" and draft.params.audio_task == "dub":
+        return ""
     prompt = draft.prompt.strip()
     appended_text: list[str] = []
     kind_counts = {"text": 0, "image": 0, "video": 0, "audio": 0}
@@ -920,6 +924,8 @@ def _render_final_prompt(
         # 提示词留空：连上的文本本身就是提示词；只连了媒体时补一句默认指令，模型才知道要做什么。
         texts = [document.content_versions[item.version_id].text
                  for item in inputs if item.kind == "text"]
+        if draft.mode == "audio" and not texts:
+            raise ValueError("生成提示词不能为空")
         prompt = "\n\n".join(texts) if texts else _EMPTY_PROMPT_INSTRUCTION
         appended_text = []
     prompt = canvas_numbering_prefix(inputs) + prompt
@@ -1080,7 +1086,8 @@ def _validate_input_capabilities(
         from character_workflow.lib.audio_caps import audio_caps, validate_audio_inputs
 
         caps = audio_caps(SimpleNamespace(provider=provider), model)
-        validate_audio_inputs(caps, provider=provider, separate=params.audio_task == "separate", **counts)
+        validate_audio_inputs(caps, task=params.audio_task, voice=params.voice,
+                              dub_language=params.dub_language, **counts)
         return
     if kind == JobKind.IMAGE:
         if counts["video"] or counts["audio"]:
@@ -1252,11 +1259,11 @@ def _normalized_params(
             audio_caps, normalize_music_params, normalize_speech_params,
         )
 
-        if key.provider == "atelier" and draft.params.audio_task == "separate":
-            raise ValueError("局域网网关暂只支持文生音频")
         caps = audio_caps(key, model)
         if caps is None:
             raise ValueError("当前音频模型没有可用的语音生成协议")
+        if draft.params.audio_task is not None and draft.params.audio_task not in caps.tasks:
+            raise ValueError("当前音频模型不支持该任务")
         if caps.family == "music":
             if requested_count < 1 or requested_count > caps.max_count:
                 raise ValueError(f"音乐一次最多生成 {caps.max_count} 首")
@@ -1438,13 +1445,19 @@ def _commit_frozen_run(
 ) -> tuple[Job, CanvasDocument]:
     edits_layer = (mode == "image" and transaction_kind != "mask_edit"
                    and surface.id in current.layer_material_node_ids())
+    current_version = current.content_versions.get(_current_version_id(surface))
+    reuse_audio_result = False
+    if mode == "audio" and current_version and current_version.origin.kind == "job_output":
+        from character_workflow.lib.audio_caps import audio_protocol
+        reuse_audio_result = ("-output-" not in current_version.origin.candidate_id
+                              and audio_protocol(key, model) == "ark-audio")
     # 改写的结果写回被改写的节点本身，不论它已有多少正文。
     use_surface = group_run_id is not None or text_revision is not None or (
         surface.type == "layer_stack" and job_params.layer_decomposition) or edits_layer or (
         allow_surface_reuse
         and surface.type in {"text", "image", "video", "audio"}
         and surface.type == mode
-        and not _surface_has_content(current, surface)
+        and (reuse_audio_result or not _surface_has_content(current, surface))
     )
     # Group execution updates the existing version only; it never settles a new result stack.
     if use_surface and mode == "image" and not group_run_id:
@@ -1662,12 +1675,17 @@ def prepare_canvas_generation(
         else:
             normalized["frame_mode"] = effective_frame_mode
     inputs = _trim_group_images_to_limit(model, kind, inputs, job_params)
-    _validate_input_capabilities(model, kind, inputs, job_params, key.provider)
+    _validate_input_capabilities(model, kind, inputs, draft.params if kind == JobKind.AUDIO else job_params, key.provider)
     no_workflow_prompt = (
         model.workflow_inputs is not None
         and not any(item.type == "prompt" for item in model.workflow_inputs)
     )
     final_prompt = "" if no_workflow_prompt else _render_final_prompt(document, draft, inputs)
+    if kind == JobKind.AUDIO:
+        from character_workflow.lib.audio_caps import audio_caps
+        caps = audio_caps(key, model)
+        if caps and len(final_prompt) > caps.max_chars:
+            raise ValueError(f"提示词不能超过 {caps.max_chars} 字")
     if resolve_media_paths:
         media_paths = _input_paths(project_id, document, inputs)
         for role in MJ_REFERENCE_ROLES:
@@ -2944,6 +2962,7 @@ def _output_version(
     output_path: str,
     *,
     origin: CanvasLayerDecompositionOrigin | None = None,
+    role: str | None = None,
 ) -> CanvasTextVersion | CanvasMediaVersion:
     root = canvas_project_dir(project_id).resolve()
     raw = Path(output_path)
@@ -2953,11 +2972,14 @@ def _output_version(
     owned = (root / "outputs" / job.job_id).resolve()
     if not target.is_relative_to(owned) or not target.is_file():
         raise ValueError("Canvas Job 产物不属于当前 Run")
-    if job.kind == JobKind.TEXT:
-        if target.suffix.lower() != ".txt":
+    subtitle = role in {"subtitle", "subtitle_source"}
+    kind = JobKind.VIDEO if role == "video" else job.kind
+    if kind == JobKind.TEXT or subtitle:
+        if target.suffix.lower() != (".srt" if subtitle else ".txt"):
             raise ValueError("Canvas 文本 Job 返回了不支持的格式")
-        text = target.read_text(encoding="utf-8").strip()
-        if not text or len(text) > 40_000:
+        raw_text = target.read_bytes().decode("utf-8")
+        text = raw_text[:40_000] if subtitle else raw_text.strip()
+        if (not subtitle and not text) or len(text) > 40_000:
             raise ValueError("Canvas 文本 Job 返回了无效文本")
         return CanvasTextVersion(
             version_id=f"version-{secrets.token_hex(12)}",
@@ -2981,12 +3003,12 @@ def _output_version(
         if dimensions is None:
             raise ValueError("Canvas Job 返回了无效图片")
         width, height = dimensions
-    if job.kind == JobKind.VIDEO:
+    if kind == JobKind.VIDEO:
         # 没探出像素就按请求的比例 × 分辩率给一个名义尺寸：节点比例由它决定，不能空着。
         dimensions = video_dimensions(target) or _nominal_video_dimensions(job.params)
         if dimensions is not None:
             width, height = dimensions
-    if job.kind == JobKind.AUDIO and not is_valid_audio(target):
+    if kind == JobKind.AUDIO and not is_valid_audio(target):
         raise ValueError("Canvas Job 返回了无效音频")
     return CanvasMediaVersion(
         version_id=f"version-{secrets.token_hex(12)}",
@@ -2995,7 +3017,7 @@ def _output_version(
         origin=origin or CanvasJobOutputOrigin(
             kind="job_output", job_id=job.job_id, candidate_id=candidate.candidate_id,
         ),
-        kind=job.kind.value,
+        kind=kind.value,
         path=target.relative_to(root).as_posix(),
         mime_type=mime_type,
         bytes=target.stat().st_size,
@@ -3586,6 +3608,52 @@ def _release_result_node(
     return terminal, updated
 
 
+def place_audio_nodes(project_id, current, anchor, outputs, descriptions, nodes, connections):
+    width = anchor.size.width if anchor.size else 256
+    height = anchor.size.height if anchor.size else 144
+    track_y = anchor.position.y + height + 40
+    right_y = anchor.position.y
+    locked = effective_locked_node_ids(current, _read_locks_unlocked(project_id).node_ids)
+    for index, (role, version) in enumerate(outputs, 1):
+        if role == "audio":
+            number = index + 1
+            description = descriptions[index] if index < len(descriptions) else ""
+            title = description.strip()[:120] or f"音轨 {number}"
+            prefix, key = "track", f"track:{number}"
+            node_type, data_type = CanvasAudioNode, CanvasContentNodeData
+            left, top = anchor.position.x, track_y
+        else:
+            prefix, key = ("video" if role == "video" else "subtitle"), role
+            title = {"video": "成品视频", "subtitle": "字幕", "subtitle_source": "原文字幕"}[role]
+            node_type, data_type = ((CanvasVideoNode, CanvasMediaNodeData) if role == "video"
+                                    else (CanvasTextNode, CanvasTextNodeData))
+            left, top = anchor.position.x + width + 120, right_y
+        digest = hashlib.sha256(f"{anchor.id}:{key}".encode()).hexdigest()[:20]
+        node_id = f"audio-{prefix}-{digest}"
+        position = anchor.position.model_copy(update={"x": left, "y": top})
+        old = next((i for i, node in enumerate(nodes) if node.id == node_id), None)
+        if old is None:
+            node = node_type(id=node_id, type=version.kind, title=title, position=position,
+                             data=data_type(current_version_id=version.version_id),
+                             created_by=anchor.created_by, created_by_client=anchor.created_by_client)
+            nodes.append(node)
+        else:
+            node = nodes[old]
+            node = node.model_copy(update={"position": node.position if node_id in locked else position,
+                                           "title": title, "data": node.data.model_copy(update={
+                                               "current_version_id": version.version_id})})
+            nodes[old] = node
+        bottom = node.position.y + (node.size.height if node.size else 144) + 40
+        if role == "audio":
+            track_y = bottom
+        else:
+            right_y = bottom
+        if not any(edge.role == "input" and edge.source_node_id == anchor.id
+                   and edge.target_node_id == node_id for edge in connections):
+            connections.append(CanvasInputConnection(id=f"connection-{secrets.token_hex(12)}", role="input",
+                                                     source_node_id=anchor.id, target_node_id=node_id))
+
+
 def _finalize_canvas_run_under_locks(
     project_id: str,
     job_id: str,
@@ -3615,10 +3683,6 @@ def _finalize_canvas_run_under_locks(
     versions: list[CanvasContentVersion] = []
     candidates: list[CanvasResultCandidate] = []
     slots = list(context.candidates)
-    if job.params.audio_task == "separate" and len(job.output_paths) > len(slots):
-        slots.extend(CanvasResultCandidate(candidate_id=f"candidate-{secrets.token_hex(10)}",
-                                           index=index, status="pending")
-                     for index in range(len(slots), len(job.output_paths)))
     for index, candidate in enumerate(slots):
         if index >= len(job.output_paths):
             candidates.append(candidate.model_copy(update={
@@ -3668,7 +3732,7 @@ def _finalize_canvas_run_under_locks(
         None,
     )
     nodes: list[CanvasNode] = []
-    result_node: CanvasTextNode | None = None
+    result_node: CanvasTextNode | CanvasAudioNode | None = None
     for node in current.nodes:
         node = _clear_edit_run(node, context)
         if (
@@ -3692,10 +3756,20 @@ def _finalize_canvas_run_under_locks(
                     else primary_version_id
                 )
             node = node.model_copy(update={"data": node.data.model_copy(update=data_update)})
-            if node.type == "text":
+            if node.type in {"text", "audio"}:
                 result_node = node
         nodes.append(node)
     connections = list(current.connections)
+    if isinstance(result_node, CanvasAudioNode) and job.params.output_roles:
+        extras = []
+        for index, role in enumerate(job.params.output_roles[1:], 1):
+            primary = successful[0]
+            origin_slot = primary.model_copy(update={"candidate_id": f"{primary.candidate_id}-output-{index}"})
+            version = _output_version(project_id, job, origin_slot, job.output_paths[index], role=role)
+            extras.append((role, version))
+            versions.append(version)
+        place_audio_nodes(project_id, current, result_node, extras,
+                          [track.description for track in job.params.audio_tracks or []], nodes, connections)
     if (
         job.kind == JobKind.TEXT
         and result_node is not None

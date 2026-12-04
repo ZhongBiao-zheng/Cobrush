@@ -69,8 +69,8 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
             duration = None
             audio = audio_caps(key, configured) if kind == "audio" else None
             if audio:
-                limits = {"image": audio.max_reference_images if key.provider != "atelier" else 0,
-                          "audio": audio.max_reference_audios if key.provider != "atelier" else 0, "video": 0}
+                limits = {"image": audio.max_reference_images,
+                          "audio": audio.max_reference_audios, "video": audio.max_reference_videos}
             if kind == "video":
                 caps = seedance_limits(model.id) if configured.protocol == "seedance" else None
                 image_limit = None if configured.protocol == "openrouter" else 2
@@ -122,8 +122,7 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
             rows.append({"alias": key.alias, "provider": key.provider, "model": model.id,
                          "name": model.name, "kind": kind, "protocol": configured.protocol,
                          "reference_limits": limits, "estimated_cost_cny": price,
-                         "capabilities": {**({"tasks": list(audio.tasks) if key.provider != "atelier"
-                                              else ["generate"]} if audio else {}),
+                         "capabilities": {**({"tasks": list(audio.tasks)} if audio else {}),
                                           "count": count, "quality": quality,
                                           "complexity": complexity,
                                           "gif": (kind == "image"

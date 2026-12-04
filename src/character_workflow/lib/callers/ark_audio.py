@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 import requests
 
-from character_workflow.lib import keys, outbound_guard
+from character_workflow.lib import keys, oss_upload, outbound_guard
 from character_workflow.lib.audio_caps import AUDIO_CAPS, normalize_speech_params, validate_audio_inputs
 from character_workflow.lib.callers.connect_failure import never_sent
 from character_workflow.lib.callers.task_submission import SubmissionUnconfirmed
@@ -63,6 +63,19 @@ def _media_url(source: str, *, audio: bool, separate: bool) -> str:
     return f"data:{mime};base64,{base64.b64encode(path.read_bytes()).decode('ascii')}"
 
 
+def _video_url(source: str) -> str:
+    remote = source.startswith(("http://", "https://"))
+    suffix = Path(urlsplit(source).path if remote else source).suffix.lower()
+    if (suffix or not remote) and suffix not in {".mp4", ".mov"}:
+        raise ValueError("Seed Audio 只接受 mp4 或 mov 视频")
+    if remote:
+        return source
+    try:
+        return oss_upload.upload_for_url(source)
+    except oss_upload.OssNotConfiguredError as error:
+        raise ValueError("本机视频需要先配置对象存储（OSS）才能上传给模型") from error
+
+
 def _submit(url: str, token: str, payload: dict, timeout) -> dict:
     for attempt in range(3):
         try:
@@ -92,10 +105,11 @@ def _submit(url: str, token: str, payload: dict, timeout) -> dict:
     raise AssertionError("unreachable")
 
 
-def _download(url: str, trusted: outbound_guard.Origin) -> bytes:
+def _download(url: str, trusted: outbound_guard.Origin, headers: dict | None = None) -> bytes:
     for attempt in range(3):
         try:
-            return outbound_guard.fetch(url, trusted=trusted, max_bytes=128 * 1024 * 1024)
+            return outbound_guard.fetch(url, trusted=trusted, max_bytes=(256 if headers is not None else 128) * 1024 * 1024,
+                                        **({"response_headers": headers} if headers is not None else {}))
         except (requests.RequestException, outbound_guard.OutboundError) as error:
             if attempt == 2 or not never_sent(error):
                 raise ArkAudioResponseError(f"audio api 下载音频失败：{error}") from error
@@ -113,43 +127,64 @@ def render(*, prompt: str, model: str, alias: str, output_dir: Path | str,
         raise ValueError(f"alias not found: {alias}")
     caps = AUDIO_CAPS[PROTOCOL]
     text = prompt.strip()
-    if not text:
-        raise ValueError("请输入提示词")
-    if len(text) > caps.max_chars:
-        raise ValueError(f"提示词不能超过 {caps.max_chars} 字")
     options = params if params is not None else {}
+    task = options.get("audio_task") if options.get("audio_task") is not None else "generate"
+    if not text and task != "dub":
+        raise ValueError("请输入提示词")
+    if task != "dub" and len(text) > caps.max_chars:
+        raise ValueError(f"提示词不能超过 {caps.max_chars} 字")
     settings = normalize_speech_params(caps, options)
     separate = settings.get("audio_task") == "separate"
     audios = options.get("reference_audios") or []
     images = options.get("reference_images") or []
-    validate_audio_inputs(caps, provider=key.provider, separate=separate, audio=len(audios),
-                          image=len(images), video=len(options.get("reference_videos") or []))
-    content = [{"type": "text", "text": text}]
+    videos = options.get("reference_videos") or []
+    validate_audio_inputs(caps, task=task, voice=options.get("voice"), audio=len(audios),
+                          image=len(images), video=len(videos), dub_language=settings.get("dub_language"))
+    content = [] if task == "dub" else [{"type": "text", "text": text}]
     for source in audios:
         content.append({"type": "audio_url", "role": "separate_audio" if separate else "reference_audio",
                         "audio_url": {"url": _media_url(source, audio=True, separate=separate)}})
     for source in images:
         content.append({"type": "image_url", "role": "reference_image",
                         "image_url": {"url": _media_url(source, audio=False, separate=False)}})
+    if voice := settings.get("voice"):
+        scheme = "file" if voice.startswith("file-") else "speaker"
+        content.append({"type": "audio_url", "role": "reference_audio", "audio_url": {"url": f"{scheme}://{voice}"}})
+    for source in videos:
+        content.append({"type": "video_url", "role": "dubbing_video" if task == "dub" else "reference_video",
+                        "video_url": {"url": _video_url(source)}})
+    include = []
+    if videos and settings.get("dub_video", True):
+        include.append("video_url")
+    if settings.get("subtitles"):
+        include.append("subtitles.srt")
+        if task == "dub":
+            include.append("subtitles_source.srt")
     audio_config = {"sample_rate": 44100}
-    if not separate:
+    for field in ("loudness", "pitch"):
+        if settings.get(field):
+            audio_config[f"{field}_rate"] = settings[field]
+    if task == "generate" and "video_url" not in include:
         audio_config["speech_rate"] = round((settings["speed"] - 1) * 100)
     fmt = settings["response_format"]
     base = ((key.base_url or "").strip() or _BASE).rstrip("/")
     body = _submit(f"{base}/contents/generations", key.access_key, {
         "model": model, "content": content, "output_format": fmt,
         "audio_config": audio_config, "watermark": False,
-    }, timeout)
+        **({"include": include} if include else {}),
+        **({"dubbing_config": {"target_language": settings["dub_language"]}} if task == "dub" else {}),
+    }, (timeout[0], 1800) if videos else timeout)
     duration = (body.get("usage") or {}).get("duration_ms")
     if type(duration) is int and duration >= 0:
         options["billed_duration_ms"] = duration
         cost = ark_audio_cost_cny(provider=key.provider, base_url=key.base_url, model_id=model,
-                                  task="separate" if separate else "generate", duration_ms=duration)
+                                  task="generate_video" if videos and task == "generate" else task, duration_ms=duration)
         if cost is not None:
             options["actual_cost_cny"] = cost
         if on_params_changed:
             on_params_changed()
-    items = (body.get("content") or {}).get("audios")
+    artifacts = body.get("content") or {}
+    items = artifacts.get("audios")
     if not isinstance(items, list) or not items:
         raise RuntimeError("audio api 没有返回音频")
     if len(items) > (6 if separate else 1):
@@ -171,8 +206,34 @@ def render(*, prompt: str, model: str, alias: str, output_dir: Path | str,
             raise RuntimeError(f"audio api 返回的音频文件头与 {fmt} 不符")
         paths.append(str(target))
         tracks.append({"type": track_type, "description": str(item.get("description") or "")[:200]})
+    roles = ["audio"] * len(paths)
+    if "video_url" in include and artifacts.get("video_url"):
+        headers = {}
+        video = _download(artifacts["video_url"], trusted, headers)
+        mime = headers.get("content-type", "").partition(";")[0].lower().strip()
+        suffix = {"video/mp4": ".mp4", "video/quicktime": ".mov"}.get(mime)
+        if not suffix:
+            raise ArkAudioResponseError("audio api 返回的视频格式无效")
+        target = target_dir / f"video{suffix}"
+        target.write_bytes(video)
+        paths.append(str(target))
+        roles.append("video")
+    for field, role in (("subtitles", "subtitle"), ("subtitles_source", "subtitle_source")):
+        if f"{field}.srt" not in include:
+            continue
+        for item in artifacts.get(field) or []:
+            if item.get("format") != "srt":
+                continue
+            target = target_dir / f"{role}.srt"
+            data = _download(item["url"], trusted)
+            data.decode("utf-8")
+            target.write_bytes(data)
+            paths.append(str(target))
+            roles.append(role)
+            break
+    options["output_roles"] = roles
     if separate:
         options["audio_tracks"] = tracks
-        if on_params_changed:
-            on_params_changed()
+    if on_params_changed:
+        on_params_changed()
     return paths

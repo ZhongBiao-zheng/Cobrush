@@ -44,7 +44,7 @@ _SUFFIX = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp",
            "video/mp4": ".mp4", "video/quicktime": ".mov", "video/webm": ".webm",
            "audio/mpeg": ".mp3", "audio/wav": ".wav", "audio/x-wav": ".wav",
            "audio/flac": ".flac", "audio/ogg": ".opus", "audio/aac": ".aac",
-           "audio/pcm": ".pcm"}
+           "audio/pcm": ".pcm", "application/x-subrip": ".srt"}
 
 
 class GatewayError(RuntimeError):
@@ -276,6 +276,14 @@ def _run_task(
     with _session() as session:
         wire_params = {k: v for k, v in params.items()
                        if k in ALLOWED_PARAMS_BY_KIND[kind] and v is not None}
+        if kind == "audio":
+            for field in ("loudness", "pitch", "subtitles"):
+                if not wire_params.get(field):
+                    wire_params.pop(field, None)
+            if wire_params.get("audio_task") == "generate":
+                wire_params.pop("audio_task")
+            if not params.get("reference_videos") and wire_params.get("audio_task") != "dub":
+                wire_params.pop("dub_video", None)
         if kind == "image_edit":
             wire_params["image_edit"] = {k: v for k, v in params.get("image_edit", {}).items()
                                          if k in {"mode", "x", "y", "width", "height"}}
@@ -285,7 +293,20 @@ def _run_task(
         fingerprint = _fingerprint(alias=alias, kind=kind, model=model, prompt=prompt, n=n,
                                    params=wire_params, uploads=uploads)
 
+        needs_audio_inputs = kind == "audio" and (
+            uploads or wire_params.get("voice") or wire_params.get("audio_task") not in {None, "generate"}
+            or any(wire_params.get(field) for field in ("loudness", "pitch", "subtitles", "dub_video"))
+        )
+        features_checked = False
+
         def submit(*, new_key: bool) -> str:
+            nonlocal features_checked
+            if needs_audio_inputs and not features_checked:
+                info = session.get(f"{base}/gateway/v1/info", headers=headers, timeout=_TIMEOUT)
+                _raise_check_status(info, _CHECK_AUTH_ERRORS)
+                if "audio_inputs" not in (info.json().get("features") or []):
+                    raise GatewayError("主机版本较旧，不支持参考素材、分轨和翻配")
+                features_checked = True
             # gateway_unconfirmed = 「这把幂等键在主机上的结局还不知道」。新键第一次发送前主机肯定没有；
             # 沿用旧键（接回、本任务上次提交未确认后重发）时，主机可能已经在出图，标记保持到主机对这把键
             # 给出终态为止，中途连不上也不清。
@@ -418,12 +439,22 @@ def _run_task(
         out_dir = Path(output_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
         paths = []
-        for index in range(int(status.get("outputs") or 0)):
+        roles = status.get("output_roles") if kind == "audio" else None
+        count = int(status.get("outputs") or 0)
+        if roles is not None and (not isinstance(roles, list) or len(roles) != count):
+            raise GatewayError("主机产物与角色数量不一致")
+        for index in range(count):
             response = download(f"{base}/gateway/v1/tasks/{task_id}/outputs/{index}")
             suffix = _SUFFIX.get(response.headers.get("content-type", "").split(";")[0], ".png")
+            if roles and roles[index] in {"subtitle", "subtitle_source"}:
+                suffix = ".srt"
             target = out_dir / f"gateway-{index}{suffix}"
             target.write_bytes(response.content)
             paths.append(str(target))
+        if roles is not None:
+            params["output_roles"] = roles
+        if kind == "audio" and status.get("audio_tracks") is not None:
+            params["audio_tracks"] = status["audio_tracks"]
         if status.get("layer_result") is not None:
             params["layer_decomposition_result"] = status["layer_result"]
         if status.get("extras"):

@@ -22,6 +22,11 @@ interface RawAudioCaps {
   tasks?: string[];
   max_reference_audios?: number;
   max_reference_images?: number;
+  max_reference_videos?: number;
+  loudness?: number[];
+  pitch?: number[];
+  subtitles?: boolean;
+  dub_languages?: string[];
   price_unit?: AudioCaps['priceUnit'];
 }
 
@@ -45,6 +50,11 @@ export interface AudioCaps {
   tasks: readonly string[];
   maxReferenceAudios: number;
   maxReferenceImages: number;
+  maxReferenceVideos: number;
+  loudnessRange: [number, number] | null;
+  pitchRange: [number, number] | null;
+  subtitles: boolean;
+  dubLanguages: readonly string[];
   priceUnit: '1000_chars' | 'song' | 'minute';
   /** 自定义接口按模板声明：没声明的控件不出现；语速只有离散档位；可能没有纯音乐。 */
   controls: ReadonlySet<'voice' | 'speed' | 'format'>;
@@ -73,6 +83,11 @@ export const AUDIO_CAPS: Readonly<Record<string, AudioCaps>> = Object.fromEntrie
     tasks: caps.tasks ?? ['generate'],
     maxReferenceAudios: caps.max_reference_audios ?? 0,
     maxReferenceImages: caps.max_reference_images ?? 0,
+    maxReferenceVideos: caps.max_reference_videos ?? 0,
+    loudnessRange: caps.loudness ? [caps.loudness[0], caps.loudness[1]] : null,
+    pitchRange: caps.pitch ? [caps.pitch[0], caps.pitch[1]] : null,
+    subtitles: caps.subtitles ?? false,
+    dubLanguages: caps.dub_languages ?? [],
     priceUnit: caps.price_unit ?? (caps.family === 'music' ? 'song' : '1000_chars'),
     controls: ALL_CONTROLS,
     speeds: [],
@@ -124,7 +139,12 @@ export function isCustomVoice(caps: AudioCaps, value: string) {
 }
 
 export type SpeechParams = {
-  audio_task?: 'separate';
+  audio_task?: 'separate' | 'dub';
+  loudness?: number;
+  pitch?: number;
+  subtitles?: boolean;
+  dub_video?: boolean;
+  dub_language?: string;
   voice?: string;
   response_format?: string;
   speed?: number;
@@ -153,9 +173,24 @@ export function normalizeSpeechParams(caps: AudioCaps, params: Record<string, un
   if (caps.controls.has('voice')) normalized.voice = voice;
   if (caps.controls.has('format')) normalized.response_format = responseFormat;
   if (caps.controls.has('speed')) normalized.speed = clamped;
-  if (caps.tasks.includes('separate') && params.audio_task === 'separate') {
-    normalized.audio_task = 'separate';
-    normalized.speed = 1;
+  const task = params.audio_task;
+  if ((task === 'separate' || task === 'dub') && caps.tasks.includes(task)) {
+    normalized.audio_task = task;
+    delete normalized.voice;
+    delete normalized.speed;
+    if (task === 'dub' && typeof params.dub_language === 'string' && caps.dubLanguages.includes(params.dub_language))
+      normalized.dub_language = params.dub_language;
+  } else {
+    for (const field of ['loudness', 'pitch'] as const) {
+      const range = caps[field === 'pitch' ? 'pitchRange' : 'loudnessRange'];
+      const value = Number(params[field]);
+      if (range && params[field] != null && params[field] !== '' && Number.isFinite(value))
+        normalized[field] = Math.round(Math.max(range[0], Math.min(range[1], value)));
+    }
+  }
+  if (caps.subtitles && normalized.audio_task !== 'separate') {
+    if (typeof params.subtitles === 'boolean') normalized.subtitles = params.subtitles;
+    if (typeof params.dub_video === 'boolean') normalized.dub_video = params.dub_video;
   }
   const instructions = String(params.instructions ?? '').trim();
   if (caps.instructions && instructions) normalized.instructions = instructions;

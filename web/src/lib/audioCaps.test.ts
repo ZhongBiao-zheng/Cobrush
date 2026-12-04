@@ -12,6 +12,13 @@ describe('shared Python / TypeScript audio capabilities', () => {
     expect(normalizeSpeechParams(AUDIO_CAPS[protocol], params)).toEqual(expected);
   });
 
+  it('exposes the same preset voices and the thirty dubbing languages', () => {
+    expect(AUDIO_CAPS['ark-audio'].voices).toEqual(AUDIO_CAPS['ark-tts'].voices);
+    expect(AUDIO_CAPS['ark-audio'].dubLanguages).toHaveLength(30);
+    expect(AUDIO_CAPS['ark-audio'].maxReferenceVideos).toBe(1);
+    expect(AUDIO_CAPS['ark-tts'].pitchRange).toBeNull();
+  });
+
   it.each(cases.music)('normalizes music for $model_id', ({ model_id, params, expected }) => {
     expect(normalizeMusicParams(AUDIO_CAPS['yinchao-song'], model_id, params)).toEqual(expected);
   });

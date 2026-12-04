@@ -160,7 +160,13 @@ export interface JobParams {
   voice?: string;
   speed?: number;
   response_format?: string;
-  audio_task?: 'generate' | 'separate';
+  audio_task?: 'generate' | 'separate' | 'dub';
+  loudness?: number;
+  pitch?: number;
+  subtitles?: boolean;
+  dub_language?: string;
+  dub_video?: boolean;
+  output_roles?: ('audio' | 'video' | 'subtitle' | 'subtitle_source')[];
   audio_tracks?: { type: string; description: string }[];
   billed_duration_ms?: number;
   instructions?: string;

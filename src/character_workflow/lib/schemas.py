@@ -305,7 +305,13 @@ class JobParams(BaseModel):
     voice: str | None = None
     speed: float | None = None
     response_format: str | None = None
-    audio_task: Literal["generate", "separate"] | None = None
+    audio_task: str | None = Field(default=None, max_length=16)
+    loudness: int | None = None
+    pitch: int | None = None
+    subtitles: bool | None = None
+    dub_language: str | None = None
+    dub_video: bool | None = None
+    output_roles: list[str] | None = None
     audio_tracks: list[AudioTrack] | None = Field(default=None, max_length=6)
     billed_duration_ms: int | None = Field(default=None, ge=0)
     instructions: str | None = None
@@ -654,9 +660,11 @@ class CanvasVideoDefaultParams(BaseModel):
 class CanvasAudioDefaultParams(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     # 音色随模型协议变化（见 data/audio_caps.json），MiniMax 还接受自定义音色 ID；提交时再按协议归一。
-    voice: str | None = Field(default=None, min_length=1, max_length=200)
+    voice: str | None = Field(default=None, max_length=200)
     response_format: Literal["mp3", "wav", "opus", "aac", "flac", "pcm"] | None = None
     speed: float | None = Field(default=None, ge=0.25, le=4)
+    loudness: int | None = Field(default=None, ge=-50, le=100)
+    pitch: int | None = Field(default=None, ge=-12, le=12)
     instructions: str | None = Field(default=None, max_length=4096)
 
 
@@ -867,6 +875,7 @@ CANVAS_DRAFT_PARAM_FIELDS: dict[str, frozenset[str]] = {
     }),
     "audio": frozenset({
         "voice", "response_format", "speed", "instructions", "lyrics", "instrumental", "n", "audio_task",
+        "loudness", "pitch", "subtitles", "dub_language", "dub_video",
         "creation_asset_source_title",
     }),
 }
@@ -1365,7 +1374,7 @@ class CanvasFrozenInput(BaseModel):
         return self
 
 
-PublicGenerationParams = dict[str, str | int | float | bool | dict[str, str | int | float | bool | None]]
+PublicGenerationParams = dict[str, str | int | float | bool | list[str] | list[dict[str, str]] | dict[str, str | int | float | bool | None]]
 
 
 class CanvasFrozenGeneration(BaseModel):

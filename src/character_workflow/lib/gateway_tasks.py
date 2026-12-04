@@ -59,7 +59,8 @@ ALLOWED_PARAMS_BY_KIND = {
     "layer_split": _IMAGE_PARAMS | {"layer_decomposition"},
     "video": frozenset({"seed", "duration", "resolution", "ratio", "mode", "frame_mode",
                         "generate_audio", "watermark"}),
-    "audio": frozenset({"voice", "speed", "response_format", "instructions", "lyrics", "instrumental"}),
+    "audio": frozenset({"voice", "speed", "response_format", "instructions", "lyrics", "instrumental",
+                        "audio_task", "loudness", "pitch", "subtitles", "dub_language", "dub_video"}),
 }
 FILE_GROUPS = {"ref": 16, "mask": 1, "mj_sref": 8, "mj_cref": 8, "mj_oref": 8,
                "video": 4, "audio": 4}
@@ -68,14 +69,22 @@ FILE_PARAMS = {"ref": "reference_images", "mask": "mask_image", "mj_sref": "mj_s
                "audio": "reference_audios"}
 FILES_BY_KIND = {"image": {"ref", "mask", "mj_sref", "mj_cref", "mj_oref"},
                  "image_edit": {"ref", "mask"}, "layer_split": {"ref"},
-                 "video": {"ref", "video", "audio"}, "audio": set()}
+                 "video": {"ref", "video", "audio"}, "audio": {"ref", "video", "audio"}}
 
 
 def modality_for(kind: str) -> str:
     return "image" if kind in {"image", "image_edit", "layer_split"} else kind
 
 
-def file_limit(group: str) -> int:
+def group_limit(kind: str, group: str) -> int:
+    if kind == "audio":
+        return {"ref": 1, "video": 1, "audio": 6}.get(group, 0)
+    return FILE_GROUPS[group]
+
+
+def file_limit(group: str, kind: str = "image") -> int:
+    if kind == "audio" and group == "audio":
+        return 90 * 1024 * 1024
     return (200 if group == "video" else 20) * 1024 * 1024
 
 
@@ -143,6 +152,8 @@ class GatewayTask(BaseModel):
     extras: list[GatewayExtra] = Field(default_factory=list)
     layer_result: dict | None = None
     output_types: list[str] = Field(default_factory=list)
+    output_roles: list[str] | None = None
+    audio_tracks: list[dict[str, str]] | None = None
     member_trail: list[str] = Field(default_factory=list)
     upstream_task_ids: list[str] = Field(default_factory=list)
     # caller 续查要用的状态（订单号、协议、MJ 提交号、EvoLink 状态）；主机重启后凭它只轮询、不重提。
@@ -324,9 +335,9 @@ def submit(
     if not 1 <= n <= MAX_IMAGES_PER_TASK:
         raise GatewayRequestError(422, f"张数必须在 1–{MAX_IMAGES_PER_TASK} 之间")
     for group, uploads in files.items():
-        if group not in FILES_BY_KIND[kind] or len(uploads) > FILE_GROUPS[group]:
+        if group not in FILES_BY_KIND[kind] or len(uploads) > group_limit(kind, group):
             raise GatewayRequestError(422, "素材类型或数量不对")
-        if any(len(data) > file_limit(group) for _, data in uploads):
+        if any(len(data) > file_limit(group, kind) for _, data in uploads):
             raise GatewayRequestError(413, "素材文件过大")
 
     with _lock:
@@ -346,8 +357,18 @@ def submit(
         if picked[0].provider == "jimeng_cli":
             from .jimeng_cli_errors import LOCAL_ONLY
             raise GatewayRequestError(422, LOCAL_ONLY)
+        if kind == "audio":
+            from .audio_caps import audio_caps, audio_submission_params
+            try:
+                params = audio_submission_params(
+                    audio_caps(*picked[:2]), picked[1].id, prompt, params, n,
+                    audio=len(files.get("audio", [])), image=len(files.get("ref", [])),
+                    video=len(files.get("video", [])),
+                )
+            except ValueError as error:
+                raise GatewayRequestError(422, str(error)) from error
         inputs = picked[1].workflow_inputs
-        if not prompt.strip() and kind != "layer_split" and not (
+        if not prompt.strip() and not (kind == "audio" and params.get("audio_task") == "dub") and kind != "layer_split" and not (
             inputs is not None and not any(item.type == "prompt" for item in inputs)
         ):
             raise GatewayRequestError(422, "提示词为空或过长")
@@ -847,7 +868,7 @@ def _record_cost(task_id: str, cost_usd: float | None) -> None:
 
 def _store_outputs(task_id: str, paths: list[Path], cost_usd: float | None,
                    params: dict | None = None) -> GatewayTask:
-    from character_workflow.lib.job_runner import image_dimensions, is_valid_audio, is_valid_video
+    from character_workflow.lib.job_runner import audio_artifacts, image_dimensions, is_valid_video
     from character_workflow.lib.schemas import LayerDecompositionResult
 
     _record_cost(task_id, cost_usd)
@@ -858,9 +879,12 @@ def _store_outputs(task_id: str, paths: list[Path], cost_usd: float | None,
                 actual_cost_source="price_table")
     task = _read(task_id)
     modality = modality_for(task.kind)
-    validate = {"image": image_dimensions, "video": is_valid_video, "audio": is_valid_audio}[modality]
-    valid = [path for path in paths if validate(path)]
-    if task.kind not in {"layer_split", "video"} and task.member_provider != "comfyui":
+    if modality == "audio":
+        valid = audio_artifacts(paths, params.get("output_roles"), task.n)
+    else:
+        validate = {"image": image_dimensions, "video": is_valid_video}[modality]
+        valid = [path for path in paths if validate(path)]
+    if task.kind not in {"layer_split", "video", "audio"} and task.member_provider != "comfyui":
         valid = valid[:task.n]
     if not valid:
         return _finish(task, status="failed", error=f"{task.member_alias} 没有返回有效产物",
@@ -879,13 +903,13 @@ def _store_outputs(task_id: str, paths: list[Path], cost_usd: float | None,
         width, height = image_dimensions(valid[0])
         actual_size = f"{width}x{height}"
     allowed_suffixes = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".mov", ".webm",
-                        ".mp3", ".wav", ".flac", ".opus", ".aac", ".pcm"}
+                        ".mp3", ".wav", ".flac", ".opus", ".aac", ".pcm", ".srt"}
     for index, path in enumerate(valid):
         suffix = path.suffix.lower() if path.suffix.lower() in allowed_suffixes else ".png"
         name = f"{index}{suffix}"
         shutil.move(str(path), out / name)
         names.append(name)
-        types.append({".pcm": "audio/pcm", ".opus": "audio/ogg"}.get(suffix)
+        types.append({".pcm": "audio/pcm", ".opus": "audio/ogg", ".srt": "application/x-subrip"}.get(suffix)
                      or mimetypes.guess_type(name)[0] or "application/octet-stream")
     for index, item in enumerate(params.get("edit_inputs") or []):
         source = Path(item["path"])
@@ -898,7 +922,8 @@ def _store_outputs(task_id: str, paths: list[Path], cost_usd: float | None,
         extras.append(GatewayExtra(role=item["role"], file=name))
     model_routes.mark_healthy(modality, task.member_alias)
     return _finish(task, status="done", outputs=names, output_types=types, extras=extras,
-                   layer_result=layer_result, actual_size=actual_size)
+                   layer_result=layer_result, actual_size=actual_size,
+                   output_roles=params.get("output_roles"), audio_tracks=params.get("audio_tracks"))
 
 
 def _safe_error(error: BaseException) -> str:

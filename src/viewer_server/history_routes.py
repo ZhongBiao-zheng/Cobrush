@@ -59,6 +59,12 @@ def _lookup(ref, hidden_paths, hidden_projects):
     raise HTTPException(404, "找不到生成结果")
 
 
+def output_kind(job, index):
+    roles = job.params.output_roles or []
+    role = roles[index] if index < len(roles) else job.kind
+    return "text" if role in {"subtitle", "subtitle_source"} else role
+
+
 def output_title(job, slot, path):
     prompt = " ".join(display_prompt(job).split())[:16]
     if not prompt:
@@ -118,12 +124,15 @@ def history(kind: Kind = "all", q: str = "", cursor: str | None = None,
     hidden_paths, hidden_projects = map(set, _read_gallery_hidden_state())
     query = q.strip().casefold()
     jobs = sorted(((_timestamp(job.submitted_at), job) for job in list_jobs()
-                   if _visible_job(job, hidden_projects) and kind in ("all", job.kind)
+                   if _visible_job(job, hidden_projects) and (job.params.output_roles or kind in ("all", job.kind))
                    and query in display_prompt(job).casefold()), key=lambda row: (row[0], row[1].job_id), reverse=True)
     items = []
     last = None
     for stamp, job in jobs:
-        for slot, raw in output_slots(job):
+        for index, (slot, raw) in enumerate(output_slots(job)):
+            media_kind = output_kind(job, slot if job.namespace == "canvas" else index)
+            if kind not in ("all", media_kind):
+                continue
             key = (stamp, job.job_id, -slot)
             if after and key >= after:
                 continue
@@ -136,11 +145,11 @@ def history(kind: Kind = "all", q: str = "", cursor: str | None = None,
                 stat = path.stat()
             except FileNotFoundError:
                 continue
-            width, height, duration, preview = _metadata(path, job.kind, stat.st_mtime_ns, stat.st_size)
+            width, height, duration, preview = _metadata(path, media_kind, stat.st_mtime_ns, stat.st_size)
             url = "/api/raw?" + urlencode({"job_id": job.job_id, "path": raw})
             version = f"{stat.st_mtime_ns}-{stat.st_size}"
             thumb = f"/api/history/{job.job_id}/{slot}/thumb?v={version}" if job.kind == "image" else url
-            items.append(dict(job_id=job.job_id, output_index=slot, kind=job.kind, url=url,
+            items.append(dict(job_id=job.job_id, output_index=slot, kind=media_kind, url=url,
                               thumbnail_url=thumb, width=width, height=height,
                               duration=duration if duration is not None else job.params.duration, text_preview=preview,
                               filename=_download_name(raw), title=output_title(job, slot, path), prompt=display_prompt(job)[:120],
@@ -181,7 +190,8 @@ def download(refs: Annotated[list[OutputRef], Body(min_length=1)]):
     paths = [_lookup(ref, *hidden)[1] for ref in refs]
     names = [_download_name(path) for path in paths]
     if len(paths) == 1:
-        return FileResponse(paths[0], filename=names[0])
+        return FileResponse(paths[0], filename=names[0],
+                            media_type="application/x-subrip" if paths[0].suffix.lower() == ".srt" else None)
     archive = tempfile.TemporaryFile()
     used = set()
     try:

@@ -195,7 +195,8 @@ def send_studio_output(job_id: str, body: SharedDestination, request: Request):
     try:
         output, snapshot, references = studio_output_snapshot(read_job(job_id), body.output_index)
         with ExitStack() as opened:
-            files = {key: ("media", opened.enter_context(path.open("rb")), "application/octet-stream")
+            files = {key: ("media", opened.enter_context(path.open("rb")),
+                           "application/x-subrip" if key == "output" and path.suffix == ".srt" else "application/octet-stream")
                      for key, path in {"output": output, **references}.items()}
             return remote_json(request, body.peer_key, body.project_id, "ingest-node", method="POST",
                                data={"snapshot": snapshot.model_dump_json()}, files=files)
@@ -233,8 +234,10 @@ async def ingest_node(project_id: str, request: Request):
             if not isinstance(upload, UploadFile):
                 raise ValueError
             data = await upload.read(MEDIA_UPLOAD_MAX_BYTES + 1)
-            mime = _sniff_media_mime(data)
-            if mime not in _SUFFIXES:
+            subtitle = (key == "output" and snapshot.mode == "audio"
+                        and upload.content_type == "application/x-subrip")
+            mime = "application/x-subrip" if subtitle else _sniff_media_mime(data)
+            if not subtitle and mime not in _SUFFIXES:
                 raise ValueError
             limit = IMAGE_UPLOAD_MAX_BYTES if mime.startswith("image/") else MEDIA_UPLOAD_MAX_BYTES
             if len(data) > limit:
@@ -256,6 +259,10 @@ def _insert_studio_node(request, project_id, snapshot, files):
         stamp = _now()
         versions, writes = {}, []
         for key, (mime, data) in files.items():
+            if key == "output" and mime == "application/x-subrip":
+                from character_workflow.lib.studio_jobs import subtitle_version
+                versions[key] = subtitle_version(data, stamp)
+                continue
             version, target = _new_upload_version(project_id, _SUFFIXES[mime], data, mime.split("/")[0], stamp)
             versions[key] = version
             writes.append((target, data))
@@ -268,7 +275,7 @@ def _insert_studio_node(request, project_id, snapshot, files):
                 row = row.model_copy(update={"version_id": reference.version_id})
             inputs.append(row)
         output = versions["output"]
-        if snapshot.mode != output.kind:
+        if snapshot.mode != output.kind and not (snapshot.mode == "audio" and output.kind in {"video", "text"}):
             raise ValueError
         output.frozen_generation = snapshot.model_copy(update={"inputs": inputs, "created_by": guest.display_name})
         right = max((n.position.x + (n.size.width if n.size else 320) for n in document.nodes), default=-80)

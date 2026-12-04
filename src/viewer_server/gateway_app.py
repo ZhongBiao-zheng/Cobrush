@@ -48,6 +48,7 @@ def _require_key(request: Request) -> GatewayKeyRecord:
 def _task_view(task: gateway_tasks.GatewayTask) -> dict[str, Any]:
     return {
         "kind": task.kind, "output_types": task.output_types,
+        "output_roles": task.output_roles, "audio_tracks": task.audio_tracks,
         "extras": [{"role": item.role, "index": i} for i, item in enumerate(task.extras)],
         "layer_result": task.layer_result,
         "task_id": task.task_id, "status": task.status, "phase": task.phase,
@@ -161,7 +162,7 @@ def create_gateway_app() -> FastAPI:
     @app.get("/gateway/v1/info")
     def info(_key: GatewayKeyRecord = Depends(_require_key)) -> dict[str, Any]:
         return {"name": gateway_keys.read_config().name or socket.gethostname(),
-                "version": _app_version(), "protocol": PROTOCOL_VERSION}
+                "version": _app_version(), "protocol": PROTOCOL_VERSION, "features": ["audio_inputs"]}
 
     @app.get("/gateway/v1/models")
     def models(key: GatewayKeyRecord = Depends(_require_key)) -> dict[str, Any]:
@@ -212,10 +213,10 @@ def create_gateway_app() -> FastAPI:
                 if (group not in gateway_tasks.FILE_GROUPS or (group == "mask" and name != "mask")
                         or not index.isdigit()
                         or str(int(index)) != index
-                        or int(index) >= gateway_tasks.FILE_GROUPS[group]
+                        or int(index) >= gateway_tasks.group_limit(payload.get("kind"), group)
                         or isinstance(upload, str)):
                     raise GatewayRequestError(422, "上传字段不合法")
-                data = await upload.read(gateway_tasks.file_limit(group) + 1)
+                data = await upload.read(gateway_tasks.file_limit(group, payload.get("kind")) + 1)
                 uploads.setdefault(group, {})[int(index)] = (upload.filename or "upload.bin", data)
             files = {}
             for group, items in uploads.items():

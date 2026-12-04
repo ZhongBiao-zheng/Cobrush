@@ -190,6 +190,7 @@ def _read_limited(response: requests.Response, max_bytes: int) -> bytes:
 
 
 def fetch(url: str, *, max_bytes: int, trusted: Origin | None = None,
+          response_headers: dict[str, str] | None = None,
           timeout: tuple[float, float] = (30.0, 180.0)) -> bytes:
     current = url
     for _ in range(_MAX_REDIRECTS + 1):
@@ -199,6 +200,8 @@ def fetch(url: str, *, max_bytes: int, trusted: Origin | None = None,
                 continue
             if response.status_code >= 400:
                 raise OutboundError(f"下载失败：HTTP {response.status_code}")
+            if response_headers is not None:
+                response_headers["content-type"] = response.headers.get("Content-Type", "")
             return _read_limited(response, max_bytes)
     raise OutboundError("重定向次数过多")
 
