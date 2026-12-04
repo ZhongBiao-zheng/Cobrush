@@ -150,6 +150,8 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
     setChecking(current => new Set(current).add(key.alias));
     // 顺带刷新额度：充值后不再停在「余额不足」。
     loadBalance(key.alias, true);
+    // ComfyUI 的「未启动」来自实时探测，要和测试连接一起重测。
+    if (key.provider === 'comfyui') recheckComfy();
     try {
       const record = await retestProvider(key, probe => (key.provider === 'chatgpt' ? setChatgptLive : setJimengLive)(probe));
       if (record) setHealth(current => ({ ...current, [key.alias]: record }));
@@ -206,7 +208,7 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
   const comfyUrls = embedded
     ? keys.filter(key => key.provider === 'comfyui' && key.enabled !== false).map(key => normalizeComfyUrl(key.base_url))
     : [];
-  const { statuses: comfyStatuses } = useComfyStatuses(comfyUrls);
+  const { statuses: comfyStatuses, recheck: recheckComfy } = useComfyStatuses(comfyUrls);
 
   const liveFor = (key: KeyRow): LiveProbe | undefined => {
     if (key.provider === 'chatgpt') return chatgptLive;

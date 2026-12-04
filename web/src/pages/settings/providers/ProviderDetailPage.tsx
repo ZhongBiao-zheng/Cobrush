@@ -82,7 +82,7 @@ export function ProviderDetailPage({ alias }: { alias: string }) {
   }, [keys, key, setLocation]);
 
   const comfyUrls = key?.provider === 'comfyui' && key.enabled !== false ? [normalizeComfyUrl(key.base_url)] : [];
-  const { statuses: comfyStatuses } = useComfyStatuses(comfyUrls);
+  const { statuses: comfyStatuses, recheck: recheckComfy } = useComfyStatuses(comfyUrls);
 
   if (!key) return error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null;
 
@@ -106,6 +106,8 @@ export function ProviderDetailPage({ alias }: { alias: string }) {
   const retest = async () => {
     setChecking(true);
     refreshBalance();
+    // ComfyUI 的「未启动」来自实时探测，要和测试连接一起重测。
+    if (key?.provider === 'comfyui') recheckComfy();
     try {
       const record = await retestProvider(key, setLive);
       if (alive.current && record) setHealth(record);

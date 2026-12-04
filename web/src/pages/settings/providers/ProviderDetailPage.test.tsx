@@ -4,6 +4,7 @@ import { Router } from 'wouter';
 import { memoryLocation } from 'wouter/memory-location';
 import * as keys from '@/api/keys';
 import * as onboarding from '@/api/onboarding';
+import * as comfyApi from '@/api/comfyui';
 import type { KeyModel, KeyView, RemoteModel } from '@/api/keys';
 import { ProviderDetailPage } from './ProviderDetailPage';
 import { forgetPreview } from './modelStore';
@@ -22,6 +23,11 @@ vi.mock('@/api/keys', async original => ({
 vi.mock('@/api/onboarding', async original => ({
   ...await original<typeof import('@/api/onboarding')>(),
   probeStoredKey: vi.fn(),
+}));
+vi.mock('@/api/comfyui', async original => ({
+  ...await original<typeof import('@/api/comfyui')>(),
+  checkComfyUI: vi.fn(),
+  listWorkflows: vi.fn().mockResolvedValue({ workflows: [] }),
 }));
 vi.mock('@/api/gateway', async original => ({
   ...await original<typeof import('@/api/gateway')>(),
@@ -292,6 +298,33 @@ it('「重新检测」和连接卡片保存后都强制刷新额度', async () =
   fireEvent.change(within(card).getByRole('textbox', { name: '密钥' }), { target: { value: 'sk-recharged' } });
   fireEvent.click(within(card).getByRole('button', { name: '保存' }));
   await waitFor(() => expect(keys.fetchKeyBalance).toHaveBeenCalledWith('tuzi', true));
+});
+
+const comfy = () => tuzi({ alias: 'comfy', provider: 'comfyui', base_url: 'http://127.0.0.1:8188', access_key: '' as never, models: [] });
+const running = { devices: [] };
+
+it('ComfyUI：「重新检测」同时重测实时状态，启动后不再停在「未启动」', async () => {
+  vi.mocked(comfyApi.checkComfyUI).mockRejectedValueOnce(new Error('连不上')).mockResolvedValue(running);
+  renderDetail(comfy());
+  const card = await screen.findByRole('region', { name: '连接' });
+  expect(await within(card).findByText('未启动')).toBeVisible();
+  fireEvent.click(within(card).getByRole('button', { name: '重新检测' }));
+  expect(await within(card).findByText('可用')).toBeVisible();
+});
+
+it('ComfyUI：连接卡片保存后用新地址检测', async () => {
+  vi.mocked(comfyApi.checkComfyUI).mockImplementation(async url => {
+    if (url === 'http://127.0.0.1:8190') return running;
+    throw new Error('连不上');
+  });
+  renderDetail(comfy());
+  const card = await screen.findByRole('region', { name: '连接' });
+  if (within(card).queryByRole('button', { name: '编辑' })) fireEvent.click(within(card).getByRole('button', { name: '编辑' }));
+  fireEvent.change(await within(card).findByLabelText('ComfyUI 地址'), { target: { value: 'http://127.0.0.1:8190' } });
+  fireEvent.click(within(card).getByRole('button', { name: '保存' }));
+  await waitFor(() => expect(keys.patchKey).toHaveBeenCalledWith('comfy', { base_url: 'http://127.0.0.1:8190' }));
+  await waitFor(() => expect(keys.reportKeyHealth).toHaveBeenCalledWith('comfy', { ok: true, error: null }));
+  expect(keys.reportKeyHealth).not.toHaveBeenCalledWith('comfy', expect.objectContaining({ ok: false }));
 });
 
 it('页头 ⋯ 菜单里的检测叫「重新检测」，和连接卡片一致', async () => {

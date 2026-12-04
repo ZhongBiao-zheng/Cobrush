@@ -333,7 +333,7 @@ function GatewayFields({ provider: key, onSaved, onHealth, onDone, onCancel }: F
 }
 
 /** ComfyUI：只有地址；保存后自动检测一次。 */
-function ComfyFields({ provider: key, onSaved, onRetest, onDone, onCancel }: FieldsProps) {
+function ComfyFields({ provider: key, onSaved, onHealth, onDone, onCancel }: FieldsProps) {
   const [baseUrl, setBaseUrl] = useState(key.base_url ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<FormIssue | null>(null);
@@ -345,14 +345,19 @@ function ComfyFields({ provider: key, onSaved, onRetest, onDone, onCancel }: Fie
     try {
       await patchKey(key.alias, { base_url: baseUrl.trim() });
       window.dispatchEvent(new Event(KEYS_CHANGED_EVENT));
-      onSaved();
-      onRetest();
-      onDone();
     } catch (e) {
       setError(toIssue(e));
-    } finally {
       setSaving(false);
+      return;
     }
+    // 用这次保存的新地址检测（父组件的「重新检测」还拿着旧地址）；实时状态随新地址自动重测。
+    const result = await testProviderConnection({ provider: 'comfyui', baseUrl: baseUrl.trim() });
+    reportConnectionResult(key.alias, result);
+    onHealth({ at: new Date().toISOString(), ok: result.ok, source: 'test', error: result.ok ? null : result.message });
+    setSaving(false);
+    onSaved();
+    if (result.ok) onDone();
+    else setError({ message: `已保存，检测未通过：${result.message}`, raw: result.raw, code: null });
   };
   return <div className="space-y-4">
     <div className={fieldGrid}>

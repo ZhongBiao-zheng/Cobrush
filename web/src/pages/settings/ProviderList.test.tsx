@@ -4,6 +4,7 @@ import { ProviderRow } from '@/components/keys/ProviderRow';
 import { providerStatus } from '@/lib/providerStatus';
 import { KeysPage } from './Keys';
 import * as keys from '@/api/keys';
+import * as comfyApi from '@/api/comfyui';
 
 vi.mock('@/api/keys', async original => ({
   ...await original<typeof import('@/api/keys')>(),
@@ -14,6 +15,10 @@ vi.mock('@/api/keys', async original => ({
   previewModels: vi.fn(),
   createKey: vi.fn(),
   getChatGPTSubscription: vi.fn().mockResolvedValue({ available: true, email: null, plan: null }),
+}));
+vi.mock('@/api/comfyui', async original => ({
+  ...await original<typeof import('@/api/comfyui')>(),
+  checkComfyUI: vi.fn(),
 }));
 vi.mock('@/api/usage', () => ({ fetchKeyLastUsed: async () => ({ recent: new Date().toISOString() }) }));
 vi.mock('@/api/gateway', () => ({ fetchGatewayMembers: async () => ({ members: [], unavailable_routes: [] }) }));
@@ -108,6 +113,15 @@ describe('供应商列表', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'broken：调用失败' }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '重新检测' }));
     await waitFor(() => expect(keys.fetchKeyBalance).toHaveBeenCalledWith('broken', true));
+  });
+
+  it('ComfyUI 行「重新检测」同时重测实时状态，启动后不再停在「未启动」', async () => {
+    vi.mocked(keys.listKeys).mockResolvedValueOnce({ keys: [key('comfy', { provider: 'comfyui', base_url: 'http://127.0.0.1:8188', access_key: '' as never })] });
+    vi.mocked(comfyApi.checkComfyUI).mockRejectedValueOnce(new Error('连不上')).mockResolvedValue({ devices: [] });
+    render(<KeysPage embedded />);
+    fireEvent.click(await screen.findByRole('button', { name: 'comfy：未启动' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '重新检测' }));
+    expect(await screen.findByText('可用')).toBeInTheDocument();
   });
 
   it('「添加供应商」打开弹窗，页面底部不再常驻目录', async () => {
