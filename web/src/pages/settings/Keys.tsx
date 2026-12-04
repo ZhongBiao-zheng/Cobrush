@@ -148,6 +148,8 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
   /** 「重新检测」：订阅、即梦 CLI 重新探测，其余做一次测试连接；结果记进健康记录。 */
   const retest = async (key: KeyRow) => {
     setChecking(current => new Set(current).add(key.alias));
+    // 顺带刷新额度：充值后不再停在「余额不足」。
+    loadBalance(key.alias, true);
     try {
       const record = await retestProvider(key, probe => (key.provider === 'chatgpt' ? setChatgptLive : setJimengLive)(probe));
       if (record) setHealth(current => ({ ...current, [key.alias]: record }));

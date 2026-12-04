@@ -280,6 +280,20 @@ it('连接卡片：保存后自动检测失败时不收起，错误显示在表�
   expect(within(card).queryByRole('button', { name: '编辑' })).not.toBeInTheDocument();
 });
 
+it('「重新检测」和连接卡片保存后都强制刷新额度', async () => {
+  vi.mocked(keys.previewModels).mockResolvedValue({ models: [], total: 0, excluded: 0 });
+  renderDetail(tuzi());
+  const card = await screen.findByRole('region', { name: '连接' });
+  fireEvent.click(within(card).getByRole('button', { name: '重新检测' }));
+  await waitFor(() => expect(keys.fetchKeyBalance).toHaveBeenCalledWith('tuzi', true));
+  vi.mocked(keys.fetchKeyBalance).mockClear();
+  await waitFor(() => expect(within(card).getByRole('button', { name: '重新检测' })).toBeEnabled());
+  fireEvent.click(within(card).getByRole('button', { name: '编辑' }));
+  fireEvent.change(within(card).getByRole('textbox', { name: '密钥' }), { target: { value: 'sk-recharged' } });
+  fireEvent.click(within(card).getByRole('button', { name: '保存' }));
+  await waitFor(() => expect(keys.fetchKeyBalance).toHaveBeenCalledWith('tuzi', true));
+});
+
 it('页头 ⋯ 菜单里的检测叫「重新检测」，和连接卡片一致', async () => {
   vi.mocked(keys.previewModels).mockResolvedValue({ models: [], total: 0, excluded: 0 });
   renderDetail(tuzi());

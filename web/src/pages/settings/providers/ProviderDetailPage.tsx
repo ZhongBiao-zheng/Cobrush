@@ -102,8 +102,10 @@ export function ProviderDetailPage({ alias }: { alias: string }) {
     setKeys(current => current?.map(item => item.alias === alias ? { ...item, ...next } : item) ?? current);
   const changed = () => window.dispatchEvent(new Event(KEYS_CHANGED_EVENT));
 
+  // 「重新检测」与连接卡片保存后都顺带刷新额度：充值后不再停在「余额不足」。
   const retest = async () => {
     setChecking(true);
+    refreshBalance();
     try {
       const record = await retestProvider(key, setLive);
       if (alive.current && record) setHealth(record);
@@ -216,7 +218,7 @@ export function ProviderDetailPage({ alias }: { alias: string }) {
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
     <ConnectionCard provider={key} status={status} checking={checking} onRetest={() => { void retest(); }}
-      onSaved={() => { void load(); }} onHealth={setHealth} onPreview={(preview: ModelsPreview) => { rememberPreview(alias, preview); setPreviewTick(tick => tick + 1); }} />
+      onSaved={() => { void load(); refreshBalance(); }} onHealth={setHealth} onPreview={(preview: ModelsPreview) => { rememberPreview(alias, preview); setPreviewTick(tick => tick + 1); }} />
 
     <ProviderModels provider={key} focusModel={focusModel} previewTick={previewTick} onModelsChange={models => replaceKey({ models })} />
 

@@ -100,6 +100,16 @@ describe('供应商列表', () => {
     expect(keys.reportKeyHealth).toHaveBeenCalledWith('broken', { ok: true, error: null });
   });
 
+  it('「重新检测」顺带强制刷新额度，充值后不再停在余额不足', async () => {
+    vi.mocked(keys.listKeys).mockResolvedValueOnce({ keys: [key('broken')] });
+    vi.mocked(keys.fetchKeyHealth).mockResolvedValueOnce({ broken: failed });
+    vi.mocked(keys.previewModels).mockResolvedValueOnce({ models: [] } as never);
+    render(<KeysPage embedded />);
+    fireEvent.click(await screen.findByRole('button', { name: 'broken：调用失败' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '重新检测' }));
+    await waitFor(() => expect(keys.fetchKeyBalance).toHaveBeenCalledWith('broken', true));
+  });
+
   it('「添加供应商」打开弹窗，页面底部不再常驻目录', async () => {
     vi.mocked(keys.listKeys).mockResolvedValueOnce({ keys: [key('recent')] });
     render(<KeysPage embedded />);
