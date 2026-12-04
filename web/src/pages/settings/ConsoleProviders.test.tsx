@@ -116,7 +116,7 @@ it('按名称、类型、域名和模型过滤供应商', async () => {
   ] });
   render(<KeysPage embedded />);
   await screen.findByText('local');
-  const search = screen.getByRole('textbox', { name: '查找供应商' });
+  const search = screen.getByRole('textbox', { name: '搜索供应商' });
   for (const query of ['LOCAL', '自定义', 'models.example.com', 'flux-pro', 'FLUX Pro']) {
     fireEvent.change(search, { target: { value: query } });
     expect(screen.getAllByRole('listitem')).toHaveLength(1);
