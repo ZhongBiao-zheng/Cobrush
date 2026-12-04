@@ -1,6 +1,7 @@
 /** 订阅与即梦 CLI 的实时探测、「重新检测」：供应商列表与详情页共用。 */
 import { getChatGPTSubscription, reportKeyHealth, type ProviderHealth } from '@/api/keys';
 import { cliStatus, type CliStatus } from '@/api/jimengCli';
+import { probeStoredKey } from '@/api/onboarding';
 import { errorText } from '@/lib/errorText';
 import { testProviderConnection } from '@/lib/providerConnectionTest';
 import type { LiveProbe } from '@/lib/providerStatus';
@@ -30,9 +31,24 @@ export interface RetestTarget {
   text_protocol?: string | null;
 }
 
-/** 「重新检测」：订阅、即梦 CLI 重新探测，其余做一次测试连接；结果记进健康记录并返回给调用方。
+/** 未支持生成的预置（executable: false）只用免费探针验密钥，不拉模型列表：
+ *  invalid → 调用失败，ok → 可用，unknown → null（不写健康记录）。其余返回 undefined。 */
+export async function probeUnsupported(key: { alias: string; provider: string; base_url?: string | null; homepage_url?: string | null }):
+  Promise<ProviderHealth | null | undefined> {
+  const preset = PROVIDER_PRESETS.find(item => item.id === providerPresetId(key));
+  if (preset?.executable !== false) return undefined;
+  const result = await probeStoredKey(preset.id, key.alias);
+  if (result === 'unknown') return null;
+  const ok = result === 'ok';
+  const error = ok ? null : '密钥无效';
+  void reportKeyHealth(key.alias, { ok, error }).catch(() => undefined);
+  return { at: new Date().toISOString(), ok, source: 'test', error };
+}
+
+/** 「重新检测」：订阅、即梦 CLI 重新探测，未支持生成的预置走免费探针，其余做一次测试连接；
+ *  结果记进健康记录并返回给调用方。返回 null = 没法判断，没写健康记录，调用方保持原状态。
  *  onLive 带回订阅与即梦 CLI 的探测结果，供状态里的实时探测一起更新。 */
-export async function retestProvider(key: RetestTarget, onLive?: (probe: LiveProbe) => void): Promise<ProviderHealth> {
+export async function retestProvider(key: RetestTarget, onLive?: (probe: LiveProbe) => void): Promise<ProviderHealth | null> {
   let ok: boolean;
   let error: string | null;
   if (key.provider === 'chatgpt' || key.provider === 'jimeng_cli') {
@@ -41,6 +57,8 @@ export async function retestProvider(key: RetestTarget, onLive?: (probe: LivePro
     ok = probe.state === 'ok';
     error = probe.state === 'logged_out' || probe.state === 'down' ? probe.error ?? null : null;
   } else {
+    const unsupported = await probeUnsupported(key);
+    if (unsupported !== undefined) return unsupported;
     const preset = PROVIDER_PRESETS.find(item => item.id === providerPresetId(key));
     const result = await testProviderConnection({ alias: key.alias, provider: key.provider,
       baseUrl: key.base_url?.trim() || preset?.defaultBaseUrl || '', textProtocol: key.text_protocol ?? null });

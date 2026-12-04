@@ -1595,7 +1595,7 @@ timeout_seconds`；超时默认 1800 秒，允许 1–86400 秒。inspect 不写
 - `POST /onboarding/events`（204）：本机度量，只收枚举。`event ∈ guide_opened | path_selected | step_opened | models_detected | key_probed | provider_saved | skipped | closed`；可选 `source ∈ first_run | model_chip | providers`、`path ∈ key | chatgpt | comfyui | gateway | other`、`vendor ∈ tuzi | tokendance`、`step ∈ signup | topup | key_page | key_form`、`count`（0–10000）、`result ∈ ok | invalid | unknown`。其他字段或取值返回 422。`skipped` 同时写入跳过时间。
 - `GET /onboarding/metrics`：`first_seen_at`、`data_root_set_at`、`skipped_at`、`paths_tried`（`key:tuzi` 形式）、`completed_path`、`last_event`、`first_generation`（`.runtime/jobs/` 里 `completed_at ≥ data_root_set_at` 的第一条 DONE）、`seconds_to_first_generation`、`event_count`。
 - 存储：`<data_root>/.runtime/onboarding.json`，事件最多 500 条，只存本机、不上报。`first_seen_at` 为服务进程首次回 `needs_data_root` 的时间，选定数据目录时落盘，复用旧目录不覆盖。
-- `POST /onboarding/key-probe {preset, access_key}` → `{result: ok | invalid | unknown}`：只对服务端写死的厂商账户接口发一次请求（tuzi / openai-hk：`/v1/dashboard/billing/subscription`；openrouter：`/api/v1/key`；tokendance：`/portal/api/v1/user/balance`；seedream：Ark `/models`），不计费。401/403 或响应体带 `error` 为 invalid，网络失败与其他状态为 unknown。密钥只用于这一次请求，不落盘。结果只用于提示，不拦保存。
+- `POST /onboarding/key-probe {preset, access_key}` → `{result: ok | invalid | unknown}`：只对服务端写死的厂商账户接口发一次请求（tuzi / openai-hk：`/v1/dashboard/billing/subscription`；openrouter：`/api/v1/key`；tokendance：`/portal/api/v1/user/balance`；seedream：Ark `/models`），不计费。401/403 或响应体带 `error` 为 invalid，网络失败与其他状态为 unknown。密钥只用于这一次请求，不落盘。结果只用于提示，不拦保存。已保存的供应商传 `{preset, alias}` 不带明文：服务端取存储的密钥与地址，地址不是该预置的默认地址时不发请求，alias 不存在返回 404。
 
 ### Studio Agent
 

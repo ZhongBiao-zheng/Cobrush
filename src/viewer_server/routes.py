@@ -1049,9 +1049,11 @@ def onboarding_metrics_summary() -> dict:
 
 class _KeyProbePayload(BaseModel):
     preset: str = Field(max_length=40)
-    access_key: str = Field(max_length=4096)
+    access_key: str = Field(default="", max_length=4096)
     # 表单当前的请求地址：与该预置的默认地址不一致时不发探针（密钥属于那个自定义地址）。
-    base_url: str = Field(max_length=2048)
+    base_url: str = Field(default="", max_length=2048)
+    # 已保存的供应商（重新检测、保存后检测）：不带明文密钥，由服务端取存储的密钥与地址。
+    alias: str | None = Field(default=None, max_length=200)
 
 
 @router.post("/onboarding/key-probe")
@@ -1059,8 +1061,14 @@ def onboarding_key_probe(payload: _KeyProbePayload) -> dict:
     """粘贴密钥后的有效性提示；结果不拦保存。密钥只用于这一次请求，不落盘、不进日志。"""
     from character_workflow.lib import onboarding_metrics
 
-    return {"result": onboarding_metrics.probe_key(payload.preset, payload.access_key,
-                                                   payload.base_url)}
+    access_key, base_url = payload.access_key, payload.base_url
+    if payload.alias and not access_key.strip():
+        stored = keys.find_by_alias(payload.alias)
+        if stored is None:
+            raise HTTPException(404, f"找不到别名「{payload.alias}」的密钥（可能已被删除）")
+        # 存储的密钥只配它存储的地址：地址不是该预置的默认地址时 probe_key 不发请求。
+        access_key, base_url = stored.access_key, stored.base_url or ""
+    return {"result": onboarding_metrics.probe_key(payload.preset, access_key, base_url)}
 
 
 class _KeyCreatePayload(BaseModel):

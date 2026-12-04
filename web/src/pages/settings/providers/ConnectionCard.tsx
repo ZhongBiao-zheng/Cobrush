@@ -17,6 +17,7 @@ import { Hint } from '@/components/ui/tooltip';
 import { KEYS_CHANGED_EVENT } from '@/lib/announcements';
 import { errorText } from '@/lib/errorText';
 import { isHttpUrl, reportConnectionResult, testProviderConnection } from '@/lib/providerConnectionTest';
+import { probeUnsupported } from '@/lib/providerProbes';
 import type { ProviderStatus } from '@/lib/providerStatus';
 import { AUTO_INTERFACE, INTERFACE_HELP, INTERFACE_OPTIONS, IssueText, autoInterfaceText } from '../KeyForm';
 import { toIssue, type FormIssue } from '../keyFormNaming';
@@ -198,11 +199,15 @@ function KeyedFields({ provider: key, onSaved, onHealth, onPreview, onDone }: Fi
       return;
     }
     // 保存后自动测一次已保存的连接，结果写健康记录（SPEC B2）。
-    const result = await testProviderConnection({ alias: key.alias, provider: key.provider,
-      baseUrl: effective(baseUrl), textProtocol });
-    reportConnectionResult(key.alias, result);
-    onHealth({ at: new Date().toISOString(), ok: result.ok, source: 'test', error: result.ok ? null : result.message });
-    if (result.ok && result.preview) onPreview(result.preview);
+    // 未支持生成的预置只走免费探针，探不出结果（unknown）不写健康记录。
+    const unsupported = await probeUnsupported({ alias: key.alias, provider: key.provider, base_url: effective(baseUrl) });
+    if (unsupported === undefined) {
+      const result = await testProviderConnection({ alias: key.alias, provider: key.provider,
+        baseUrl: effective(baseUrl), textProtocol });
+      reportConnectionResult(key.alias, result);
+      onHealth({ at: new Date().toISOString(), ok: result.ok, source: 'test', error: result.ok ? null : result.message });
+      if (result.ok && result.preview) onPreview(result.preview);
+    } else if (unsupported) onHealth(unsupported);
     setSaving(false);
     onSaved();
     onDone();

@@ -150,7 +150,7 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
     setChecking(current => new Set(current).add(key.alias));
     try {
       const record = await retestProvider(key, probe => (key.provider === 'chatgpt' ? setChatgptLive : setJimengLive)(probe));
-      setHealth(current => ({ ...current, [key.alias]: record }));
+      if (record) setHealth(current => ({ ...current, [key.alias]: record }));
     } finally {
       setChecking(current => { const next = new Set(current); next.delete(key.alias); return next; });
     }

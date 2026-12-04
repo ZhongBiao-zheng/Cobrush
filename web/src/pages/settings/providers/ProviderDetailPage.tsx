@@ -106,7 +106,7 @@ export function ProviderDetailPage({ alias }: { alias: string }) {
     setChecking(true);
     try {
       const record = await retestProvider(key, setLive);
-      if (alive.current) setHealth(record);
+      if (alive.current && record) setHealth(record);
     } finally {
       if (alive.current) setChecking(false);
     }

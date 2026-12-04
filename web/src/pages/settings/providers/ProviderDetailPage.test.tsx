@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { Router } from 'wouter';
 import { memoryLocation } from 'wouter/memory-location';
 import * as keys from '@/api/keys';
+import * as onboarding from '@/api/onboarding';
 import type { KeyModel, KeyView, RemoteModel } from '@/api/keys';
 import { ProviderDetailPage } from './ProviderDetailPage';
 import { forgetPreview } from './modelStore';
@@ -17,6 +18,10 @@ vi.mock('@/api/keys', async original => ({
   fetchKeyBalance: vi.fn().mockResolvedValue({ value: null, unit: null, detail: null, at: '2026-12-03T05:00:00Z' }),
   reportKeyHealth: vi.fn().mockResolvedValue(undefined),
   getChatGPTSubscription: vi.fn().mockResolvedValue({ available: false, email: null, plan: null }),
+}));
+vi.mock('@/api/onboarding', async original => ({
+  ...await original<typeof import('@/api/onboarding')>(),
+  probeStoredKey: vi.fn(),
 }));
 vi.mock('@/api/gateway', async original => ({
   ...await original<typeof import('@/api/gateway')>(),
@@ -196,6 +201,44 @@ it('未支持的预置：模型区只有「当前不支持生成」，不拉模�
   expect(within(area).getByText('当前不支持生成')).toBeVisible();
   expect(screen.queryByRole('button', { name: '同步模型' })).not.toBeInTheDocument();
   expect(screen.queryByRole('switch', { name: /^启用 (?!可灵)/ })).not.toBeInTheDocument();
+  expect(keys.previewModels).not.toHaveBeenCalled();
+});
+
+const kling = () => tuzi({ alias: '可灵', base_url: 'https://api-beijing.klingai.com', models: [] });
+
+it('未支持的预置：「重新检测」只走免费探针，密钥无效记成调用失败，不拉模型列表', async () => {
+  vi.mocked(onboarding.probeStoredKey).mockResolvedValueOnce('invalid');
+  renderDetail(kling());
+  const card = await screen.findByRole('region', { name: '连接' });
+  fireEvent.click(within(card).getByRole('button', { name: '重新检测' }));
+  expect(await within(card).findByText('调用失败')).toBeVisible();
+  expect(onboarding.probeStoredKey).toHaveBeenCalledWith('kling', '可灵');
+  expect(keys.reportKeyHealth).toHaveBeenCalledWith('可灵', { ok: false, error: '密钥无效' });
+  expect(keys.previewModels).not.toHaveBeenCalled();
+});
+
+it('未支持的预置：探针判断不了（unknown）时不写健康记录，状态保持「未检测」', async () => {
+  vi.mocked(onboarding.probeStoredKey).mockResolvedValueOnce('unknown');
+  renderDetail(kling());
+  const card = await screen.findByRole('region', { name: '连接' });
+  fireEvent.click(within(card).getByRole('button', { name: '重新检测' }));
+  await waitFor(() => expect(onboarding.probeStoredKey).toHaveBeenCalled());
+  await waitFor(() => expect(within(card).getByRole('button', { name: '重新检测' })).toBeEnabled());
+  expect(within(card).getByText('未检测')).toBeVisible();
+  expect(keys.reportKeyHealth).not.toHaveBeenCalled();
+  expect(keys.previewModels).not.toHaveBeenCalled();
+});
+
+it('未支持的预置：连接卡片保存后的自动检测走免费探针，不拉模型列表', async () => {
+  vi.mocked(onboarding.probeStoredKey).mockResolvedValueOnce('ok');
+  renderDetail(kling());
+  const card = await screen.findByRole('region', { name: '连接' });
+  fireEvent.click(within(card).getByRole('button', { name: '编辑' }));
+  fireEvent.change(within(card).getByRole('textbox', { name: '密钥' }), { target: { value: 'sk-new-kling' } });
+  fireEvent.click(within(card).getByRole('button', { name: '保存' }));
+  await waitFor(() => expect(keys.patchKey).toHaveBeenCalledWith('可灵', { access_key: 'sk-new-kling' }));
+  await waitFor(() => expect(keys.reportKeyHealth).toHaveBeenCalledWith('可灵', { ok: true, error: null }));
+  expect(onboarding.probeStoredKey).toHaveBeenCalledWith('kling', '可灵');
   expect(keys.previewModels).not.toHaveBeenCalled();
 });
 

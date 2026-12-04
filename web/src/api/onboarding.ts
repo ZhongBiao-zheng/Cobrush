@@ -102,3 +102,12 @@ export function probeKey(preset: string, accessKey: string, baseUrl: string): Pr
     body: JSON.stringify({ preset, access_key: accessKey, base_url: baseUrl }),
   }).then(body => body.result, () => 'unknown' as const);
 }
+
+/** 已保存的供应商：服务端用存储的密钥与地址探测，前端不经手明文。 */
+export function probeStoredKey(preset: string, alias: string): Promise<KeyProbeResult> {
+  return requestJson<{ result: KeyProbeResult }>('/api/onboarding/key-probe', '检测密钥', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ preset, alias }),
+  }).then(body => body.result, () => 'unknown' as const);
+}

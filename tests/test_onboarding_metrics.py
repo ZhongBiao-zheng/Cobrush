@@ -157,3 +157,39 @@ def test_key_probe_skips_vendors_without_probe(client, monkeypatch):
     resp = client.post("/api/onboarding/key-probe", json={"preset": "evolink", "access_key": "sk-test",
                                                          "base_url": "https://api.evolink.ai/v1"})
     assert resp.json() == {"result": "unknown"}
+
+
+def _store_key(client, alias, base_url, access_key="sk-stored"):
+    assert client.post("/api/keys", json={
+        "alias": alias, "provider": "custom", "access_key": access_key,
+        "base_url": base_url, "models": [],
+    }).status_code == 201
+
+
+def test_key_probe_by_alias_uses_stored_key(client, monkeypatch):
+    sent = []
+
+    def fake_get(url, headers, timeout, allow_redirects):
+        sent.append((url, headers["Authorization"]))
+        return _Resp(401, {})
+
+    monkeypatch.setattr("requests.get", fake_get)
+    _store_key(client, "Tuzi", onboarding_metrics.PROBE_BASE_URLS["tuzi"])
+    resp = client.post("/api/onboarding/key-probe", json={"preset": "tuzi", "alias": "Tuzi"})
+    assert resp.json() == {"result": "invalid"}
+    assert sent == [(onboarding_metrics.KEY_PROBES["tuzi"], "Bearer sk-stored")]
+
+
+def test_key_probe_by_alias_skips_stored_key_on_other_address(client, monkeypatch):
+    # 存储的地址不是该预置的默认地址：密钥属于那个地址，不发给预置的探针。
+    monkeypatch.setattr("requests.get", lambda *a, **k: pytest.fail("no request expected"))
+    _store_key(client, "relay", "https://relay.example/v1")
+    resp = client.post("/api/onboarding/key-probe", json={
+        "preset": "tuzi", "alias": "relay", "base_url": onboarding_metrics.PROBE_BASE_URLS["tuzi"]})
+    assert resp.json() == {"result": "unknown"}
+
+
+def test_key_probe_by_unknown_alias_is_404(client, monkeypatch):
+    monkeypatch.setattr("requests.get", lambda *a, **k: pytest.fail("no request expected"))
+    resp = client.post("/api/onboarding/key-probe", json={"preset": "tuzi", "alias": "missing"})
+    assert resp.status_code == 404
