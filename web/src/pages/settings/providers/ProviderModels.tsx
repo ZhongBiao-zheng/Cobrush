@@ -20,6 +20,7 @@ import { shakeOnError } from '@/lib/motion';
 import { formatClock } from '@/lib/providerStatus';
 import { useModelPickerMetrics, type ModelPickerChoice } from '@/lib/useModelPickerMetrics';
 import { ComfyWorkflows } from '../ComfyWorkflows';
+import { PROVIDER_PRESETS, providerPresetId } from '../providerPresets';
 import { ModelEditDialog, type ModelEditTarget } from './ModelEditDialog';
 import { ModelSeriesRow } from './ModelSeriesRow';
 import { buildSections, defaultTab, hiddenCount, modelEntries, tabCounts, TAB_LABELS, TAB_ORDER, type ModelTab, type SeriesView } from './modelSections';
@@ -49,6 +50,12 @@ export function ProviderModels(props: Props) {
     return <section aria-label="工作流" className="space-y-3"><ComfyWorkflows alias={provider.alias} /></section>;
   }
   if (READ_ONLY_PROVIDERS.has(provider.provider)) return <ReadOnlyModels models={provider.models ?? EMPTY} />;
+  // 还没有调用代码的预置（SPEC C2）：只存配置，不拉模型、不能启用。
+  if (PROVIDER_PRESETS.find(preset => preset.id === providerPresetId(provider))?.executable === false) {
+    return <section aria-label="模型">
+      <p className="rounded-lg border border-border bg-card px-4 py-10 text-center text-sm text-muted-foreground">当前不支持生成</p>
+    </section>;
+  }
   return <EditableModels {...props} />;
 }
 

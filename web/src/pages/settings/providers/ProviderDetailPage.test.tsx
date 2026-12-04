@@ -190,6 +190,15 @@ it('连接状态只在连接卡片里，页头不重复显示', async () => {
   expect(screen.getAllByText('未检测')).toHaveLength(1);
 });
 
+it('未支持的预置：模型区只有「当前不支持生成」，不拉模型、不显示同步模型', async () => {
+  renderDetail(tuzi({ alias: '可灵', base_url: 'https://api-beijing.klingai.com', models: [] }));
+  const area = await models();
+  expect(within(area).getByText('当前不支持生成')).toBeVisible();
+  expect(screen.queryByRole('button', { name: '同步模型' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('switch', { name: /^启用 (?!可灵)/ })).not.toBeInTheDocument();
+  expect(keys.previewModels).not.toHaveBeenCalled();
+});
+
 // 下面四条由原编辑弹窗的用例搬来：同样的规则，现在落在详情页页头与连接卡片上。
 it('连接卡片改请求地址：只 PATCH 改了的字段、不重发掩码密钥，保存后自动测试连接', async () => {
   renderDetail(tuzi());
