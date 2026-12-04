@@ -124,6 +124,15 @@ describe('供应商列表', () => {
     expect(await screen.findByText('可用')).toBeInTheDocument();
   });
 
+  it('搜索没有结果时显示「没有匹配的供应商」', async () => {
+    vi.mocked(keys.listKeys).mockResolvedValueOnce({ keys: [key('recent')] });
+    render(<KeysPage embedded />);
+    await screen.findByRole('list', { name: '供应商列表' });
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索供应商' }), { target: { value: 'missing' } });
+    expect(screen.getByText('没有匹配的供应商')).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: '供应商列表' })).not.toBeInTheDocument();
+  });
+
   it('「添加供应商」打开弹窗，页面底部不再常驻目录', async () => {
     vi.mocked(keys.listKeys).mockResolvedValueOnce({ keys: [key('recent')] });
     render(<KeysPage embedded />);

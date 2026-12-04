@@ -154,6 +154,18 @@ it('gemini-3-pro-image-preview 的尺寸变体归到 Nano Banana Pro，进推荐
   expect(within(area).queryByRole('button', { name: /其他/ })).not.toBeInTheDocument();
 });
 
+it('模型区搜索或「仅看已启用」没有结果时显示「没有匹配的模型」', async () => {
+  renderDetail(tuzi({ models: [] }));
+  const area = await models();
+  await within(area).findByText('Seedream 5.5');
+  expect(within(area).queryByText('没有匹配的模型')).not.toBeInTheDocument();
+  fireEvent.change(within(area).getByRole('textbox', { name: '搜索模型' }), { target: { value: 'no-such-model' } });
+  expect(within(area).getByText('没有匹配的模型')).toBeVisible();
+  fireEvent.change(within(area).getByRole('textbox', { name: '搜索模型' }), { target: { value: '' } });
+  fireEvent.click(within(area).getByRole('switch', { name: '仅看已启用' }));
+  expect(within(area).getByText('没有匹配的模型')).toBeVisible();
+});
+
 it('搜索匹配原始 id 时只留命中的变体并自动展开', async () => {
   renderDetail(tuzi());
   await screen.findByText('Seedream 5.5');

@@ -336,6 +336,8 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
     {syncError && <p role="alert" className="text-sm text-destructive">{syncError}</p>}
     {saver.error && <p role="alert" className="text-sm text-destructive">{saver.error}</p>}
     {locked && <p className="text-xs text-muted-foreground">当前不支持 3D 生成</p>}
+    {(searching || onlyEnabled) && !sections.enabled.length && !sections.recommended.length && !sections.other.length
+      && <p className="text-sm text-muted-foreground">没有匹配的模型</p>}
 
     {sections.enabled.length > 0 && <div><h3 className={sectionTitle}>已启用</h3>{rows(sections.enabled)}</div>}
     {sections.recommended.length > 0 && <div><h3 className={sectionTitle}>推荐</h3>{rows(sections.recommended)}</div>}

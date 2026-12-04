@@ -328,6 +328,9 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
       {!loading && (keys.length > 0 || !error) && (
         <div className="content-reveal space-y-8">
           <div className="space-y-3">
+            {embedded && keys.length > 0 && filteredKeys.length === 0 && (
+              <p className="text-sm text-muted-foreground">没有匹配的供应商</p>
+            )}
             {!(embedded && activeKeys.length === 0 && closedKeys.length > 0)
               && !(embedded && keys.length > 0 && filteredKeys.length === 0) && (
               <div className="overflow-hidden rounded-xl border border-border bg-card">
