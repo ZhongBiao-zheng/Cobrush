@@ -1364,9 +1364,15 @@ timeout_seconds`；超时默认 1800 秒，允许 1–86400 秒。inspect 不写
   音乐字段：`lyrics`（≤5000 字，不填由模型作词）、`instrumental`、`n`（1–2）、`music_tracks`（厂商回报的每首 `{title, lyric}`，顺序同 `output_paths`）。
 - `provider_task_protocol` 新增 `yinchao`：音潮任务号先落盘再轮询，服务重启后凭它续查（画布与创作台）。
 - 能力表 `src/character_workflow/data/audio_caps.json` 前后端共用：协议 → 族（speech / music）、音色、语速范围、格式、上限。
-  可执行协议：`openai-speech`、`minimax-t2a`、`ark-tts`、`yinchao-song`。
+  可执行协议：`openai-speech`、`minimax-t2a`、`ark-tts`、`yinchao-song`、`ark-audio`。
 - 画布生成偏好 `generation_defaults` 新增 `music` 槽位，`params` 只收 `instrumental`；`audio` 槽位是语音，`voice` 为 1–200 字的字符串。
 - 局域网网关音频任务参数白名单：`voice / speed / response_format / instructions / lyrics / instrumental`，首数走任务的 `n`。
+
+**Seed Audio 1.5（`ark-audio`）**：`audio_task` 可选 `generate`（默认）或 `separate`，只保存在当次 Draft，不记入生成偏好。提示词必填，最多 10000 字。生成时可连入最多 6 段 WAV/MP3（每段 ≤15 MB），或 1 张图片，不能混用；分轨必须连入 1 段 WAV/MP3（≤90 MB），不传语速。局域网网关只支持文生音频，不转发素材或 `audio_task`。
+
+同步请求显式指定 `watermark=false`、44100 Hz 和 WAV（默认）或 MP3。接口没有任务号，只有确定未送达才重发。分轨产生 1–6 个版本，首轨为主版本；只读 `audio_tracks` 按 `output_paths` 顺序保存 `{type, description}`（最多 32 / 200 字）。只读 `billed_duration_ms` 来自 `usage.duration_ms`，不是变速后的成片时长；没有时长参数，提交前不估总价。
+
+本版不接视频参考与翻配：视频只收公网 URL 或 TOS，翻配另需语言设置、视频产物与独立计价；不接字幕（缺字幕节点和产物白名单）、预置或注册音色（需音色列表或 Files API 流程）、音量和音调（无对应控件和需求）。不开放裸 PCM（浏览器不能直接播放）及 `ogg_opus`；创作台音频模式另行设计。
 
 ## 供应商模型可用性与手设单价
 
