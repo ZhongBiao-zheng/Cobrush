@@ -1806,6 +1806,16 @@ def _audio_protocol(item: dict) -> str | None:
     return None
 
 
+def _ark_audio_protocol(base_url: str | None, model_id: str) -> str | None:
+    """火山方舟 /models 不给协议标注：Seed Audio 走方舟音频生成接口（ark-audio）。
+
+    只认方舟主机——中转站挂同名模型时请求体未必相同，不能套用。
+    """
+    host = (urlsplit(base_url or "").hostname or "").lower()
+    on_ark = host == "volces.com" or host.endswith(".volces.com")
+    return "ark-audio" if on_ark and _id_hits(model_id, ("seed-audio",)) else None
+
+
 def _declared_unknown_protocol(item: dict) -> str | None:
     """保留 unknown 模型的显式协议，让手动标模态后 caller 仍能诚实拒绝错端点。"""
     protocols = [str(p).lower() for p in (item.get("supported_protocols") or [])]
@@ -2128,7 +2138,7 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
                         else detect.endpoint_protocol(item.get("supported_endpoint_types"))
                         or _text_protocol(item))
         elif modality == "audio":
-            protocol = _audio_protocol(item)
+            protocol = _audio_protocol(item) or _ark_audio_protocol(base_url, mid)
         else:
             protocol = _declared_unknown_protocol(item)
         if protocol == keys.RETIRED_PROTOCOL:
