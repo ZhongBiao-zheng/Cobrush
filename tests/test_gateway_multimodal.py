@@ -141,7 +141,7 @@ def test_upload_fields_are_bounded_and_unambiguous(hub, files):
 
 
 def test_file_and_total_size_limits(hub, monkeypatch):
-    monkeypatch.setattr(gateway_tasks, "file_limit", lambda group: 3)
+    monkeypatch.setattr(gateway_tasks, "file_limit", lambda group, kind=None: 3)
     assert submit(hub, "image", files={"ref_0": ("x.png", b"1234")}).status_code == 413
     import viewer_server.gateway_app as app
     monkeypatch.setattr(app, "MAX_BODY_BYTES", 10)
