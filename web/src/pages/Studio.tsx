@@ -52,7 +52,8 @@ import { promptToAssetSegments } from '@/lib/promptVariables';
 import { evolinkMjParams, hasSrefCode, MJ_DEFAULTS, mjParamsToJob, type MjParams } from '@/lib/mjParams';
 import { nearestDuration, videoControlCaps, type VideoMode, type VideoQuality } from '@/lib/videoControlCaps';
 import { deriveGenMode, filterRounds, hasHistoryFilters, mixedTimeline, type TimelineRound, DEFAULT_HISTORY_FILTERS, type HistoryFilters } from '@/lib/historyFilters';
-import { estimateGenerationCostForSubmission } from '@/lib/generationCost';
+import { audioCapsOf, normalizeMusicParams, normalizeSpeechParams } from '@/lib/audioCaps';
+import { audioUnitPriceLabel, estimateGenerationCostForSubmission } from '@/lib/generationCost';
 import { isAutoProvider, resolveChannel, sizeContext, withAutoProvider } from '@/lib/modelRoutes';
 import { useGalleryFavorites } from '@/hooks/useGalleryFavorites';
 import { useGalleryHidden } from '@/hooks/useGalleryHidden';
@@ -146,6 +147,7 @@ interface EditorSnapshot {
   videoQuality: VideoQuality;
   videoCount: number;
   generateAudio: boolean;
+  audioParams: JobParams;
   input: StudioSessionInput;
 }
 
@@ -157,6 +159,9 @@ const EMPTY_SESSION_INPUT: StudioSessionInput = {
 
 /** 历史配置 → 估价用的任务参数（与提交时写进 params 的字段同名）。 */
 function configCostParams(config: RoundConfig): JobParams {
+  if (config.kind === 'audio') {
+    return config.audioParams ?? {};
+  }
   if (config.kind === 'video') {
     return {
       duration: config.duration, resolution: config.videoResolution, ratio: config.ratio, n: config.n,
@@ -196,6 +201,9 @@ interface SavedSelection {
   videoQuality?: VideoQuality;
   videoCount?: number;
   generateAudio?: boolean;
+  audioParams?: JobParams;
+  audioProviderAlias?: string;
+  audioModel?: string;
 }
 
 function loadSelection(): SavedSelection {
@@ -388,7 +396,7 @@ function StudioFull() {
   }, []);
   const [promptAssetSourceTitle, setPromptAssetSourceTitle] = useState<string | null>(draft?.promptAssetSourceTitle ?? null);
   const [referenceImages, setReferenceImages] = useState<File[]>(draft?.referenceImages ?? []);
-  const kind = composer.mode === 'video' ? 'video' : 'image';
+  const kind: JobKind = composer.mode === 'video' ? 'video' : composer.mode === 'audio' ? 'audio' : 'image';
   const setKind = composer.switchMode;
   // 旧版本 videoMode 存过 t2v/i2v/ref/v2v —— 仅 'omni' 原样保留，其余一律回落首尾帧。
   const [videoMode, setVideoMode] = useState<VideoMode>(draft?.videoMode ?? (saved.videoMode === 'omni' ? 'omni' : 'firstlast'));
@@ -399,6 +407,10 @@ function StudioFull() {
   const [videoCount, setVideoCount] = useState<number>(draft?.videoCount ?? clampImageCount(saved.videoCount ?? 1));
   const [videoSeed, setVideoSeed] = useState<number | undefined>(draft?.videoSeed);
   const [generateAudio, setGenerateAudio] = useState<boolean>(draft?.generateAudio ?? saved.generateAudio ?? false);
+  const [audioParams, setAudioParams] = useState<JobParams>(draft?.audioParams ?? saved.audioParams ?? {});
+  const rememberedSelection = useRef<Partial<Record<JobKind, { alias: string; model: string }>>>({
+    ...(saved.audioProviderAlias && saved.audioModel ? { audio: { alias: saved.audioProviderAlias, model: saved.audioModel } } : {}),
+  });
   const [referenceVideos, setReferenceVideos] = useState<File[]>(draft?.referenceVideos ?? []);
   const [referenceAudios, setReferenceAudios] = useState<File[]>(draft?.referenceAudios ?? []);
   // 首尾帧模式的双槽（与 referenceImages 分离：两个槽各自独立可空，仅尾帧也合法）。
@@ -434,12 +446,14 @@ function StudioFull() {
       referenceImages, referenceVideos, referenceAudios, videoFrames, mjRefs, mjParams,
       sizeParams, count, quality,
       videoMode, duration, videoResolution, videoRatio, videoQuality, videoCount, generateAudio, videoSeed,
+      audioParams,
     }, draftKey);
   }, [
     providerAlias, model, kind, promptText, promptAssetSourceTitle,
     referenceImages, referenceVideos, referenceAudios, videoFrames, mjRefs, mjParams,
     sizeParams, count, quality,
-    videoMode, duration, videoResolution, videoRatio, videoQuality, videoCount, generateAudio, videoSeed, draftKey,
+    videoMode, duration, videoResolution, videoRatio, videoQuality, videoCount, generateAudio, videoSeed,
+    audioParams, draftKey,
   ]);
 
   // ---- 草稿按对话存：切走时留在原对话，切回来原样恢复；新对话发出第一条建了会话时，输入跟着走。 ----
@@ -450,7 +464,7 @@ function StudioFull() {
   };
   const editor: EditorSnapshot = {
     mode: composer.mode, providerAlias, model, sizeParams, count, quality, mjParams,
-    videoMode, duration, videoResolution, videoRatio, videoQuality, videoCount, generateAudio,
+    videoMode, duration, videoResolution, videoRatio, videoQuality, videoCount, generateAudio, audioParams,
     input: sessionInput,
   };
   const editorRef = useRef(editor);
@@ -522,6 +536,7 @@ function StudioFull() {
     setVideoQuality(snapshot.videoQuality);
     setVideoCount(snapshot.videoCount);
     setGenerateAudio(snapshot.generateAudio);
+    setAudioParams(snapshot.audioParams);
     applySessionInput(snapshot.input);
   }
   useEffect(() => {
@@ -543,22 +558,41 @@ function StudioFull() {
   const channel = resolveChannel(keys, providers.find((k) => k.alias === providerAlias), model);
   const selectedModelObj = channel.key?.models.find((m) => m.id === channel.modelId);
   const videoCaps = videoControlCaps(channel.modelId, selectedModelObj?.protocol);
+  const audioCaps = kind === 'audio' && channel.key
+    ? audioCapsOf(channel.modelId, channel.key.provider, selectedModelObj?.protocol)
+    : null;
   const imageCaps = sizeContext(providers, providers.find(item => item.alias === providerAlias), model).caps;
   // 切模型不截参考：超出新模型上限的留在输入里置灰，提交时只发前 N 张；换回模型自动恢复。
   const imageReferenceLimit = referenceImageLimit({
-    agent: composer.mode === 'agent', kind, videoMode, imageCaps, videoCaps, model,
+    agent: composer.mode === 'agent', kind, videoMode, imageCaps, videoCaps, audioCaps, model,
   });
   const overLimit = imageReferenceLimit !== null && referenceImages.length > imageReferenceLimit;
   const estimateLabel = composer.mode === 'agent' || !model ? null : studioEstimateLabel({
     key: channel.key, modelId: channel.modelId, kind, imageCaps, sizeParams, count, quality,
     referenceImages: referenceImages.length, videoCaps, videoCount, duration, videoResolution, videoRatio,
-    videoQuality, generateAudio, referenceVideos: referenceVideos.length,
+    videoQuality, generateAudio, referenceVideos: referenceVideos.length, audioParams,
   });
+  useEffect(() => {
+    if (!providerAlias || !model) return;
+    const key = providers.find(item => item.alias === providerAlias);
+    if (modelsForKind(key, kind).some(item => item.id === model)) {
+      rememberedSelection.current[kind] = { alias: providerAlias, model };
+    }
+  }, [kind, providers, providerAlias, model]);
   // 切换生成类型 / keys 加载时把 alias、model 收敛到本类模型（规则见 convergeModelSelection）：
   // 界面显示的模型就是提交的模型；复刻缺模型（model 为空）时只换 key，模型位留空。
   useEffect(() => {
     const next = convergeModelSelection(providers, kind, providerAlias, model);
     if (!next) return;
+    const remembered = rememberedSelection.current[kind];
+    if (remembered) {
+      const rememberedKey = providers.find(item => item.alias === remembered.alias);
+      if (modelsForKind(rememberedKey, kind).some(item => item.id === remembered.model)) {
+        setProviderAlias(remembered.alias);
+        setModel(remembered.model);
+        return;
+      }
+    }
     setProviderAlias(next.alias);
     setModel(next.model);
     // 仅在切换类型 / keys 加载时触发；alias / model 不入依赖，避免用户改选时被反复抢回成死循环。
@@ -585,12 +619,21 @@ function StudioFull() {
       return normalizeImageSizeParams(size.modelId, size.provider, size.baseUrl, { ...previous, ...patch }, size.caps);
     });
   }, [providers, providerAlias, model]);
+  const handleAudioParamsChange = useCallback((patch: JobParams) => {
+    setAudioParams(previous => {
+      const merged = { ...previous, ...patch };
+      if (!audioCaps) return merged;
+      return audioCaps.family === 'music'
+        ? normalizeMusicParams(audioCaps, channel.modelId, merged as Record<string, unknown>)
+        : normalizeSpeechParams(audioCaps, merged as Record<string, unknown>);
+    });
+  }, [audioCaps, channel.modelId]);
 
   const reuseParameter = (config: RoundConfig, parameter: RoundParameter) => {
     const patch = reuseRoundParameter(config, parameter, { providers, alias: providerAlias, model, kind, sizeParams });
     if (!patch) {
       if (parameter === 'model') return '该模型已不可用';
-      if ((config.kind ?? 'image') !== kind) return `切换到${config.kind === 'video' ? '视频' : '图片'}模式后可用`;
+      if ((config.kind ?? 'image') !== kind) return `切换到${config.kind === 'video' ? '视频' : config.kind === 'audio' ? '音频' : '图片'}模式后可用`;
       return '当前模型不支持';
     }
     return () => {
@@ -599,7 +642,7 @@ function StudioFull() {
         setModel(patch.model);
         setRecipeNotice(current => withoutMissingModel(current));
       }
-      if (patch.kind === 'image' || patch.kind === 'video') setKind(patch.kind);
+      if (patch.kind === 'image' || patch.kind === 'video' || patch.kind === 'audio') setKind(patch.kind);
       if (patch.sizeParams !== undefined) setSizeParams(patch.sizeParams);
       if (patch.quality !== undefined) setQuality(patch.quality);
       if (patch.count !== undefined) setCount(patch.count);
@@ -667,6 +710,7 @@ function StudioFull() {
   const handleEditAsReference = useCallback(async (path: string) => {
     const target: 'stack' | 'frame' | 'mj' = inputMode === 'agent' ? 'stack' : kind === 'video'
       ? (videoMode === 'omni' ? 'stack' : 'frame')
+      : kind === 'audio' ? 'stack'
       : imageFamily(model) === 'midjourney' ? 'mj' : 'stack';
     setClickPinned(true);
     // 纯文生视频（maxFrames=0）没有首帧槽，导进去提交时也读不到 —— 不做无效写入。
@@ -711,7 +755,7 @@ function StudioFull() {
     }
     const snapshot = shared.generation;
     const before = snapshotIfFilled();
-    if (snapshot.mode === 'image' || snapshot.mode === 'video') {
+    if (snapshot.mode === 'image' || snapshot.mode === 'video' || snapshot.mode === 'audio') {
       const draft = recipeToDraft({
         mode: snapshot.mode, model: snapshot.model_id, provider: snapshot.provider, alias: null,
         final_prompt: snapshot.prompt, draft_prompt: null, params: snapshot.params, inputs: [],
@@ -943,13 +987,17 @@ function StudioFull() {
   // 持久化供应商/模型/尺寸/张数等全部选择，切页面再回来时恢复。providerAlias 为空说明 keys 还没加载完，先不写。
   useEffect(() => {
     if (!providerAlias) return;
+    const savedAudio = rememberedSelection.current.audio;
     saveSelection({
       providerAlias, model, sizeParams, count, quality,
       kind, videoMode, duration, videoResolution, videoRatio, videoQuality, videoCount, generateAudio,
+      audioParams,
+      ...(savedAudio ? { audioProviderAlias: savedAudio.alias, audioModel: savedAudio.model } : {}),
     });
   }, [
     providerAlias, model, sizeParams, count, quality,
     kind, videoMode, duration, videoResolution, videoRatio, videoQuality, videoCount, generateAudio,
+    audioParams,
   ]);
 
   async function submissionSession(prompt: string) {
@@ -965,6 +1013,11 @@ function StudioFull() {
     const wantVideo = overrideConfig ? overrideConfig.kind === 'video' : kind === 'video';
     if (wantVideo) {
       await onSubmitVideo(prompt, overrideConfig, promptTemplate, reattachJobId, overrideFiles, requestId);
+      return;
+    }
+    const wantAudio = overrideConfig ? overrideConfig.kind === 'audio' : kind === 'audio';
+    if (wantAudio) {
+      await onSubmitAudio(prompt, overrideConfig, promptTemplate, reattachJobId, overrideFiles, requestId);
       return;
     }
     const effectiveAlias = overrideConfig?.alias ?? providerAlias;
@@ -1368,6 +1421,139 @@ function StudioFull() {
     setRounds(rs => rs.filter(r => r !== myRound));
   };
 
+  const onSubmitAudio = async (
+    prompt: string, overrideConfig?: RoundConfig, promptTemplate?: string, reattachJobId?: string,
+    overrideFiles?: SubmissionFiles, requestId?: string,
+  ) => {
+    const audioModelsOf = (k: KeyView) => (k.models ?? []).filter((m) => modelModality(m, k) === 'audio');
+    const audioKeys = providers.filter((item) => audioModelsOf(item).length > 0);
+    const selectedKey =
+      (overrideConfig?.alias ? providers.find((item) => item.alias === overrideConfig.alias) : undefined)
+      ?? audioKeys.find((item) => item.alias === providerAlias)
+      ?? audioKeys[0];
+    const selectedAudioModels = selectedKey ? audioModelsOf(selectedKey) : [];
+    const effectiveAlias = overrideConfig?.alias ?? selectedKey?.alias ?? providerAlias;
+    const effectiveModel = overrideConfig?.model
+      ?? (selectedAudioModels.some((m) => m.id === model) ? model : selectedAudioModels[0]?.id)
+      ?? model;
+    const channel = resolveChannel(keys, selectedKey, effectiveModel);
+    const effectiveProvider = channel.key?.provider ?? overrideConfig?.provider;
+    const selectedModel = selectedKey?.models.find((item) => item.id === effectiveModel);
+    const effectiveCaps = audioCapsOf(channel.modelId, effectiveProvider, selectedModel?.protocol);
+
+    setPending(true);
+    const clientRequestId = requestId ?? newStudioRequestId();
+    const submittedInput = overrideConfig ? null : editorRef.current.input;
+    let sessionId: string;
+    try {
+      sessionId = await submissionSession(prompt);
+    } catch (error) {
+      notify.error(errorText(error));
+      setPending(false);
+      return;
+    }
+
+    const maxImgs = effectiveCaps?.maxReferenceImages ?? 0;
+    const maxVids = effectiveCaps?.maxReferenceVideos ?? 0;
+    const maxAuds = effectiveCaps?.maxReferenceAudios ?? 0;
+    const files: SubmissionFiles = overrideFiles ?? {
+      images: referenceImages.slice(0, maxImgs),
+      mjRefs: EMPTY_MJ_REFS,
+      frames: null,
+      videos: referenceVideos.slice(0, maxVids),
+      audios: referenceAudios.slice(0, maxAuds),
+    };
+    const uploadsFiles = !overrideConfig || Boolean(overrideFiles);
+    const upload = (list: File[]) => list.length > 0 ? Promise.all(list.map(uploadReferenceImage)) : Promise.resolve([]);
+
+    const rawAudioParams = overrideConfig?.audioParams ?? audioParams;
+    const normalizedAudio: JobParams = effectiveCaps
+      ? (effectiveCaps.family === 'music'
+          ? normalizeMusicParams(effectiveCaps, channel.modelId, rawAudioParams as Record<string, unknown>)
+          : normalizeSpeechParams(effectiveCaps, rawAudioParams as Record<string, unknown>))
+      : { ...rawAudioParams };
+    const effectiveSourceAssetTitle = overrideConfig
+      ? overrideConfig.sourceAssetTitle
+      : promptAssetSourceTitle ?? undefined;
+
+    const baseConfig: RoundConfig = {
+      prompt,
+      kind: 'audio',
+      alias: effectiveAlias,
+      provider: effectiveProvider,
+      model: effectiveModel,
+      modelName: selectedModel?.name ?? overrideConfig?.modelName,
+      n: typeof normalizedAudio.n === 'number' ? normalizedAudio.n : 1,
+      audioParams: normalizedAudio,
+      referenceImages: uploadsFiles ? [] : overrideConfig?.referenceImages ?? [],
+      referenceVideos: uploadsFiles ? [] : overrideConfig?.referenceVideos ?? [],
+      referenceAudios: uploadsFiles ? [] : overrideConfig?.referenceAudios ?? [],
+    };
+    const startedAt = Date.now();
+    const clientKey = `local-${crypto.randomUUID()}`;
+    const placeholder = {
+      kind: 'pending' as const, sessionId, startedAt, config: baseConfig, clientKey,
+      uploading: uploadsFiles && hasFiles(files),
+    };
+    setRounds((rs) => [placeholder, ...rs]);
+    scrollToBottom();
+
+    let imgPaths: string[];
+    let vidPaths: string[];
+    let audPaths: string[];
+    try {
+      imgPaths = !uploadsFiles && overrideConfig?.referenceImages ? overrideConfig.referenceImages : await upload(files.images);
+      vidPaths = !uploadsFiles && overrideConfig?.referenceVideos ? overrideConfig.referenceVideos : await upload(files.videos);
+      audPaths = !uploadsFiles && overrideConfig?.referenceAudios ? overrideConfig.referenceAudios : await upload(files.audios);
+    } catch (e) {
+      failLocally(placeholder, baseConfig, e, { files });
+      return;
+    }
+
+    const jobParams: JobParams = {
+      ...normalizedAudio,
+      ...(imgPaths.length ? { reference_images: imgPaths } : {}),
+      ...(vidPaths.length ? { reference_videos: vidPaths } : {}),
+      ...(audPaths.length ? { reference_audios: audPaths } : {}),
+      ...(effectiveSourceAssetTitle ? { creation_asset_source_title: effectiveSourceAssetTitle } : {}),
+    };
+    const config: RoundConfig = {
+      ...baseConfig,
+      referenceImages: imgPaths,
+      referenceVideos: vidPaths,
+      referenceAudios: audPaths,
+      ...(effectiveSourceAssetTitle ? { sourceAssetTitle: effectiveSourceAssetTitle } : {}),
+    };
+    const myRound = { kind: 'pending' as const, sessionId, startedAt, config, clientKey };
+    setRounds((rs) => rs.map(r => r === placeholder ? myRound : r));
+
+    let job: Job;
+    try {
+      const body: Parameters<typeof createStudioJob>[0] = {
+        studio_agent_session_id: sessionId,
+        prompt,
+        ...(promptTemplate ? { prompt_template: promptTemplate } : {}),
+        alias: isAutoProvider({ alias: effectiveAlias }) ? undefined : effectiveAlias ?? undefined,
+        model: effectiveModel,
+        params: jobParams,
+        kind: 'audio',
+        ...(reattachJobId ? { reattach_job_id: reattachJobId } : {}),
+        client_request_id: clientRequestId,
+      };
+      job = await createStudioJob(body);
+    } catch (e) {
+      failLocally(myRound, config, e, { requestId: clientRequestId });
+      return;
+    }
+    if (submittedInput) markStudioInputSubmitted(sessionId, submittedInput);
+    setPending(false);
+    setRecipeNotice(null);
+
+    handoffs.current.set(job.job_id, { clientKey, startedAt });
+    setPersistedJobs(items => items.some(item => item.job_id === job.job_id) ? items : [job, ...items]);
+    setRounds(rs => rs.filter(r => r !== myRound));
+  };
+
   // 提交前就失败：占位卡原地变成失败卡，带着配置与客户端 id，可删、可重新编辑。分三种：
   // 上传参考失败（留下当时的文件，「再次生成」重新上传）、服务端明确拒绝（没建任务）、
   // 受理未知（回包途中断开，任务可能已建）——最后一种不给「再次生成」，先按请求 ID 核对。
@@ -1500,8 +1686,8 @@ function StudioFull() {
           onShareResult={(jobId, index, path, config) => setShareRequest({
             source: { kind: 'job_output', job_id: jobId, output_index: index },
             defaultTitle: assetTitleFromPrompt(displaySubjectPrompt(config.prompt)),
-            // 对话框只把 previewUrl 渲染成 <img>：视频结果不传。
-            ...(config.kind === 'video' ? {} : { previewUrl: galleryMediaUrl(path) }),
+            // 对话框只把 previewUrl 渲染成 <img>：视频 / 音频结果不传。
+            ...(config.kind === 'video' || config.kind === 'audio' ? {} : { previewUrl: galleryMediaUrl(path) }),
           })}
           onSavePromptAsset={(config) => {
             setOpenLibrary(false);
@@ -1750,6 +1936,9 @@ function StudioFull() {
           onReferenceAudiosChange={setReferenceAudios}
           videoFrames={videoFrames}
           onVideoFramesChange={setVideoFrames}
+          audioCaps={audioCaps}
+          audioParams={audioParams}
+          onAudioParamsChange={handleAudioParamsChange}
         />
           </div>
         </div>
@@ -1942,6 +2131,7 @@ function StudioFull() {
     const slots = referenceSlots.current;
     return routeStudioMediaAsset(mime, {
       kind, videoMode, model, videoCaps: kind === 'video' ? videoCaps : null,
+      audioCaps: kind === 'audio' ? audioCaps : null,
       maxImageReferences: sizeContext(providers, providers.find(item => item.alias === providerAlias), model).caps.maxRefImages,
       counts: empty ? { images: 0, mj: 0, videos: 0, audios: 0 } : {
         images: slots.referenceImages.length, mj: slots.mjRefs.image.length,
@@ -2056,6 +2246,8 @@ function StudioFull() {
       if (config.n) setVideoCount(clampImageCount(config.n));
       setVideoMode(omni ? 'omni' : 'firstlast');
       setGenerateAudio(!!config.generateAudio);
+    } else if (targetKind === 'audio') {
+      setAudioParams(config.audioParams ?? {});
     } else {
       setSizeParams({ workflow_inputs: config.workflowInputs, size_mode: config.sizeMode ?? 'ratio', size: config.size, ratio: config.ratio, resolution: config.resolution, ...(config.sizeMode === 'custom' ? { custom_size: config.size } : {}), complexity: config.complexity, output_format: config.output_format, frame_count: config.frame_count, frame_duration_ms: config.frame_duration_ms, background: config.background });
       if (config.n) setCount(clampImageCount(config.n));
@@ -2078,6 +2270,10 @@ function StudioFull() {
       } else {
         setVideoFrames({ first: refs.images[0] ?? null, last: refs.images[1] ?? null });
       }
+    } else if (targetKind === 'audio') {
+      setReferenceImages(refs.images);
+      setReferenceVideos(refs.videos);
+      setReferenceAudios(refs.audios);
     } else {
       const routed = routeReusedImageFiles(config.model, config.model, {
         image: refs.images,
@@ -2108,6 +2304,22 @@ function StudioFull() {
   function regenerateHint(config: RoundConfig): string {
     const name = config.provider === 'chatgpt' ? 'GPT Image' : modelDisplayName({ id: config.model, name: config.modelName });
     const channel = resolveChannel(keys, providers.find(item => item.alias === config.alias), config.model);
+    if (config.kind === 'audio') {
+      const selectedModel = channel.key?.models.find(item => item.id === channel.modelId);
+      const unitPrice = channel.key
+        ? audioUnitPriceLabel({
+            provider: {
+              provider: channel.key.provider,
+              baseUrl: channel.key.base_url,
+              billingGroup: channel.key.billing_group,
+            },
+            model: { id: channel.modelId, protocol: selectedModel?.protocol },
+            audioTask: typeof config.audioParams?.audio_task === 'string' ? config.audioParams.audio_task : undefined,
+            hasReferenceVideo: (config.referenceVideos?.length ?? 0) > 0,
+          })
+        : null;
+      return unitPrice ? `${name} · ${unitPrice}` : name;
+    }
     const cost = channel.key && config.sizeMode !== 'auto'
       ? estimateGenerationCostForSubmission(channel.key, channel.modelId, config.kind === 'video' ? 'video' : 'image', configCostParams(config))
       : null;
@@ -2128,7 +2340,7 @@ function StudioFull() {
     setPersistedJobs(jobs => single
       ? jobs.map(item => item.job_id === jobId ? { ...item, output_paths: item.output_paths.filter(output => output !== path) } : item)
       : jobs.filter(item => item.job_id !== jobId));
-    notify.undo(single ? (job?.kind === 'video' ? '已删除这条视频' : '已删除这张图') : '已删除这一轮', () => {
+    notify.undo(single ? (job?.kind === 'video' ? '已删除这条视频' : job?.kind === 'audio' ? '已删除这条音频' : '已删除这张图') : '已删除这一轮', () => {
       void restoreTrash(trashId)
         .then(() => refreshPersistedJobs())
         .catch(error => notify.error(errorText(error)));

@@ -47,6 +47,7 @@ const catalog: CatalogEntry[] = [
   { key: 'seedance-2.0-mini', name: 'Seedance 2.0 Mini', brand: 'bytedance', description: '轻量 Seedance，适合快速出草稿。', match: /^(doubao-)?seedance-2[.-]0-mini(-\d+)?$/ },
   { key: 'happyhorse-1.0', name: 'HappyHorse 1.0', brand: 'alibaba', description: '较早的 HappyHorse 版本。', match: /^happyhorse-1\.0(-.*)?$/ },
   // Speech. `-hd` is stripped as a size variant before matching, so the HD id lands on the base pattern.
+  { key: 'seed-audio-1.5', name: 'Seed Audio 1.5', brand: 'bytedance', description: '对白、音效、配乐一次生成，最长 6 分钟，可拆分音轨。', match: /^(doubao-|dola-)?seed-audio-1[.-]5(-\d+)?$/ },
   { key: 'minimax-speech-2.8-turbo', name: 'MiniMax Speech 2.8 Turbo', brand: 'minimax', description: '快速、低价的语音，中文音色多。', match: /^minimax-speech-2[.-]8-turbo$/ },
   { key: 'minimax-speech-2.8-hd', name: 'MiniMax Speech 2.8 HD', brand: 'minimax', description: '表现力最强的 MiniMax 语音，支持停顿和叹气标记。', match: /^minimax-speech-2[.-]8$/ },
   { key: 'seed-tts-2.0', name: 'Seed TTS 2.0', brand: 'bytedance', description: '豆包语音，中文音色和方言表现力强。', match: /^(doubao-)?seed-tts-2[.-]0$/ },

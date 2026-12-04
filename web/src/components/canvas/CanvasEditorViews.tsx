@@ -113,7 +113,7 @@ import {
 import { formatCanvasBytes, formatCanvasImageInfo } from '@/components/canvas/canvasMediaFormatting';
 import { useGenerationEstimate } from '@/lib/useGenerationEstimate';
 import { localComfyUrl, useComfyStatus } from '@/lib/useComfyStatus';
-import { formatGenerationCost } from '@/lib/generationCost';
+import { audioUnitPriceLabel, formatGenerationCost } from '@/lib/generationCost';
 import { CANVAS_SAVE_ASSET_TEXT, CANVAS_SHARE_TEXT, IMAGE_TOOLBAR_INLINE_LIMIT, orderedCanvasImageTools } from '@/components/canvas/canvasImageToolbar';
 import { CanvasSmartUpscalePopover } from '@/components/canvas/CanvasSmartUpscalePopover';
 import { SMART_UPSCALE_TARGETS, smartUpscaleAspectSupported } from '@/lib/smartUpscale';
@@ -2559,6 +2559,21 @@ export function CanvasGenerationComposer({
   const panelLabel = `${modeLabel}设置`;
   const mentionReferences = context.mentionReferencesByNodeId.get(node.id)
     ?? EMPTY_CANVAS_MENTION_REFERENCES;
+  const audioDubbing = draft.mode === 'audio' && draft.params.audio_task === 'dub';
+  const audioHasVideoReference = draft.mode === 'audio'
+    && mentionReferences.some(reference => reference.kind === 'video');
+  const audioUnitPrice = draft.mode === 'audio' && channel
+    ? audioUnitPriceLabel({
+        provider: {
+          provider: channel.key.provider,
+          baseUrl: channel.key.base_url,
+          billingGroup: channel.key.billing_group,
+        },
+        model: { id: channel.model.id, protocol: channel.model.protocol },
+        audioTask: typeof draft.params.audio_task === 'string' ? draft.params.audio_task : undefined,
+        hasReferenceVideo: audioHasVideoReference,
+      })
+    : null;
   // 提示词摘要态 / 展开态（飙哥 2026-09-14）：已有内容时默认只露 3 行，点提示词或「展开」进编辑态；
   // 面板外点一下或 Esc 收回。收起由明确动作触发，不挂 blur——切窗口 / 输入法候选框夺焦都会误收。
   const panelRef = useRef<HTMLElement>(null);
@@ -2637,7 +2652,8 @@ export function CanvasGenerationComposer({
     alias: selectedKey?.alias ?? draft.alias,
     modelSelected: Boolean(selectedModel),
     prompt: draft.prompt,
-    allowEmptyPrompt: selectedModel?.workflow_inputs != null && !selectedModel.workflow_inputs.some(input => input.type === 'prompt'),
+    allowEmptyPrompt: (selectedModel?.workflow_inputs != null && !selectedModel.workflow_inputs.some(input => input.type === 'prompt'))
+      || audioDubbing,
     connectedInputCount: mentionReferences.length,
   });
   const workflowWithoutPrompt = selectedModel?.workflow_inputs != null
@@ -2840,7 +2856,13 @@ export function CanvasGenerationComposer({
           : draft.mode === 'audio'
             ? audioCaps?.family === 'music'
               ? '描述风格、情绪、乐器，输入 @ 引用已连接内容'
-              : '输入需要朗读的文本，输入 @ 引用已连接内容'
+              : draft.params.audio_task === 'dub'
+                ? '翻配不需要提示词'
+                : draft.params.audio_task === 'separate'
+                  ? '描述怎么分轨，例如人声一轨、背景音乐一轨'
+                  : audioCaps?.tasks.includes('separate')
+                    ? '写清台词、说话人、音效与配乐，输入 @ 引用已连接内容'
+                    : '输入需要朗读的文本，输入 @ 引用已连接内容'
             : draft.mode === 'text'
               ? '描述要创作的文案、脚本或内容，输入 @ 引用已连接内容'
               : '描述任何你想要生成的内容，输入 @ 引用已连接内容'}
@@ -3029,6 +3051,7 @@ export function CanvasGenerationComposer({
           <CanvasAudioSettings
             caps={audioCaps}
             params={draft.params}
+            hasVideoReference={audioHasVideoReference}
             onPatch={patch => updateDraftWithHistory(current => ({
               ...current,
               params: normalizeCanvasAudioParams(
@@ -3055,8 +3078,10 @@ export function CanvasGenerationComposer({
               ComfyUI 未启动
             </Button>
           </Hint>
-        ) : !running && estimate != null && (
+        ) : !running && estimate != null ? (
           <span className="shrink-0 text-xs tabular-nums text-muted-foreground">约 {formatGenerationCost(estimate)}</span>
+        ) : !running && audioUnitPrice && (
+          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{audioUnitPrice}</span>
         )}
         {/* 开始 ↔ 停止同一个按钮壳：底色随状态过渡，图标原位换态，不整块换一个按钮。 */}
         {running && !activeJob ? null : (

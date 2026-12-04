@@ -18,7 +18,7 @@ from character_workflow.lib.canvas_projects import (
     _ACCEPTED_MIMES, _sniff_media_mime, read_canvas_document, resolve_canvas_media, upload_max_bytes,
 )
 from character_workflow.lib.team_library_share import _media_filename
-from viewer_server.history_routes import OutputRef, _lookup, output_title
+from viewer_server.history_routes import OutputRef, _lookup, output_kind, output_title
 from viewer_server.routes import _read_gallery_hidden_state
 
 router = APIRouter(prefix="/api/library")
@@ -139,7 +139,11 @@ def from_history(owner: Key, ref: OutputRef):
 
 def _history_source(ref):
     job, path = _lookup(ref, *map(set, _read_gallery_hidden_state()))
-    return output_title(job, ref.output_index, path), path.read_bytes(), job.kind, path.suffix.lower(), {"kind": "history", **ref.model_dump()}
+    from character_workflow.lib.jobs import output_slots
+    index = (ref.output_index if job.namespace == "canvas" else
+             next(index for index, (slot, _) in enumerate(output_slots(job)) if slot == ref.output_index))
+    return (output_title(job, ref.output_index, path), path.read_bytes(), output_kind(job, index),
+            path.suffix.lower(), {"kind": "history", **ref.model_dump()})
 
 
 @router.post("/{owner}/canvas")

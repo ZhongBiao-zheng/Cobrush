@@ -11,7 +11,7 @@ import { Switch } from '@/components/ui/switch';
 import { SwapLabel } from '@/components/ui/swap-label';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Hint } from '@/components/ui/tooltip';
-import { audioCapsOf } from '@/lib/audioCaps';
+import { audioCapsOf, audioPriceUnitLabel } from '@/lib/audioCaps';
 import { errorText } from '@/lib/errorText';
 import { formatGenerationCost } from '@/lib/generationCost';
 import { useImeGuard } from '@/lib/ime';
@@ -159,7 +159,7 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
     const price = prices[`${alias}:${id}`];
     if (price != null) {
       const unit = entry?.tab === 'image' ? '/张' : entry?.tab === 'audio'
-        ? (audioCapsOf(id, provider.provider, model?.protocol ?? entry.remote?.protocol)?.family === 'music' ? '/首' : '/千字') : '/次';
+        ? audioPriceUnitLabel(audioCapsOf(id, provider.provider, model?.protocol ?? entry.remote?.protocol)) : '/次';
       return <span className="text-muted-foreground">{formatGenerationCost(price)}{unit}</span>;
     }
     return model && (model.unpriced || price === null) ? <Unpriced /> : null;

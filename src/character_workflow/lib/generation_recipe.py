@@ -51,6 +51,7 @@ RECIPE_PARAM_EXCLUDE = frozenset({
     # 费用
     "estimated_cost_cny", "actual_cost_cny",
     # 运行后回写
+    "audio_tracks", "output_roles", "billed_duration_ms",
     "warnings", "requested_size", "actual_size", "provider_task_protocol",
     "provider_task_ids", "video_submission_attempts", "layer_decomposition_result", "mj_flags",
     "jimeng_quote_id", "jimeng_cli", "jimeng_credits", "comfyui_resume", "evolink_state", "jimeng_state", "gateway_idempotency_key", "gateway_request_fingerprint", "gateway_unconfirmed", "gateway_reattach_of", "gateway_cancel_pending", "gateway_settlement", "gateway_charged_on",
@@ -180,13 +181,13 @@ def _read_studio_job(job_id: str) -> Job:
         raise RecipeSourceNotFound(job_id) from error
 
 
-def _job_output(job: Job, output_index: int) -> Path:
+def _job_output(job: Job, output_index: int, *, include_audio: bool = False) -> Path:
     # R6：只收 Studio、已完成、图片 / 视频的 job。
     if job.namespace != "studio":
         raise RecipeSourceError("not_shareable", "只有 Studio 记录可以分享")
     if job.status not in _SOURCE_STATUSES:
         raise RecipeSourceError("not_shareable", "只有已完成的记录可以分享")
-    if job.kind not in _SOURCE_KINDS:
+    if job.kind not in _SOURCE_KINDS and not (include_audio and job.kind == JobKind.AUDIO):
         raise RecipeSourceError("not_shareable", "只有图片与视频结果可以分享")
     if not 0 <= output_index < len(job.output_paths):
         raise RecipeSourceError("not_shareable", "这条记录没有这张结果")

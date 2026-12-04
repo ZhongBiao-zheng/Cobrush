@@ -154,7 +154,7 @@ describe('canvas connection policy', () => {
     const doc = document([node('t', 'text'), node('i', 'image'), node('v', 'video'), node('a', 'audio'),
       node('p', 'plugin'), { ...node('c', 'image'), type: 'compare', data: {} }]);
     expect([...canvasUpstreamNodeTypesForTarget(doc, 'i')]).toEqual(['text', 'image']);
-    expect([...canvasUpstreamNodeTypesForTarget(doc, 'a')]).toEqual(['text']);
+    expect([...canvasUpstreamNodeTypesForTarget(doc, 'a')]).toEqual(['text', 'image', 'video', 'audio']);
     for (const id of ['v', 't']) expect([...canvasUpstreamNodeTypesForTarget(doc, id)]).toEqual(['text', 'image', 'video', 'audio']);
     expect([...canvasUpstreamNodeTypesForTarget(doc, 'c')]).toEqual(['image']);
     expect(canvasUpstreamNodeTypesForTarget(doc, 'p').size).toBe(0);

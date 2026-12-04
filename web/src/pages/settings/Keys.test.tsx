@@ -274,8 +274,15 @@ describe('KeyForm', () => {
       base_url: 'https://ark.cn-beijing.volces.com/api/v3',
       access_key: 'ark-test',
       homepage_url: 'https://www.volcengine.com',
-      modalities: ['image', 'llm'],
+      modalities: ['image', 'audio', 'llm'],
       notes: '',
+    });
+    expect(body.models).toContainEqual({
+      name: 'Seed Audio 1.5',
+      id: 'doubao-seed-audio-1-5-261128',
+      modality: 'audio',
+      protocol: 'ark-audio',
+      input_modalities: [],
     });
     expect(body.models).toContainEqual({
       name: '豆包 Seed 1.8',
@@ -405,6 +412,7 @@ describe('KeyForm', () => {
     render(<KeyForm onCreated={() => {}} onCancel={() => {}} />);
     await chooseOption(screen.getByLabelText('供应商选择'), /^Volcengine Ark ·/);
     fireEvent.change(screen.getByLabelText('密钥'), { target: { value: 'ark-test' } });
+    fireEvent.click(screen.getByRole('button', { name: '删除模型 3' }));
     fireEvent.click(screen.getByRole('button', { name: '删除模型 2' }));
     fireEvent.change(screen.getByLabelText('模型名称 1'), { target: { value: '图片 5.0 Lite' } });
     fireEvent.change(screen.getByLabelText('模型 ID 1'), { target: { value: 'doubao-seedream-5-0-260128' } });

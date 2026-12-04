@@ -23,7 +23,7 @@ from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 
 import requests
 
-from character_workflow.lib import keys
+from character_workflow.lib import keys, outbound_guard
 from character_workflow.lib.callers import task_submission
 from character_workflow.lib.callers.image_output import write_image
 
@@ -33,7 +33,6 @@ _INPUT_LIMIT = 20 * 1024 * 1024
 _OUTPUT_LIMIT = 50 * 1024 * 1024
 _TRIES = 3
 _IMAGE_HEADERS = {"User-Agent": "Mozilla/5.0", "Accept": "image/*"}
-_FAKE_IP_NETWORK = ipaddress.ip_network("198.18.0.0/15")
 # EvoLink's observed MJ output host. Only authenticated vendor HTTPS may use Clash Fake-IP.
 _VENDOR_IMAGE_HOSTS = {"openapi-youchuan.oss-cn-shanghai.aliyuncs.com"}
 _FORMATS = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp", "GIF": "image/gif"}
@@ -134,7 +133,7 @@ def _get_public_image(url: str, *, address_index: int = 0):
         hostname in _VENDOR_IMAGE_HOSTS or hostname.endswith(".evolink.ai")
     )
     if not addresses or any(ip.is_multicast or (not ip.is_global and not (
-        vendor_https and ip in _FAKE_IP_NETWORK
+        vendor_https and outbound_guard.is_fake_ip(ip)
     )) for ip in addresses):
         raise EvoLinkError("EvoLink 图片地址不能指向本机或私有网络")
     # Rotate validated addresses within the caller's bounded retry budget (IPv6/IPv4).

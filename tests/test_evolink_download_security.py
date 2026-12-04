@@ -128,3 +128,23 @@ def test_only_authenticated_vendor_https_accepts_fake_ip_dns(monkeypatch, url, a
     else:
         with pytest.raises(evolink.EvoLinkError):
             evolink._download(url)
+
+
+def test_vendor_https_accepts_the_v6_fake_ip_too(monkeypatch):
+    # mihomo 开 IPv6 时同一域名同时解析出 v4、v6 两个 Fake-IP，两段都要认。
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *_args, **_kwargs: [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("198.18.0.9", 443)),
+        (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("fdfe:dcba:9876::9", 443, 0, 0)),
+    ])
+    sent = []
+
+    def send(self, request, **_kwargs):
+        sent.append(request.url)
+        response = requests.Response()
+        response.status_code = 200
+        response.raw = io.BytesIO(b"image-content")
+        return response
+
+    monkeypatch.setattr(requests.Session, "send", send)
+    assert evolink._download("https://files.evolink.ai/a.png") == b"image-content"
+    assert sent

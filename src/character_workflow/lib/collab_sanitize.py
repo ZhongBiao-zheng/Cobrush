@@ -12,7 +12,8 @@ from character_workflow.lib.comfyui_schema import WorkflowInput
 _PUBLIC_FIELDS = frozenset("""
     size size_mode custom_size steps cfg_scale n seed ratio resolution quality background
     complexity output_format frame_count frame_duration_ms duration mode frame_mode generate_audio
-    watermark temperature max_tokens reasoning_effort voice speed response_format instructions
+    watermark temperature max_tokens reasoning_effort voice speed response_format instructions audio_task
+    loudness pitch subtitles dub_language dub_video output_roles audio_tracks billed_duration_ms
     lyrics instrumental angle_horizontal angle_pitch angle_distance angle_wide
     requested_size actual_size layer_decomposition layer_max_images bot_type mj_version
     mj_stylize mj_chaos mj_weird mj_seed mj_no mj_tile mj_style_raw mj_hd mj_iw mj_sref_code mj_profile
@@ -27,10 +28,22 @@ def frozen_params(params: dict) -> dict:
         raise ValueError("生成参数必须是对象")
     result = {
         key: value for key, value in params.items()
-        if key in _PUBLIC_FIELDS and isinstance(value, (str, int, float))
+        if key in _PUBLIC_FIELDS and key not in {"output_roles", "audio_tracks"} and isinstance(value, (str, int, float))
         and not (isinstance(value, float) and not math.isfinite(value))
         and not (isinstance(value, str) and _PRIVATE_VALUE.search(value))
     }
+    roles = params.get("output_roles")
+    if isinstance(roles, list) and all(isinstance(role, str) and role in
+                                      {"audio", "video", "subtitle", "subtitle_source"} for role in roles):
+        result["output_roles"] = roles
+    tracks = params.get("audio_tracks")
+    if isinstance(tracks, list) and len(tracks) <= 6:
+        result["audio_tracks"] = [
+            {field: value[:limit] if isinstance(value := track.get(field), str) and
+             not (_PRIVATE_VALUE.search(value) or _SENSITIVE_TEXT.search(value)) else ""
+             for field, limit in (("type", 32), ("description", 200))}
+            for track in tracks if isinstance(track, dict)
+        ]
     controls = params.get("workflow_inputs")
     if isinstance(controls, dict):
         values = {
@@ -76,7 +89,8 @@ def _workflow_inputs(alias: str, model_id: str):
 
 def draft_public_params(params: dict, alias: str | None, model_id: str, lookup=_workflow_inputs) -> dict:
     declarations = lookup(alias, model_id) if alias and params.get("workflow_inputs") else None
-    return public_params(params, declarations)
+    return {key: value for key, value in public_params(params, declarations).items()
+            if key not in {"output_roles", "audio_tracks", "billed_duration_ms"}}
 
 
 _NODE_FIELDS = frozenset("""

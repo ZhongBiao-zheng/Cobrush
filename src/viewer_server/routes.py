@@ -237,6 +237,7 @@ def post_prompt(job_id: str, patch: WebEditableJobPatch) -> dict:
                 # mask_image / markup_image 同理只由服务端写。
                 for owned in (
                     "provider_task_protocol", "provider_task_ids", "video_submission_attempts",
+                    "output_roles", "audio_tracks", "billed_duration_ms",
                     "mask_image", "markup_image", "image_edit", "mj_protocol", "mj_submission_ids", "mj_submit_uncertain",
                     "jimeng_quote_id", "jimeng_cli", "jimeng_credits", "comfyui_resume", "evolink_state", "jimeng_state", "edit_inputs", "edit_prompt",
                     "route_id", "route_order", "route_tried",
@@ -323,7 +324,7 @@ def get_raw_image(path: str, job_id: str | None = None) -> FileResponse:
         }
         if str(target) not in normalized_whitelist:
             raise HTTPException(403, detail="读图被拒：这个路径不在该 job 登记的产物列表里")
-        return FileResponse(str(target))
+        return FileResponse(str(target), media_type="application/x-subrip" if target.suffix.lower() == ".srt" else None)
     uploads_dir = (_runtime() / "uploads").resolve()
     if not target.is_relative_to(uploads_dir) or target == uploads_dir:
         raise HTTPException(403, detail="读图被拒：不带 job_id 只能读取刚上传的参考文件")
@@ -1806,6 +1807,16 @@ def _audio_protocol(item: dict) -> str | None:
     return None
 
 
+def _ark_audio_protocol(base_url: str | None, model_id: str) -> str | None:
+    """火山方舟 /models 不给协议标注：Seed Audio 走方舟音频生成接口（ark-audio）。
+
+    只认方舟主机——中转站挂同名模型时请求体未必相同，不能套用。
+    """
+    host = (urlsplit(base_url or "").hostname or "").lower()
+    on_ark = host == "volces.com" or host.endswith(".volces.com")
+    return "ark-audio" if on_ark and _id_hits(model_id, ("seed-audio",)) else None
+
+
 def _declared_unknown_protocol(item: dict) -> str | None:
     """保留 unknown 模型的显式协议，让手动标模态后 caller 仍能诚实拒绝错端点。"""
     protocols = [str(p).lower() for p in (item.get("supported_protocols") or [])]
@@ -2128,7 +2139,7 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
                         else detect.endpoint_protocol(item.get("supported_endpoint_types"))
                         or _text_protocol(item))
         elif modality == "audio":
-            protocol = _audio_protocol(item)
+            protocol = _audio_protocol(item) or _ark_audio_protocol(base_url, mid)
         else:
             protocol = _declared_unknown_protocol(item)
         if protocol == keys.RETIRED_PROTOCOL:
@@ -2494,17 +2505,21 @@ def _prepare_user_job(
     from character_workflow.lib.prompt_variables import resolve_prompt_variables
 
     try:
-        prompt = (
-            resolve_prompt_variables(body.prompt_template)
-            if body.prompt_template is not None else body.prompt
-        )
+        if body.kind == JobKind.AUDIO and body.params.audio_task == "dub":
+            prompt = ""
+        else:
+            prompt = (resolve_prompt_variables(body.prompt_template)
+                      if body.prompt_template is not None else body.prompt)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
-    if body.kind not in {JobKind.IMAGE, JobKind.VIDEO}:
-        raise HTTPException(422, detail="创作台目前只接受图片或视频任务")
+    if body.kind not in {JobKind.IMAGE, JobKind.VIDEO, JobKind.AUDIO}:
+        raise HTTPException(422, detail="创作台只接受图片、视频或音频任务")
     params = body.params.model_copy(deep=True)
     # Provider task handles are runner-owned.  A Studio create request always represents a new
     # order and may not attach itself to an arbitrary existing Tuzi task.
+    params.output_roles = None
+    params.audio_tracks = None
+    params.billed_duration_ms = None
     params.provider_task_protocol = None
     params.provider_task_ids = None
     params.video_submission_attempts = None
@@ -2549,6 +2564,27 @@ def _prepare_user_job(
             raise HTTPException(status_code=422, detail=str(error)) from None
         model_id = model_spec.id
     alias = key_row.alias
+    if body.kind == JobKind.AUDIO:
+        from character_workflow.lib.audio_caps import audio_caps, audio_submission_params
+
+        spec = next((m for m in key_row.active_models if m.id == model_id), None)
+        if spec is None or keys.model_modality(spec, key_row) != "audio":
+            raise HTTPException(422, "所选模型不是音频模型")
+        references = {name: getattr(params, name) or [] for name in
+                      ("reference_audios", "reference_images", "reference_videos")}
+        uploads = (_runtime() / "uploads").resolve()
+        try:
+            if any(not data_root_file(path).is_relative_to(uploads)
+                   for paths in references.values() for path in paths):
+                raise ValueError("参考素材必须来自上传目录")
+            normalized = audio_submission_params(
+                audio_caps(key_row, spec), model_id, prompt, params.model_dump(exclude_none=True),
+                params.n if params.n is not None else 1, audio=len(references["reference_audios"]),
+                image=len(references["reference_images"]), video=len(references["reference_videos"]),
+            )
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        params = JobParams(**normalized, **references)
     if body.reattach_job_id and key_row.provider == "atelier":
         from character_workflow.lib.jobs import gateway_reattach_params
 
@@ -2568,7 +2604,7 @@ def _prepare_user_job(
             validate_values(model_spec.workflow_inputs, params.workflow_inputs or {})
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
-    if not prompt.strip() and not (
+    if not prompt.strip() and not (body.kind == JobKind.AUDIO and params.audio_task == "dub") and not (
         model_spec is not None and model_spec.workflow_inputs is not None
         and not any(item.type == "prompt" for item in model_spec.workflow_inputs)
     ):
@@ -4369,7 +4405,7 @@ def create_studio_job(body: _StudioJobCreate, background: BackgroundTasks) -> di
 
     Skips pending_confirm — UI submit is the explicit user consent.
     Output will be written to <data_root>/studio/<job_id>/ when run.
-    Both IMAGE and VIDEO kinds are accepted; only IMAGE enforces params.n ∈ [1, 4].
+    Supports image, video and audio generation.
 
     The runner is fired via BackgroundTasks so the response returns immediately;
     the UI then polls /api/jobs/<id> to observe status transitions.

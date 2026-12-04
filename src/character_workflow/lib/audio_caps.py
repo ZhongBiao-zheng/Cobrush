@@ -41,6 +41,15 @@ class AudioCaps:
     max_count: int
     max_lyrics_chars: int
     no_instrumental_models: tuple[str, ...]
+    tasks: tuple[str, ...]
+    max_reference_audios: int
+    max_reference_images: int
+    max_reference_videos: int
+    loudness: tuple[int, int] | None
+    pitch: tuple[int, int] | None
+    subtitles: bool
+    dub_languages: tuple[str, ...]
+    price_unit: Literal["1000_chars", "song", "minute"]
 
 
 def _caps(protocol: str, raw: dict[str, Any]) -> AudioCaps:
@@ -60,6 +69,15 @@ def _caps(protocol: str, raw: dict[str, Any]) -> AudioCaps:
         max_count=int(raw.get("max_count", 1)),
         max_lyrics_chars=int(raw.get("max_lyrics_chars", 0)),
         no_instrumental_models=tuple(raw.get("no_instrumental_models") or []),
+        tasks=tuple(raw.get("tasks", ["generate"])),
+        max_reference_audios=raw.get("max_reference_audios", 0),
+        max_reference_images=raw.get("max_reference_images", 0),
+        max_reference_videos=raw.get("max_reference_videos", 0),
+        loudness=tuple(raw["loudness"]) if "loudness" in raw else None,
+        pitch=tuple(raw["pitch"]) if "pitch" in raw else None,
+        subtitles=raw.get("subtitles", False),
+        dub_languages=tuple(raw.get("dub_languages", [])),
+        price_unit=raw.get("price_unit", "song" if raw["family"] == "music" else "1000_chars"),
     )
 
 
@@ -129,10 +147,76 @@ def normalize_speech_params(caps: AudioCaps, params: dict[str, Any]) -> dict[str
         speed = 1.0
     speed = round(max(caps.speed_min, min(caps.speed_max, speed)), 2)
     normalized: dict[str, Any] = {"voice": voice, "response_format": response_format, "speed": speed}
+    task = params.get("audio_task")
+    if task in caps.tasks and task != "generate":
+        normalized = {"response_format": response_format, "audio_task": task}
+    else:
+        task = "generate"
+        for field in ("loudness", "pitch"):
+            limits = getattr(caps, field)
+            if limits and params.get(field) is not None:
+                try:
+                    value = float(params[field])
+                except (ValueError, TypeError):
+                    continue
+                if math.isfinite(value):
+                    normalized[field] = math.floor(max(limits[0], min(limits[1], value)) + 0.5)
+    if task != "separate" and caps.subtitles:
+        for field in ("subtitles", "dub_video"):
+            if isinstance(params.get(field), bool):
+                normalized[field] = params[field]
+    if task == "dub" and params.get("dub_language") in caps.dub_languages:
+        normalized["dub_language"] = params["dub_language"]
     instructions = str(params.get("instructions") or "").strip()
     if caps.instructions and instructions:
         normalized["instructions"] = instructions
     return normalized
+
+
+def validate_audio_inputs(caps: AudioCaps | None, *, task: str | None, voice: str | None,
+                          audio: int, image: int, video: int, dub_language: str | None) -> None:
+    if task is not None and task not in (caps.tasks if caps else ("generate",)):
+        raise ValueError("当前音频模型不支持该任务")
+    if not caps or not (caps.max_reference_audios or caps.max_reference_images):
+        if audio or image or video:
+            raise ValueError("当前音频生成只支持文本输入")
+        return
+    has_voice = bool((voice or "").strip())
+    if task == "separate" and (audio != 1 or image or video or has_voice):
+        raise ValueError("分轨需要连入 1 段音频")
+    if task == "dub":
+        if video != 1:
+            raise ValueError("翻配需要连入 1 段视频")
+        if audio or image or has_voice:
+            raise ValueError("翻配不能连入音频或图片")
+        if dub_language not in caps.dub_languages:
+            raise ValueError("请选择翻配语言")
+    if video > caps.max_reference_videos:
+        raise ValueError("最多参考 1 段视频")
+    if audio + has_voice > caps.max_reference_audios:
+        raise ValueError("最多参考 6 段音频（含音色）")
+    if image > caps.max_reference_images:
+        raise ValueError(f"最多参考 {caps.max_reference_images} 张图片")
+    if (audio or video or has_voice) and image:
+        raise ValueError("参考图片不能与参考音频或视频同时使用")
+
+
+def audio_submission_params(caps: AudioCaps | None, model: str, prompt: str, params: dict,
+                            count: int, *, audio: int, image: int, video: int) -> dict:
+    if caps is None:
+        raise ValueError("当前音频模型没有可用的生成协议")
+    task = params.get("audio_task")
+    validate_audio_inputs(caps, task=task, voice=params.get("voice"), dub_language=params.get("dub_language"),
+                          audio=audio, image=image, video=video)
+    if task != "dub" and not prompt.strip():
+        raise ValueError("生成提示词不能为空")
+    if task != "dub" and len(prompt.strip()) > caps.max_chars:
+        raise ValueError(f"提示词不能超过 {caps.max_chars} 字")
+    if not 1 <= count <= caps.max_count:
+        raise ValueError(f"音频一次最多生成 {caps.max_count} 条")
+    if caps.family == "music":
+        return normalize_music_params(caps, model, {**params, "n": count})
+    return normalize_speech_params(caps, params)
 
 
 def supports_instrumental(caps: AudioCaps, model_id: str) -> bool:

@@ -279,6 +279,24 @@ def test_models_preview_maps_vendor_speech_protocols(tmp_path, monkeypatch):
     assert (by_id["yc-song-4.0"]["modality"], by_id["yc-song-4.0"]["protocol"]) == ("audio", "yinchao-song")
 
 
+def test_models_preview_maps_seed_audio_on_ark_only(tmp_path, monkeypatch):
+    """方舟 /models 不标协议，Seed Audio 也不能被 doubao-seed- 前缀认成对话模型。"""
+    from tests.local_client import LocalTestClient as TestClient
+    from tests.test_keys_api import _preview_with_upstream
+    from viewer_server.server_app import build_app
+
+    monkeypatch.setenv("GAME_ATELIER_DATA_ROOT", str(tmp_path))
+    client = TestClient(base_url="http://127.0.0.1", app=build_app())
+    rows = [{"id": "doubao-seed-audio-1-5-261128"}]
+    ark = _preview_with_upstream(client, rows, provider="seedream",
+                                 base_url="https://ark.cn-beijing.volces.com/api/v3").json()["models"]
+    relay = _preview_with_upstream(client, rows).json()["models"]
+
+    assert [(m["modality"], m["protocol"]) for m in ark] == [("audio", "ark-audio")]
+    # 中转站上的同名模型请求体未必相同：只标模态，不套方舟协议。
+    assert [(m["modality"], m["protocol"]) for m in relay] == [("audio", None)]
+
+
 # ---- 用量 -----------------------------------------------------------------------------------
 
 

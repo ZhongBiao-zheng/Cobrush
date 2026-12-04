@@ -1,5 +1,6 @@
 import { MAX_MJ_REFS_PER_SLOT } from '@/components/studio/MjReferenceSlots';
 import { MAX_REF_IMAGES } from '@/components/studio/VideoReferenceAssets';
+import type { AudioCaps } from '@/lib/audioCaps';
 import { imageFamily } from '@/lib/modelFamily';
 import { maxReferenceImages } from '@/lib/referenceLimits';
 import { videoReferenceLimits, type VideoControlCaps, type VideoMode } from '@/lib/videoControlCaps';
@@ -14,12 +15,18 @@ export interface StudioMediaSlots {
   model: string;
   maxImageReferences?: number;
   videoCaps: VideoControlCaps | null;
+  audioCaps?: AudioCaps | null;
   counts: { images: number; mj: number; videos: number; audios: number };
 }
 
 export type StudioMediaRoute = { target: StudioMediaTarget } | { notice: string };
 
 function routeImage(slots: StudioMediaSlots): StudioMediaRoute {
+  if (slots.kind === 'audio') {
+    const limit = slots.audioCaps?.maxReferenceImages ?? 0;
+    if (limit < 1) return { notice: '当前模型不支持参考图' };
+    return slots.counts.images < limit ? { target: 'images' } : { notice: '参考图已满' };
+  }
   if (slots.kind === 'video') {
     if (slots.videoMode === 'firstlast') {
       return (slots.videoCaps?.maxFrames ?? 2) < 1 ? { notice: '当前模型不支持参考图' } : { target: 'frame' };
@@ -35,6 +42,13 @@ function routeImage(slots: StudioMediaSlots): StudioMediaRoute {
 
 function routeTimed(slots: StudioMediaSlots, media: 'videos' | 'audios'): StudioMediaRoute {
   const label = media === 'videos' ? '视频' : '音频';
+  if (slots.kind === 'audio') {
+    const limit = media === 'videos'
+      ? (slots.audioCaps?.maxReferenceVideos ?? 0)
+      : (slots.audioCaps?.maxReferenceAudios ?? 0);
+    if (limit < 1) return { notice: `当前模型不支持${label}参考` };
+    return slots.counts[media] < limit ? { target: media } : { notice: `参考${label}已满` };
+  }
   if (slots.kind !== 'video' || slots.videoMode !== 'omni') return { notice: `当前模式不支持${label}参考` };
   const limit = slots.videoCaps ? videoReferenceLimits(slots.videoCaps, 'omni')[media] : 0;
   if (limit < 1) return { notice: `当前模型不支持${label}参考` };

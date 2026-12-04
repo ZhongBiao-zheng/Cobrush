@@ -509,6 +509,12 @@ def _error_hint(low: str) -> str | None:
         return "提示词未通过供应商内容审核，请修改后再试。"
     if "no available upstream" in low:
         return "供应商暂时没有可用的上游渠道，请稍后再试。"
+    # 实测方舟（12-04）：账号未开通模型时回 404 ModelNotOpen，按 HTTP 码兜底会说成「找不到接口」。
+    if "modelnotopen" in low or "has not activated the model" in low:
+        return "当前账号还没有开通这个模型：请用这把密钥所属的账号到供应商控制台开通后重试。"
+    # 实测 Seed Audio 1.5（12-04）：提示词里只写「加一句旁白」不给原文，会回 400 拒收。
+    if "speechcontentnotspecifiedbyprompt" in low:
+        return "提示词里要写出完整的台词原文：模型不会替你编要说的话。"
     if "no_endpoints_available" in low or "无可用端点" in low:
         return (
             "该模型在供应商网关下没有可用端点：通常是账号未开通这个模型，或它不支持当前"
@@ -776,6 +782,28 @@ def is_valid_audio(path: Path) -> bool:
     if suffix == ".pcm":
         return True
     return False
+
+
+def audio_artifacts(outputs, roles: list[str] | None, count: int) -> list[Path]:
+    paths = [Path(source) for source in outputs]
+    if roles is None:
+        return [path for path in paths if is_valid_audio(path)][:count]
+    if len(paths) != len(roles) or not roles or roles[0] != "audio":
+        raise ValueError("音频产物与角色数量不一致")
+    expected = ["audio"] * roles.count("audio") + [
+        role for role in ("video", "subtitle", "subtitle_source") if role in roles]
+    if roles != expected or roles.count("audio") > 6:
+        raise ValueError("音频产物角色无效")
+    for path, role in zip(paths, roles):
+        if role == "audio" and is_valid_audio(path):
+            continue
+        if role == "video" and path.suffix.lower() in {".mp4", ".mov"} and is_valid_video(path):
+            continue
+        if role in {"subtitle", "subtitle_source"} and path.suffix.lower() == ".srt":
+            path.read_bytes().decode("utf-8")
+            continue
+        raise ValueError("音频任务返回无效产物")
+    return paths
 
 
 def _write_sidecar(path: Path, job: Job, params: dict[str, Any]) -> None:
@@ -1172,6 +1200,10 @@ def _run_audio_job(job: Job, *, park_gateway_wait: bool = False) -> Job:
         if not job.alias:
             raise JobRunnerError("audio job requires an alias to route to a provider")
         with tempfile.TemporaryDirectory(prefix=f"{job.job_id}-{job.provider or 'audio'}-") as tmp:
+            def save_progress():
+                update_job_params(job.job_id, {key: value for key, value in params.items()
+                                               if key not in {"output_roles", "audio_tracks"}})
+
             outputs = dispatch_audio(
                 prompt=job.prompt,
                 model=job.model,
@@ -1179,20 +1211,23 @@ def _run_audio_job(job: Job, *, park_gateway_wait: bool = False) -> Job:
                 output_dir=Path(tmp),
                 params=params,
                 n=int(params.get("n") or 1),
-                on_params_changed=lambda: update_job_params(job.job_id, params),
+                on_params_changed=save_progress,
                 on_phase=lambda phase: update_job_phase(job.job_id, phase),
                 on_cost_usd=_actual_cost_recorder(job.job_id, params),
                 should_cancel=should_cancel,
                 **_gateway_kwargs(job),
             )
-            valid = [Path(path) for path in outputs if is_valid_audio(Path(path))]
+            valid = audio_artifacts(outputs, params.get("output_roles"), max(1, int(params.get("n") or 1)))
             if not valid:
                 raise JobRunnerError(f"{job.provider or job.alias} returned no valid audio artifacts")
+            for path, role in zip(valid, params.get("output_roles") or []):
+                if role in {"subtitle", "subtitle_source"} and len(path.read_bytes().decode("utf-8")) > 40_000:
+                    params["warnings"] = [*(params.get("warnings") or []), "字幕超过 40000 字，画布文本仅保留前 40000 字"]
+                    break
             output_dir = job_output_dir_for(job)
             output_paths: list[str] = []
             with asset_output_lock(output_dir):
-                # 语音一次一条；音乐按请求的首数（厂商可能只成功一部分）。
-                for source in valid[:max(1, int(params.get("n") or 1))]:
+                for source in valid:
                     target = next_asset_path(output_dir, source.suffix)
                     shutil.move(str(source), target)
                     output_paths.append(str(target))

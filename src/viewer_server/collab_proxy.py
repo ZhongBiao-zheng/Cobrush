@@ -22,7 +22,7 @@ MAX_DOCUMENT = 64 * 1024 * 1024
 _MEDIA_MIMES = frozenset({
     "image/png", "image/jpeg", "image/gif", "image/webp", "image/avif",
     "video/mp4", "video/quicktime", "video/webm", "audio/wav", "audio/mpeg",
-    "audio/ogg", "audio/mp4", "audio/flac", "audio/webm", "audio/x-wav", "audio/aac",
+    "application/x-subrip", "audio/ogg", "audio/mp4", "audio/flac", "audio/webm", "audio/x-wav", "audio/aac",
 })
 
 

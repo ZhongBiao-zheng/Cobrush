@@ -367,8 +367,23 @@ def output_slots(job: Job) -> list[tuple[int, str]]:
     return slots
 
 
-def _with_removed_slots(job: Job, removed: set[int], output_paths: list[str]) -> Job:
-    params = job.params.model_copy(update={_REMOVED_OUTPUTS_PARAM: sorted(removed) or None})
+def _audio_output_metadata(job: Job) -> dict:
+    if job.namespace != "studio" or not job.params.output_roles:
+        return {}
+    tracks = iter(job.params.audio_tracks or [])
+    return {path: (role, next(tracks, None) if role == "audio" else None)
+            for path, role in zip(job.output_paths, job.params.output_roles)}
+
+
+def _with_removed_slots(job: Job, removed: set[int], output_paths: list[str], restored_meta=None) -> Job:
+    changes = {_REMOVED_OUTPUTS_PARAM: sorted(removed) or None}
+    metadata = {**_audio_output_metadata(job), **(restored_meta or {})}
+    if metadata:
+        changes["output_roles"] = [metadata[path][0] for path in output_paths]
+        changes["audio_tracks"] = [metadata[path][1] for path in output_paths if metadata[path][1]] or None
+        return job.model_copy(update={"params": JobParams.model_validate({
+            **job.params.model_dump(), **changes}), "output_paths": output_paths})
+    params = job.params.model_copy(update=changes)
     return job.model_copy(update={"params": params, "output_paths": output_paths})
 
 
@@ -437,6 +452,10 @@ def trash_studio_job(job_id: str, output_path: str | None = None, *,
                 updated = _with_removed_slots(job, removed_output_slots(job) | selected, remaining)
                 outputs = [(slot, slots[slot]) for slot in sorted(selected)]
                 meta = {"job_id": job_id, "session_id": job.studio_agent_session_id}
+                metadata = _audio_output_metadata(job)
+                if metadata:
+                    meta["audio_outputs"] = {path: [role, track.model_dump() if track else None]
+                                             for _, path in outputs for role, track in [metadata[path]]}
                 if len(outputs) == 1:
                     meta["output_slot"], meta["output_path"] = outputs[0]
                 else:
@@ -462,7 +481,7 @@ def trash_studio_job(job_id: str, output_path: str | None = None, *,
         )
 
 
-def _reinsert_outputs(job_id: str, outputs: list[tuple[int, str]]) -> None:
+def _reinsert_outputs(job_id: str, outputs: list[tuple[int, str]], metadata=None) -> None:
     """持 job_lock：一次写回稳定序号；中断恢复时可以再次执行。"""
     job = read_job(job_id)
     if job.namespace == "canvas":
@@ -472,7 +491,7 @@ def _reinsert_outputs(job_id: str, outputs: list[tuple[int, str]]) -> None:
     slots = dict(output_slots(job))
     slots.update(outputs)
     removed = removed_output_slots(job) - slots.keys()
-    _write(_with_removed_slots(job, removed, [path for _, path in sorted(slots.items())]))
+    _write(_with_removed_slots(job, removed, [path for _, path in sorted(slots.items())], metadata))
 
 
 def _restore_round(entry: trash.TrashEntry, restore_files: trash.RestoreFiles) -> None:
@@ -492,7 +511,7 @@ def _restore_round(entry: trash.TrashEntry, restore_files: trash.RestoreFiles) -
         # 单张：所在的一轮必须还在，否则移回的文件会占住整轮的产物目录，整轮再也还原不了。
         if not _path(job_id).exists():
             raise trash.TrashConflict("这张所在的一轮已删除，先还原这一轮")
-        restore_files(lambda: _reinsert_outputs(job_id, outputs))
+        restore_files(lambda: _reinsert_outputs(job_id, outputs, entry.meta.get("audio_outputs")))
 
 
 trash.register_restore_handler("round", _restore_round)
@@ -530,6 +549,9 @@ def clone_job_for_retry(job_id: str) -> Job:
         )
     params = src.params.model_copy(update={
         "actual_size": None,
+        "output_roles": None,
+        "audio_tracks": None,
+        "billed_duration_ms": None,
         "actual_cost_cny": None,
         "warnings": None,
         # “再次生成”是明确的新订单，不能复用上一单的终态/过期任务 ID。

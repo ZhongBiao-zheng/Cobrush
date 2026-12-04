@@ -3,6 +3,7 @@ import { hoverHint } from '@/test/hint';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MJ_DEFAULTS } from '@/lib/mjParams';
 import { RoundList, type RoundState } from './RoundList';
+import { expectedDurationMs } from './RoundMotion';
 import { useEffect } from 'react';
 import type { AgentRound } from '@/lib/historyFilters';
 
@@ -1018,4 +1019,76 @@ it('shows a saved subject name in the record even after the subject has gone', (
     imagePaths: ['studio/v1.png'], config: { prompt, model: 'gpt-image-2', kind: 'image', referenceImages: [] } }]} />);
   expect(screen.getByTestId('round-prompt-container')).toHaveTextContent('@阿橙 站在海边');
   expect(screen.getByTestId('round-prompt-container')).not.toHaveTextContent('@[subject:');
+});
+
+describe('RoundList audio', () => {
+  it('按 output_roles 渲染音频、成品视频、字幕与原文字幕，并支持查看字幕全文', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('1\n00:00:00,000 --> 00:00:02,000\nHello world\n', { status: 200 })));
+    const audioRound: RoundState = {
+      kind: 'done',
+      mode: 'audio',
+      jobId: 'job-aud-1',
+      submittedAt: new Date().toISOString(),
+      shareable: true,
+      imagePaths: [
+        '/data/studio/job-aud-1/track1.mp3',
+        '/data/studio/job-aud-1/dub.mp4',
+        '/data/studio/job-aud-1/sub.srt',
+        '/data/studio/job-aud-1/sub_src.srt',
+      ],
+      config: {
+        prompt: '',
+        kind: 'audio',
+        model: 'doubao-seed-audio-1-5',
+        referenceImages: [],
+        audioParams: { audio_task: 'dub', dub_language: 'en', response_format: 'mp3' },
+        outputRoles: ['audio', 'video', 'subtitle', 'subtitle_source'],
+        audioTracks: [{ description: '英语人声' }],
+      },
+    };
+    const { container } = render(
+      <RoundList
+        rounds={[audioRound]}
+        canvasTargets={[{ projectId: 'c1', name: '画布 A' }]}
+        onAddToCanvas={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('studio-result-audio-1')).toHaveTextContent('英语人声');
+    expect(container.querySelector('audio')).not.toBeNull();
+    expect(screen.getByTestId('studio-result-video-2')).toBeInTheDocument();
+    expect(container.querySelector('video')).not.toBeNull();
+    expect(screen.getByTestId('studio-result-subtitle-3')).toHaveTextContent('字幕');
+    expect(screen.getByTestId('studio-result-subtitle-4')).toHaveTextContent('原文字幕');
+
+    const subtitleCard = screen.getByTestId('studio-result-subtitle-3');
+    fireEvent.click(subtitleCard.querySelector('button')!);
+    expect(await screen.findByText(/Hello world/)).toBeInTheDocument();
+  });
+
+  it('没有 output_roles 的旧音频任务全部按音频显示', () => {
+    const legacyAudio: RoundState = {
+      kind: 'done',
+      mode: 'audio',
+      jobId: 'job-aud-legacy',
+      submittedAt: new Date().toISOString(),
+      imagePaths: ['/data/studio/job-aud-legacy/v1.mp3', '/data/studio/job-aud-legacy/v2.mp3'],
+      config: {
+        prompt: '分轨',
+        kind: 'audio',
+        model: 'doubao-seed-audio-1-5',
+        referenceImages: [],
+      },
+    };
+    const { container } = render(<RoundList rounds={[legacyAudio]} />);
+    expect(container.querySelectorAll('audio')).toHaveLength(2);
+    expect(screen.getByTestId('studio-result-audio-1')).toBeInTheDocument();
+    expect(screen.getByTestId('studio-result-audio-2')).toBeInTheDocument();
+  });
+
+  it('进度预期耗时：音频 60s，翻配 600s', () => {
+    expect(expectedDurationMs('audio')).toBe(60_000);
+    expect(expectedDurationMs('audio', undefined, 'separate')).toBe(60_000);
+    expect(expectedDurationMs('audio', undefined, 'dub')).toBe(600_000);
+  });
 });

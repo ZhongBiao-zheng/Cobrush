@@ -7830,8 +7830,8 @@ function CanvasCreateMenuItems({ allowedTypes, allowEmptyNodes, allowUpload, rej
     {allowEmptyNodes && (!allowedTypes || allowedTypes.has('text')) && <AddMenuButton icon={<TextIcon />} title="文本" description="脚本、提示词与备注" onClick={onAddText} />}
     {allowEmptyNodes && (!allowedTypes || allowedTypes.has('image')) && <AddMenuButton icon={<ImageFileIcon />} title="图片" description="空节点可填写生成设置" onClick={onAddImage} disabledReason={rejectedModes?.has('image') ? '图片生成只能参考文本和图片' : undefined} />}
     {allowEmptyNodes && (!allowedTypes || allowedTypes.has('video')) && <AddMenuButton icon={<VideoFileIcon />} title="视频" description="空节点可填写生成设置" onClick={onAddVideo} />}
-    {allowEmptyNodes && (!allowedTypes || allowedTypes.has('audio')) && <AddMenuButton icon={<AudioFileIcon />} title="语音" description="旁白与配音" onClick={onAddAudio} disabledReason={rejectedModes?.has('audio') ? '音频生成只能参考文本' : undefined} />}
-    {allowEmptyNodes && (!allowedTypes || allowedTypes.has('audio')) && <AddMenuButton icon={<MusicFileIcon />} title="音乐" description="配乐与歌曲" onClick={onAddMusic} disabledReason={rejectedModes?.has('audio') ? '音频生成只能参考文本' : undefined} />}
+    {allowEmptyNodes && (!allowedTypes || allowedTypes.has('audio')) && <AddMenuButton icon={<AudioFileIcon />} title="语音" description="旁白与配音" onClick={onAddAudio} />}
+    {allowEmptyNodes && (!allowedTypes || allowedTypes.has('audio')) && <AddMenuButton icon={<MusicFileIcon />} title="音乐" description="配乐与歌曲" onClick={onAddMusic} />}
     {onAddCompare && <AddMenuButton icon={<CompareIcon />} title="对比" description="左右拖动对照两张图" onClick={onAddCompare} />}
     {allowUpload && <AddMenuButton icon={<UploadIcon />} title="上传素材" description="图片、视频或音频" onClick={onUpload} />}
   </>;

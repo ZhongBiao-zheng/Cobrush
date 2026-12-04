@@ -7,7 +7,10 @@ import { ModelBrandIcon } from '@/components/ModelBrandIcon';
 import { type KeyboardEvent, type ReactNode, type RefObject, useImperativeHandle, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { openOnboarding } from '@/lib/onboardingGuide';
-import { AddIcon, AiIcon, ArrowUpIcon, StopIcon, AspectRatioIcon, AudioIcon, ChevronRightIcon, CloseIcon, CollapseIcon, ImageIcon, ImagesIcon, LibraryIcon, SaveAssetIcon, VideoIcon, WorkflowIcon, iconMarkup } from '@/components/ui/icons';
+import { AddIcon, AiIcon, ArrowUpIcon, StopIcon, AspectRatioIcon, AudioFileIcon, AudioIcon, ChevronRightIcon, CloseIcon, CollapseIcon, ImageIcon, ImagesIcon, LibraryIcon, SaveAssetIcon, VideoIcon, WorkflowIcon, iconMarkup } from '@/components/ui/icons';
+import { AudioSettings } from '@/components/audio/AudioSettings';
+import { CanvasMusicSettings } from '@/components/canvas/CanvasGenerationControls';
+import type { AudioCaps } from '@/lib/audioCaps';
 import { prefetchModelPickerMetrics } from '@/lib/useModelPickerMetrics';
 import { Segmented, SegmentedItem } from '@/components/ui/segmented';
 import { ModelPickerList } from '@/components/ModelPickerList';
@@ -132,6 +135,10 @@ interface Props {
   onReferenceAudiosChange?: (files: File[]) => void;
   videoFrames?: FrameSlots;
   onVideoFramesChange?: (frames: FrameSlots) => void;
+  // --- audio mode (optional; only used when kind === 'audio') ---
+  audioCaps?: AudioCaps | null;
+  audioParams?: JobParams;
+  onAudioParamsChange?: (patch: JobParams) => void;
   /** 提交失败的标识（错误文案或计数）：每次变成新的非空值，提交按钮水平微抖一次。 */
   submitErrorKey?: string | number | null;
   /** 从记录里带进来的内容落在哪：每个新 id 让那一块闪一次主题色描边。 */
@@ -297,13 +304,18 @@ export function PromptInput({
   onReferenceAudiosChange,
   videoFrames = { first: null, last: null },
   onVideoFramesChange,
+  audioCaps = null,
+  audioParams,
+  onAudioParamsChange,
   submitErrorKey,
   flashRequest,
   estimateLabel = null,
   onNotice,
 }: Props) {
   const isVideo = kind === 'video';
+  const isAudio = kind === 'audio';
   const isAgent = kind === 'agent';
+  const isAudioDubbing = isAudio && audioParams?.audio_task === 'dub';
   const ActionIcon = isAgent && onStop ? StopIcon : ArrowUpIcon;
   const [internalText, setInternalText] = useState('');
   const text = value ?? internalText;
@@ -362,13 +374,13 @@ export function PromptInput({
   const [mentionOpen, setMentionOpen] = useState(false);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionTab, setMentionTab] = useState('all');
-  const subjects = useSubjects(!isAgent && (mentionOpen || text.includes('@[subject:')));
+  const subjects = useSubjects(!isAgent && !isAudio && (mentionOpen || text.includes('@[subject:')));
   const subjectsRef = useRef(subjects);
   subjectsRef.current = subjects;
   // chip hover 预览：标签 + fixed 锚点坐标（portal 到 body，浮在参考内容上方）
   const [chipHover, setChipHover] = useState<{ label: string; left: number; top: number } | null>(null);
   // 厂商/模型列表按当前生成类型过滤：模型级 modality 标注优先，未标注按 key 级 modalities 兜底。
-  const wantedModality = isVideo ? 'video' : 'image';
+  const wantedModality = isVideo ? 'video' : isAudio ? 'audio' : 'image';
   const visibleModel = (m: KeyView['models'][number], p: KeyView) => modelModality(m, p) === wantedModality
     && (p.provider !== 'evolink' || (isEvolinkMidjourney(m.id, p.provider) && (!m.protocol || m.protocol === 'evolink')));
   const visibleProviders = providers.filter(
@@ -378,35 +390,38 @@ export function PromptInput({
   const providerDisplayName = providerName(provider);
   const models = sortModels(provider?.models.filter((m) => visibleModel(m, provider)) ?? []);
   const pickerChoices = (provider?.models ?? []).filter(m =>
-    ['image', 'video'].includes(modelModality(m, provider))
+    (isAudio
+      ? modelModality(m, provider) === 'audio'
+      : ['image', 'video'].includes(modelModality(m, provider)))
     && (provider?.provider !== 'evolink' || isEvolinkMidjourney(m.id, provider.provider))
   ).map(model => ({ key: provider!, model }));
   // 模型不在当前列表时模型位空着、不能生成，不偷偷换成第一个模型：换类型后的收敛由上层做。
   const selectedModel = isAgent ? undefined : models.find((item) => item.id === model);
-  const { status: comfyStatus, recheck: recheckComfy } = useComfyStatus(isAgent ? null : localComfyUrl(provider, selectedModel));
+  const { status: comfyStatus, recheck: recheckComfy } = useComfyStatus(isAgent || isAudio ? null : localComfyUrl(provider, selectedModel));
   const comfyStopped = comfyStatus === 'stopped';
   const workflowInputs = selectedModel?.workflow_inputs;
   const fixedWorkflowSeed = workflowInputs?.some(input => input.type === 'seed' && sizeParams.workflow_inputs?.[input.id] != null) ?? false;
   const noWorkflowPrompt = workflowInputs != null && !workflowInputs.some(input => input.type === 'prompt');
   const workflowReferenceProblem = workflowReferenceError(workflowInputs, referenceImages.length, Boolean(sizeParams.mask_image));
   const isOmni = isVideo && videoMode === 'omni' && Boolean(videoCaps);
-  // @引用开放给两类入口：视频「全能参考」(omni)，以及图片图生图（MJ 除外）。@ 提交时只剩
-  // 「图N」字面量（见 serializeMentions），能不能吃到取决于模型是否按输入顺序理解序号：
-  // seedream 官方 prompt 示例直接写「图1 / 图2」，gpt-image / nano-banana 是多模态模型、
-  // 输入数组有序；MJ 的参考图走 --sref/--cref 等 flag，prompt 文本里的「图1」对它没有意义，
-  // 开了就是骗人的糖。视频首尾帧模式也不开：两张图各有固定语义槽位，不靠序号指代。
-  const mentionsEnabled = isOmni
-    || (!isVideo && Boolean(onReferenceImagesChange) && imageFamily(selectedModel?.id) !== 'midjourney');
-  // 参考堆叠的数据源：图片模式只有参考图；omni 模式图/视频/音频混排进同一叠扇形。
+  const audioMaxRefImgs = isAudio ? (audioCaps?.maxReferenceImages ?? 0) : 0;
+  const audioMaxRefVids = isAudio ? (audioCaps?.maxReferenceVideos ?? 0) : 0;
+  const audioMaxRefAudios = isAudio ? (audioCaps?.maxReferenceAudios ?? 0) : 0;
+  const isAudioMultiRef = isAudio && (audioMaxRefImgs > 0 || audioMaxRefVids > 0 || audioMaxRefAudios > 0);
+  const isMultiRef = isOmni || isAudioMultiRef;
+  // @引用开放给多参考模式（视频全能参考、支持参考素材的音频模型），以及图片图生图（MJ 除外）。
+  const mentionsEnabled = isMultiRef
+    || (!isVideo && !isAudio && Boolean(onReferenceImagesChange) && imageFamily(selectedModel?.id) !== 'midjourney');
+  // 参考堆叠的数据源：图片模式只有参考图；多参考模式图/视频/音频混排进同一叠扇形。
   const stackItems = useMemo(() => {
     const images = referenceImages.map((file) => ({ kind: 'image' as const, file }));
-    if (!isOmni) return images;
+    if (!isMultiRef) return images;
     return [
       ...images,
       ...referenceVideos.map((file) => ({ kind: 'video' as const, file })),
       ...referenceAudios.map((file) => ({ kind: 'audio' as const, file })),
     ];
-  }, [isOmni, referenceImages, referenceVideos, referenceAudios]);
+  }, [isMultiRef, referenceImages, referenceVideos, referenceAudios]);
   // 全类型素材都建 objectURL：图片直接当缩略图，视频喂给抽帧 + hover 预览播放，音频留给预览卡。
   const mediaUrls = useMemo(() => stackItems.map((item) => URL.createObjectURL(item.file)), [stackItems]);
   // 退场副本还在用的地址先不回收，副本卸载时再回收（见 removeRef）。
@@ -678,15 +693,15 @@ export function PromptInput({
     const ro = new ResizeObserver(updateScroll);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [updateScroll, isVideo, videoMode, model, providerAlias, providers, collapsed]);
+  }, [updateScroll, isVideo, isAudio, audioCaps?.protocol, videoMode, model, providerAlias, providers, collapsed]);
   // 能力四项按模型族判（provider 只决定端点/协议，openrouter 另外改 size 语义）；「自动」取成员交集。
   const size = sizeContext(providers, provider, selectedModel?.id ?? '');
   const caps = size.caps;
-  useVipResolutionFallback(isVideo ? undefined : caps.vipResolutions, caps.resolutions.map(String),
+  useVipResolutionFallback(isVideo || isAudio ? undefined : caps.vipResolutions, caps.resolutions.map(String),
     sizeParams.resolution, resolution => onSizeParamsChange?.({ resolution, size: undefined }));
   const sizeModelRef = useRef<string | null>(null);
   useEffect(() => {
-    if (isVideo || !selectedModel || !provider) {
+    if (isVideo || isAudio || !selectedModel || !provider) {
       sizeModelRef.current = null;
       return;
     }
@@ -706,29 +721,32 @@ export function PromptInput({
       normalized.custom_size = pixels;
     }
     if (JSON.stringify(normalized) !== JSON.stringify(sizeParams)) onSizeParamsChange?.(normalized);
-  }, [isVideo, selectedModel, provider, providers, sizeParams, onSizeParamsChange]);
+  }, [isVideo, isAudio, selectedModel, provider, providers, sizeParams, onSizeParamsChange]);
   const sizeControlDetail = caps.showResolution && imageSizeMode(sizeParams) === 'ratio'
     ? (sizeParams.resolution ?? (caps.sizeKind === 'ratio' ? null : '2K'))
     : caps.qualities?.length
       ? (QUALITY_LABELS[quality] ?? quality)
       : null;
   // MJ 的比例/版本/stylize 由渠道固定注入，张数也固定 4 —— 这些控件不能装作可选。
-  const isMj = !isAgent && caps.family === 'midjourney';
+  const isMj = !isAgent && !isVideo && !isAudio && caps.family === 'midjourney';
   const isEvoMj = isEvolinkMidjourney(size.modelId, size.provider);
   const maxRef = isAgent ? 16 : caps.maxRefImages ?? maxReferenceImages(selectedModel?.id);
-  // omni 参考上限：按族覆盖（happyhorse video-edit = 5 图 + 1 视频），缺省 9/3/3。
-  const maxRefImgs = videoCaps?.maxRefImages ?? MAX_REF_IMAGES;
-  const maxRefVids = videoCaps?.maxRefVideos ?? MAX_REF_VIDEOS;
-  const maxRefAudios = videoCaps?.maxRefAudios ?? MAX_REF_AUDIOS;
-  const stackAccept = isOmni
-    ? ['image/*', videoCaps?.supportsReferenceVideo && 'video/*', videoCaps?.supportsReferenceAudio && 'audio/*']
+  // 多参考上限：视频 omni 按族覆盖（缺省 9/3/3）；音频按 audioCaps。
+  const maxRefImgs = isAudio ? audioMaxRefImgs : (videoCaps?.maxRefImages ?? MAX_REF_IMAGES);
+  const maxRefVids = isAudio ? audioMaxRefVids : (videoCaps?.maxRefVideos ?? MAX_REF_VIDEOS);
+  const maxRefAudios = isAudio ? audioMaxRefAudios : (videoCaps?.maxRefAudios ?? MAX_REF_AUDIOS);
+  const supportsRefImg = isAudio ? audioMaxRefImgs > 0 : maxRefImgs > 0;
+  const supportsRefVid = isAudio ? audioMaxRefVids > 0 : Boolean(videoCaps?.supportsReferenceVideo) && maxRefVids > 0;
+  const supportsRefAudio = isAudio ? audioMaxRefAudios > 0 : Boolean(videoCaps?.supportsReferenceAudio) && maxRefAudios > 0;
+  const stackAccept = isMultiRef
+    ? [supportsRefImg && 'image/*', supportsRefVid && 'video/*', supportsRefAudio && 'audio/*']
         .filter(Boolean)
         .join(',')
     : 'image/*';
-  const stackCanAdd = isOmni
-    ? referenceImages.length < maxRefImgs ||
-      (Boolean(videoCaps?.supportsReferenceVideo) && referenceVideos.length < maxRefVids) ||
-      (Boolean(videoCaps?.supportsReferenceAudio) && referenceAudios.length < maxRefAudios)
+  const stackCanAdd = isMultiRef
+    ? (supportsRefImg && referenceImages.length < maxRefImgs) ||
+      (supportsRefVid && referenceVideos.length < maxRefVids) ||
+      (supportsRefAudio && referenceAudios.length < maxRefAudios)
     : referenceImages.length < maxRef;
   // Seedance（火山 Ark）与可灵 3.0 / 4.0 都不支持只给尾帧：last_frame 必须配 first_frame。只填尾帧槽时在客户端
   // 拦下并禁用生成，不浪费一轮注定被上游拒的 API 往返（其余族 / 模式 / 再次生成路径不受影响）。
@@ -739,12 +757,13 @@ export function PromptInput({
     (videoCaps?.maxFrames ?? 0) >= 2 &&
     !videoFrames?.first &&
     Boolean(videoFrames?.last);
+  const allowEmptyPrompt = noWorkflowPrompt || isAudioDubbing;
   const variableError = isAgent || noWorkflowPrompt ? null : promptVariableError(text);
   const canSubmit = isAgent ? Boolean(!disabled && (text.trim() || referenceImages.length)) :
-    Boolean(provider && selectedModel && (text.trim() || noWorkflowPrompt) && !disabled) && !lastFrameOnlyBlocked
+    Boolean(provider && selectedModel && (text.trim() || allowEmptyPrompt) && !disabled) && !lastFrameOnlyBlocked
       && !variableError
       && !workflowReferenceProblem
-      && (isVideo || !imageSizeError(sizeParams, selectedModel?.id));
+      && (isVideo || isAudio || !imageSizeError(sizeParams, selectedModel?.id));
   const pickerParams = { image: { ...sizeParams, quality,
                   reference_images: referenceImages.map(() => 'reference'),
                 }, video: {
@@ -763,7 +782,7 @@ export function PromptInput({
 
   // 切换模型（16 张的 gpt-image → 3 张的 nano-banana）不截参考：超出上限的留在堆叠里置灰，
   // 提交时只发前 N 张（Studio 负责截取并在输入壳上方说明），换回模型后自动恢复。
-  const refImagesLimit = isAgent ? null : isVideo ? (isOmni ? maxRefImgs : null) : maxRef;
+  const refImagesLimit = isAgent ? null : isAudio ? (isAudioMultiRef ? maxRefImgs : null) : isVideo ? (isOmni ? maxRefImgs : null) : maxRef;
   const overLimitImage = (item: { kind: string; live: number | null }) =>
     refImagesLimit !== null && item.kind === 'image' && item.live !== null && item.live >= refImagesLimit;
 
@@ -782,11 +801,11 @@ export function PromptInput({
     // @图1 → 图1：API 按序号自然语言绑定素材，@ 不出现在最终 prompt 里。
     const template = noWorkflowPrompt ? '' : serializeMentions(text).trim();
     const trimmed = resolvePromptVariables(template).trim();
-    if ((!trimmed && !noWorkflowPrompt) || disabled || !provider || !selectedModel || lastFrameOnlyBlocked || (!isVideo && imageSizeError(sizeParams, selectedModel?.id))) return;
+    if ((!trimmed && !allowEmptyPrompt) || disabled || !provider || !selectedModel || lastFrameOnlyBlocked || (!isVideo && !isAudio && imageSizeError(sizeParams, selectedModel?.id))) return;
     announcePromptSubmitted(editorRef.current);
     if (promptVariableParts(template).some(part => part.kind === 'variable')) onSubmit(trimmed, template);
     else onSubmit(trimmed);
-  }, [isAgent, canSubmit, text, disabled, provider, selectedModel, onSubmit, lastFrameOnlyBlocked, isVideo, sizeParams, noWorkflowPrompt, workflowReferenceProblem]);
+  }, [isAgent, isAudio, allowEmptyPrompt, canSubmit, text, disabled, provider, selectedModel, onSubmit, lastFrameOnlyBlocked, isVideo, sizeParams, noWorkflowPrompt, workflowReferenceProblem]);
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (variableInput(e.target)) return;
@@ -867,21 +886,21 @@ export function PromptInput({
   function handleRefAdd(e: React.ChangeEvent<HTMLInputElement>) {
     const files = e.target.files;
     if (!files?.length) return;
-    if (isOmni) {
-      // 单入口收所有类型：按 MIME 分流进各自数组并执行 9/3/3 上限，超限的不加入并在状态条说明。
+    if (isMultiRef) {
+      // 单入口收所有类型：按 MIME 分流进各自数组并执行上限，超限的不加入并在状态条说明。
       const images = [...referenceImages];
       const videos = [...referenceVideos];
       const audios = [...referenceAudios];
       let dropped = 0;
       for (const file of Array.from(files)) {
         if (file.type.startsWith('video/')) {
-          if (videoCaps?.supportsReferenceVideo && videos.length < maxRefVids) videos.push(file);
+          if (supportsRefVid && videos.length < maxRefVids) videos.push(file);
           else dropped += 1;
         } else if (file.type.startsWith('audio/')) {
-          if (videoCaps?.supportsReferenceAudio && audios.length < maxRefAudios) audios.push(file);
+          if (supportsRefAudio && audios.length < maxRefAudios) audios.push(file);
           else dropped += 1;
         } else if (file.type.startsWith('image/')) {
-          if (images.length < maxRefImgs) images.push(file);
+          if (supportsRefImg && images.length < maxRefImgs) images.push(file);
           else dropped += 1;
         }
       }
@@ -962,7 +981,7 @@ export function PromptInput({
     keepLeavingRef({ slot, snapshot: { ...entry, live: null } });
   }
 
-  const showRefPanel = !isMj && (isOmni || (!isVideo && onReferenceImagesChange && maxRef > 0));
+  const showRefPanel = !isMj && (isMultiRef || (!isVideo && !isAudio && onReferenceImagesChange && maxRef > 0));
   const hoveredRefItem = refHovered !== null ? stackItems[refHovered] : null;
   const hoveredRefThumb = refHovered !== null ? thumbFor(refHovered) : null;
   const hoveredRefUrl = refHovered !== null ? mediaUrls[refHovered] : null;
@@ -1023,9 +1042,9 @@ export function PromptInput({
             <div className="flex flex-wrap items-center gap-1">
               {([
                 { key: 'all', label: `全部 (${stackItems.length})`, show: true },
-                { key: 'image', label: `图片 (${referenceImages.length})`, show: true },
-                { key: 'video', label: `视频${referenceVideos.length ? ` (${referenceVideos.length})` : ''}`, show: isOmni || referenceVideos.length > 0 },
-                { key: 'audio', label: `音频${referenceAudios.length ? ` (${referenceAudios.length})` : ''}`, show: isOmni || referenceAudios.length > 0 },
+                { key: 'image', label: `图片 (${referenceImages.length})`, show: !isAudio || supportsRefImg || referenceImages.length > 0 },
+                { key: 'video', label: `视频${referenceVideos.length ? ` (${referenceVideos.length})` : ''}`, show: (isMultiRef && supportsRefVid) || referenceVideos.length > 0 },
+                { key: 'audio', label: `音频${referenceAudios.length ? ` (${referenceAudios.length})` : ''}`, show: (isMultiRef && supportsRefAudio) || referenceAudios.length > 0 },
               ] as const).filter(tab => tab.show).map((tab) => (
                 <Button
                   key={tab.key}
@@ -1150,7 +1169,7 @@ export function PromptInput({
             {displayRefs.length === 0 ? (
               <Label
                 htmlFor={refInputId}
-                aria-label={isOmni ? '添加参考内容' : '添加参考图'}
+                aria-label={isMultiRef ? '添加参考内容' : '添加参考图'}
                 className="absolute top-1/2 left-0 flex flex-col items-center justify-center gap-1 cursor-pointer rounded-lg border border-dashed border-border bg-secondary transition-[scale,border-color] duration-150 hover:scale-[1.02] hover:border-input"
                 style={{ width: REF_W, height: REF_H, transform: 'translateY(-50%) rotate(-8deg)' }}
               >
@@ -1251,7 +1270,7 @@ export function PromptInput({
                   <Label
                     data-testid="reference-stack-add"
                     htmlFor={refInputId}
-                    aria-label={isOmni ? '添加参考内容' : '添加参考图'}
+                    aria-label={isMultiRef ? '添加参考内容' : '添加参考图'}
                     className="absolute left-0 top-1/2 z-30 flex size-[26px] cursor-pointer items-center justify-center rounded-full border border-border bg-secondary text-muted-foreground transition-colors hover:border-input hover:bg-card hover:text-foreground"
                     style={{ transform: `translate(${REF_W - 14}px, ${REF_H / 2 - 8}px) translateY(-50%)` }}
                   >
@@ -1288,7 +1307,23 @@ export function PromptInput({
         {/* 占位文字按状态层显示：不靠 :empty（换行删空后浏览器会留下空块），拼音组合期间先藏起来。 */}
         {!composing && (noWorkflowPrompt || !text) && (
           <span aria-hidden className={`pointer-events-none absolute inset-x-0 top-0 select-none py-1 pl-2 text-sm leading-6 text-muted-foreground ${collapsed || onSavePromptAsset ? 'pr-10' : 'pr-2'}`}>
-            {isAgent ? '输入想法或上传参考，和 Agent 一起创作' : noWorkflowPrompt ? '此工作流无需提示词' : isVideo ? (mentionsEnabled && stackItems.length > 0 ? '描述画面主体、运镜与氛围，输入 @ 引用参考素材...' : '描述画面主体、运镜与氛围...') : (mentionsEnabled && stackItems.length > 0 ? '描述你想生成的画面，输入 @ 引用参考素材...' : '描述你想生成的画面...')}
+            {isAgent
+              ? '输入想法或上传参考，和 Agent 一起创作'
+              : noWorkflowPrompt
+                ? '此工作流无需提示词'
+                : isAudio
+                  ? audioCaps?.family === 'music'
+                    ? '描述风格、情绪、乐器...'
+                    : isAudioDubbing
+                      ? '翻配不需要提示词'
+                      : audioParams?.audio_task === 'separate'
+                        ? '描述怎么分轨，例如人声一轨、背景音乐一轨'
+                        : audioCaps?.tasks.includes('separate')
+                          ? '写清台词、说话人、音效与配乐...'
+                          : '输入需要朗读的文本...'
+                  : isVideo
+                    ? (mentionsEnabled && stackItems.length > 0 ? '描述画面主体、运镜与氛围，输入 @ 引用参考素材...' : '描述画面主体、运镜与氛围...')
+                    : (mentionsEnabled && stackItems.length > 0 ? '描述你想生成的画面，输入 @ 引用参考素材...' : '描述你想生成的画面...')}
           </span>
         )}
         <div
@@ -1318,8 +1353,8 @@ export function PromptInput({
         />
         </div>
         </div>
-        <SubjectFeedback prompt={text} rows={subjects} model={model} mode={isVideo ? 'video' : 'image'}
-          frameMode={isVideo && videoMode === 'firstlast' ? 'firstlast' : undefined} explicit={isMj ? mjRefs.image.length : referenceImages.length} />
+        {!isAudio && <SubjectFeedback prompt={text} rows={subjects} model={model} mode={isVideo ? 'video' : 'image'}
+          frameMode={isVideo && videoMode === 'firstlast' ? 'firstlast' : undefined} explicit={isMj ? mjRefs.image.length : referenceImages.length} />}
         {variableError && <span id={variableErrorId} className="sr-only">{variableError}</span>}
         {onSavePromptAsset && !collapsed && text.trim() && (
           <Button variant="bare"
@@ -1431,8 +1466,10 @@ export function PromptInput({
               aria-label="选择生成模式"
               onClick={() => setOpenPanel(openPanel === 'kind' ? null : 'kind')}
             >
-              <SwapIcon swapKey={kind}>{isAgent ? <AiIcon size="sm" aria-hidden /> : isVideo ? <VideoIcon size="sm" aria-hidden /> : <ImageIcon size="sm" aria-hidden />}</SwapIcon>
-              {isAgent ? 'Agent' : isVideo ? '视频' : '图片'}
+              <SwapIcon swapKey={kind}>
+                {isAgent ? <AiIcon size="sm" aria-hidden /> : isVideo ? <VideoIcon size="sm" aria-hidden /> : isAudio ? <AudioFileIcon size="sm" aria-hidden /> : <ImageIcon size="sm" aria-hidden />}
+              </SwapIcon>
+              {isAgent ? 'Agent' : isVideo ? '视频' : isAudio ? '音频' : '图片'}
             </ControlButton>
             <ToolbarPopover
               open={openPanel === 'kind'}
@@ -1448,6 +1485,7 @@ export function PromptInput({
                   { key: 'agent', label: 'Agent', icon: <AiIcon size="lg" aria-hidden /> },
                   { key: 'image', label: '图片', icon: <ImageIcon size="lg" aria-hidden /> },
                   { key: 'video', label: '视频', icon: <VideoIcon size="lg" aria-hidden /> },
+                  { key: 'audio', label: '音频', icon: <AudioFileIcon size="lg" aria-hidden /> },
                 ] as const).map((item) => (
                   <Button variant="bare"
                     key={item.key}
@@ -1533,10 +1571,11 @@ export function PromptInput({
               className="flex w-80 flex-col rounded-xl border border-border bg-card p-2"
             >
               <ModelPickerList choices={pickerChoices} selected={`${provider?.alias}:${model}`}
-                initialKind={wantedModality} sections
+                initialKind={wantedModality} sections={!isAudio}
                 params={pickerParams}
                 onSelect={choice => {
-                  const nextKind = modelModality(choice.model, choice.key) === 'video' ? 'video' : 'image';
+                  const modality = modelModality(choice.model, choice.key);
+                  const nextKind: StudioInputMode = modality === 'video' ? 'video' : modality === 'audio' ? 'audio' : 'image';
                   if (nextKind !== kind) onKindChange?.(nextKind);
                   onModelChange?.(choice.model.id);
                   setOpenPanel(null);
@@ -1545,7 +1584,7 @@ export function PromptInput({
             </ToolbarPopover>
           </div>
 
-          {!isVideo && (
+          {!isVideo && !isAudio && (
             <>
           {(caps.ratios.length > 0 || caps.showAutoSize || caps.showCustomSize || caps.qualities) && <div ref={sizeRef} data-testid="size-control-wrap" className="relative shrink-0">
             <ControlButton
@@ -1700,6 +1739,25 @@ export function PromptInput({
                 </ToolbarPopover>
               </div>
             </>
+          )}
+          {isAudio && audioCaps && selectedModel && (
+            audioCaps.family === 'music' ? (
+              <CanvasMusicSettings
+                caps={audioCaps}
+                modelId={selectedModel.id}
+                params={audioParams ?? {}}
+                onPatch={patch => onAudioParamsChange?.(patch)}
+                menuDirection={menuDirection}
+              />
+            ) : (
+              <AudioSettings
+                caps={audioCaps}
+                params={audioParams ?? {}}
+                hasVideoReference={referenceVideos.length > 0}
+                onPatch={patch => onAudioParamsChange?.(patch)}
+                menuDirection={menuDirection}
+              />
+            )
           )}
           </>}
           {onToggleAssetPanel && (

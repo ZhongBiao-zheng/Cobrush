@@ -7,7 +7,7 @@ export type CreationGenerationSource =
   | { kind: 'canvas_result'; canvas_project_id: string; node_id: string; version_id: string };
 
 /** 待保存媒体的类型：预览 URL 不一定带后缀，由调用方说明；缺省按 sourcePath 后缀判断。 */
-export type CreationMediaKind = 'image' | 'video';
+export type CreationMediaKind = 'image' | 'video' | 'audio';
 
 export type CreationAssetSaveRequest =
   | {

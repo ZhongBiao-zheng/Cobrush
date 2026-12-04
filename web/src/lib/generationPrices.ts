@@ -12,6 +12,9 @@ import prices from '@pricing';
 export const EVOLINK_MIDJOURNEY_USD_PER_REQUEST = prices.EVOLINK_MIDJOURNEY_USD_PER_REQUEST;
 export const GENERATION_USD_TO_CNY = prices.GENERATION_USD_TO_CNY;
 
+// 火山 Ark 直连 Seed Audio：元 / 分钟，按任务与是否含参考视频分档。
+export const ARK_SEED_AUDIO_YUAN_PER_MINUTE: Record<string, Record<string, number>> = prices.ARK_SEED_AUDIO_YUAN_PER_MINUTE;
+
 // 火山 Ark 直连：元 / 张。数字为单一价；`[[像素上限, 单价], ...]` 按输出总像素分档（上限含）。
 export const ARK_SEEDREAM_YUAN_PER_IMAGE: Record<string, number | number[][]> = prices.ARK_SEEDREAM_YUAN_PER_IMAGE;
 

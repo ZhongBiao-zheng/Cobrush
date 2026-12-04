@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { AiIcon, ChevronDownIcon, CloseIcon, FavoriteIcon, HideIcon, ImageIcon, SearchIcon, VideoIcon } from '@/components/ui/icons';
+import { AiIcon, AudioFileIcon, ChevronDownIcon, CloseIcon, FavoriteIcon, HideIcon, ImageIcon, SearchIcon, VideoIcon } from '@/components/ui/icons';
 
 import { ToolbarPopover } from './ToolbarPopover';
 import { DEFAULT_HISTORY_FILTERS, type GenMode, type HistoryFilters, type TimeFilter } from '@/lib/historyFilters';
@@ -18,6 +18,7 @@ const MODE_OPTS: { key: GenMode; label: string; icon: ReactNode }[] = [
   { key: 'agent', label: 'Agent', icon: <AiIcon size="sm" aria-hidden /> },
   { key: 'image', label: '图片', icon: <ImageIcon size="sm" aria-hidden /> },
   { key: 'video', label: '视频', icon: <VideoIcon size="sm" aria-hidden /> },
+  { key: 'audio', label: '音频', icon: <AudioFileIcon size="sm" aria-hidden /> },
 ];
 const OP_OPTS: { key: 'favorite' | 'hidden'; label: string; icon: ReactNode }[] = [
   { key: 'favorite', label: '喜欢', icon: <FavoriteIcon size="sm" aria-hidden /> },
@@ -163,7 +164,7 @@ export function StudioQueryBar({
           </div>
           <div>
             <div className={sectionCls}>生成模式</div>
-            <div role="listbox" aria-label="生成模式列表" aria-multiselectable="true" className="grid grid-cols-3 gap-1 rounded-lg bg-popover p-1">
+            <div role="listbox" aria-label="生成模式列表" aria-multiselectable="true" className="grid grid-cols-2 gap-1 rounded-lg bg-popover p-1">
               {MODE_OPTS.map((o) => {
                 const active = filters.modes.includes(o.key);
                 return (

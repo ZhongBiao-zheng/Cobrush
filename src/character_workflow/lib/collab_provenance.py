@@ -130,7 +130,7 @@ def studio_output_snapshot(job: Job, output_index: int) -> tuple[Path, CanvasFro
     """输出路径、公开快照、将随输出一起复制的输入文件（以临时版本 ID 建索引）。"""
     if not re.fullmatch(r"[\w-][\w.-]*", job.job_id):
         raise ValueError("生成记录标识无效")
-    output = data_root_file(str(_job_output(job, output_index)))
+    output = data_root_file(str(_job_output(job, output_index, include_audio=True)))
     paths = {}
     ids = {}
     rows = []

@@ -216,13 +216,26 @@ def _make_outputs(pid, payload, media, stamp, snapshot):
     else:
         if payload.texts or len(media) != payload.media_count or not media:
             raise RunError(422, "结果文件不完整")
-        if not payload.layers and len(media) > 4:
+        roles = snapshot.params.get("output_roles") if snapshot.mode == "audio" else None
+        if roles is not None and (not isinstance(roles, list) or not roles or roles[0] != "audio"
+                                  or len(roles) != len(media) or roles.count("audio") > 6
+                                  or roles != ["audio"] * roles.count("audio") + [
+                                      role for role in ("video", "subtitle", "subtitle_source") if role in roles]):
+            raise RunError(422, "音频产物角色无效")
+        if not roles and not payload.layers and len(media) > 4:
             raise RunError(422, "候选结果超过上限")
-        for body in media:
+        for index, body in enumerate(media):
+            kind = roles[index] if roles else snapshot.mode
+            if kind in {"subtitle", "subtitle_source"}:
+                from character_workflow.lib.studio_jobs import subtitle_version
+                version = subtitle_version(body, stamp)
+                version.frozen_generation = snapshot
+                versions.append(version)
+                continue
             mime = _sniff_media_mime(body)
-            if mime not in MEDIA_TYPES or mime.partition("/")[0] != snapshot.mode:
+            if mime not in MEDIA_TYPES or mime.partition("/")[0] != kind:
                 raise RunError(422, "生成结果媒体格式无效")
-            version, target = _new_upload_version(pid, MEDIA_TYPES[mime], body, snapshot.mode, stamp)
+            version, target = _new_upload_version(pid, MEDIA_TYPES[mime], body, kind, stamp)
             version.frozen_generation = snapshot
             versions.append(version)
             writes.append((target, body))
@@ -290,6 +303,12 @@ def commit(pid, run_id, payload: Outputs, media: list[bytes], authorize, *, inpu
             stack = _layers(node, source, versions, payload.layers)
             doc.nodes[doc.nodes.index(node)] = stack
             node = stack
+        elif node.type == "audio" and snapshot.params.get("output_roles"):
+            from character_workflow.lib.canvas_runs import place_audio_nodes
+            node.data.current_version_id = versions[0].version_id
+            place_audio_nodes(pid, doc, node, zip(snapshot.params["output_roles"][1:], versions[1:], strict=True),
+                              [track["description"] for track in snapshot.params.get("audio_tracks", [])],
+                              doc.nodes, doc.connections)
         else:
             node.data.current_version_id = versions[0].version_id
             members = []

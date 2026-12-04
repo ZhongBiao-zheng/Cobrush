@@ -97,10 +97,11 @@ export function canvasInputSourceIds(
 }
 
 /** 生成模式收哪几类素材节点；没列出的模式（文本、视频）由模型能力决定，这里不限。
+ *  音频收图片、音频与视频（Seed Audio 的参考素材与翻配底片）；只收文本的语音模型在提交时按能力报错，和视频一样。
  *  与后端 canvas_runs._ACCEPTED_INPUT_NODE_TYPES 是同一张表，改一边必须改另一边。 */
 const ACCEPTED_INPUT_NODE_TYPES: Partial<Record<string, ReadonlySet<string>>> = {
   image: new Set(['text', 'image']),
-  audio: new Set(['text']),
+  audio: new Set(['text', 'image', 'audio', 'video']),
 };
 const MEDIA_NODE_TYPES: ReadonlySet<string> = new Set(['text', 'image', 'video', 'audio']);
 

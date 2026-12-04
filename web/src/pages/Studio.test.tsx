@@ -3202,3 +3202,70 @@ it('即梦生成确认前不占历史，取消后可以重新报价，完成后�
   expect(submit).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ jimeng_quote_id: 'quote-1' }) }));
   expect(await screen.findByTestId('round-generation-cost')).toHaveTextContent('120 积分');
 });
+
+it('音频模式提交 kind=audio 并对参数执行规整', async () => {
+  updateStudioView({ inputMode: 'audio' });
+  const original = globalThis.fetch;
+  const submitted: Array<Record<string, unknown>> = [];
+  globalThis.fetch = vi.fn(async (url, init) => {
+    const path = String(url);
+    if (path === '/api/keys') {
+      return new Response(JSON.stringify({
+        default_alias: 'volc',
+        keys: [
+          {
+            alias: 'volc',
+            provider: 'volces',
+            base_url: 'https://ark.cn-beijing.volces.com/api/v3',
+            access_key: 'ak...key',
+            secret_key: null,
+            capabilities: [],
+            models: [
+              { id: 'doubao-seedream-5-0-260128', name: 'Seedream 5.0', modality: 'image' },
+              { id: 'doubao-seed-audio-1-5', name: 'Seed Audio 1.5', modality: 'audio', protocol: 'ark-audio' },
+            ],
+            notes: '',
+            created_at: '2026-12-01T00:00:00Z',
+          },
+        ],
+      }));
+    }
+    if (path === '/api/studio/jobs') {
+      const body = JSON.parse(String(init?.body));
+      submitted.push(body);
+      return new Response(JSON.stringify({
+        ...body,
+        namespace: 'studio',
+        status: 'pending',
+        job_id: 'job-audio-submit',
+        submitted_at: new Date().toISOString(),
+        output_paths: [],
+      }));
+    }
+    return original(url, init);
+  });
+
+  renderStudio();
+  await screen.findByRole('button', { name: '音频设置' });
+  expect(screen.getByTestId('studio-estimate')).toHaveTextContent('1¥/分钟');
+
+  fireEvent.click(screen.getByRole('button', { name: '音频设置' }));
+  fireEvent.click(within(screen.getByLabelText('选择音量')).getByRole('radio', { name: '2x' }));
+  fireEvent.click(screen.getByRole('button', { name: '音频设置' }));
+
+  typePrompt(screen.getByLabelText('生图 prompt'), '旁白：欢迎来到海边');
+  await waitFor(() => expect(screen.getByLabelText('生成')).toBeEnabled());
+  fireEvent.click(screen.getByLabelText('生成'));
+
+  await waitFor(() => expect(submitted).toHaveLength(1));
+  expect(submitted[0]).toMatchObject({
+    kind: 'audio',
+    model: 'doubao-seed-audio-1-5',
+    prompt: '旁白：欢迎来到海边',
+    params: expect.objectContaining({
+      response_format: 'wav',
+      speed: 1,
+      loudness: 100,
+    }),
+  });
+});

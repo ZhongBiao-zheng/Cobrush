@@ -87,6 +87,7 @@ _MEDIA_SUFFIXES = {
     ".ogg",
     ".png",
     ".wav",
+    ".srt",
     ".webm",
     ".webp",
 }
@@ -306,6 +307,23 @@ def _output_versions_for_job(
             raise CanvasPackageError(f"任务 {job.job_id} 的候选结果缺少内容版本")
         candidate_versions.append(version)
 
+    if job.params.output_roles and candidate_versions:
+        if job.kind != "audio" or len(candidate_versions) != 1 or candidate_versions[0].kind != "audio":
+            raise CanvasPackageError("音频任务主版本无效")
+        primary, = candidate_versions
+        if primary.origin.kind != "job_output":
+            raise CanvasPackageError("音频任务主版本来源无效")
+        owner = origin_job_id or job.job_id
+        by_slot = {version.origin.candidate_id: version for version in document.content_versions.values()
+                   if version.origin.kind == "job_output" and version.origin.job_id == owner}
+        ordered = [primary]
+        for index, role in enumerate(job.params.output_roles[1:], 1):
+            version = by_slot.get(f"{primary.origin.candidate_id}-output-{index}")
+            if not version or version.kind != ("text" if role in {"subtitle", "subtitle_source"} else role):
+                raise CanvasPackageError("音频任务产物缺少对应版本")
+            ordered.append(version)
+        return ordered
+
     result = job.params.layer_decomposition_result
     if not job.params.layer_decomposition or result is None:
         return candidate_versions
@@ -339,14 +357,14 @@ def _output_versions_for_job(
     return ordered
 
 
-def _portable_job(job: Job, document: CanvasDocument) -> bytes:
+def _portable_job(job: Job, document: CanvasDocument, subtitle_blobs: dict[int, str] | None = None) -> bytes:
     if job.canvas_run is None:
         raise CanvasPackageError(f"画布任务 {job.job_id} 缺少运行快照")
     versions = document.content_versions
     output_paths = [
-        version.path
-        for version in _output_versions_for_job(job, document)
-        if version.kind != "text"
+        subtitle_blobs[index] if version.kind == "text" else version.path
+        for index, version in enumerate(_output_versions_for_job(job, document))
+        if version.kind != "text" or (subtitle_blobs and index in subtitle_blobs)
     ]
 
     references: dict[str, list[str]] = {"image": [], "video": [], "audio": []}
@@ -457,7 +475,19 @@ def export_canvas_projects(
             }
             project_dir = canvas_project_dir(project_id)
             for job in jobs:
-                metadata[f"{prefix}/jobs/{job.job_id}.json"] = _portable_job(job, document)
+                subtitle_blobs = {}
+                for index, role in enumerate(job.params.output_roles or []):
+                    if role not in {"subtitle", "subtitle_source"}:
+                        continue
+                    source = (data_root.resolve_data_root() / job.output_paths[index]).resolve()
+                    if not source.is_relative_to((project_dir / "outputs" / job.job_id).resolve()) or source.suffix != ".srt":
+                        raise CanvasPackageError("字幕不属于当前任务")
+                    digest = _sha256_file(source)
+                    blob = f"blobs/sha256/{digest[:2]}/{digest}.srt"
+                    entries[blob] = (source, "application/x-subrip", "blob")
+                    paths.append(blob)
+                    subtitle_blobs[index] = blob
+                metadata[f"{prefix}/jobs/{job.job_id}.json"] = _portable_job(job, document, subtitle_blobs)
             for source in _metadata_files(project_dir):
                 relative = source.relative_to(project_dir).as_posix()
                 metadata[f"{prefix}/{relative}"] = source.read_bytes()
@@ -569,7 +599,7 @@ def export_canvas_projects(
                 archive.writestr("manifest.json", manifest.model_dump_json(indent=2))
                 for path, (source, _mime_type, _role) in sorted(entries.items()):
                     if isinstance(source, Path):
-                        archive.write(source, path)
+                        archive.write(source, path, compress_type=zipfile.ZIP_STORED if path.endswith(".srt") else None)
                     else:
                         archive.writestr(path, source)
         except BaseException:
@@ -840,13 +870,30 @@ def _validate_project_metadata(archive: zipfile.ZipFile, manifest: _PackageManif
             entry_by_path[path] for path in row.entry_paths if entry_by_path[path].role == "blob"
         ]
         jobs_by_id = {job.job_id: job for job in jobs}
+        audio_versions = set()
+        for job in jobs:
+            if not job.params.output_roles:
+                continue
+            ordered = _output_versions_for_job(job, document)
+            if len(ordered) != len(job.output_paths) or len(ordered) != len(job.params.output_roles):
+                raise CanvasPackageError("音频任务产物数量不一致")
+            for index, version in enumerate(ordered):
+                if version.kind == "text":
+                    path = job.output_paths[index]
+                    if (path not in row.entry_paths or entry_by_path[path].role != "blob"
+                            or entry_by_path[path].mime_type != "application/x-subrip" or not path.endswith(".srt")):
+                        raise CanvasPackageError("音频任务缺少字幕文件")
+                elif version.path != job.output_paths[index]:
+                    raise CanvasPackageError("音频任务产物与版本不一致")
+                if index:
+                    audio_versions.add(version.version_id)
         seen_layer_outputs: set[tuple[str, int]] = set()
         for version in document.content_versions.values():
             if version.origin.kind in {"user_mask", "local_tool"} and (
                 version.origin.source_version_id not in document.content_versions
             ):
                 raise CanvasPackageError(f"内容版本 {version.version_id} 的来源版本无法解析")
-            if version.origin.kind == "job_output":
+            if version.origin.kind == "job_output" and version.version_id not in audio_versions:
                 owner = jobs_by_id.get(version.origin.job_id)
                 candidate = None
                 if owner is not None and owner.canvas_run is not None:
@@ -1052,13 +1099,12 @@ def _remap_jobs(
             if markup_ids else None
         )
         raw["output_paths"] = [
-            f"canvases/{project_id}/{version.path}"
-            for version in _output_versions_for_job(
-                job,
-                document,
-                origin_job_id=raw["job_id"],
-            )
-            if version.kind != "text"
+            (f"canvases/{project_id}/outputs/{raw['job_id']}/subtitle-{index}.srt" if version.kind == "text"
+             else f"canvases/{project_id}/{version.path}")
+            for index, version in enumerate(_output_versions_for_job(
+                job, document, origin_job_id=raw["job_id"],
+            ))
+            if version.kind != "text" or job.params.output_roles
         ]
         raw["source_image"] = None
         remapped.append(Job.model_validate(raw))
@@ -1144,6 +1190,14 @@ def _import_project(
             if _sha256_file(destination) != version.sha256:
                 raise CanvasPackageError(f"写入内容版本 {version.version_id} 时摘要不一致")
 
+        for original, imported in zip(jobs, remapped_jobs):
+            for index, role in enumerate(original.params.output_roles or []):
+                if role in {"subtitle", "subtitle_source"}:
+                    local_name = PurePosixPath(imported.output_paths[index]).name
+                    destination = target / "outputs" / imported.job_id / local_name
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    with archive.open(original.output_paths[index]) as src, destination.open("wb") as dst:
+                        shutil.copyfileobj(src, dst)
         pending_jobs: list[tuple[Job, Path]] = []
         jobs_root = transaction_root / "jobs"
         jobs_root.mkdir(parents=True, exist_ok=True)

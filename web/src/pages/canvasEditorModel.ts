@@ -1180,7 +1180,7 @@ export function canCreateCanvasInputConnection(
     || !target
     || !canvasNodeProvidesOutput(source)
     || !canvasNodeAcceptsInput(target)
-    // 图片生成不收视频 / 音频，音频生成只收文本：连上了也进不了模型，直接不让连。
+    // 图片生成不收视频 / 音频：连上了也进不了模型，直接不让连。
     || !canvasTargetAcceptsSource(target, source)
   ) {
     return false;
@@ -1505,8 +1505,8 @@ export function canvasGenerationPreferenceForModel<M extends CanvasGenerationSlo
   ));
   return {
     selection: { alias: storedAlias(key), model: model.id },
-    // 音乐的首数与歌词是当次的决定：偏好只留能记住的字段（多一个键服务端 422）。
-    params: (slot === 'music' ? rememberedParams('music', normalized) : normalized) as CanvasGenerationParamsByMode[M],
+    // 音乐的首数与歌词、音频的任务/字幕/翻配设置是当次的决定：偏好只留能记住的字段（多一个键服务端 422）。
+    params: (slot === 'music' || slot === 'audio' ? rememberedParams(slot, normalized) : normalized) as CanvasGenerationParamsByMode[M],
   };
 }
 
@@ -1523,7 +1523,7 @@ const CANVAS_REMEMBERED_PARAM_KEYS: Record<CanvasGenerationSlot, readonly string
   text: ['temperature', 'max_tokens', 'reasoning_effort'],
   image: ['ratio', 'resolution', 'size', 'size_mode', 'custom_size', 'quality', 'complexity'],
   video: ['duration', 'ratio', 'resolution', 'mode', 'generate_audio', 'watermark'],
-  audio: ['voice', 'response_format', 'speed', 'instructions'],
+  audio: ['voice', 'response_format', 'speed', 'loudness', 'pitch', 'instructions'],
   music: ['instrumental'],
 };
 
@@ -1828,6 +1828,12 @@ export function normalizeCanvasVideoParams(
     angle_wide: _angleWide,
     voice: _voice,
     speed: _speed,
+    loudness: _loudness,
+    pitch: _pitch,
+    subtitles: _subtitles,
+    dub_language: _dubLanguage,
+    dub_video: _dubVideo,
+    audio_task: _audioTask,
     response_format: _responseFormat,
     instructions: _instructions,
     temperature: _temperature,

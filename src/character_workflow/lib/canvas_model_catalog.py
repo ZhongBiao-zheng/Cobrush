@@ -1,5 +1,6 @@
 """Configured generation models exposed to Canvas tools."""
 from character_workflow.lib import keys
+from character_workflow.lib.audio_caps import audio_caps
 from character_workflow.lib.generation_pricing import estimate_submission
 from character_workflow.lib.image_size_catalog import image_size_options, is_tuzi_gpt25
 from character_workflow.lib.canvas_tool_common import CanvasToolError
@@ -38,6 +39,9 @@ def model_configuration(alias: str, model_id: str, kind: str):
         if protocol not in VIDEO_ADAPTERS:
             raise CanvasToolError("MODEL_UNAVAILABLE", "当前视频模型没有已支持的调用协议", 422)
         model = model.model_copy(update={"protocol": protocol})
+    elif kind == "audio":
+        if audio_caps(key, model) is None:
+            raise CanvasToolError("MODEL_UNAVAILABLE", "当前音频模型没有可用的生成协议", 422)
     else:
         from character_workflow.lib.callers import _provider_render
         if _provider_render(key, model.id) is None:
@@ -63,6 +67,10 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
             from character_workflow.lib.video_caps import kling_spec, seedance_limits, vidu_spec
             limits = {"image": max_reference_images(model.id), "video": 0, "audio": 0}
             duration = None
+            audio = audio_caps(key, configured) if kind == "audio" else None
+            if audio:
+                limits = {"image": audio.max_reference_images,
+                          "audio": audio.max_reference_audios, "video": audio.max_reference_videos}
             if kind == "video":
                 caps = seedance_limits(model.id) if configured.protocol == "seedance" else None
                 image_limit = None if configured.protocol == "openrouter" else 2
@@ -99,7 +107,7 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
                 quality = ["low", "medium", "high", "xhigh", "max"]
             complexity = (["low", "medium", "high"]
                           if kind == "image" and supports_image_complexity(model.id) else None)
-            price = _default_cost(key, model, kind)
+            price = None if audio and audio.price_unit == "minute" else _default_cost(key, model, kind)
             ratios = resolutions = None
             if kind == "image":
                 ratios, resolutions = _image_dimensions(key, model)
@@ -114,7 +122,8 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
             rows.append({"alias": key.alias, "provider": key.provider, "model": model.id,
                          "name": model.name, "kind": kind, "protocol": configured.protocol,
                          "reference_limits": limits, "estimated_cost_cny": price,
-                         "capabilities": {"count": count, "quality": quality,
+                         "capabilities": {**({"tasks": list(audio.tasks)} if audio else {}),
+                                          "count": count, "quality": quality,
                                           "complexity": complexity,
                                           "gif": (kind == "image"
                                                   and supports_gif_output(model.id)),

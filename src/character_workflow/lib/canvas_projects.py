@@ -340,7 +340,14 @@ def _draft_sanitized_nodes(nodes: list[CanvasNode]) -> list[CanvasNode]:
             draft = getattr(data, field, None)
             if draft is None:
                 continue
-            allowed = JobParams(**canvas_allowed_draft_params(draft.mode, draft.params))
+            fields = canvas_allowed_draft_params(draft.mode, draft.params)
+            if draft.mode == "audio":
+                from character_workflow.lib.audio_caps import AUDIO_CAPS
+                if fields.get("audio_task") not in AUDIO_CAPS["ark-audio"].tasks:
+                    fields.pop("audio_task", None)
+                if fields.get("dub_language") not in AUDIO_CAPS["ark-audio"].dub_languages:
+                    fields.pop("dub_language", None)
+            allowed = JobParams(**fields)
             data = data.model_copy(update={field: draft.model_copy(update={"params": allowed})})
         sanitized.append(node if data is node.data else node.model_copy(update={"data": data}))
     return sanitized
@@ -720,9 +727,11 @@ def _new_upload_version(
     body: bytes,
     media_kind: str,
     timestamp: str,
+    *, generated_pcm: bool = False,
 ) -> tuple[CanvasMediaVersion, Path]:
     upload_id = secrets.token_hex(16)
-    detected_mime = _sniff_media_mime(body)
+    detected_mime = ("audio/pcm" if generated_pcm and media_kind == "audio" and ext == ".pcm" and body
+                     else _sniff_media_mime(body))
     if media_kind == "image" and detected_mime in _IMAGE_EXT_BY_MIME:
         # 图片后缀和内容对不上很常见（微信下载的 .jpg 实际是 PNG / WebP），按内容落盘。
         ext = _IMAGE_EXT_BY_MIME[detected_mime]

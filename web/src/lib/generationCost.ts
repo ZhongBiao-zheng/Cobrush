@@ -3,6 +3,7 @@ import type { Quality } from '@/lib/imageControlCaps';
 import type { KeyView } from '@/api/keys';
 import type { JobParams } from '@/schema/jobs';
 import {
+  ARK_SEED_AUDIO_YUAN_PER_MINUTE,
   ARK_SEEDANCE_YUAN_PER_MILLION_TOKENS,
   ARK_SEEDREAM_YUAN_PER_IMAGE,
   EVOLINK_MIDJOURNEY_USD_PER_REQUEST,
@@ -400,4 +401,33 @@ export function formatGenerationCost(amount: number): string {
   // 语音按字计价，一条常只有几厘钱：取整成 0 会被读成免费；真正的 0（订阅、本机）仍是 0¥。
   if (amount > 0 && rounded === 0) return '<0.01¥';
   return `${Number(rounded.toFixed(2))}¥`;
+}
+
+export interface AudioUnitPriceRequest {
+  provider?: GenerationCostRequest['provider'];
+  model?: GenerationCostRequest['model'];
+  audioTask?: string | null;
+  hasReferenceVideo?: boolean;
+}
+
+/**
+ * 按输出时长计费的音频模型单价文案（如 `1¥/分钟`、`4¥/分钟`）。
+ * 规则同时命中真实渠道与模型，不把直连官价套到聚合渠道；无价目时返回 null。
+ */
+export function audioUnitPriceLabel(request: AudioUnitPriceRequest): string | null {
+  if (!request.model?.id || !request.provider || request.provider.provider === 'jimeng_cli') return null;
+  if (!isArkDirect(request.provider) || !protocolMatches(request.model.protocol, 'ark-audio')) return null;
+  // 方舟模型 ID 带 6 位日期后缀（-261128），价格表按去掉后缀的型号记，与后端 generation_pricing 同一规则。
+  const table = ARK_SEED_AUDIO_YUAN_PER_MINUTE[normalize(request.model.id).replace(/-\d{6}$/, '')];
+  if (!table) return null;
+  const rateKey = request.audioTask === 'dub'
+    ? 'dub'
+    : request.audioTask === 'separate'
+      ? 'separate'
+      : request.hasReferenceVideo
+        ? 'generate_video'
+        : 'generate';
+  const rate = table[rateKey];
+  if (typeof rate !== 'number' || !Number.isFinite(rate)) return null;
+  return `${formatGenerationCost(rate)}/分钟`;
 }

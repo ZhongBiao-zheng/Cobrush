@@ -24,24 +24,17 @@ import {
 } from '@/components/studio/ToolbarPopover';
 import { QUALITY_LABELS, type ImageControlCaps, type Quality } from '@/lib/imageControlCaps';
 import { cn } from '@/lib/utils';
-import { isImeKeyEvent } from '@/lib/ime';
 import {
-  AUDIO_SPEED_PRESETS,
-  CUSTOM_VOICE_MAX_LENGTH,
-  audioFormatLabel,
-  audioSpeedLabel,
-  audioVoiceLabel,
   normalizeMusicParams,
-  normalizeSpeechParams,
   supportsInstrumental,
   type AudioCaps,
 } from '@/lib/audioCaps';
 import { Hint } from '@/components/ui/tooltip';
 import type { JobParams } from '@/schema/jobs';
-import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { Segmented, SegmentedItem } from '@/components/ui/segmented';
+export { AudioSettings as CanvasAudioSettings } from '@/components/audio/AudioSettings';
 
 const REASONING_OPTIONS = ['auto', 'low', 'medium', 'high', 'xhigh'] as const;
 const REASONING_LABELS: Record<(typeof REASONING_OPTIONS)[number], string> = {
@@ -341,200 +334,6 @@ export function CanvasTextSettings({
   );
 }
 
-export function CanvasAudioSettings({
-  caps,
-  params,
-  onPatch,
-  menuDirection = 'up',
-  portalContainerRef,
-}: {
-  caps: AudioCaps;
-  params: JobParams;
-  onPatch: (patch: JobParams) => void;
-} & ToolbarPopoverMenuProps) {
-  const [open, setOpen] = useState(false);
-  const anchorRef = useRef<HTMLDivElement>(null);
-  const settings = normalizeSpeechParams(caps, params as Record<string, unknown>);
-  const voice = settings.voice ?? '';
-  const format = settings.response_format ?? '';
-  const speed = settings.speed ?? 1;
-  const hasVoice = caps.controls.has('voice');
-  const hasFormat = caps.controls.has('format');
-  const hasSpeed = caps.controls.has('speed');
-  const discreteSpeeds = caps.speeds.length > 0;
-  const instructions = settings.instructions ?? '';
-  const builtinVoice = caps.voices.some(item => item.id === voice);
-  const customVoice = builtinVoice ? '' : voice;
-  const [speedDraft, setSpeedDraft] = useState(String(speed));
-  const [instructionsDraft, setInstructionsDraft] = useState(instructions);
-  const [customVoiceDraft, setCustomVoiceDraft] = useState(customVoice);
-  const committedRef = useRef({ speed, instructions, customVoice });
-
-  useEffect(() => {
-    committedRef.current.speed = speed;
-    setSpeedDraft(String(speed));
-  }, [speed]);
-  useEffect(() => {
-    committedRef.current.instructions = instructions;
-    setInstructionsDraft(instructions);
-  }, [instructions]);
-  useEffect(() => {
-    committedRef.current.customVoice = customVoice;
-    setCustomVoiceDraft(customVoice);
-  }, [customVoice]);
-
-  function commitDrafts(fields: { speed: boolean; instructions: boolean; customVoice: boolean }) {
-    const patch: JobParams = {};
-    if (fields.speed) {
-      const parsed = Number(speedDraft);
-      const normalizedSpeed = Number.isFinite(parsed) && speedDraft.trim() !== ''
-        ? Number(Math.max(caps.speedMin, Math.min(caps.speedMax, parsed)).toFixed(2))
-        : committedRef.current.speed;
-      setSpeedDraft(String(normalizedSpeed));
-      if (normalizedSpeed !== committedRef.current.speed) {
-        patch.speed = normalizedSpeed;
-        committedRef.current.speed = normalizedSpeed;
-      }
-    }
-    if (fields.instructions && caps.instructions) {
-      const normalizedInstructions = instructionsDraft.trim();
-      setInstructionsDraft(normalizedInstructions);
-      if (normalizedInstructions !== committedRef.current.instructions) {
-        patch.instructions = normalizedInstructions || undefined;
-        committedRef.current.instructions = normalizedInstructions;
-      }
-    }
-    if (fields.customVoice && caps.customVoice) {
-      const normalizedVoice = customVoiceDraft.trim();
-      setCustomVoiceDraft(normalizedVoice);
-      // 清空自定义音色等于不用它：保留当前已选的内置音色。
-      if (normalizedVoice && normalizedVoice !== committedRef.current.customVoice) {
-        patch.voice = normalizedVoice;
-        committedRef.current.customVoice = normalizedVoice;
-      }
-    }
-    if (Object.keys(patch).length) onPatch(patch);
-  }
-
-  function close() {
-    commitDrafts({ speed: true, instructions: true, customVoice: true });
-    setOpen(false);
-  }
-
-  function toggle() {
-    if (open) close();
-    else setOpen(true);
-  }
-
-  const speedPresets = discreteSpeeds
-    ? caps.speeds
-    : AUDIO_SPEED_PRESETS.filter(value => value >= caps.speedMin && value <= caps.speedMax);
-  const summary = [
-    hasVoice ? audioVoiceLabel(caps, voice) : null,
-    hasFormat ? audioFormatLabel(format) : null,
-    hasSpeed ? audioSpeedLabel(speed) : null,
-  ].filter(Boolean).join(' · ') || '默认设置';
-
-  return (
-    <div ref={anchorRef} className="relative min-w-0">
-      <Button variant="bare"
-        type="button"
-        aria-label="音频设置"
-        aria-expanded={open}
-        onClick={toggle}
-        className="flex h-9 max-w-full items-center gap-1.5 rounded-md border border-border px-3 text-xs font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-      >
-        <ParamsIcon size="sm" className="shrink-0" aria-hidden="true" />
-        <span className="truncate">
-          {summary}
-        </span>
-      </Button>
-      <ToolbarPopover
-        open={open}
-        onClose={close}
-        anchorRef={anchorRef}
-        autoFocus
-        direction={menuDirection}
-        portalContainerRef={portalContainerRef}
-        data-testid="canvas-audio-settings-popover"
-        className={cn(
-          portalContainerRef ? 'max-h-[55vh]' : 'max-h-[70vh]',
-          'w-[22.25rem] overflow-y-auto rounded-xl border border-border bg-card p-3',
-        )}
-      >
-        <div className="space-y-4">
-          {hasVoice && <SettingsSection title="音色">
-            <OptionGrid
-              label="选择音色"
-              values={caps.voices.map(item => ({ value: item.id, label: item.label }))}
-              selected={voice}
-              onSelect={value => onPatch({ voice: value })}
-            />
-            {caps.customVoice && (
-              <Input
-                aria-label="自定义音色 ID"
-                placeholder="自定义音色 ID"
-                maxLength={CUSTOM_VOICE_MAX_LENGTH}
-                value={customVoiceDraft}
-                onChange={event => setCustomVoiceDraft(event.target.value)}
-                onBlur={() => commitDrafts({ speed: false, instructions: false, customVoice: true })}
-                onKeyDown={event => {
-                  if (event.key === 'Enter' && !isImeKeyEvent(event)) event.currentTarget.blur();
-                }}
-                className="mt-2 w-full"
-              />
-            )}
-          </SettingsSection>}
-          {hasFormat && <SettingsSection title="格式">
-            <OptionGrid
-              label="选择音频格式"
-              values={caps.formats.map(value => ({ value, label: audioFormatLabel(value) }))}
-              selected={format}
-              onSelect={value => onPatch({ response_format: value })}
-            />
-          </SettingsSection>}
-          {hasSpeed && <SettingsSection title="语速">
-            <OptionTrack
-              label="选择语速预设"
-              values={speedPresets}
-              selected={String(speed)}
-              getLabel={value => audioSpeedLabel(value)}
-              onSelect={value => onPatch({ speed: value })}
-            />
-            {!discreteSpeeds && <Input
-              type="number"
-              aria-label="自定义语速"
-              min={caps.speedMin}
-              max={caps.speedMax}
-              step={0.05}
-              value={speedDraft}
-              onChange={event => setSpeedDraft(event.target.value)}
-              onBlur={() => commitDrafts({ speed: true, instructions: false, customVoice: false })}
-              onKeyDown={event => {
-                if (event.key === 'Enter') event.currentTarget.blur();
-              }}
-              className="mt-2 w-full text-center"
-            />}
-          </SettingsSection>}
-          {caps.instructions && (
-            <SettingsSection title="朗读指令">
-              <Textarea
-                aria-label="朗读指令"
-                rows={3}
-                value={instructionsDraft}
-                placeholder="例如：语气温柔、语速平稳，句尾稍作停顿"
-                onChange={event => setInstructionsDraft(event.target.value)}
-                onBlur={() => commitDrafts({ speed: false, instructions: true, customVoice: false })}
-                className="w-full resize-none leading-relaxed field-sizing-fixed"
-              />
-            </SettingsSection>
-          )}
-        </div>
-      </ToolbarPopover>
-    </div>
-  );
-}
-
 const MUSIC_KINDS = ['song', 'instrumental'] as const;
 const MUSIC_KIND_LABELS = { song: '歌曲', instrumental: '纯音乐' } as const;
 
@@ -690,30 +489,6 @@ export function OptionTrack<T extends string | number>({
             if (selected !== String(value)) onSelect(value);
           }} className="h-8 rounded-md px-2 text-center text-sm transition-colors hover:bg-secondary/60">
           {getLabel(value)}
-        </SegmentedItem>
-      ))}
-    </Segmented>
-  );
-}
-
-function OptionGrid<T extends string>({
-  label,
-  values,
-  selected,
-  onSelect,
-}: {
-  label: string;
-  values: ReadonlyArray<{ value: T; label: string }>;
-  selected: string;
-  onSelect: (value: T) => void;
-}) {
-  return (
-    <Segmented aria-label={label} className="grid grid-cols-3 gap-y-1 rounded-lg bg-popover p-1">
-      {values.map(item => (
-        <SegmentedItem key={item.value} value={String(item.value)} selected={selected === item.value} onSelect={() => {
-            if (selected !== item.value) onSelect(item.value);
-          }} className="h-8 rounded-md px-2 text-center text-sm transition-colors hover:bg-secondary/60">
-          {item.label}
         </SegmentedItem>
       ))}
     </Segmented>

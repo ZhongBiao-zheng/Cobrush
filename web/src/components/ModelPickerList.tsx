@@ -11,7 +11,7 @@ import { MetaTag } from './MetaTag';
 import { formatGenerationCost } from '@/lib/generationCost';
 import { routeChannel } from '@/lib/modelRoutes';
 import { formatModelDuration } from '@/lib/modelMetricFormat';
-import { audioCapsOf } from '@/lib/audioCaps';
+import { audioCapsOf, audioPriceUnitLabel } from '@/lib/audioCaps';
 import { Button } from '@/components/ui/button';
 import { useScrollFade } from '@/components/ui/scroll-fade';
 import { prefersReducedMotion } from '@/lib/motion';
@@ -110,9 +110,9 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
           const media = group.kind === 'image' || group.kind === 'video';
           const seconds = media ? durations[id] : null;
           const cost = media || group.kind === 'audio' ? prices[id] : null;
-          // 音频是单价：语音按千字、音乐按首。
+          // 音频是单价：语音按千字、音乐按首、Seed Audio 按输出时长。
           const costUnit = group.kind !== 'audio' ? ''
-            : audioCapsOf(channelModel.id, channel.provider, channelModel.protocol)?.family === 'music' ? '/首' : '/千字';
+            : audioPriceUnitLabel(audioCapsOf(channelModel.id, channel.provider, channelModel.protocol));
           const option = <Button variant="bare" key={id} type="button" role="option" aria-selected={selected === id}
             aria-label={name} aria-disabled={vipOnly || undefined}
             tabIndex={selected === id || (!flat.some(item => `${item.key.alias}:${item.model.id}` === selected) && flat[0] === choice) ? 0 : -1}
