@@ -122,20 +122,32 @@ export function useCanvasJobSync({
           if (cancelled) return;
           // Multi-text slots keep their node IDs and have no active_run_id. Match
           // their new versions to the actual Job outputs, not unrelated idle nodes.
+          const syncedJobs = [...completedRuns, ...jobsWithNewCandidateVersions];
+          const syncedJobIds = new Set(syncedJobs.map(job => job.job_id));
           const outputVersionIds = new Set(newCandidateVersionIds);
           // 图层栈节点没有 current_version_id，产物挂在 base_version_id / layers 上，
           // 只能按 result_node_id 认领；普通节点仍按新版本匹配，不动既有合并语义。
-          const layerStackResultNodeIds = [...completedRuns, ...jobsWithNewCandidateVersions]
+          const layerStackResultNodeIds = syncedJobs
             .filter(job => job.params.layer_decomposition)
             .map(job => job.canvas_run!.result_node_id);
+          // 副产物节点（分轨音轨、成品视频、字幕）由后端 finalize 直接建成普通节点，
+          // 没有 active_run_id，也不在 candidates 里，按 version.origin.job_id 认领。
+          const secondaryOutputNodeIds = remote.nodes.flatMap(node => {
+            if (!('current_version_id' in node.data) || !node.data.current_version_id) return [];
+            const version = remote.content_versions[node.data.current_version_id];
+            return version?.origin.kind === 'job_output' && syncedJobIds.has(version.origin.job_id)
+              ? [node.id]
+              : [];
+          });
           const resultNodeIds = new Set([
             ...layerStackResultNodeIds,
+            ...secondaryOutputNodeIds,
             ...remote.nodes.flatMap(node => (
               'current_version_id' in node.data && outputVersionIds.has(node.data.current_version_id ?? '')
                 ? [node.id] : []
             )),
           ]);
-          const groupResultIds = new Set([...completedRuns, ...jobsWithNewCandidateVersions]
+          const groupResultIds = new Set(syncedJobs
             .flatMap(job => job.canvas_run?.snapshot?.normalized_params?.group_run ? [job.canvas_run.result_node_id] : []));
           mergeRunDocument(remote, runIdsToSync, resultNodeIds, groupResultIds);
           for (const job of completedRuns) syncedTerminalRuns.current.add(job.canvas_run!.run_id);

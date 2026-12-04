@@ -22,6 +22,9 @@ describe('deriveGenMode', () => {
   it('studio video → video', () => {
     expect(deriveGenMode(job({ namespace: 'studio', kind: 'video' }))).toBe('video');
   });
+  it('studio audio → audio', () => {
+    expect(deriveGenMode(job({ namespace: 'studio', kind: 'audio' }))).toBe('audio');
+  });
   it('studio image → image', () => {
     expect(deriveGenMode(job({ namespace: 'studio', kind: 'image' }))).toBe('image');
   });
@@ -53,6 +56,7 @@ describe('filterRounds', () => {
     const rounds = [
       doneRound({ jobId: 'i', mode: 'image' }),
       doneRound({ jobId: 'v', mode: 'video' }),
+      doneRound({ jobId: 'a', mode: 'audio' }),
       doneRound({ jobId: 's', mode: 'agent' }),
     ];
     const out = filterRounds(
@@ -62,6 +66,13 @@ describe('filterRounds', () => {
       hidden,
     );
     expect(out.map((round) => round.mode)).toEqual(['image', 'video']);
+    const audioOut = filterRounds(
+      rounds,
+      { ...DEFAULT_HISTORY_FILTERS, modes: ['audio'] },
+      favs,
+      hidden,
+    );
+    expect(audioOut.map((round) => round.mode)).toEqual(['audio']);
   });
   it('op=favorite 只留含收藏图的轮', () => {
     const rounds = [doneRound({ imagePaths: ['studio/j/v1.png'] }), doneRound({ jobId: 'k', imagePaths: ['studio/x/v1.png'] })];

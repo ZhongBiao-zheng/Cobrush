@@ -49,9 +49,14 @@ import { SwapIcon } from '@/components/ui/swap-icon';
 import { SwapLabel } from '@/components/ui/swap-label';
 import { Hint } from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Disclosure } from '@/components/ui/disclosure';
 import { DotFlow } from '@/components/ui/dot-flow';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { useRetained } from '@/components/ui/retained';
+import { connectionFetch } from '@/api/connection';
+import { AUDIO_TASK_LABELS, DUB_LANGUAGE_LABELS } from '@/components/audio/AudioSettings';
+import { audioFormatLabel, audioSpeedLabel } from '@/lib/audioCaps';
 import { pathFileName } from '@/lib/pathName';
 
 const HISTORY_BATCH_SIZE = 30;
@@ -61,7 +66,7 @@ const HISTORY_LOAD_ROOT_MARGIN = '800px 0px 0px';
 export interface RoundConfig {
   workflowInputs?: JobParams['workflow_inputs'];
   prompt: string;
-  kind?: 'image' | 'video';
+  kind?: 'image' | 'video' | 'audio';
   alias?: string | null;
   provider?: string | null;
   model: string;
@@ -102,6 +107,11 @@ export interface RoundConfig {
   videoSeed?: number;
   referenceVideos?: string[];
   referenceAudios?: string[];
+  // 音频参数（kind=audio）与多产物角色映射。
+  audioParams?: JobParams;
+  outputRoles?: string[];
+  audioTracks?: Array<{ track_id?: string; description?: string; duration_ms?: number }>;
+  musicTracks?: Array<{ title?: string; lyrics?: string; duration_ms?: number }>;
 }
 
 export type RoundState = (
@@ -249,26 +259,44 @@ function SpecChips({ config, reuseParameter, testId, children }: {
   config: RoundConfig; reuseParameter?: ParameterReuse; testId?: string; children?: ReactNode;
 }) {
   const video = config.kind === 'video';
+  const audio = config.kind === 'audio';
   const values: Array<{ parameter: RoundParameter; label: string }> = [
     { parameter: 'model', label: config.provider === 'chatgpt' ? 'GPT Image' : modelDisplayName({ id: config.model, name: config.modelName }) },
   ];
   const add = (parameter: RoundParameter, label: string | undefined) => {
     if (label) values.push({ parameter, label });
   };
-  add('size', video ? config.ratio && ratioLabel(config.ratio)
-    : config.sizeMode === 'auto' || config.ratio || config.size
-      ? imageSizeSummary({ size_mode: config.sizeMode ?? (!config.ratio && config.size !== 'auto' ? 'custom' : undefined), size: config.size, ratio: config.ratio }) : undefined);
-  add('resolution', video ? config.videoResolution : config.resolution);
-  if (video) add('duration', config.duration != null ? `${config.duration}s` : undefined);
-  add('quality', video ? config.videoQuality && VIDEO_QUALITY_LABELS[config.videoQuality]
-    : config.quality && QUALITY_LABELS[config.quality]);
-  if (!video) {
-    add('complexity', config.complexity && `规划 ${COMPLEXITY_LABELS[config.complexity]}`);
-    add('gif', gifSummary(config) ?? undefined);
-    add('background', config.background === 'transparent' ? '透明背景' : undefined);
+  if (!audio) {
+    add('size', video ? config.ratio && ratioLabel(config.ratio)
+      : config.sizeMode === 'auto' || config.ratio || config.size
+        ? imageSizeSummary({ size_mode: config.sizeMode ?? (!config.ratio && config.size !== 'auto' ? 'custom' : undefined), size: config.size, ratio: config.ratio }) : undefined);
+    add('resolution', video ? config.videoResolution : config.resolution);
+    if (video) add('duration', config.duration != null ? `${config.duration}s` : undefined);
+    add('quality', video ? config.videoQuality && VIDEO_QUALITY_LABELS[config.videoQuality]
+      : config.quality && QUALITY_LABELS[config.quality]);
+    if (!video) {
+      add('complexity', config.complexity && `规划 ${COMPLEXITY_LABELS[config.complexity]}`);
+      add('gif', gifSummary(config) ?? undefined);
+      add('background', config.background === 'transparent' ? '透明背景' : undefined);
+    }
+    add('count', config.n != null ? `${config.n} 张` : undefined);
+    if (video) add('audio', config.generateAudio != null ? config.generateAudio ? '有音频' : '无音频' : undefined);
   }
-  add('count', config.n != null ? `${config.n} 张` : undefined);
-  if (video) add('audio', config.generateAudio != null ? config.generateAudio ? '有音频' : '无音频' : undefined);
+  const audioTags = audio ? [
+    typeof config.audioParams?.audio_task === 'string' && config.audioParams.audio_task !== 'generate'
+      ? (AUDIO_TASK_LABELS[config.audioParams.audio_task] ?? config.audioParams.audio_task)
+      : null,
+    typeof config.audioParams?.dub_language === 'string' && config.audioParams.dub_language
+      ? (DUB_LANGUAGE_LABELS[config.audioParams.dub_language] ?? config.audioParams.dub_language)
+      : null,
+    typeof config.audioParams?.response_format === 'string' && config.audioParams.response_format
+      ? audioFormatLabel(config.audioParams.response_format)
+      : null,
+    typeof config.audioParams?.speed === 'number' && config.audioParams.audio_task !== 'separate' && config.audioParams.audio_task !== 'dub'
+      ? audioSpeedLabel(config.audioParams.speed)
+      : null,
+    config.audioParams?.instrumental === true ? '纯音乐' : null,
+  ].filter((tag): tag is string => Boolean(tag)) : [];
   return (
     <div data-testid={testId} className="flex flex-wrap items-center gap-1.5 text-xs text-foreground">
       {config.provider === 'chatgpt' && <MetaTag>ChatGPT 订阅</MetaTag>}
@@ -281,6 +309,7 @@ function SpecChips({ config, reuseParameter, testId, children }: {
           {label}
         </MetaTag>;
       })}
+      {audioTags.map(tag => <MetaTag key={tag}>{tag}</MetaTag>)}
       {children}
     </div>
   );
@@ -388,7 +417,7 @@ export function RoundList({
 }) {
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
   const lightboxItems = useMemo(() => rounds.flatMap((round) => (
-    round.kind === 'done' && round.config.kind !== 'video'
+    round.kind === 'done' && round.config.kind !== 'video' && round.config.kind !== 'audio'
       ? round.imagePaths.map((path, index) => ({
         src: imageSrc(path),
         path,
@@ -752,7 +781,11 @@ function PendingBatch({
     </ActionButton>
   );
   const isVideo = round.config.kind === 'video';
-  const expectedMs = expectedDurationMs(round.config.kind, round.config.duration);
+  const expectedMs = expectedDurationMs(
+    round.config.kind,
+    round.config.duration,
+    typeof round.config.audioParams?.audio_task === 'string' ? round.config.audioParams.audio_task : undefined,
+  );
   // 等待区只留一套信息：流动波点 + 底部渐近细条 + 阶段角标；耗时只在操作行显示一处。
   return (
       <section className={embedded ? "contents" : ROUND_SECTION_CLASS}>
@@ -874,7 +907,7 @@ function isImagePath(path: string): boolean {
 }
 
 function isAudioPath(path: string): boolean {
-  return /\.(mp3|wav|m4a|ogg)(\?|#|$)/i.test(path);
+  return /\.(mp3|wav|m4a|ogg|flac|aac|opus)(\?|#|$)/i.test(path);
 }
 
 // 参考素材三类来源，分流到对应字节端点：
@@ -1380,7 +1413,7 @@ export interface SaveResultAssetRequest {
   jobId: string;
   index: number;
   path: string;
-  mediaKind: 'image' | 'video';
+  mediaKind: 'image' | 'video' | 'audio';
   generated: boolean;
   config: RoundConfig;
 }
@@ -1389,7 +1422,7 @@ type SaveResultAssetHandler = (request: SaveResultAssetRequest) => void;
 
 /** 单张结果的「更多」菜单。没有可做的事就不渲染；删除排在最后，分隔线隔开，destructive 色。 */
 function ResultMoreMenu({
-  index, onSave, onShare, canvasTargets, onAddToCanvas, onReEdit, onDelete, deleteLabel,
+  index, onSave, onShare, canvasTargets, onAddToCanvas, onReEdit, onDelete, deleteLabel, inline = false,
 }: {
   index: number;
   onSave?: () => void;
@@ -1399,15 +1432,18 @@ function ResultMoreMenu({
   onReEdit?: () => void;
   onDelete?: () => void;
   deleteLabel: string;
+  inline?: boolean;
 }) {
   const canvasMenu = onAddToCanvas && canvasTargets && canvasTargets.length > 0;
   const hasActions = Boolean(onSave || onShare || canvasMenu || onReEdit);
   if (!hasActions && !onDelete) return null;
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild><Button variant="secondary" size="icon"
+      <DropdownMenuTrigger asChild><Button variant={inline ? 'ghost' : 'secondary'} size="icon"
         aria-label={`生成结果 ${index + 1} 的更多操作`}
-        className={`size-8 rounded-full bg-scrim text-white transition-opacity duration-150 ${RESULT_REVEAL}`}
+        className={inline
+          ? 'size-8 rounded-full text-muted-foreground hover:text-foreground'
+          : `size-8 rounded-full bg-scrim text-white transition-opacity duration-150 ${RESULT_REVEAL}`}
         onClick={event => event.stopPropagation()}><MoreIcon /></Button></DropdownMenuTrigger>
       <DropdownMenuContent align="end" onClick={event => event.stopPropagation()}>
         {onReEdit && <DropdownMenuItem onSelect={onReEdit}><EditIcon />重新编辑</DropdownMenuItem>}
@@ -1507,8 +1543,9 @@ function DoneBatch({
   ].filter(Boolean);
   const shownMjFlags = shownMjMetadata(round.config);
   const share = round.shareable ? onShareResult : undefined;
+  const [subtitlePreview, setSubtitlePreview] = useState<{ path: string; label: string } | null>(null);
   const saveResult = onSaveResultAsset
-    ? (index: number, path: string, mediaKind: 'image' | 'video') => onSaveResultAsset({
+    ? (index: number, path: string, mediaKind: 'image' | 'video' | 'audio') => onSaveResultAsset({
         jobId: round.jobId,
         index,
         path,
@@ -1521,18 +1558,81 @@ function DoneBatch({
   // skill / 归档来的记录只作溯源展示，删除只对创作台自家出图开放。
   const deletable = round.shareable !== false;
   // 每张结果的「更多」：保存、分享、加入画布；嵌在 Agent 回合里没有整轮操作行时，重新编辑与删除也放这里。
-  const resultMenu = (index: number, path: string, mediaKind: 'image' | 'video') => (
+  const resultMenu = (
+    index: number,
+    path: string,
+    mediaKind: 'image' | 'video' | 'audio' | 'subtitle',
+    inline = false,
+  ) => (
     <ResultMoreMenu
       index={index}
-      onSave={saveResult ? () => saveResult(index, path, mediaKind) : undefined}
-      onShare={share ? () => share(round.jobId, index, path, round.config) : undefined}
+      inline={inline}
+      onSave={saveResult && mediaKind !== 'subtitle' ? () => saveResult(index, path, mediaKind) : undefined}
+      onShare={share && mediaKind !== 'subtitle' ? () => share(round.jobId, index, path, round.config) : undefined}
       canvasTargets={round.shareable ? canvasTargets : undefined}
       onAddToCanvas={onAddToCanvas ? projectId => { void onAddToCanvas(round.jobId, index, projectId); } : undefined}
       onReEdit={!showActions && onReEdit ? () => { void onReEdit(round.config, round.jobId); } : undefined}
       onDelete={deletable && onDeleteResult ? () => { void onDeleteResult(round.jobId, path); } : undefined}
-      deleteLabel={round.imagePaths.length > 1 ? (mediaKind === 'video' ? '删除这条' : '删除这张') : '删除这一轮'}
+      deleteLabel={round.imagePaths.length > 1 ? (mediaKind === 'image' ? '删除这张' : '删除这条') : '删除这一轮'}
     />
   );
+
+  const renderVideoResult = (path: string, index: number) => {
+    const favorited = !!favorites && isGalleryFavorited(path, favorites);
+    return (
+      <ResultFrame
+        key={path}
+        config={round.config}
+        batchNumber={firstNumber === undefined ? undefined : firstNumber + index}
+        uniformSquare={embeddedLayout === 'grid'}
+        justCompleted={justCompleted}
+        startedAt={startedAt}
+        progressKey={roundKey(round)}
+        seedKey={`${roundKey(round)}:${index}`}
+        roundJob={embedded && index === 0 ? round.jobId : undefined}
+        testId={`studio-result-video-${index + 1}`}
+        className={embeddedLayout === 'grid'
+          ? 'group relative aspect-square w-full overflow-hidden rounded-lg border border-border bg-card'
+          : 'group relative w-[251.5px] max-w-full overflow-hidden rounded-lg border border-border bg-card'}
+        // 封面（图标占位）垫在底下，视频首帧可显示后在它上面淡入，换上去的过程不露黑帧也不露空白。
+        media={({ onSize, onReady }) => <>
+          <div
+            data-testid={mediaActive ? undefined : 'studio-video-placeholder'}
+            aria-hidden={mediaActive}
+            className="absolute inset-0 flex items-center justify-center text-muted-foreground"
+          >
+            <VideoIcon size="xl" aria-hidden />
+          </div>
+          {mediaActive && <ResultVideo src={videoSrc(path)} onSize={onSize} onReady={onReady} />}
+        </>}
+      >
+        <div className="absolute right-2 top-2 flex gap-1.5">
+          {resultMenu(index, path, 'video')}
+
+          <Hint label={favorited ? '取消喜欢' : '喜欢'}><Button variant="bare"
+            type="button"
+            onClick={(e) => { e.stopPropagation(); void onToggleFavorite?.(path); }}
+            aria-label={favorited ? '取消喜欢' : '喜欢'}
+            className={resultToggleClass(favorited)}
+          >
+            <SwapIcon swapKey={favorited} variant="pop"><FavoriteIcon className={favorited ? 'fill-current' : ''} aria-hidden /></SwapIcon>
+          </Button></Hint>
+          <Hint label="下载视频"><a
+            href={videoSrc(path)}
+            download={pathFileName(path) || `${round.jobId}-${index + 1}.mp4`}
+            aria-label={`下载生成视频 ${index + 1}`}
+            className={RESULT_ACTION_CLASS}
+          >
+            <DownloadIcon aria-hidden />
+          </a></Hint>
+        </div>
+      </ResultFrame>
+    );
+  };
+
+  const audioOutputCount = round.config.kind === 'audio'
+    ? round.imagePaths.filter((_, idx) => (round.config.outputRoles?.[idx] ?? 'audio') === 'audio').length
+    : 0;
 
   return (
     <section className={embedded ? "contents" : ROUND_SECTION_CLASS}>
@@ -1580,58 +1680,83 @@ function DoneBatch({
         {/* 删一张：它 150ms 淡出缩小并让出位置，其余结果滑过去补位。 */}
         <AnimatePresence mode="popLayout" initial={false} propagate>
         {round.config.kind === 'video'
-          ? round.imagePaths.map((path, index) => {
-              const favorited = !!favorites && isGalleryFavorited(path, favorites);
-              return (
-                <ResultFrame
-                  key={path}
-                  config={round.config}
-                  batchNumber={firstNumber === undefined ? undefined : firstNumber + index}
-                  uniformSquare={embeddedLayout === 'grid'}
-                  justCompleted={justCompleted}
-                  startedAt={startedAt}
-                  progressKey={roundKey(round)}
-                  seedKey={`${roundKey(round)}:${index}`}
-                  roundJob={embedded && index === 0 ? round.jobId : undefined}
-                  testId={`studio-result-video-${index + 1}`}
-                  className={embeddedLayout === 'grid'
-                    ? 'group relative aspect-square w-full overflow-hidden rounded-lg border border-border bg-card'
-                    : 'group relative w-[251.5px] max-w-full overflow-hidden rounded-lg border border-border bg-card'}
-                  // 封面（图标占位）垫在底下，视频首帧可显示后在它上面淡入，换上去的过程不露黑帧也不露空白。
-                  media={({ onSize, onReady }) => <>
+          ? round.imagePaths.map((path, index) => renderVideoResult(path, index))
+          : round.config.kind === 'audio'
+            ? round.imagePaths.map((path, index) => {
+                const role = round.config.outputRoles?.[index] ?? 'audio';
+                if (role === 'video') return renderVideoResult(path, index);
+                if (role === 'subtitle' || role === 'subtitle_source') {
+                  const subtitleLabel = role === 'subtitle_source' ? '原文字幕' : '字幕';
+                  return (
                     <div
-                      data-testid={mediaActive ? undefined : 'studio-video-placeholder'}
-                      aria-hidden={mediaActive}
-                      className="absolute inset-0 flex items-center justify-center text-muted-foreground"
+                      key={path}
+                      data-testid={`studio-result-subtitle-${index + 1}`}
+                      className="flex w-full max-w-md items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2.5"
                     >
-                      <VideoIcon size="xl" aria-hidden />
+                      <div className="flex min-w-0 items-center gap-2 text-sm text-foreground">
+                        <TextIcon size="sm" className="shrink-0 text-muted-foreground" aria-hidden />
+                        <span className="truncate font-medium">{subtitleLabel}</span>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setSubtitlePreview({ path, label: subtitleLabel })}
+                        >
+                          查看
+                        </Button>
+                        <Hint label={`下载${subtitleLabel}`}>
+                          <a
+                            href={videoSrc(path)}
+                            download={pathFileName(path) || `${round.jobId}-${index + 1}.srt`}
+                            aria-label={`下载${subtitleLabel}`}
+                            className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                          >
+                            <DownloadIcon size="sm" aria-hidden />
+                          </a>
+                        </Hint>
+                        {resultMenu(index, path, 'subtitle', true)}
+                      </div>
                     </div>
-                    {mediaActive && <ResultVideo src={videoSrc(path)} onSize={onSize} onReady={onReady} />}
-                  </>}
-                >
-                  <div className="absolute right-2 top-2 flex gap-1.5">
-                    {resultMenu(index, path, 'video')}
-
-                    <Hint label={favorited ? '取消喜欢' : '喜欢'}><Button variant="bare"
-                      type="button"
-                      onClick={(e) => { e.stopPropagation(); void onToggleFavorite?.(path); }}
-                      aria-label={favorited ? '取消喜欢' : '喜欢'}
-                      className={resultToggleClass(favorited)}
-                    >
-                      <SwapIcon swapKey={favorited} variant="pop"><FavoriteIcon className={favorited ? 'fill-current' : ''} aria-hidden /></SwapIcon>
-                    </Button></Hint>
-                    <Hint label="下载视频"><a
-                      href={videoSrc(path)}
-                      download={pathFileName(path) || `${round.jobId}-${index + 1}.mp4`}
-                      aria-label={`下载生成视频 ${index + 1}`}
-                      className={RESULT_ACTION_CLASS}
-                    >
-                      <DownloadIcon aria-hidden />
-                    </a></Hint>
+                  );
+                }
+                const audioRoleIndex = round.imagePaths
+                  .slice(0, index)
+                  .filter((_, prevIdx) => (round.config.outputRoles?.[prevIdx] ?? 'audio') === 'audio')
+                  .length;
+                const trackLabel = round.config.audioTracks?.[audioRoleIndex]?.description
+                  || round.config.musicTracks?.[audioRoleIndex]?.title
+                  || (audioOutputCount > 1 ? `音轨 ${audioRoleIndex + 1}` : null);
+                return (
+                  <div
+                    key={path}
+                    data-testid={`studio-result-audio-${index + 1}`}
+                    className="flex w-full max-w-md flex-col gap-2 rounded-lg border border-border bg-card p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2 text-sm text-foreground">
+                        <AudioIcon size="sm" className="shrink-0 text-muted-foreground" aria-hidden />
+                        <span className="truncate font-medium">{trackLabel ?? (pathFileName(path) || `音频 ${audioRoleIndex + 1}`)}</span>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <Hint label="下载音频">
+                          <a
+                            href={videoSrc(path)}
+                            download={pathFileName(path) || `${round.jobId}-${index + 1}.mp3`}
+                            aria-label={`下载生成音频 ${index + 1}`}
+                            className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                          >
+                            <DownloadIcon size="sm" aria-hidden />
+                          </a>
+                        </Hint>
+                        {resultMenu(index, path, 'audio', true)}
+                      </div>
+                    </div>
+                    <audio controls preload="metadata" src={videoSrc(path)} className="w-full" />
                   </div>
-                </ResultFrame>
-              );
-            })
+                );
+              })
           : round.imagePaths.map((path, index) => {
               const favorited = !!favorites && isGalleryFavorited(path, favorites);
               const hidden = !!hiddenPaths && isGalleryHidden(path, hiddenPaths);
@@ -1756,7 +1881,82 @@ function DoneBatch({
           {costLabel && <span data-testid="round-generation-cost" className="shrink-0">{costLabel}</span>}
         </p></Hint>
       </div>}
+      <SubtitleViewerDialog target={subtitlePreview} onClose={() => setSubtitlePreview(null)} />
     </section>
+  );
+}
+
+function SubtitleViewerDialog({ target, onClose }: {
+  target: { path: string; label: string } | null;
+  onClose: () => void;
+}) {
+  const shown = useRetained(target);
+  const [content, setContent] = useState<string>('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copyState, copy] = useCopyFeedback();
+
+  useEffect(() => {
+    if (!target) return;
+    let active = true;
+    setLoading(true);
+    setError(null);
+    setContent('');
+    void connectionFetch(videoSrc(target.path))
+      .then(async resp => {
+        if (!resp.ok) throw new Error('读取字幕失败');
+        return resp.text();
+      })
+      .then(text => {
+        if (active) setContent(text);
+      })
+      .catch(err => {
+        if (active) setError(err instanceof Error ? err.message : '读取字幕失败');
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [target]);
+
+  if (!shown) return null;
+  return (
+    <Dialog open={Boolean(target)} onOpenChange={open => { if (!open) onClose(); }}>
+      <DialogContent className="max-w-xl">
+        <DialogHeader>
+          <DialogTitle>{shown.label}</DialogTitle>
+        </DialogHeader>
+        <div className="max-h-96 overflow-y-auto rounded-lg border border-border bg-popover p-3">
+          {loading ? (
+            <p className="text-sm text-muted-foreground">读取中…</p>
+          ) : error ? (
+            <p className="text-sm text-destructive">{error}</p>
+          ) : (
+            <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-foreground">{content}</pre>
+          )}
+        </div>
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!content}
+            onClick={() => copy(content)}
+          >
+            <SwapIcon swapKey={copyState === 'copied'} variant="pop">
+              {copyState === 'copied' ? <CheckIcon size="sm" aria-hidden /> : <CopyIcon size="sm" aria-hidden />}
+            </SwapIcon>
+            {copyState === 'copied' ? '已复制' : '复制'}
+          </Button>
+          <Button asChild variant="outline" size="sm">
+            <a href={videoSrc(shown.path)} download={pathFileName(shown.path) || 'subtitles.srt'}>
+              <DownloadIcon size="sm" aria-hidden />
+              下载
+            </a>
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -1813,7 +2013,11 @@ const ResultFrame = forwardRef<HTMLElement, {
           startedAt={startedAt}
           progressKey={progressKey}
           seedKey={seedKey}
-          expectedMs={expectedDurationMs(config.kind, config.duration)}
+          expectedMs={expectedDurationMs(
+            config.kind,
+            config.duration,
+            typeof config.audioParams?.audio_task === 'string' ? config.audioParams.audio_task : undefined,
+          )}
         />
       )}
       {media({ onSize, onReady: () => setRevealed(true) })}

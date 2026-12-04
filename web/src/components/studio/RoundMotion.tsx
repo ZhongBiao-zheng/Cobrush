@@ -18,10 +18,18 @@ const PROGRESS_SETTLE_FACTOR = Math.log(300);
 /** 指数段用折线近似：采样点越多越平滑，16 段在 2px 细条上已看不出折角。 */
 const PROGRESS_SAMPLES = 16;
 const IMAGE_EXPECTED_MS = 60_000;
+const AUDIO_EXPECTED_MS = 60_000;
+const AUDIO_DUB_EXPECTED_MS = 600_000;
 
-/** 预期耗时：图片约 60s；视频按时长估（基础 90s + 每秒成片 10s）。 */
-export function expectedDurationMs(kind: 'image' | 'video' | undefined, durationSec?: number): number {
-  return kind === 'video' ? (90 + (durationSec ?? 5) * 10) * 1000 : IMAGE_EXPECTED_MS;
+/** 预期耗时：图片约 60s；音频约 60s（翻配约 600s）；视频按时长估（基础 90s + 每秒成片 10s）。 */
+export function expectedDurationMs(
+  kind: 'image' | 'video' | 'audio' | undefined,
+  durationSec?: number,
+  audioTask?: string,
+): number {
+  if (kind === 'video') return (90 + (durationSec ?? 5) * 10) * 1000;
+  if (kind === 'audio') return audioTask === 'dub' ? AUDIO_DUB_EXPECTED_MS : AUDIO_EXPECTED_MS;
+  return IMAGE_EXPECTED_MS;
 }
 
 export function estimatedProgress(elapsedMs: number, expectedMs: number): number {

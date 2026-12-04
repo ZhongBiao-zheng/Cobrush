@@ -61,12 +61,13 @@ export function configForJob(job: Job, keys: KeyView[] = []): RoundConfig {
   const selectedKey = keys.find((item) => item.alias === job.alias);
   const selectedModel = selectedKey?.models.find((item) => item.id === job.model);
   const isVideo = job.kind === 'video';
+  const isAudio = job.kind === 'audio';
   // 记录统一后更多 job 流经此处（含 skill 出图 / 乐观提交回包），params 缺省给 {} 兜底，免渲染期崩溃。
   const p = job.params ?? {};
   return {
     prompt: p.subject_prompt ?? job.prompt ?? '',
     ...(p.workflow_inputs != null ? { workflowInputs: p.workflow_inputs } : {}),
-    kind: isVideo ? 'video' : 'image',
+    kind: isVideo ? 'video' : isAudio ? 'audio' : 'image',
     alias: job.alias,
     provider: job.provider,
     model: job.model,
@@ -119,6 +120,30 @@ export function configForJob(job: Job, keys: KeyView[] = []): RoundConfig {
           videoQuality: (p.mode === 'std' || p.mode === 'pro') ? p.mode : undefined,
           frameMode: enumValue(p.frame_mode, VIDEO_FRAME_MODES),
           generateAudio: typeof p.generate_audio === 'boolean' ? p.generate_audio : undefined,
+          referenceVideos: stringList(p.reference_videos),
+          referenceAudios: stringList(p.reference_audios),
+        }
+      : {}),
+    ...(isAudio
+      ? {
+          audioParams: {
+            ...(p.audio_task != null ? { audio_task: p.audio_task } : {}),
+            ...(typeof p.voice === 'string' ? { voice: p.voice } : {}),
+            ...(typeof p.response_format === 'string' ? { response_format: p.response_format } : {}),
+            ...(typeof p.speed === 'number' ? { speed: p.speed } : {}),
+            ...(typeof p.loudness === 'number' ? { loudness: p.loudness } : {}),
+            ...(typeof p.pitch === 'number' ? { pitch: p.pitch } : {}),
+            ...(typeof p.subtitles === 'boolean' ? { subtitles: p.subtitles } : {}),
+            ...(typeof p.dub_language === 'string' ? { dub_language: p.dub_language } : {}),
+            ...(typeof p.dub_video === 'boolean' ? { dub_video: p.dub_video } : {}),
+            ...(typeof p.instructions === 'string' ? { instructions: p.instructions } : {}),
+            ...(typeof p.instrumental === 'boolean' ? { instrumental: p.instrumental } : {}),
+            ...(typeof p.lyrics === 'string' ? { lyrics: p.lyrics } : {}),
+            ...(typeof p.n === 'number' ? { n: p.n } : {}),
+          },
+          outputRoles: stringList(p.output_roles),
+          audioTracks: Array.isArray(p.audio_tracks) ? p.audio_tracks : undefined,
+          musicTracks: Array.isArray(p.music_tracks) ? p.music_tracks : undefined,
           referenceVideos: stringList(p.reference_videos),
           referenceAudios: stringList(p.reference_audios),
         }

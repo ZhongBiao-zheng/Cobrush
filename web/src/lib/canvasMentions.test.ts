@@ -9,6 +9,8 @@ import {
   buildCanvasMaterialReferences,
   buildCanvasMentionReferences,
   canvasMentionToken,
+  canvasModeAcceptsNodeType,
+  canvasTargetAcceptsSource,
   missingCanvasMentionIds,
 } from './canvasMentions';
 
@@ -193,6 +195,30 @@ describe('Canvas connected mentions', () => {
       }], videoVersions,
     )).toEqual([
       expect.objectContaining({ nodeId: imageSource.id, label: '图片1' }),
+    ]);
+  });
+
+  it('音频节点可以连入视频节点（参考与翻配）', () => {
+    expect(canvasModeAcceptsNodeType('audio', 'video')).toBe(true);
+    const audioSurface = contentNode('surface-audio', 'audio', null);
+    if (audioSurface.type !== 'audio') throw new Error('expected audio node');
+    audioSurface.data.generation_draft = { ...draft, mode: 'audio', model: 'doubao-seed-audio-1-5' };
+    const videoSource = contentNode('source-video', 'video', 'version-video');
+    expect(canvasTargetAcceptsSource(audioSurface, videoSource)).toBe(true);
+    const videoVersions = {
+      ...versions,
+      'version-video': {
+        version_id: 'version-video', kind: 'video' as const, path: 'uploads/clip.mp4',
+        mime_type: 'video/mp4', bytes: 12, created_at: now, sha256: 'e'.repeat(64),
+        origin: { kind: 'upload' as const, upload_id: 'clip' },
+      },
+    };
+    expect(buildCanvasMentionReferences(
+      'canvas-test', audioSurface, [audioSurface, videoSource], [{
+        id: 'video-to-audio', role: 'input', source_node_id: videoSource.id, target_node_id: audioSurface.id,
+      }], videoVersions,
+    )).toEqual([
+      expect.objectContaining({ nodeId: videoSource.id, kind: 'video', label: '视频1' }),
     ]);
   });
 });

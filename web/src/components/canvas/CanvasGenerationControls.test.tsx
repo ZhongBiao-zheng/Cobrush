@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { pointerDownOutside } from '@/test/hint';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -188,27 +188,82 @@ describe('CanvasAudioSettings', () => {
     expect(onPatch).toHaveBeenNthCalledWith(3, { speed: 1.25 });
   });
 
-  it('Seed Audio：没有音色区，可切到分轨，分轨时不出语速', () => {
+  it('Seed Audio：三个任务按任务显隐控件，生成有音色/语速/音量/音调/字幕，分轨只有格式，翻配只有格式/字幕/目标语言/成品视频', () => {
     const onPatch = vi.fn();
     const caps = AUDIO_CAPS['ark-audio'];
     const { rerender } = render(<CanvasAudioSettings caps={caps} params={{}} onPatch={onPatch} />);
     fireEvent.click(screen.getByRole('button', { name: '音频设置' }));
-    expect(screen.queryByLabelText('选择音色')).not.toBeInTheDocument();
+
+    // 三个任务全部可见
+    expect(screen.getByRole('radio', { name: '生成' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: '分轨' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: '翻配' })).toBeInTheDocument();
+
+    // 生成任务：音色（首项「自动」）、格式、语速、音量、音调、字幕；未连视频时不出成品视频、不出目标语言
+    const voiceRadios = within(screen.getByRole('radiogroup', { name: '选择音色' })).getAllByRole('radio');
+    expect(voiceRadios[0]).toHaveTextContent('自动');
+    expect(screen.getByPlaceholderText('音色 ID')).toBeInTheDocument();
+    expect(screen.getByLabelText('选择音频格式')).toBeInTheDocument();
     expect(screen.getByLabelText('选择语速预设')).toBeInTheDocument();
+    expect(screen.getByLabelText('选择音量')).toBeInTheDocument();
+    expect(screen.getByLabelText('选择音调')).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: '字幕' })).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: '目标语言' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: '成品视频' })).not.toBeInTheDocument();
+
+    // 音量选「2x」写入 loudness: 100
+    fireEvent.click(within(screen.getByLabelText('选择音量')).getByRole('radio', { name: '2x' }));
+    expect(onPatch).toHaveBeenLastCalledWith({ loudness: 100 });
+
+    // 生成且连了视频时显示「成品视频」开关（默认开）
+    rerender(<CanvasAudioSettings caps={caps} params={{}} hasVideoReference onPatch={onPatch} />);
+    expect(screen.getByRole('switch', { name: '成品视频' })).toBeChecked();
+
+    // 切到分轨：只有格式
     fireEvent.click(screen.getByRole('radio', { name: '分轨' }));
     expect(onPatch).toHaveBeenLastCalledWith({ audio_task: 'separate' });
-
     rerender(<CanvasAudioSettings caps={caps} params={{ audio_task: 'separate' }} onPatch={onPatch} />);
+    expect(screen.getByLabelText('选择音频格式')).toBeInTheDocument();
+    expect(screen.queryByLabelText('选择音色')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('选择语速预设')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('选择音量')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('选择音调')).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: '字幕' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: '目标语言' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: '成品视频' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '音频设置' })).toHaveTextContent('分轨');
+
+    // 切到翻配：只有格式、字幕、目标语言、成品视频
+    fireEvent.click(screen.getByRole('radio', { name: '翻配' }));
+    expect(onPatch).toHaveBeenLastCalledWith({ audio_task: 'dub' });
+    rerender(<CanvasAudioSettings caps={caps} params={{ audio_task: 'dub', dub_language: 'en' }} onPatch={onPatch} />);
+    expect(screen.getByLabelText('选择音频格式')).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: '字幕' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: '目标语言' })).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: '成品视频' })).toBeChecked();
+    expect(screen.queryByLabelText('选择音色')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('选择语速预设')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('选择音量')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('选择音调')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '音频设置' })).toHaveTextContent('翻配 · 英语');
+
+    // 切回生成删掉 audio_task
     fireEvent.click(screen.getByRole('radio', { name: '生成' }));
     expect(onPatch).toHaveBeenLastCalledWith({ audio_task: undefined });
   });
 
-  it('生成偏好里不出现任务切换', () => {
-    render(<CanvasAudioSettings caps={AUDIO_CAPS['ark-audio']} params={{}} rememberedOnly onPatch={vi.fn()} />);
+  it('生成偏好里不出现任务、字幕、目标语言、成品视频，保留音色/格式/语速/音量/音调', () => {
+    render(<CanvasAudioSettings caps={AUDIO_CAPS['ark-audio']} params={{}} hasVideoReference rememberedOnly onPatch={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: '音频设置' }));
     expect(screen.queryByLabelText('选择音频任务')).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: '字幕' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: '目标语言' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('switch', { name: '成品视频' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('选择音色')).toBeInTheDocument();
+    expect(screen.getByLabelText('选择音频格式')).toBeInTheDocument();
+    expect(screen.getByLabelText('选择语速预设')).toBeInTheDocument();
+    expect(screen.getByLabelText('选择音量')).toBeInTheDocument();
+    expect(screen.getByLabelText('选择音调')).toBeInTheDocument();
   });
 
   it('commits clamped custom speed and trimmed instructions on blur', () => {

@@ -28,7 +28,7 @@ it('新用户默认 Agent，三种模式共用输入壳，保留 Agent 草稿并
   const first = render(<Page />);
   expect(screen.getByLabelText('选择生成模式')).toHaveTextContent('Agent');
   fireEvent.click(screen.getByLabelText('选择生成模式'));
-  expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(['Agent', '图片', '视频']);
+  expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual(['Agent', '图片', '视频', '音频']);
   fireEvent.click(screen.getByRole('option', { name: 'Agent' }));
   expect(screen.queryByLabelText('选择厂商')).toBeNull();
   const track = screen.getByLabelText('选择生成模式').parentElement!.parentElement!;

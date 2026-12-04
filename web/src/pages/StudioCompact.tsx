@@ -22,6 +22,7 @@ import { imageControlCaps, MJ_IMAGES_PER_TASK, type Quality } from '@/lib/imageC
 import { hasSrefCode, MJ_DEFAULTS, mjParamsToJob, type MjParams } from '@/lib/mjParams';
 import { EMPTY_MJ_REFS, type MjRefSlots } from '@/components/studio/MjReferenceSlots';
 import { nearestDuration, videoControlCaps, type VideoMode, type VideoQuality } from '@/lib/videoControlCaps';
+import { audioCapsOf, normalizeMusicParams, normalizeSpeechParams } from '@/lib/audioCaps';
 import { estimateGenerationCostForSubmission } from '@/lib/generationCost';
 import { isAutoProvider, resolveChannel, sizeContext, withAutoProvider } from '@/lib/modelRoutes';
 import type { JobKind, JobParams } from '@/schema/jobs';
@@ -49,6 +50,9 @@ interface SavedSelection {
   videoQuality?: VideoQuality;
   videoCount?: number;
   generateAudio?: boolean;
+  audioParams?: JobParams;
+  audioProviderAlias?: string;
+  audioModel?: string;
 }
 
 function loadSelection(): SavedSelection {
@@ -107,7 +111,7 @@ export function StudioCompact() {
   const [mjRefs, setMjRefs] = useState<MjRefSlots>(draft?.mjRefs ?? EMPTY_MJ_REFS);
   const [promptText, setPromptText] = useState(draft?.promptText ?? '');
   const [referenceImages, setReferenceImages] = useState<File[]>(draft?.referenceImages ?? []);
-  const kind = composer.mode === 'video' ? 'video' : 'image';
+  const kind: JobKind = composer.mode === 'video' ? 'video' : composer.mode === 'audio' ? 'audio' : 'image';
   const [videoMode, setVideoMode] = useState<VideoMode>(draft?.videoMode ?? (saved.videoMode === 'omni' ? 'omni' : 'firstlast'));
   const [duration, setDuration] = useState<number>(draft?.duration ?? saved.duration ?? 5);
   const [videoResolution, setVideoResolution] = useState<string>(draft?.videoResolution ?? saved.videoResolution ?? '720p');
@@ -115,6 +119,10 @@ export function StudioCompact() {
   const [videoQuality, setVideoQuality] = useState<VideoQuality>(draft?.videoQuality ?? (saved.videoQuality === 'pro' ? 'pro' : 'std'));
   const [videoCount, setVideoCount] = useState<number>(draft?.videoCount ?? clampImageCount(saved.videoCount ?? 1));
   const [generateAudio, setGenerateAudio] = useState<boolean>(draft?.generateAudio ?? saved.generateAudio ?? false);
+  const [audioParams, setAudioParams] = useState<JobParams>(draft?.audioParams ?? saved.audioParams ?? {});
+  const rememberedSelection = useRef<Partial<Record<JobKind, { alias: string; model: string }>>>({
+    ...(saved.audioProviderAlias && saved.audioModel ? { audio: { alias: saved.audioProviderAlias, model: saved.audioModel } } : {}),
+  });
   const [referenceVideos, setReferenceVideos] = useState<File[]>(draft?.referenceVideos ?? []);
   const [referenceAudios, setReferenceAudios] = useState<File[]>(draft?.referenceAudios ?? []);
   const [videoFrames, setVideoFrames] = useState<FrameSlots>(draft?.videoFrames ?? { first: null, last: null });
@@ -129,22 +137,25 @@ export function StudioCompact() {
       providerAlias, model, kind, promptText, promptAssetSourceTitle: null,
       referenceImages, referenceVideos, referenceAudios, videoFrames, mjRefs, mjParams,
       sizeParams, count, quality,
-      videoMode, duration, videoResolution, videoRatio, videoQuality, videoCount, generateAudio,
+      videoMode, duration, videoResolution, videoRatio, videoQuality, videoCount, generateAudio, audioParams,
     }, DEFAULT_STUDIO_SESSION_ID);
   }, [
     providerAlias, model, kind, promptText,
     referenceImages, referenceVideos, referenceAudios, videoFrames, mjRefs, mjParams,
     sizeParams, count, quality,
-    videoMode, duration, videoResolution, videoRatio, videoQuality, videoCount, generateAudio,
+    videoMode, duration, videoResolution, videoRatio, videoQuality, videoCount, generateAudio, audioParams,
   ]);
   const channel = resolveChannel(keys, providers.find((k) => k.alias === providerAlias), model);
   const selectedModelObj = channel.key?.models.find((m) => m.id === channel.modelId);
   const videoCaps = videoControlCaps(channel.modelId, selectedModelObj?.protocol);
+  const audioCaps = kind === 'audio' && channel.key
+    ? audioCapsOf(channel.modelId, channel.key.provider, selectedModelObj?.protocol)
+    : null;
   const estimateLabel = composer.mode === 'agent' || !model ? null : studioEstimateLabel({
     key: channel.key, modelId: channel.modelId, kind,
     imageCaps: sizeContext(providers, providers.find(item => item.alias === providerAlias), model).caps,
     sizeParams, count, quality, referenceImages: referenceImages.length, videoCaps, videoCount, duration,
-    videoResolution, videoRatio, videoQuality, generateAudio, referenceVideos: referenceVideos.length,
+    videoResolution, videoRatio, videoQuality, generateAudio, referenceVideos: referenceVideos.length, audioParams,
   });
 
   useEffect(() => {
@@ -180,10 +191,27 @@ export function StudioCompact() {
     };
   }, [saved, draft]);
 
+  useEffect(() => {
+    if (!providerAlias || !model) return;
+    const key = providers.find(item => item.alias === providerAlias);
+    if (modelsForKind(key, kind).some(item => item.id === model)) {
+      rememberedSelection.current[kind] = { alias: providerAlias, model };
+    }
+  }, [kind, providers, providerAlias, model]);
+
   // 只在切换生成类型 / keys 加载时收敛；alias / model 不入依赖，用户手动改选不被抢回。
   useEffect(() => {
     const next = convergeModelSelection(providers, kind, providerAlias, model);
     if (!next) return;
+    const remembered = rememberedSelection.current[kind];
+    if (remembered) {
+      const rememberedKey = providers.find(item => item.alias === remembered.alias);
+      if (modelsForKind(rememberedKey, kind).some(item => item.id === remembered.model)) {
+        setProviderAlias(remembered.alias);
+        setModel(remembered.model);
+        return;
+      }
+    }
     setProviderAlias(next.alias);
     setModel(next.model);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -206,13 +234,17 @@ export function StudioCompact() {
 
   useEffect(() => {
     if (!providerAlias) return;
+    const savedAudio = rememberedSelection.current.audio;
     saveSelection({
       providerAlias, model, sizeParams, count, quality,
       kind, videoMode, duration, videoResolution, videoRatio, videoQuality, videoCount, generateAudio,
+      audioParams,
+      ...(savedAudio ? { audioProviderAlias: savedAudio.alias, audioModel: savedAudio.model } : {}),
     });
   }, [
     providerAlias, model, sizeParams, count, quality,
     kind, videoMode, duration, videoResolution, videoRatio, videoQuality, videoCount, generateAudio,
+    audioParams,
   ]);
 
   const handleSizeParamsChange = useCallback((patch: JobParams) => {
@@ -221,6 +253,16 @@ export function StudioCompact() {
       return normalizeImageSizeParams(size.modelId, size.provider, size.baseUrl, { ...previous, ...patch }, size.caps);
     });
   }, [providers, providerAlias, model]);
+
+  const handleAudioParamsChange = useCallback((patch: JobParams) => {
+    setAudioParams(previous => {
+      const merged = { ...previous, ...patch };
+      if (!audioCaps) return merged;
+      return audioCaps.family === 'music'
+        ? normalizeMusicParams(audioCaps, channel.modelId, merged as Record<string, unknown>)
+        : normalizeSpeechParams(audioCaps, merged as Record<string, unknown>);
+    });
+  }, [audioCaps, channel.modelId]);
 
   // 受理未知的那次提交（回包途中断开）的请求 ID：下次生成先按它核对，查到就去创作台看原任务，
   // 查不到才沿用它重新提交；核对失败什么都不发。
@@ -263,6 +305,11 @@ export function StudioCompact() {
     const wantVideo = overrideConfig ? overrideConfig.kind === 'video' : kind === 'video';
     if (wantVideo) {
       await onSubmitVideo(prompt, overrideConfig, promptTemplate);
+      return;
+    }
+    const wantAudio = overrideConfig ? overrideConfig.kind === 'audio' : kind === 'audio';
+    if (wantAudio) {
+      await onSubmitAudio(prompt, overrideConfig, promptTemplate);
       return;
     }
     const effectiveAlias = overrideConfig?.alias ?? providerAlias;
@@ -455,11 +502,79 @@ export function StudioCompact() {
     }, overrideConfig);
   };
 
+  const onSubmitAudio = async (prompt: string, overrideConfig?: RoundConfig, promptTemplate?: string) => {
+    const audioModelsOf = (k: KeyView) => (k.models ?? []).filter((m) => modelModality(m, k) === 'audio');
+    const audioKeys = providers.filter((item) => audioModelsOf(item).length > 0);
+    const selectedKey =
+      (overrideConfig?.alias ? providers.find((item) => item.alias === overrideConfig.alias) : undefined)
+      ?? audioKeys.find((item) => item.alias === providerAlias)
+      ?? audioKeys[0];
+    const selectedAudioModels = selectedKey ? audioModelsOf(selectedKey) : [];
+    const effectiveAlias = overrideConfig?.alias ?? selectedKey?.alias ?? providerAlias;
+    const effectiveModel = overrideConfig?.model
+      ?? (selectedAudioModels.some((m) => m.id === model) ? model : selectedAudioModels[0]?.id)
+      ?? model;
+    const selectedModel = selectedKey?.models.find((item) => item.id === effectiveModel);
+    const channel = resolveChannel(keys, selectedKey, effectiveModel);
+    const effectiveCaps = audioCapsOf(channel.modelId, channel.key?.provider, selectedModel?.protocol);
+
+    setPending(true);
+    setCompactError(null);
+    let imgPaths: string[];
+    let vidPaths: string[];
+    let audPaths: string[];
+    try {
+      const maxImgs = effectiveCaps?.maxReferenceImages ?? 0;
+      const maxVids = effectiveCaps?.maxReferenceVideos ?? 0;
+      const maxAuds = effectiveCaps?.maxReferenceAudios ?? 0;
+      imgPaths = overrideConfig?.referenceImages
+        ?? (referenceImages.length > 0 && maxImgs > 0
+          ? await Promise.all(referenceImages.slice(0, maxImgs).map(uploadReferenceImage))
+          : []);
+      vidPaths = overrideConfig?.referenceVideos
+        ?? (referenceVideos.length > 0 && maxVids > 0
+          ? await Promise.all(referenceVideos.slice(0, maxVids).map(uploadReferenceImage))
+          : []);
+      audPaths = overrideConfig?.referenceAudios
+        ?? (referenceAudios.length > 0 && maxAuds > 0
+          ? await Promise.all(referenceAudios.slice(0, maxAuds).map(uploadReferenceImage))
+          : []);
+    } catch (e: any) {
+      setPending(false);
+      setCompactError(errorText(e));
+      return;
+    }
+
+    const rawAudioParams = overrideConfig?.audioParams ?? audioParams;
+    const normalizedAudio: JobParams = effectiveCaps
+      ? (effectiveCaps.family === 'music'
+          ? normalizeMusicParams(effectiveCaps, channel.modelId, rawAudioParams as Record<string, unknown>)
+          : normalizeSpeechParams(effectiveCaps, rawAudioParams as Record<string, unknown>))
+      : { ...rawAudioParams };
+    const jobParams: JobParams = {
+      ...normalizedAudio,
+      ...(imgPaths.length ? { reference_images: imgPaths } : {}),
+      ...(vidPaths.length ? { reference_videos: vidPaths } : {}),
+      ...(audPaths.length ? { reference_audios: audPaths } : {}),
+    };
+    await submitJob({
+      studio_agent_session_id: DEFAULT_STUDIO_SESSION_ID,
+      prompt,
+      ...(promptTemplate ? { prompt_template: promptTemplate } : {}),
+      alias: isAutoProvider({ alias: effectiveAlias }) ? undefined : effectiveAlias ?? undefined,
+      model: effectiveModel,
+      params: jobParams,
+      kind: 'audio',
+    }, overrideConfig);
+  };
+
   const heroHeading = composer.mode === 'agent'
     ? '今天想一起创作什么？'
     : kind === 'video'
       ? '描述你想生成的镜头'
-      : '描述你想生成的图片';
+      : kind === 'audio'
+        ? '描述你想生成的音频'
+        : '描述你想生成的图片';
   // 切模式换标题：文案换态，新标题 150ms 淡入，不硬切（减弱动态效果时同样是这 150ms）。
   const headingRef = useRef<HTMLSpanElement>(null);
   /** 小球看着的输入区：在这里打字它会转头倾听，提交时笑一下 */
@@ -531,6 +646,9 @@ export function StudioCompact() {
         onReferenceAudiosChange={setReferenceAudios}
         videoFrames={videoFrames}
         onVideoFramesChange={setVideoFrames}
+        audioCaps={audioCaps}
+        audioParams={audioParams}
+        onAudioParamsChange={handleAudioParamsChange}
       />
       {compactError && (
         <p role="alert" className="mt-3 max-w-[780px] mx-auto text-sm text-destructive">

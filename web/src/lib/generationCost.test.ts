@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  audioUnitPriceLabel,
   estimateGenerationCost,
   estimateGenerationCostForSubmission,
   formatGenerationCost,
@@ -557,5 +558,24 @@ describe('estimateGenerationCost', () => {
     });
 
     expect(result).toBeNull();
+  });
+});
+
+describe('audioUnitPriceLabel', () => {
+  const arkProvider = { provider: 'volces', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3' };
+  const seedAudio = { id: 'doubao-seed-audio-1-5', protocol: 'ark-audio' };
+
+  it('按任务与是否含视频返回 Seed Audio 1.5 单价文案', () => {
+    expect(audioUnitPriceLabel({ provider: arkProvider, model: seedAudio })).toBe('1¥/分钟');
+    expect(audioUnitPriceLabel({ provider: arkProvider, model: seedAudio, hasReferenceVideo: true })).toBe('6¥/分钟');
+    expect(audioUnitPriceLabel({ provider: arkProvider, model: seedAudio, audioTask: 'dub' })).toBe('4¥/分钟');
+    expect(audioUnitPriceLabel({ provider: arkProvider, model: seedAudio, audioTask: 'separate' })).toBe('0.35¥/分钟');
+  });
+
+  it('非火山直连渠道不套用直连单价', () => {
+    expect(audioUnitPriceLabel({
+      provider: { provider: 'custom', baseUrl: 'https://api.example.com/v1' },
+      model: seedAudio,
+    })).toBeNull();
   });
 });

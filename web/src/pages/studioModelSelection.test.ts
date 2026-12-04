@@ -26,6 +26,19 @@ describe('modelsForKind', () => {
     expect(modelsForKind(videoKey, 'image')).toEqual([]);
     expect(modelsForKind(undefined, 'image')).toEqual([]);
   });
+
+  it('音频模式只返回 modality=audio 的模型', () => {
+    const audioMixed = key('ark', [
+      { id: 'doubao-seedream-5-0-260128', name: 'Seedream', modality: 'image' },
+      { id: 'doubao-seedance-2-0-260128', name: 'Seedance', modality: 'video' },
+      { id: 'doubao-seed-audio-1-5', name: 'Seed Audio', modality: 'audio', protocol: 'ark-audio' },
+    ]);
+    expect(modelsForKind(audioMixed, 'audio').map((m) => m.id)).toEqual(['doubao-seed-audio-1-5']);
+    expect(convergeModelSelection([imageKey, audioMixed], 'audio', 'img', 'seedream')).toEqual({
+      alias: 'ark',
+      model: 'doubao-seed-audio-1-5',
+    });
+  });
 });
 
 describe('convergeModelSelection', () => {

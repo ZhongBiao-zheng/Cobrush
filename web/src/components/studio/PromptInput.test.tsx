@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeAll } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 
 import { PromptInput, domToText, renumberMentions, serializeMentions } from './PromptInput';
+import { AUDIO_CAPS } from '@/lib/audioCaps';
 import type { KeyView } from '@/api/keys';
 import { useState } from 'react';
 import { promptFromAsset, promptVariableToken, resolvePromptVariables } from '@/lib/promptVariables';
@@ -740,6 +741,89 @@ describe('质量参数分段选项', () => {
     fireEvent.click(screen.getByRole('radio', { name: '低' }));
     expect(onChange).toHaveBeenLastCalledWith('low');
     expect(screen.getByTestId('size-popover')).toBeInTheDocument();
+    cleanup();
+  });
+});
+
+describe('PromptInput 音频模式', () => {
+  const mixedProvider: KeyView = {
+    alias: 'volc',
+    provider: 'volces',
+    base_url: 'https://ark.cn-beijing.volces.com/api/v3',
+    access_key: 'ak...key',
+    secret_key: null,
+    capabilities: [],
+    models: [
+      { id: 'doubao-seedream-5-0-260128', name: 'Seedream 5.0', modality: 'image' },
+      { id: 'doubao-seedance-2-0-260128', name: 'Seedance 2.0', modality: 'video' },
+      { id: 'doubao-seed-audio-1-5', name: 'Seed Audio 1.5', modality: 'audio', protocol: 'ark-audio' },
+      { id: 'tts-1', name: 'OpenAI TTS', modality: 'audio', protocol: 'openai-speech' },
+    ],
+    notes: '',
+    created_at: '2026-12-01T00:00:00Z',
+  };
+
+  it('模式菜单包含「音频」且音频模式只列音频模型', () => {
+    render(
+      <PromptInput
+        kind="audio"
+        onSubmit={vi.fn()}
+        providers={[mixedProvider]}
+        providerAlias="volc"
+        model="doubao-seed-audio-1-5"
+        audioCaps={AUDIO_CAPS['ark-audio']}
+        audioParams={{}}
+        onAudioParamsChange={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText('选择生成模式'));
+    expect(screen.getAllByRole('option').map(o => o.textContent)).toEqual(['Agent', '图片', '视频', '音频']);
+    fireEvent.click(screen.getByRole('option', { name: '音频' }));
+
+    fireEvent.click(screen.getByLabelText('选择模型'));
+    expect(screen.getByText('Seed Audio 1.5')).toBeInTheDocument();
+    expect(screen.getByText('OpenAI TTS')).toBeInTheDocument();
+    expect(screen.queryByText('Seedream 5.0')).not.toBeInTheDocument();
+    expect(screen.queryByText('Seedance 2.0')).not.toBeInTheDocument();
+    cleanup();
+  });
+
+  it('三项参考上限全为 0 的音频模型隐藏参考素材入口；翻配允许空提示词提交', () => {
+    const onSubmit = vi.fn();
+    const { rerender } = render(
+      <PromptInput
+        kind="audio"
+        onSubmit={onSubmit}
+        providers={[mixedProvider]}
+        providerAlias="volc"
+        model="tts-1"
+        audioCaps={AUDIO_CAPS['openai-speech']}
+        audioParams={{}}
+        onReferenceImagesChange={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId('reference-images-panel')).not.toBeInTheDocument();
+
+    rerender(
+      <PromptInput
+        kind="audio"
+        onSubmit={onSubmit}
+        providers={[mixedProvider]}
+        providerAlias="volc"
+        model="doubao-seed-audio-1-5"
+        audioCaps={AUDIO_CAPS['ark-audio']}
+        audioParams={{ audio_task: 'dub', dub_language: 'en' }}
+        onReferenceImagesChange={vi.fn()}
+        onReferenceVideosChange={vi.fn()}
+        onReferenceAudiosChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId('reference-images-panel')).toBeInTheDocument();
+    expect(screen.getByText('翻配不需要提示词')).toBeInTheDocument();
+    const submitBtn = screen.getByRole('button', { name: '生成' });
+    expect(submitBtn).toBeEnabled();
+    fireEvent.click(submitBtn);
+    expect(onSubmit).toHaveBeenCalledWith('');
     cleanup();
   });
 });
