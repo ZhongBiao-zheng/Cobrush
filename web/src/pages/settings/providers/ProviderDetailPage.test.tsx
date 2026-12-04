@@ -187,6 +187,19 @@ it('?model=<id> 打开这个模型的编辑弹窗并聚焦单价', async () => {
   ]);
 });
 
+it('?model=<id> 等上游模型列表到了再开弹窗：同步来的模型不被当成手动模型', async () => {
+  let resolvePreview!: (preview: keys.ModelsPreview) => void;
+  vi.mocked(keys.previewModels).mockReturnValueOnce(new Promise(resolve => { resolvePreview = resolve; }));
+  renderDetail(tuzi({ models: [{ ...enabled, unpriced: true }] }), 'model=gpt-image-2');
+  await models();
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  expect(screen.queryByRole('dialog', { name: '编辑模型' })).not.toBeInTheDocument();
+  await act(async () => { resolvePreview({ models: UPSTREAM, total: UPSTREAM.length, excluded: 0 }); });
+  const dialog = await screen.findByRole('dialog', { name: '编辑模型' });
+  expect(within(dialog).getByDisplayValue('gpt-image-2')).toHaveAttribute('readonly');
+  expect(within(dialog).queryByRole('button', { name: '删除' })).not.toBeInTheDocument();
+});
+
 it('3D 页签只读：开关禁用，顶部提示当前不支持', async () => {
   renderDetail(tuzi());
   fireEvent.mouseDown(await screen.findByRole('tab', { name: /3D/ }));

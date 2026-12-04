@@ -213,9 +213,10 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
   };
 
   // 用量页「未计价」跳来：切到它所在的页签、展开它的系列、滚到那一行，打开编辑弹窗并聚焦单价。
+  // 等上游列表到了（或拉失败）再开：之前开的话，同步来的模型会被当成手动模型（ID 可改、能删）。
   const focused = useRef(false);
   useEffect(() => {
-    if (focused.current || !focusModel) return;
+    if (focused.current || !focusModel || !settled) return;
     const entry = entryOf.get(focusModel);
     if (!entry) return;
     focused.current = true;
@@ -232,7 +233,7 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
     });
     openEdit(editTargetOf(focusModel, true));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 数据到齐后只跑一次
-  }, [focusModel, entryOf]);
+  }, [focusModel, entryOf, settled]);
 
   const select = (id: string, checked: boolean) => setSelected(previous => {
     const next = new Set(previous);
