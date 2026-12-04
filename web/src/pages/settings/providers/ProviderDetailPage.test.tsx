@@ -38,11 +38,12 @@ vi.mock('@/lib/useModelPickerMetrics', () => ({ useModelPickerMetrics: () => ({ 
 
 const remote = (id: string, category: RemoteModel['category'], modality: RemoteModel['modality'] = null): RemoteModel =>
   ({ id, name: id, category, modality, protocol: null, input_modalities: [] });
-const GEMINI = 'gemini-3-pro-image-preview';
+// 目录外的图片系列（带尺寸变体），用来测「其他」段。
+const UNLISTED = 'hidream-i1-full';
 const UPSTREAM: RemoteModel[] = [
   remote('gpt-image-2', 'image', 'image'),
   remote('seedream-5.5', 'image', 'image'),
-  ...['', '-2k', '-2k-vip', '-4k', '-4k-vip', '-vip'].map(suffix => remote(`${GEMINI}${suffix}`, 'image', 'image')),
+  ...['', '-2k', '-2k-vip', '-4k', '-4k-vip', '-vip'].map(suffix => remote(`${UNLISTED}${suffix}`, 'image', 'image')),
   ...['-i2v', '-t2v', '-r2v', '-video-edit'].map(suffix => remote(`happyhorse-1.0${suffix}`, 'video', 'video')),
   remote('tripo-3.0', '3d'),
   remote('mystery-model', 'unknown'),
@@ -77,12 +78,12 @@ it('开关一个变体立即保存一次，models 多了这个 id', async () => 
   renderDetail(tuzi());
   await screen.findByText('Seedream 5.5');
   await openOther();
-  fireEvent.click(screen.getByRole('button', { name: `展开 ${GEMINI}` }));
-  fireEvent.click(screen.getByRole('switch', { name: `启用 ${GEMINI}-2k` }));
+  fireEvent.click(screen.getByRole('button', { name: `展开 ${UNLISTED}` }));
+  fireEvent.click(screen.getByRole('switch', { name: `启用 ${UNLISTED}-2k` }));
   await waitFor(() => expect(keys.patchKey).toHaveBeenCalledTimes(1));
-  expect(sentModels(0)).toEqual(['gpt-image-2', `${GEMINI}-2k`]);
+  expect(sentModels(0)).toEqual(['gpt-image-2', `${UNLISTED}-2k`]);
   expect(vi.mocked(keys.patchKey).mock.calls[0][1].modalities).toEqual(['image']);
-  expect(screen.getByRole('switch', { name: `启用 ${GEMINI}-2k` })).toBeChecked();
+  expect(screen.getByRole('switch', { name: `启用 ${UNLISTED}-2k` })).toBeChecked();
 });
 
 it('连续点两个变体：两次请求串行，后一次带上前一次的结果', async () => {
@@ -91,18 +92,18 @@ it('连续点两个变体：两次请求串行，后一次带上前一次的结�
   renderDetail(tuzi());
   await screen.findByText('Seedream 5.5');
   await openOther();
-  fireEvent.click(screen.getByRole('button', { name: `展开 ${GEMINI}` }));
-  fireEvent.click(screen.getByRole('switch', { name: `启用 ${GEMINI}-2k` }));
+  fireEvent.click(screen.getByRole('button', { name: `展开 ${UNLISTED}` }));
+  fireEvent.click(screen.getByRole('switch', { name: `启用 ${UNLISTED}-2k` }));
   await waitFor(() => expect(keys.patchKey).toHaveBeenCalledTimes(1));
-  fireEvent.click(screen.getByRole('switch', { name: `启用 ${GEMINI}-4k` }));
+  fireEvent.click(screen.getByRole('switch', { name: `启用 ${UNLISTED}-4k` }));
   // 第一次还在途：第二次排队，不发。
   await act(async () => { await Promise.resolve(); });
   expect(keys.patchKey).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole('switch', { name: `启用 ${GEMINI}-4k` })).toBeChecked();
-  expect(sentModels(0)).toEqual(['gpt-image-2', `${GEMINI}-2k`]);
+  expect(screen.getByRole('switch', { name: `启用 ${UNLISTED}-4k` })).toBeChecked();
+  expect(sentModels(0)).toEqual(['gpt-image-2', `${UNLISTED}-2k`]);
   await act(async () => { release(); });
   await waitFor(() => expect(keys.patchKey).toHaveBeenCalledTimes(2));
-  expect(sentModels(1)).toEqual(['gpt-image-2', `${GEMINI}-2k`, `${GEMINI}-4k`]);
+  expect(sentModels(1)).toEqual(['gpt-image-2', `${UNLISTED}-2k`, `${UNLISTED}-4k`]);
 });
 
 it('保存失败回滚到服务端确认的列表并报错', async () => {
@@ -136,7 +137,7 @@ it('推荐段只放命中目录且未启用的系列，其他段默认折叠；�
   const enabledSection = within(area).getByRole('heading', { name: '已启用' }).nextElementSibling as HTMLElement;
   expect(within(enabledSection).getByText('GPT Image 2')).toBeVisible();
   expect(within(area).getByRole('button', { name: /其他/ })).toHaveAttribute('aria-expanded', 'false');
-  expect(within(area).queryByText(GEMINI)).not.toBeInTheDocument();
+  expect(within(area).queryByText(UNLISTED)).not.toBeInTheDocument();
   expect(within(area).getByRole('tab', { name: /图片\s*8/ })).toHaveAttribute('aria-selected', 'true');
   expect(within(area).queryByRole('tab', { name: /未识别/ })).not.toBeInTheDocument();
 });
@@ -157,8 +158,8 @@ it('搜索匹配原始 id 时只留命中的变体并自动展开', async () => 
   renderDetail(tuzi());
   await screen.findByText('Seedream 5.5');
   fireEvent.change(screen.getByRole('textbox', { name: '搜索模型' }), { target: { value: '4k-vip' } });
-  expect(await screen.findByText(`${GEMINI}-4k-vip`)).toBeVisible();
-  expect(screen.queryByText(`${GEMINI}-2k`)).not.toBeInTheDocument();
+  expect(await screen.findByText(`${UNLISTED}-4k-vip`)).toBeVisible();
+  expect(screen.queryByText(`${UNLISTED}-2k`)).not.toBeInTheDocument();
   expect(screen.queryByText('Seedream 5.5')).not.toBeInTheDocument();
 });
 
