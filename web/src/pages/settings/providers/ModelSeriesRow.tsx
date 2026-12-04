@@ -5,9 +5,15 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Collapse } from '@/components/ui/collapse';
 import { ChevronRightIcon, EditIcon } from '@/components/ui/icons';
 import { Switch } from '@/components/ui/switch';
+import { Hint } from '@/components/ui/tooltip';
 import { modelDisplayName } from '@/lib/modelCatalog';
 import { cn } from '@/lib/utils';
 import type { SeriesView } from './modelSections';
+
+/** 上游明确标为不能生成的模型（embedding、rerank 等，只在「显示不支持的模型」时出现）：不能启用、不能勾选。 */
+const UNUSABLE_REASON = '不能用于生成';
+const unusableIn = (entries: SeriesView['entries']) => (id: string) =>
+  entries[id]?.remote?.category === 'excluded' && !entries[id]?.enabled;
 
 export interface SeriesRowProps {
   view: SeriesView;
@@ -36,11 +42,13 @@ export function ModelSeriesRow({ view, expanded, onExpand, locked, batch, series
   const singleModel = entries[single.id]?.enabled;
   const name = !multi && singleModel ? modelDisplayName(singleModel) : series.name;
   const switchRef = useRef<HTMLSpanElement>(null);
+  const unusable = unusableIn(entries);
+  const seriesUnusable = full.variants.every(variant => unusable(variant.id));
 
   return <li data-series={full.key} data-model={multi ? undefined : single.id} className="border-b border-border last:border-b-0">
     <div className="flex items-center gap-3 px-4 py-3">
       {batch && <Checkbox aria-label={`选择 ${name}`} checked={seriesSelected}
-        disabled={locked} onCheckedChange={next => onSelectSeries(next === true)} />}
+        disabled={locked || seriesUnusable} onCheckedChange={next => onSelectSeries(next === true)} />}
       {multi
         ? <Button variant="ghost" size="icon" type="button" aria-expanded={expanded} aria-label={`${expanded ? '收起' : '展开'} ${name}`}
           onClick={() => onExpand(!expanded)} className="size-5 shrink-0 text-muted-foreground">
@@ -62,15 +70,16 @@ export function ModelSeriesRow({ view, expanded, onExpand, locked, batch, series
         {!full.description && !multi && single.id !== name && <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{single.id}</p>}
       </div>
       {!multi && <VariantMeta id={single.id} enabled={Boolean(singleModel)} priceOf={priceOf} onEdit={onEdit} />}
-      <span ref={switchRef} className="inline-flex shrink-0">
-        <Switch size="sm" checked={enabledCount > 0} disabled={locked} aria-label={`启用 ${name}`}
+      <Hint label={seriesUnusable ? UNUSABLE_REASON : undefined}><span ref={switchRef} className="inline-flex shrink-0">
+        <Switch size="sm" checked={enabledCount > 0} disabled={locked || seriesUnusable} aria-label={`启用 ${name}`}
+          className={seriesUnusable ? 'pointer-events-none' : undefined}
           onCheckedChange={on => (multi ? onSeries(on, switchRef.current) : onVariant(single.id, on, switchRef.current))} />
-      </span>
+      </span></Hint>
     </div>
     {multi && <Collapse open={expanded}>
       <ul className="pb-2">
         {series.variants.map(variant => <VariantRow key={variant.id} id={variant.id} label={variant.label}
-          enabled={Boolean(entries[variant.id]?.enabled)} locked={locked} batch={batch} checked={selected.has(variant.id)}
+          enabled={Boolean(entries[variant.id]?.enabled)} locked={locked} unusable={unusable(variant.id)} batch={batch} checked={selected.has(variant.id)}
           onSelect={checked => onSelect(variant.id, checked)} priceOf={priceOf} onVariant={onVariant} onEdit={onEdit} />)}
       </ul>
     </Collapse>}
@@ -89,11 +98,12 @@ function VariantMeta({ id, enabled, priceOf, onEdit }: { id: string; enabled: bo
   </div>;
 }
 
-function VariantRow({ id, label, enabled, locked, batch, checked, onSelect, priceOf, onVariant, onEdit }: {
+function VariantRow({ id, label, enabled, locked, unusable, batch, checked, onSelect, priceOf, onVariant, onEdit }: {
   id: string;
   label: string;
   enabled: boolean;
   locked: boolean;
+  unusable: boolean;
   batch: boolean;
   checked: boolean;
   onSelect: (checked: boolean) => void;
@@ -103,13 +113,14 @@ function VariantRow({ id, label, enabled, locked, batch, checked, onSelect, pric
 }) {
   const switchRef = useRef<HTMLSpanElement>(null);
   return <li data-model={id} className="flex items-center gap-3 py-1.5 pl-11 pr-4">
-    {batch && <Checkbox aria-label={`选择 ${id}`} checked={checked} disabled={locked} onCheckedChange={next => onSelect(next === true)} />}
+    {batch && <Checkbox aria-label={`选择 ${id}`} checked={checked} disabled={locked || unusable} onCheckedChange={next => onSelect(next === true)} />}
     <span className="shrink-0 rounded-sm bg-secondary px-1.5 py-0.5 text-xs">{label}</span>
     <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{id}</span>
     <VariantMeta id={id} enabled={enabled} priceOf={priceOf} onEdit={onEdit} />
-    <span ref={switchRef} className="inline-flex shrink-0">
-      <Switch size="sm" checked={enabled} disabled={locked} aria-label={`启用 ${id}`}
+    <Hint label={unusable ? UNUSABLE_REASON : undefined}><span ref={switchRef} className="inline-flex shrink-0">
+      <Switch size="sm" checked={enabled} disabled={locked || unusable} aria-label={`启用 ${id}`}
+        className={unusable ? 'pointer-events-none' : undefined}
         onCheckedChange={on => onVariant(id, on, switchRef.current)} />
-    </span>
+    </span></Hint>
   </li>;
 }

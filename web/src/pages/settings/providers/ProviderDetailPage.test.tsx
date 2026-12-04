@@ -200,6 +200,26 @@ it('?model=<id> 等上游模型列表到了再开弹窗：同步来的模型不�
   expect(within(dialog).queryByRole('button', { name: '删除' })).not.toBeInTheDocument();
 });
 
+it('「显示不支持的模型」后，embedding 这类不可生成的模型开关禁用、批量不可勾选', async () => {
+  vi.mocked(keys.previewModels).mockResolvedValue({ models: [...UPSTREAM, remote('text-embedding-3-large', 'excluded')],
+    total: UPSTREAM.length + 1, excluded: 0 });
+  renderDetail(tuzi());
+  const area = await models();
+  await within(area).findByText('Seedream 5.5');
+  fireEvent.keyDown(within(area).getByRole('button', { name: '模型操作' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: '显示不支持的模型' }));
+  fireEvent.mouseDown(await within(area).findByRole('tab', { name: /未识别/ }));
+  await openOther();
+  const embedding = await within(area).findByRole('switch', { name: '启用 text-embedding-3-large' });
+  expect(embedding).toBeDisabled();
+  // 认不出类型的照常可以开（先在弹窗里选类型）。
+  expect(within(area).getByRole('switch', { name: '启用 mystery-model' })).toBeEnabled();
+  fireEvent.keyDown(within(area).getByRole('button', { name: '模型操作' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('menuitem', { name: '批量管理' }));
+  expect(within(area).getByRole('checkbox', { name: '选择 text-embedding-3-large' })).toBeDisabled();
+  expect(within(area).getByRole('checkbox', { name: '选择 mystery-model' })).toBeEnabled();
+});
+
 it('3D 页签只读：开关禁用，顶部提示当前不支持', async () => {
   renderDetail(tuzi());
   fireEvent.mouseDown(await screen.findByRole('tab', { name: /3D/ }));
