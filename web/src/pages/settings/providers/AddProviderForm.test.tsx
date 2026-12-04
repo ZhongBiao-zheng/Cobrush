@@ -13,6 +13,10 @@ vi.mock('@/api/keys', async original => ({
   createKey: vi.fn(),
   reportKeyHealth: vi.fn().mockResolvedValue(undefined),
   getChatGPTSubscription: vi.fn().mockResolvedValue({ available: false, email: null, plan: null }),
+  testChatGPTSubscription: vi.fn().mockResolvedValue({
+    ok: false, available: false, email: null, plan: null,
+    latency_ms: null, error: '请先在 Codex 里用 ChatGPT 登录', detail: null,
+  }),
 }));
 vi.mock('@/api/onboarding', async original => ({
   ...await original<typeof import('@/api/onboarding')>(),
@@ -119,5 +123,33 @@ describe('AddProviderForm', () => {
     verify();
     expect(await screen.findByText('密钥无效')).toBeVisible();
     expect(keys.createKey).not.toHaveBeenCalled();
+  });
+
+  it('ChatGPT 订阅：支持刷新本机登录，验证并添加走真实网络测试且失败不保存', async () => {
+    vi.mocked(keys.getChatGPTSubscription)
+      .mockResolvedValueOnce({ available: true, email: 'old@example.test', plan: 'plus' })
+      .mockResolvedValueOnce({ available: true, email: 'new@example.test', plan: 'pro' })
+      .mockResolvedValue({ available: true, email: 'new@example.test', plan: 'pro' });
+    vi.mocked(keys.testChatGPTSubscription)
+      .mockResolvedValueOnce({
+        ok: false, available: true, email: 'new@example.test', plan: 'pro',
+        latency_ms: null, error: '无法连接 ChatGPT，请检查网络或代理设置', detail: 'ProxyError 连接代理失败',
+      })
+      .mockResolvedValueOnce({
+        ok: true, available: true, email: 'new@example.test', plan: 'pro',
+        latency_ms: 98, error: null, detail: null,
+      });
+    const onCreated = renderForm(preset('chatgpt'));
+    expect(await screen.findByText('old@example.test · plus')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+    expect(await screen.findByText('new@example.test · pro')).toBeVisible();
+
+    verify();
+    expect(await screen.findByText('无法连接 ChatGPT，请检查网络或代理设置')).toBeVisible();
+    expect(keys.createKey).not.toHaveBeenCalled();
+
+    verify();
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('chatgpt'));
+    expect(keys.testChatGPTSubscription).toHaveBeenCalledTimes(2);
   });
 });

@@ -198,6 +198,8 @@ def test_read_timeout_never_resubmits(monkeypatch, image_setup):
     monkeypatch.setattr(caller.requests, 'post', post)
     with pytest.raises(RuntimeError, match='网络') as error:
         caller._post('https://example.test', {}, 30)
+    assert 'ReadTimeout' in str(error.value)
+    assert 'secret server details' not in str(error.value)
     assert post.call_count == 1
     assert failover_reason(error.value) is None
 
@@ -210,8 +212,8 @@ def test_codex_version_falls_back_without_cli(monkeypatch, failure):
     monkeypatch.setattr(caller.subprocess, 'run', run)
     try:
         headers = caller._headers(auth.Credentials('fixture', 'account'))
-        assert headers['version'] == '0.162.1'
-        assert headers['User-Agent'].startswith('codex_cli_rs/0.162.1')
+        assert headers['version'] == caller.DEFAULT_CODEX_VERSION
+        assert headers['User-Agent'].startswith(f'codex_cli_rs/{caller.DEFAULT_CODEX_VERSION}')
     finally:
         caller._codex_version.cache_clear()
 
@@ -283,3 +285,53 @@ def test_rejected_token_rechecks_rotation_after_lock(monkeypatch):
     monkeypatch.setattr(auth.requests, 'post', post)
     assert auth.get_credentials(rejected_access_token=rejected).access_token == value['tokens']['access_token']
     post.assert_not_called()
+
+
+def test_connection_probe_handles_unauthenticated():
+    result = caller.test_connection()
+    assert result == {
+        'ok': False, 'available': False, 'email': None, 'plan': None,
+        'latency_ms': None, 'error': auth.LOGIN_REQUIRED, 'detail': None,
+    }
+
+
+def test_connection_probe_succeeds_and_recovers_from_401(monkeypatch):
+    path, value = login()
+    replacement = jwt(exp=time.time() + 5000)
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append(kwargs['headers']['Authorization'])
+        assert '/models?client_version=' in url
+        return response(401 if len(calls) == 1 else 200, value={'models': []})
+
+    def post(url, **kwargs):
+        assert url == 'https://auth.openai.com/oauth/token'
+        return response(value={'access_token': replacement, 'refresh_token': 'rotated'})
+
+    monkeypatch.setattr(caller, '_codex_version', lambda: '0.166.0')
+    monkeypatch.setattr(caller.requests, 'get', get)
+    monkeypatch.setattr(auth.requests, 'post', post)
+    result = caller.test_connection()
+    assert result['ok'] is True
+    assert result['available'] is True
+    assert result['email'] == 'fixture@example.test'
+    assert result['plan'] == 'plus'
+    assert isinstance(result['latency_ms'], int) and result['latency_ms'] >= 1
+    assert len(calls) == 2
+    assert json.loads(path.read_text())['tokens']['refresh_token'] == 'rotated'
+
+
+def test_connection_probe_redacts_network_errors(monkeypatch):
+    login()
+    monkeypatch.setattr(caller, '_codex_version', lambda: '0.166.0')
+    monkeypatch.setattr(
+        caller.requests, 'get',
+        Mock(side_effect=requests.exceptions.ProxyError('http://user:secret@127.0.0.1:1082 failed')),
+    )
+    result = caller.test_connection()
+    assert result['ok'] is False
+    assert result['available'] is True
+    assert '网络或代理' in result['error']
+    assert result['detail'].startswith('ProxyError')
+    assert 'secret' not in repr(result)

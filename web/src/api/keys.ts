@@ -249,6 +249,22 @@ export interface ChatGPTSubscriptionStatus {
   plan: string | null;
 }
 
+export interface ChatGPTSubscriptionTestResult extends ChatGPTSubscriptionStatus {
+  ok: boolean;
+  latency_ms: number | null;
+  error: string | null;
+  detail: string | null;
+}
+
 export function getChatGPTSubscription(): Promise<ChatGPTSubscriptionStatus> {
-  return requestJson<ChatGPTSubscriptionStatus>('/api/subscriptions/chatgpt', '读取 Codex 登录状态');
+  return requestJson<ChatGPTSubscriptionStatus>('/api/subscriptions/chatgpt', '读取 Codex 登录状态', {
+    cache: 'no-store',
+  });
+}
+
+export function testChatGPTSubscription(): Promise<ChatGPTSubscriptionTestResult> {
+  return requestJson<ChatGPTSubscriptionTestResult>('/api/subscriptions/chatgpt/test', '测试 ChatGPT 订阅连接', {
+    method: 'POST',
+    cache: 'no-store',
+  });
 }

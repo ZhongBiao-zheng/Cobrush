@@ -1,12 +1,14 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { chooseOption } from '@/test/select';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { getChatGPTSubscription, createKey, patchKey, previewModels } from '@/api/keys';
+import { getChatGPTSubscription, testChatGPTSubscription, reportKeyHealth, createKey, patchKey, previewModels } from '@/api/keys';
 import { KeyForm } from './KeyForm';
 
 vi.mock('@/api/keys', async importOriginal => ({
   ...await importOriginal<typeof import('@/api/keys')>(),
   getChatGPTSubscription: vi.fn(),
+  testChatGPTSubscription: vi.fn(),
+  reportKeyHealth: vi.fn().mockResolvedValue(undefined),
   createKey: vi.fn(),
   patchKey: vi.fn(),
   previewModels: vi.fn(),
@@ -184,6 +186,38 @@ describe('ChatGPT subscription', () => {
     render(<KeyForm presetId="chatgpt" onCreated={vi.fn()} onCancel={vi.fn()} />);
     expect(await screen.findByText('请先在 Codex 里用 ChatGPT 登录')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '保存' })).toBeDisabled();
+  });
+
+  it('refreshes local Codex account and tests subscription connection', async () => {
+    vi.mocked(getChatGPTSubscription)
+      .mockResolvedValueOnce({ available: true, email: 'old@example.test', plan: 'plus' })
+      .mockResolvedValueOnce({ available: true, email: 'new@example.test', plan: 'pro' });
+    vi.mocked(testChatGPTSubscription)
+      .mockResolvedValueOnce({
+        ok: false, available: true, email: 'new@example.test', plan: 'pro',
+        latency_ms: null, error: '无法连接 ChatGPT，请检查网络或代理设置', detail: 'ProxyError 连接代理失败',
+      })
+      .mockResolvedValueOnce({
+        ok: true, available: true, email: 'new@example.test', plan: 'pro',
+        latency_ms: 145, error: null, detail: null,
+      });
+    render(<KeyForm mode="edit" initial={{
+      alias: 'chatgpt', provider: 'chatgpt', auth_source: 'codex-cli', access_key: '',
+      models: [{ id: 'gpt-image-2', name: 'GPT Image', modality: 'image' }],
+    }} onCreated={vi.fn()} onCancel={vi.fn()} />);
+    expect(await screen.findByText('old@example.test')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+    expect(await screen.findByText('new@example.test')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '测试连接' }));
+    expect(await screen.findByText('无法连接 ChatGPT，请检查网络或代理设置')).toBeInTheDocument();
+    await waitFor(() => expect(reportKeyHealth).toHaveBeenCalledWith('chatgpt', {
+      ok: false, error: '无法连接 ChatGPT，请检查网络或代理设置 · ProxyError 连接代理失败',
+    }));
+
+    fireEvent.click(screen.getByRole('button', { name: '测试连接' }));
+    expect(await screen.findByText('可用 · 145 ms')).toBeInTheDocument();
+    await waitFor(() => expect(reportKeyHealth).toHaveBeenCalledWith('chatgpt', { ok: true, error: null }));
   });
 });
 

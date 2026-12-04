@@ -16,6 +16,8 @@ vi.mock('@/api/comfyui', async original => ({
 vi.mock('@/api/keys', async original => ({
   ...await original<typeof import('@/api/keys')>(),
   getChatGPTSubscription: vi.fn().mockResolvedValue({ available: false, email: null, plan: null }),
+  testChatGPTSubscription: vi.fn().mockResolvedValue({ ok: false, available: false, email: null, plan: null, latency_ms: null, error: '请先在 Codex 里用 ChatGPT 登录', detail: null }),
+  reportKeyHealth: vi.fn().mockResolvedValue(undefined),
   fetchKeyHealth: vi.fn().mockResolvedValue({}),
   fetchKeyBalance: vi.fn().mockResolvedValue({ value: null, unit: null, detail: null, at: '2026-12-03T05:00:00Z' }),
   patchKey: vi.fn().mockResolvedValue(undefined),
@@ -191,6 +193,28 @@ it('供应商列表探测已启用的 ComfyUI 并在切回窗口时静默刷新�
   window.dispatchEvent(new Event('focus'));
   await screen.findByText('可用');
   expect(comfyui.checkComfyUI).toHaveBeenCalledTimes(2);
+});
+
+it('订阅供应商重新检测走真实网络探测，不因本地文件存在而把失败覆写成可用', async () => {
+  vi.spyOn(keys, 'listKeys').mockResolvedValueOnce({ keys: [
+    { alias: 'chatgpt', provider: 'chatgpt', auth_source: 'codex-cli', base_url: null, access_key: '', secret_key: null,
+      models: [{ id: 'gpt-image-2', name: 'GPT Image', modality: 'image' }], capabilities: [], notes: '', created_at: '' },
+  ] });
+  vi.mocked(keys.getChatGPTSubscription).mockResolvedValueOnce({ available: true, email: 'a@example.test', plan: 'pro' });
+  vi.mocked(keys.fetchKeyHealth).mockResolvedValueOnce({
+    chatgpt: { at: '2026-12-04T00:00:00Z', ok: false, source: 'job', error: 'ChatGPT 出图网络请求失败' },
+  });
+  vi.mocked(keys.testChatGPTSubscription).mockResolvedValueOnce({
+    ok: false, available: true, email: 'a@example.test', plan: 'pro',
+    latency_ms: null, error: '无法连接 ChatGPT，请检查网络或代理设置', detail: 'ReadTimeout',
+  });
+  render(<KeysPage embedded />);
+  const trigger = await screen.findByRole('button', { name: /调用失败/ });
+  fireEvent.click(trigger);
+  fireEvent.click(await screen.findByRole('button', { name: '重新检测' }));
+  await waitFor(() => expect(keys.testChatGPTSubscription).toHaveBeenCalledOnce());
+  expect(await screen.findByText(/ReadTimeout/)).toBeInTheDocument();
+  expect(screen.queryByText('可用')).not.toBeInTheDocument();
 });
 
 // 安装与授权搬到了详情页的连接卡片，见 providers/ProviderDetailPage.test.tsx。

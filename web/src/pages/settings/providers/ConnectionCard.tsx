@@ -79,9 +79,9 @@ export function ConnectionCard(props: Props) {
 
   return <section aria-label="连接" className="rounded-lg border border-border bg-card">
     <div className="flex flex-wrap items-center gap-3 px-4 py-3">
-      <div className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
-        {kind === 'subscription' ? <SubscriptionSummary /> : kind === 'jimeng' ? <JimengCliStatus onModels={() => props.onSaved()} />
-          : <span className="font-mono text-xs">{summaryOf(key)}</span>}
+      <div className="min-w-0 flex-1 text-sm text-muted-foreground">
+        {kind === 'subscription' ? <SubscriptionSummary checking={props.checking} /> : kind === 'jimeng' ? <JimengCliStatus onModels={() => props.onSaved()} />
+          : <span className="block truncate font-mono text-xs">{summaryOf(key)}</span>}
       </div>
       {right}
     </div>
@@ -102,19 +102,25 @@ function summaryOf(key: KeyView) {
     key.billing_group ? `分组 ${key.billing_group}` : ''].filter(Boolean).join(' · ');
 }
 
-function SubscriptionSummary() {
+function SubscriptionSummary({ checking }: { checking: boolean }) {
   const [subscription, setSubscription] = useState<ChatGPTSubscriptionStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
+    if (checking) return;
     let active = true;
-    void getChatGPTSubscription().then(next => { if (active) setSubscription(next); })
+    void getChatGPTSubscription().then(next => { if (active) { setSubscription(next); setError(null); } })
       .catch(e => { if (active) setError(errorText(e)); });
     return () => { active = false; };
-  }, []);
-  if (error) return <span className="text-destructive">{error}</span>;
-  if (!subscription) return <span>加载中…</span>;
-  if (!subscription.available) return <span>请先在 Codex 里用 ChatGPT 登录</span>;
-  return <span>{[subscription.email, subscription.plan].filter(Boolean).join(' · ')}</span>;
+  }, [checking]);
+  return <div className="space-y-0.5">
+    <div className="truncate">
+      {error ? <span className="text-destructive">{error}</span>
+        : !subscription ? <span>加载中…</span>
+        : !subscription.available ? <span>请先在 Codex 里用 ChatGPT 登录</span>
+        : <span className="text-foreground">{[subscription.email, subscription.plan].filter(Boolean).join(' · ') || '已登录'}</span>}
+    </div>
+    <p className="text-xs text-muted-foreground">读取本机 Codex 登录，换号请在 Codex 重新登录后重新检测。</p>
+  </div>;
 }
 
 /** onDone：保存并检测通过后收起；onCancel：用户取消（之后不再自动展开）。 */

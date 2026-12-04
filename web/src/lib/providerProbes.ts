@@ -1,5 +1,5 @@
 /** 订阅与即梦 CLI 的实时探测、「重新检测」：供应商列表与详情页共用。 */
-import { getChatGPTSubscription, reportKeyHealth, type ProviderHealth } from '@/api/keys';
+import { getChatGPTSubscription, testChatGPTSubscription, reportKeyHealth, type ProviderHealth } from '@/api/keys';
 import { cliStatus, type CliStatus } from '@/api/jimengCli';
 import { probeStoredKey } from '@/api/onboarding';
 import { errorText } from '@/lib/errorText';
@@ -51,8 +51,13 @@ export async function probeUnsupported(key: { alias: string; provider: string; b
 export async function retestProvider(key: RetestTarget, onLive?: (probe: LiveProbe) => void): Promise<ProviderHealth | null> {
   let ok: boolean;
   let error: string | null;
-  if (key.provider === 'chatgpt' || key.provider === 'jimeng_cli') {
-    const probe = key.provider === 'chatgpt' ? await probeChatgpt() : await probeJimeng(true);
+  if (key.provider === 'chatgpt') {
+    const result = await testChatGPTSubscription();
+    onLive?.(result.available ? { state: 'ok' } : { state: 'logged_out', error: result.error });
+    ok = result.ok;
+    error = result.ok ? null : [result.error, result.detail].filter(Boolean).join(' · ') || '连接失败';
+  } else if (key.provider === 'jimeng_cli') {
+    const probe = await probeJimeng(true);
     onLive?.(probe);
     ok = probe.state === 'ok';
     error = probe.state === 'logged_out' || probe.state === 'down' ? probe.error ?? null : null;

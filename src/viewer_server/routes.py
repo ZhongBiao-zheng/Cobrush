@@ -1580,6 +1580,14 @@ def chatgpt_subscription_status(response: Response) -> dict:
     return get_auth_status()
 
 
+@router.post("/subscriptions/chatgpt/test")
+def chatgpt_subscription_test(response: Response) -> dict:
+    from character_workflow.lib.callers.chatgpt_image import test_connection
+
+    response.headers["Cache-Control"] = "no-store"
+    return test_connection()
+
+
 class _ModelsPreviewPayload(BaseModel):
     model_config = {"extra": "forbid"}
     alias: str | None = None

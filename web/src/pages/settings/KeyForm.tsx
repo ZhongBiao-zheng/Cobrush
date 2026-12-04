@@ -5,7 +5,7 @@ import { defaultIconUrl, fetchProviderIcon } from '@/api/providerIcons';
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent } from 'react';
 import { CheckIcon, CloseIcon, ErrorIcon, HelpIcon, HideIcon, LoadingIcon, ShowIcon } from '@/components/ui/icons';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { createJimengProvider, getChatGPTSubscription, type ChatGPTSubscriptionStatus, createKey, patchKey, modelModality, previewModels, revealKey, type KeyCreatePayload, type KeyModel, type ModelCategory, type ModelInputModality, type ModelModality, type ModelsPreview, type RemoteModel } from '@/api/keys';
+import { createJimengProvider, getChatGPTSubscription, testChatGPTSubscription, reportKeyHealth, type ChatGPTSubscriptionStatus, createKey, patchKey, modelModality, previewModels, revealKey, type KeyCreatePayload, type KeyModel, type ModelCategory, type ModelInputModality, type ModelModality, type ModelsPreview, type RemoteModel } from '@/api/keys';
 import { SwapIcon } from '@/components/ui/swap-icon';
 import { SwapLabel } from '@/components/ui/swap-label';
 import { Collapse } from '@/components/ui/collapse';
@@ -247,14 +247,27 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
   const isSubscription = provider === 'chatgpt';
   const [subscription, setSubscription] = useState<ChatGPTSubscriptionStatus | null>(null);
   const [subscriptionError, setSubscriptionError] = useState<string | null>(null);
+  const [subscriptionLoading, setSubscriptionLoading] = useState(false);
+  const subscriptionRun = useRef(0);
+  const refreshSubscription = async (clearOld = false) => {
+    const run = ++subscriptionRun.current;
+    setSubscriptionLoading(true);
+    setSubscriptionError(null);
+    setConnectionTest(null);
+    if (clearOld) setSubscription(null);
+    try {
+      const status = await getChatGPTSubscription();
+      if (run === subscriptionRun.current) setSubscription(status);
+    } catch (error) {
+      if (run === subscriptionRun.current) setSubscriptionError(errorText(error));
+    } finally {
+      if (run === subscriptionRun.current) setSubscriptionLoading(false);
+    }
+  };
   useEffect(() => {
     if (!isSubscription) return;
-    let active = true;
-    setSubscription(null);
-    setSubscriptionError(null);
-    void getChatGPTSubscription().then(status => { if (active) setSubscription(status); })
-      .catch(error => { if (active) setSubscriptionError(errorText(error)); });
-    return () => { active = false; };
+    void refreshSubscription(true);
+    return () => { subscriptionRun.current += 1; };
   }, [isSubscription]);
   // 网关供应商的模型只来自网关（带 via 成员快照），不手填。
   const [gatewayModels, setGatewayModels] = useState<KeyModel[]>(
@@ -785,6 +798,31 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
     const run = ++listRun.current;
     setPendingRequest('test');
     setConnectionTest(null);
+    if (isSubscription) {
+      try {
+        const result = await testChatGPTSubscription();
+        if (run !== listRun.current) return;
+        setSubscription({ available: result.available, email: result.email, plan: result.plan });
+        setSubscriptionError(null);
+        const failureText = [result.error, result.detail].filter(Boolean).join(' · ') || '连接失败';
+        if (editing && initial?.alias) {
+          void reportKeyHealth(initial.alias, { ok: result.ok, error: result.ok ? null : failureText }).catch(() => undefined);
+        }
+        setConnectionTest(result.ok
+          ? { ok: true, message: result.latency_ms != null ? `可用 · ${result.latency_ms} ms` : '可用' }
+          : { ok: false, message: result.error ?? '连接失败', raw: result.detail });
+      } catch (e) {
+        if (run !== listRun.current) return;
+        const issue = toIssue(e);
+        if (editing && initial?.alias) {
+          void reportKeyHealth(initial.alias, { ok: false, error: issue.message }).catch(() => undefined);
+        }
+        setConnectionTest({ ok: false, message: issue.message, raw: issue.raw });
+      } finally {
+        if (run === listRun.current) setPendingRequest(null);
+      }
+      return;
+    }
     // 测的是已保存的连接（没改密钥和地址）时，结果记进供应商的健康记录。
     const storedConnection = editing && initial?.alias && !keyEdited && baseUrl.trim() === (initial.base_url ?? '').trim();
     const result = await testProviderConnection({ alias: editing ? initial?.alias ?? null : null, provider,
@@ -865,7 +903,28 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
               </div>
             </> : isSubscription ? <>
               <span className="pt-2 text-xs text-muted-foreground">账号</span>
-              <div className="py-2 text-sm">{subscriptionError ? <p role="alert" className="text-destructive">{subscriptionError}</p> : !subscription ? <p role="status" className="text-muted-foreground">加载中…</p> : subscription.available ? <><p>{subscription.email}</p>{subscription.plan && <p className="mt-1 text-xs text-muted-foreground">{subscription.plan}</p>}</> : <p role="status" className="text-muted-foreground">请先在 Codex 里用 ChatGPT 登录</p>}</div>
+              <div className="space-y-1.5 py-1.5 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    {subscriptionError ? (
+                      <p role="alert" className="text-destructive">{subscriptionError}</p>
+                    ) : !subscription ? (
+                      <p role="status" className="text-muted-foreground">加载中…</p>
+                    ) : subscription.available ? (
+                      <p className="flex flex-wrap items-baseline gap-x-2">
+                        <span className="truncate">{subscription.email || '已登录'}</span>
+                        {subscription.plan && <span className="text-xs text-muted-foreground">{subscription.plan}</span>}
+                      </p>
+                    ) : (
+                      <p role="status" className="text-muted-foreground">请先在 Codex 里用 ChatGPT 登录</p>
+                    )}
+                  </div>
+                  <Button variant="ghost" size="sm" type="button" disabled={subscriptionLoading || testing} onClick={() => void refreshSubscription()}>
+                    <SwapLabel active={subscriptionLoading} on="刷新中…" off="刷新" />
+                  </Button>
+                </div>
+                <p className="text-xs text-muted-foreground">读取本机 Codex 登录，换号请在 Codex 重新登录后刷新。</p>
+              </div>
             </> : <>
             <Label htmlFor="key-access" className="pt-2 text-xs text-muted-foreground">{isGateway ? '网关密钥' : '密钥'}</Label>
             <div className="flex flex-wrap items-center gap-2">
@@ -1152,18 +1211,21 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
               </>}
             </div>
             </>}
-            {!isGateway && !isSubscription && !isComfy && !compact && <>
+            {!isGateway && !isComfy && !compact && <>
               <span className="pt-2 text-xs text-muted-foreground">连接</span>
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-3">
-                  <Button variant="outline" type="button" onClick={testConnection} disabled={testing || fetching || !fetchModelsBaseUrl || baseUrlInvalid || keyMissing}><SwapLabel active={testing} on="测试中…" off="测试连接" /></Button>
+                  <Button variant="outline" type="button" onClick={testConnection}
+                    disabled={isSubscription ? (testing || subscriptionLoading) : (testing || fetching || !fetchModelsBaseUrl || baseUrlInvalid || keyMissing)}>
+                    <SwapLabel active={testing} on="测试中…" off="测试连接" />
+                  </Button>
                   {connectionTest?.ok && <span key={connectionTest.message} role="status" className="content-swap-in text-xs text-[color:var(--status-done)]">{connectionTest.message}</span>}
                 </div>
                 <Collapse open={Boolean(connectionTest && !connectionTest.ok)}>
                   {shownConnectionFailure && <IssueText key={shownConnectionFailure.message} className="content-swap-in text-xs" issue={{ message: shownConnectionFailure.message, raw: shownConnectionFailure.raw ?? null, code: null }} />}
                 </Collapse>
               </div>
-              <Disclosure summary={userBaseUrl ? '高级：计费分组 · 官网' : '高级：请求地址 · 计费分组'} className="col-span-full border-t border-border pt-3">
+              {!isSubscription && <Disclosure summary={userBaseUrl ? '高级：计费分组 · 官网' : '高级：请求地址 · 计费分组'} className="col-span-full border-t border-border pt-3">
                 <div className="mt-3 grid grid-cols-1 items-center gap-3 sm:grid-cols-[88px_minmax(0,1fr)]">
                   {!userBaseUrl && <>
                     <Label htmlFor="key-base-url" className="text-xs text-muted-foreground">请求地址</Label>
@@ -1176,7 +1238,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
                   <Input id="key-billing-group" value={billingGroup} onChange={e => setBillingGroup(e.target.value)} placeholder="default" />
                   {provider === 'custom' && <><Label htmlFor="key-homepage" className="text-xs text-muted-foreground">官网链接</Label><Input id="key-homepage" value={homepage} onChange={e => setHomepage(e.target.value)} /></>}
                 </div>
-              </Disclosure>
+              </Disclosure>}
             </>}
           </div>
         </div>

@@ -1,5 +1,5 @@
 /** 添加供应商的「验证并添加」（SPEC C1）：测试连接 → 拉模型 → 保存 → 写健康记录。验证失败不保存。 */
-import { createKey, getChatGPTSubscription, reportKeyHealth, type KeyCreatePayload, type KeyModel, type ModelsPreview } from '@/api/keys';
+import { createKey, testChatGPTSubscription, reportKeyHealth, type KeyCreatePayload, type KeyModel, type ModelsPreview } from '@/api/keys';
 import { probeKey } from '@/api/onboarding';
 import { defaultIconUrl, fetchProviderIcon } from '@/api/providerIcons';
 import { modelCatalog } from '@/lib/modelCatalog';
@@ -50,8 +50,9 @@ export async function verifyAndCreate({ preset, baseUrl, accessKey, taken }: Add
   let healthy: boolean | null = true;
 
   if (subscription) {
-    const status = await getChatGPTSubscription();
-    if (!status.available) fail('请先在 Codex 里用 ChatGPT 登录');
+    const result = await testChatGPTSubscription();
+    if (!result.available) fail(result.error ?? '请先在 Codex 里用 ChatGPT 登录');
+    if (!result.ok) fail(result.error ?? '无法连接 ChatGPT，请检查网络或代理设置', result.detail);
     models = preset.defaultModels;
   } else if (preset.executable === false) {
     // 未支持的预置只存配置（SPEC C2）：不拉模型；能免费验密钥的验一下。

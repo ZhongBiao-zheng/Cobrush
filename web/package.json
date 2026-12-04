@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b --noEmit && tsc -p tsconfig.plugins.json && vite build && node scripts/normalize-dist.mjs && node scripts/build-plugins.mjs",
+    "build": "tsc -b --noEmit && tsc -p tsconfig.plugins.json && vite build && node scripts/export-changelog.mjs && node scripts/normalize-dist.mjs && node scripts/build-plugins.mjs",
     "test": "vitest run",
     "lint": "tsc -b --noEmit && tsc -p tsconfig.plugins.json && eslint . && cd ../plugins && node ../web/node_modules/eslint/bin/eslint.js ."
   },

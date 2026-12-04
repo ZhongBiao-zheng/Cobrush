@@ -1266,6 +1266,7 @@ status 保留真实状态（含 pending、done、failed，以及团队 canceled 
 仅新布局安装包可应用更新。网关端口和远程管理员凭据不提供这些接口；源码版只显示版本提示。
 
 - `GET /api/update/state`：运行模式 source/bundle/legacy_bundle、current、准备状态 status（idle/checking/downloading/ready/blocked/error）、to/bytes/reason、maintenance/initializing、waiting/waiting_counts、phase（idle/waiting/restarting）、update_id、restart_started_at（Unix秒）、service_mode。
+- `GET /api/update/notes?to=…`：本机管理会话专用，从已下载的新版包 `versions/<to>/app/web/dist/changelog.json` 读取 `(current, to]` 区间的更新记录（最多返回最新 40 个版本），响应 `{available,from,to,total_versions,shown_versions,entries}`；非安装包或目标包未附带 `changelog.json` 时返回 `available: false`。
 - `POST /api/update/check`：后台重新检查，允许重试被封禁版本；返回当前状态。
 - `POST /api/update/apply`：ready 后接受，202 返回 update_id；重复、维护中或未准备好返回409，非安装包返回400。先拒绝新任务再等存量，最多10分钟。
 - `POST /api/update/cancel`：仅等待阶段可取消，返回 status=cancelled；开始重启后409。
@@ -1276,6 +1277,7 @@ status 保留真实状态（含 pending、done、failed，以及团队 canceled 
 ## ChatGPT 订阅供应商
 
 - `GET /api/subscriptions/chatgpt`：本机管理会话专用，响应 `{available:boolean,email:string|null,plan:string|null}`，`Cache-Control: no-store`。只读取登录状态，不刷新、不返回 token；不向网关管理员或 Agent 开放。
+- `POST /api/subscriptions/chatgpt/test`：本机管理会话专用，`Cache-Control: no-store`。在必要时刷新过期 token，并向 `GET /backend-api/codex/models` 发一次只读连通性测试（不消耗出图额度），返回 `{ok,available,email,plan,latency_ms,error,detail}`；失败时返回脱敏后的故障原因与安全类型摘要，不返回 token。
 - `POST /api/keys` 的订阅配置使用 `provider="chatgpt"`、`auth_source="codex-cli"`；无需 `access_key`。禁止保存密钥、自定义地址、计费分组；固定唯一图片模型 `{id:"gpt-image-2",name:"GPT Image"}`。更新同样校验。普通供应商不接受 `auth_source`。
 - 凭据源为 `$CODEX_HOME/auth.json`，未设时用 `~/.codex/auth.json`，仅支持文件中的 ChatGPT 登录。Token 不进入供应商配置、API 或 Job。过期刷新写回原文件；锁在数据目录 `.runtime`，只协调 Atelier 进程，不声称与 Codex CLI 共用锁。
 - 出图收到 401 时最多恢复一次：重新读取登录，若 token 未被其他进程替换则持锁强制刷新；恢复后仍为 401 才提示重新登录。刷新请求携带 `scope="openid profile email"`。桌面进程无法执行 `codex --version` 时，请求头使用已验证的 `0.162.1`，不因此拒绝有效登录。

@@ -33,7 +33,30 @@ export interface UpdateResult {
   reason: string;
   finished_at: string;
 }
+export interface UpdateNoteChange {
+  kind: 'feat' | 'fix';
+  text: string;
+}
+export interface UpdateNoteEntry {
+  version: string;
+  date: string;
+  headline: string;
+  changes: UpdateNoteChange[];
+}
+export interface UpdateNotes {
+  available: boolean;
+  from: string;
+  to: string | null;
+  total_versions: number;
+  shown_versions: number;
+  entries: UpdateNoteEntry[];
+}
 export const fetchUpdateState = () => requestJson<UpdateState>('/api/update/state', '读取更新状态', { signal: AbortSignal.timeout(5000) });
+export const fetchUpdateNotes = (to?: string | null) => requestJson<UpdateNotes>(
+  to ? `/api/update/notes?to=${encodeURIComponent(to)}` : '/api/update/notes',
+  '读取更新内容',
+  { signal: AbortSignal.timeout(5000) },
+);
 export const checkUpdate = () => requestJson<UpdateState>('/api/update/check', '检查更新', { method: 'POST' });
 /** `to` 是用户在确认框里看到的版本；服务端已就绪的版本变了会回 409，不替用户换版本。 */
 export const applyUpdate = (to: string) => requestJson<{ update_id: string; to: string }>('/api/update/apply', '更新', {

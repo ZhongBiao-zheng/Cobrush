@@ -59,6 +59,24 @@ def test_subscription_status_is_local_and_never_cached(client, monkeypatch):
     assert anonymous.get("/api/subscriptions/chatgpt").status_code == 401
 
 
+def test_subscription_test_is_local_and_never_cached(client, monkeypatch):
+    from character_workflow.lib.callers import chatgpt_image
+    expected = {
+        "ok": True, "available": True, "email": "test@example.test", "plan": "pro",
+        "latency_ms": 120, "error": None, "detail": None,
+    }
+    monkeypatch.setattr(chatgpt_image, "test_connection", lambda: expected)
+    response = client.post("/api/subscriptions/chatgpt/test")
+    assert response.status_code == 200
+    assert response.json() == expected
+    assert response.headers["cache-control"] == "no-store"
+    from viewer_server.connection_capabilities import local_capability
+    assert local_capability("POST", "/api/subscriptions/chatgpt/test") == "manage"
+    from fastapi.testclient import TestClient
+    anonymous = TestClient(build_app(), base_url="http://127.0.0.1")
+    assert anonymous.post("/api/subscriptions/chatgpt/test").status_code == 401
+
+
 def test_other_providers_cannot_reference_codex_login():
     with pytest.raises(ValidationError):
         keys.KeySpec(alias="other", provider="openai", access_key="key",

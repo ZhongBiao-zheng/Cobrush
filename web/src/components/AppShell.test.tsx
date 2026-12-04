@@ -222,9 +222,12 @@ describe('in-app update controls', () => {
     sessionStorage.removeItem('atelier:pending-update');
     vi.restoreAllMocks();
   });
-  function updateServer({ state = readyUpdate, applyStatus = 202, result = null as unknown } = {}) {
+  function updateServer({ state = readyUpdate, applyStatus = 202, result = null as unknown, notes = {
+    available: false, from: '5.129.0', to: '5.130.0', total_versions: 0, shown_versions: 0, entries: [],
+  } as unknown } = {}) {
     const network = vi.fn(async (input: string, init?: RequestInit) => {
       if (input === '/api/connection/status') return new Response(JSON.stringify({ service: 'game-atelier', instance_id: 'old' }));
+      if (input.startsWith('/api/update/notes')) return new Response(JSON.stringify(notes));
       if (input === '/api/update/apply') return new Response(JSON.stringify(applyStatus === 202 ? { update_id: 'update-one' } : { detail: '正在更新' }), { status: applyStatus });
       if (input.startsWith('/api/update/result')) return new Response(JSON.stringify(result));
       if (input === '/api/update/cancel') return new Response(JSON.stringify({ status: 'cancelled' }));
@@ -242,7 +245,7 @@ describe('in-app update controls', () => {
   }
   async function startUpdate() {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '更新' })); });
-    await act(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '更新' })); });
+    await act(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '重启以更新' })); });
   }
   it('shows the ready bundle button and preserves the legacy release link', async () => {
     updateServer();
@@ -276,6 +279,53 @@ describe('in-app update controls', () => {
     await renderUpdater('source', '5.130.0');
     expect(screen.getByRole('link', { name: '新版本 5.130.0' })).toHaveAttribute('href', 'https://github.com/ZhongBiao-zheng/game-atelier/releases/tag/v5.130.0');
     expect(network.mock.calls.some(([path]) => path === '/api/update/apply')).toBe(false);
+  });
+  it('shows aggregated release notes in the update dialog and falls back to GitHub link when unavailable', async () => {
+    updateServer({
+      state: { ...readyUpdate, current: '5.128.0', ready: '5.130.0', to: '5.130.0' },
+      notes: {
+        available: true,
+        from: '5.128.0',
+        to: '5.130.0',
+        total_versions: 2,
+        shown_versions: 2,
+        entries: [
+          {
+            version: '5.130.0',
+            date: '2026-12-04',
+            headline: '新版',
+            changes: [
+              { kind: 'feat', text: '支持更新弹窗内直接查看更新内容。' },
+              { kind: 'fix', text: '修复连接测试状态同步。' },
+            ],
+          },
+          {
+            version: '5.129.0',
+            date: '2026-12-03',
+            headline: '旧版',
+            changes: [{ kind: 'feat', text: '供应商改名生效。' }],
+          },
+        ],
+      },
+    });
+    const view = await renderUpdater();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '更新' })); });
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('更新到 v5.130.0')).toBeInTheDocument();
+    expect(within(dialog).getByText('自 v5.128.0 以来的更新内容')).toBeInTheDocument();
+    expect(within(dialog).getByText('2 个版本 · v5.129.0 – v5.130.0')).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: '新增' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: '修复' })).toBeInTheDocument();
+    expect(within(dialog).getByText(/支持更新弹窗内直接查看更新内容/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/供应商改名生效/)).toBeInTheDocument();
+    expect(within(dialog).queryByRole('link', { name: /GitHub/ })).not.toBeInTheDocument();
+    view.unmount();
+
+    updateServer();
+    await renderUpdater();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '更新' })); });
+    expect(within(screen.getByRole('dialog')).getByRole('link', { name: /在 GitHub 查看更新内容/ }))
+      .toHaveAttribute('href', 'https://github.com/ZhongBiao-zheng/game-atelier/releases/tag/v5.130.0');
   });
   it('shows a 409 reason without entering recovery', async () => {
     updateServer({ applyStatus: 409 });

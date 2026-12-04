@@ -8,6 +8,7 @@ from character_workflow.lib.canvas_agent_schema import CANVAS_TOOL_INPUT_MODELS
 # Local editor owns the existing personal workspace. Agent sessions never inherit these routes.
 _LOCAL_ROUTES = """
 GET /api/update/state
+GET /api/update/notes
 GET /api/update/result
 POST /api/update/check
 POST /api/update/apply
@@ -45,6 +46,7 @@ GET /api/provider-icons/{sha}
 POST /api/provider-icons
 POST /api/provider-icons/fetch
 GET /api/subscriptions/chatgpt
+POST /api/subscriptions/chatgpt/test
 POST /api/comfyui/connection
 GET /api/comfyui/{alias}/workflows
 POST /api/comfyui/{alias}/inspect
@@ -318,7 +320,7 @@ LOCAL_MANAGEMENT = frozenset({
     "/api/gateway/keys/{key_id}/reset", "/api/gateway/providers/{alias}/admin/keys/{key_id}/reset",
     "/api/team-library-gateway-share", "/api/team-library-gateway-share/{library_id}",
     "/api/models/durations", "/api/pricing/estimate-batch",
-    "/api/update/state", "/api/update/result", "/api/update/check",
+    "/api/update/state", "/api/update/notes", "/api/update/result", "/api/update/check",
     "/api/update/apply", "/api/update/cancel",
     "/api/gateway/audit",
     "/api/gateway/providers/{alias}/admin/audit",
@@ -340,6 +342,7 @@ LOCAL_MANAGEMENT = frozenset({
     # 上传供应商图标往数据目录写文件，属于供应商管理，只给本机页面。
     "/api/provider-icons", "/api/provider-icons/fetch",
     "/api/subscriptions/chatgpt",
+    "/api/subscriptions/chatgpt/test",
     "/api/jimeng-cli/quotes", "/api/jimeng-cli/quotes/{quote_id}/refresh", "/api/jimeng-cli/quotes/{quote_id}",
     "/api/jimeng-cli/status", "/api/jimeng-cli/login", "/api/jimeng-cli/models",
     "/api/comfyui/connection", "/api/comfyui/{alias}/workflows",

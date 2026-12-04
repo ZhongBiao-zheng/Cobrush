@@ -25,6 +25,8 @@ WAIT_SECONDS = 600
 UPDATING_CODE = "updating"
 WORK_READ_SECONDS = 30
 CHECK_SECONDS = 3600
+MAX_NOTE_VERSIONS = 40
+_VERSION_RE = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\Z")
 router = APIRouter(prefix="/api/update")
 
 
@@ -240,6 +242,65 @@ class UpdateController:
         except ValueError:
             return None
 
+    def notes(self, target: str | None = None) -> dict:
+        """从已下载的新版包里读 (current, target] 区间的更新日志，不依赖外网。"""
+        version = target or self.ready_version()
+        empty = {
+            "available": False, "from": self.current, "to": version,
+            "total_versions": 0, "shown_versions": 0, "entries": [],
+        }
+        if not self.root or not version or not _VERSION_RE.fullmatch(version):
+            return empty
+        path = self.root / "versions" / version / "app" / "web" / "dist" / "changelog.json"
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return empty
+        if not isinstance(raw, list):
+            return empty
+        from viewer_server.bundle_update import version_key
+        target_key = version_key(version)
+        current_key = version_key(self.current) if _VERSION_RE.fullmatch(self.current) else None
+        matched: list[dict] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            item_version = item.get("version")
+            if not isinstance(item_version, str) or not _VERSION_RE.fullmatch(item_version):
+                continue
+            key = version_key(item_version)
+            if key > target_key:
+                continue
+            if current_key is not None and key <= current_key:
+                continue
+            raw_changes = item.get("changes")
+            changes = [
+                {"kind": change["kind"], "text": change["text"].strip()}
+                for change in (raw_changes if isinstance(raw_changes, list) else [])
+                if isinstance(change, dict)
+                and change.get("kind") in {"feat", "fix"}
+                and isinstance(change.get("text"), str) and change["text"].strip()
+            ]
+            if not changes:
+                continue
+            matched.append({
+                "version": item_version,
+                "date": item.get("date") if isinstance(item.get("date"), str) else "",
+                "headline": item.get("headline") if isinstance(item.get("headline"), str) else "",
+                "changes": changes,
+            })
+        if not matched:
+            return empty
+        shown = matched[:MAX_NOTE_VERSIONS]
+        return {
+            "available": True,
+            "from": self.current,
+            "to": version,
+            "total_versions": len(matched),
+            "shown_versions": len(shown),
+            "entries": shown,
+        }
+
     def state(self) -> dict:
         state = self.downloader.state() if self.downloader else {"status": "idle"}
         if state.get("to") == self.current:
@@ -425,6 +486,11 @@ def controller(request: Request) -> UpdateController:
 @router.get("/state")
 def state(request: Request):
     return controller(request).state()
+
+
+@router.get("/notes")
+def notes(request: Request, to: str | None = None):
+    return controller(request).notes(to)
 
 
 @router.post("/check")

@@ -40,16 +40,27 @@ export function AddProviderForm({ preset, taken, onBack, onCreated }: Props) {
   const [error, setError] = useState<FormIssue | null>(null);
   const shownError = useRetained(error);
   const [note, setNote] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
+  const loadSubscription = async () => {
+    setRefreshing(true);
+    try {
+      const status = await getChatGPTSubscription();
+      if (alive.current) {
+        setNote(status.available ? [status.email, status.plan].filter(Boolean).join(' · ') || '已登录' : '请先在 Codex 里用 ChatGPT 登录');
+      }
+    } catch (e) {
+      if (alive.current) setNote(errorText(e));
+    } finally {
+      if (alive.current) setRefreshing(false);
+    }
+  };
+
   // 订阅型显示登录状态；本机型打开就探测一次默认地址。
   useEffect(() => {
-    if (subscription) {
-      void getChatGPTSubscription().then(status => {
-        if (alive.current) setNote(status.available ? [status.email, status.plan].filter(Boolean).join(' · ') : '请先在 Codex 里用 ChatGPT 登录');
-      }, e => { if (alive.current) setNote(errorText(e)); });
-    }
+    if (subscription) void loadSubscription();
     if (comfy && isHttpUrl(baseUrl)) {
       void testProviderConnection({ provider: 'comfyui', baseUrl }).then(result => { if (alive.current) setNote(result.message); });
     }
@@ -68,7 +79,10 @@ export function AddProviderForm({ preset, taken, onBack, onCreated }: Props) {
       const alias = await verifyAndCreate({ preset, baseUrl, accessKey, taken });
       onCreated(alias);
     } catch (e) {
-      if (alive.current) setError(e instanceof VerifyError ? e.issue : toIssue(e));
+      if (alive.current) {
+        setError(e instanceof VerifyError ? e.issue : toIssue(e));
+        if (subscription) void loadSubscription();
+      }
     } finally {
       if (alive.current) setVerifying(false);
     }
@@ -105,7 +119,17 @@ export function AddProviderForm({ preset, taken, onBack, onCreated }: Props) {
       {!custom && !comfy && urlField}
     </div>}
 
-    {note && <p className="text-xs text-muted-foreground">{note}</p>}
+    {subscription ? (
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm text-foreground">{note ?? '加载中…'}</p>
+          <Button variant="ghost" size="sm" type="button" disabled={refreshing || verifying} onClick={() => { setError(null); void loadSubscription(); }}>
+            <SwapLabel active={refreshing} on="刷新中…" off="刷新" />
+          </Button>
+        </div>
+        <p className="text-xs text-muted-foreground">读取本机 Codex 登录，换号请在 Codex 重新登录后刷新。</p>
+      </div>
+    ) : note ? <p className="text-xs text-muted-foreground">{note}</p> : null}
     <Collapse open={Boolean(error)}><IssueText issue={shownError} /></Collapse>
 
     <div className="flex items-center justify-end gap-2">

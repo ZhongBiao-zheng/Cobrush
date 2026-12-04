@@ -19,6 +19,10 @@ vi.mock('@/api/keys', async original => ({
   fetchKeyBalance: vi.fn().mockResolvedValue({ value: null, unit: null, detail: null, at: '2026-12-03T05:00:00Z' }),
   reportKeyHealth: vi.fn().mockResolvedValue(undefined),
   getChatGPTSubscription: vi.fn().mockResolvedValue({ available: false, email: null, plan: null }),
+  testChatGPTSubscription: vi.fn().mockResolvedValue({
+    ok: false, available: false, email: null, plan: null,
+    latency_ms: null, error: '请先在 Codex 里用 ChatGPT 登录', detail: null,
+  }),
 }));
 vi.mock('@/api/onboarding', async original => ({
   ...await original<typeof import('@/api/onboarding')>(),
@@ -464,6 +468,29 @@ it('即梦 CLI：安装与授权在连接卡片里完成，拉到的模型显示
     expect(rows.map(row => row.textContent)).toEqual(['图片图片', '视频视频']);
     expect(refresh).toHaveBeenCalledOnce();
   } finally { status.mockRestore(); login.mockRestore(); refresh.mockRestore(); }
+});
+
+it('ChatGPT 订阅详情页展示来源提示，重新检测走真实网络探测并同步刷新账号', async () => {
+  vi.mocked(keys.getChatGPTSubscription)
+    .mockResolvedValueOnce({ available: true, email: 'old@example.test', plan: 'plus' })
+    .mockResolvedValueOnce({ available: true, email: 'old@example.test', plan: 'plus' })
+    .mockResolvedValue({ available: true, email: 'new@example.test', plan: 'pro' });
+  vi.mocked(keys.testChatGPTSubscription).mockResolvedValueOnce({
+    ok: false, available: true, email: 'new@example.test', plan: 'pro',
+    latency_ms: null, error: '无法连接 ChatGPT，请检查网络或代理设置', detail: 'ReadTimeout',
+  });
+  renderDetail({
+    alias: 'chatgpt', provider: 'chatgpt', auth_source: 'codex-cli', base_url: null,
+    access_key: '', secret_key: null, capabilities: [], notes: '', created_at: '',
+    models: [{ id: 'gpt-image-2', name: 'GPT Image', modality: 'image' }],
+  } as KeyView);
+  const card = await screen.findByRole('region', { name: '连接' });
+  expect(await within(card).findByText('old@example.test · plus')).toBeVisible();
+  expect(within(card).getByText(/读取本机 Codex 登录/)).toBeVisible();
+  fireEvent.click(within(card).getByRole('button', { name: '重新检测' }));
+  await waitFor(() => expect(keys.testChatGPTSubscription).toHaveBeenCalledOnce());
+  expect(await within(card).findByText('new@example.test · pro')).toBeVisible();
+  expect(await within(card).findByText('调用失败')).toBeVisible();
 });
 
 it('alias 不存在时回到供应商列表', async () => {

@@ -3,12 +3,15 @@ import { createPortal } from 'react-dom';
 import { Link } from 'wouter';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowUpIcon, CloseIcon } from '@/components/ui/icons';
-import { applyUpdate, cancelUpdate, checkUpdate, fetchUpdateResult, fetchUpdateState, probeUpdateInstance, readPendingUpdate, savePendingUpdate, updateRecoveryExpired, updateNavigation, type PendingUpdate, type UpdateState } from '@/api/update';
+import { applyUpdate, cancelUpdate, checkUpdate, fetchUpdateNotes, fetchUpdateResult, fetchUpdateState, probeUpdateInstance, readPendingUpdate, savePendingUpdate, updateRecoveryExpired, updateNavigation, type PendingUpdate, type UpdateNoteEntry, type UpdateNotes, type UpdateState } from '@/api/update';
 import { ApiError } from '@/api/http';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Hint } from '@/components/ui/tooltip';
 import { useRetained } from '@/components/ui/retained';
+import { useScrollFade } from '@/components/ui/scroll-fade';
+import { SwapLabel } from '@/components/ui/swap-label';
+import { CHANGE_KIND_LABEL, type ChangeKind } from '@/lib/changelog';
 import { MOTION_DURATION, MOTION_EASE, motionAvailable } from '@/lib/motion';
 
 const reason = (error: unknown) => error instanceof ApiError ? error.reason ?? error.message : error instanceof Error ? error.message : '更新失败，请重试';
@@ -25,6 +28,17 @@ export function downloadProgress(state: UpdateState | null): { version: string; 
   return { version: state.to, percent, remaining };
 }
 const releaseUrl = (version: string) => `https://github.com/ZhongBiao-zheng/game-atelier/releases/tag/v${encodeURIComponent(version)}`;
+const KIND_ORDER: ChangeKind[] = ['feat', 'fix'];
+
+/** 把多版本更新日志按「新增 / 修复」聚合，保留每条对应的版本号（新版在前）。 */
+export function aggregateUpdateNotes(entries: readonly UpdateNoteEntry[]): [ChangeKind, { text: string; version: string }[]][] {
+  return KIND_ORDER.map(kind => [
+    kind,
+    entries.flatMap(entry => entry.changes
+      .filter(change => change.kind === kind)
+      .map(change => ({ text: change.text, version: entry.version }))),
+  ] as [ChangeKind, { text: string; version: string }[]]).filter(([, list]) => list.length > 0);
+}
 interface UpdateContextValue {
   state: UpdateState | null;
   mode: UpdateState['runtime_mode'];
@@ -44,6 +58,9 @@ export function UpdateProvider({ children, runtimeMode, latestRelease }: {
   const downloadingRef = useRef(false);
   downloadingRef.current = state?.status === 'downloading';
   const [confirm, setConfirm] = useState(false);
+  const [notes, setNotes] = useState<UpdateNotes | null>(null);
+  const [notesLoading, setNotesLoading] = useState(false);
+  const notesFadeRef = useScrollFade<HTMLDivElement>();
   const [submitting, setSubmitting] = useState(false);
   const [checking, setChecking] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -107,6 +124,18 @@ export function UpdateProvider({ children, runtimeMode, latestRelease }: {
     return () => { active = false; clearTimeout(timer); };
   }, [finish, savePending, pending?.id]);
 
+  useEffect(() => {
+    const ready = state?.ready;
+    if (!confirm || !ready) return;
+    let active = true;
+    setNotesLoading(true);
+    void fetchUpdateNotes(ready)
+      .then(result => { if (active) setNotes(result); })
+      .catch(() => { if (active) setNotes(null); })
+      .finally(() => { if (active) setNotesLoading(false); });
+    return () => { active = false; };
+  }, [confirm, state?.ready]);
+
   async function apply() {
     if (submitting || !state?.ready) return;
     setSubmitting(true);
@@ -136,14 +165,78 @@ export function UpdateProvider({ children, runtimeMode, latestRelease }: {
   const shown = pending ?? shownPending.current;
   const restarting = Boolean(shown?.restartAt);
   const shownMessage = useRetained(message);
+  const shownReady = useRetained(state?.ready ?? null);
+  const shownCurrent = useRetained(state?.current ?? null);
+  const shownNotes = useRetained(confirm ? notes : null);
+  const noteGroups = shownNotes?.available ? aggregateUpdateNotes(shownNotes.entries) : [];
+  const multiVersion = (shownNotes?.total_versions ?? 0) > 1;
+  const newestShown = shownNotes?.entries[0]?.version;
+  const oldestShown = shownNotes?.entries[shownNotes.entries.length - 1]?.version;
   return <UpdateContext.Provider value={{ state, mode, latest: latestRelease, requestApply: () => setConfirm(true), check, checking }}>
     {children}
     <Dialog open={confirm} onOpenChange={value => { if (!submitting) setConfirm(value); }}>
-      <DialogContent>
-        <DialogTitle>更新到 {state?.ready}？</DialogTitle>
-        <DialogDescription>服务会重启。</DialogDescription>
-        {state?.ready && <a className="text-sm text-primary hover:underline" href={releaseUrl(state.ready)} target="_blank" rel="noopener noreferrer">查看更新内容</a>}
-        <div className="flex justify-end gap-2"><Button variant="outline" disabled={submitting} onClick={() => setConfirm(false)}>取消</Button><Button disabled={submitting} onClick={() => void apply()}>更新</Button></div>
+      <DialogContent hideClose className="flex max-h-[82dvh] max-w-xl flex-col gap-0 overflow-hidden p-0">
+        <header className="flex shrink-0 flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-border px-6 py-4">
+          <DialogTitle className="tabular-nums">更新到 v{shownReady}</DialogTitle>
+          {shownCurrent ? (
+            <DialogDescription className="text-xs tabular-nums text-muted-foreground">
+              自 v{shownCurrent} 以来的更新内容
+            </DialogDescription>
+          ) : (
+            <DialogDescription className="sr-only">确认更新并重启服务</DialogDescription>
+          )}
+        </header>
+        <div ref={notesFadeRef} className="scroll-fade-y stable-scroll flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-4">
+          {shownNotes?.available && noteGroups.length > 0 ? (
+            <>
+              {multiVersion && newestShown && oldestShown && (
+                <p className="text-xs tabular-nums text-muted-foreground">
+                  {shownNotes.total_versions > shownNotes.shown_versions
+                    ? `${shownNotes.total_versions} 个版本 · 显示最新 ${shownNotes.shown_versions} 个，v${oldestShown} – v${newestShown}`
+                    : `${shownNotes.total_versions} 个版本 · v${oldestShown} – v${newestShown}`}
+                </p>
+              )}
+              {noteGroups.map(([kind, list]) => (
+                <section key={kind} className="space-y-2.5">
+                  <div className="flex items-baseline gap-2">
+                    <h3 className={kind === 'feat' ? 'text-xs font-medium text-primary' : 'text-xs font-medium text-foreground'}>
+                      {CHANGE_KIND_LABEL[kind]}
+                    </h3>
+                    <span className="text-xs tabular-nums text-muted-foreground">{list.length}</span>
+                  </div>
+                  <ul className="flex flex-col gap-2">
+                    {list.map((item, idx) => (
+                      <li key={`${item.version}-${idx}`} className="flex gap-2.5">
+                        <span aria-hidden className="mt-2 size-1 shrink-0 rounded-full bg-muted-foreground/40" />
+                        <span className="text-sm text-foreground">
+                          {item.text}
+                          {multiVersion && <span className="ml-1.5 text-xs tabular-nums text-muted-foreground">v{item.version}</span>}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </>
+          ) : notesLoading ? (
+            <p role="status" className="py-4 text-xs text-muted-foreground">加载中…</p>
+          ) : (
+            <div className="space-y-2 py-1">
+              <p className="text-sm text-muted-foreground">更新完成后服务会自动重启。</p>
+              {shownReady && (
+                <a className="inline-block text-sm text-primary hover:underline" href={releaseUrl(shownReady)} target="_blank" rel="noopener noreferrer">
+                  在 GitHub 查看更新内容 ↗
+                </a>
+              )}
+            </div>
+          )}
+        </div>
+        <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-border px-6 py-3.5">
+          <Button variant="ghost" size="sm" type="button" disabled={submitting} onClick={() => setConfirm(false)}>稍后</Button>
+          <Button size="sm" type="button" disabled={submitting} onClick={() => void apply()}>
+            <SwapLabel active={submitting} on="更新中…" off="重启以更新" />
+          </Button>
+        </footer>
       </DialogContent>
     </Dialog>
     {/* 只有真正重启的那几秒挡住界面；等任务完成期间是顶部胶囊，界面照常可看、可整理。 */}
