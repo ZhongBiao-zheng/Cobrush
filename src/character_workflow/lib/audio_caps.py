@@ -145,6 +145,26 @@ def normalize_speech_params(caps: AudioCaps, params: dict[str, Any]) -> dict[str
     return normalized
 
 
+def validate_audio_inputs(caps: AudioCaps | None, *, provider: str | None, separate: bool,
+                          audio: int, image: int, video: int) -> None:
+    if provider == "atelier" and (audio or image or video or separate):
+        raise ValueError("局域网网关暂只支持文生音频")
+    if not caps or not (caps.max_reference_audios or caps.max_reference_images):
+        if audio or image or video:
+            raise ValueError("当前音频生成只支持文本输入")
+        return
+    if video:
+        raise ValueError("Seed Audio 1.5 暂不支持视频输入")
+    if separate and (audio != 1 or image):
+        raise ValueError("分轨需要连入 1 段音频")
+    if audio > caps.max_reference_audios:
+        raise ValueError(f"最多参考 {caps.max_reference_audios} 段音频")
+    if image > caps.max_reference_images:
+        raise ValueError(f"最多参考 {caps.max_reference_images} 张图片")
+    if audio and image:
+        raise ValueError("参考图片不能与参考音频同时使用")
+
+
 def supports_instrumental(caps: AudioCaps, model_id: str) -> bool:
     return caps.family == "music" and model_id not in caps.no_instrumental_models
 

@@ -50,6 +50,16 @@ def _priced(amount: float) -> float:
     return math.floor(amount * 1_000_000 + 0.5) / 1_000_000
 
 
+def ark_audio_cost_cny(*, provider: str | None, base_url: str | None, model_id: str,
+                       task: str, duration_ms: int) -> float | None:
+    official = (_hostname(base_url) == "ark.cn-beijing.volces.com" if (base_url or "").strip()
+                else provider == "seedream")
+    rates = _PRICES["ARK_SEED_AUDIO_YUAN_PER_MINUTE"].get(re.sub(r"-\d{6}$", "", model_id), {})
+    if not official or task not in rates or duration_ms < 0:
+        return None
+    return _priced(rates[task] * duration_ms / 60000)
+
+
 def _pixels(size: str | None) -> tuple[int, int] | None:
     match = re.fullmatch(r"([0-9]+)x([0-9]+)", (size or "").strip())
     return (int(match[1]), int(match[2])) if match else None
@@ -240,6 +250,8 @@ def estimate_cost_cny(
         from character_workflow.lib.audio_caps import AUDIO_CAPS
 
         caps = AUDIO_CAPS.get(protocol or "")
+        if caps is not None and caps.price_unit == "minute":
+            return None
         if caps is not None and caps.family == "music":
             songs = max(1, min(caps.max_count, math.floor(n))) if n is not None and math.isfinite(n) else 1
             return music_cost_cny(provider=provider, model_id=model_id, songs=songs)
@@ -429,7 +441,7 @@ def with_manual_price(estimate: float | None, model) -> float | None:
 
 
 def audio_unit_cost_cny(key, model, *, manual: bool = True) -> float | None:
-    """模型菜单与「最便宜」排序用的音频单价：语音每千字、音乐每首。"""
+    """模型菜单与「最便宜」排序用的单价，按协议取每千字、每首或每分钟。"""
     from character_workflow.lib.audio_caps import audio_caps
 
     caps = audio_caps(key, model)
@@ -437,7 +449,10 @@ def audio_unit_cost_cny(key, model, *, manual: bool = True) -> float | None:
         return with_manual_price(None, model) if manual else None
     common = {"kind": "audio", "provider": key.provider, "base_url": key.base_url,
               "model_id": model.id, "protocol": model.protocol}
-    if caps.family == "music":
+    if caps.price_unit == "minute":
+        synced = ark_audio_cost_cny(provider=key.provider, base_url=key.base_url, model_id=model.id,
+                                    task="generate", duration_ms=60000)
+    elif caps.family == "music":
         synced = estimate_cost_cny(**common, n=1)
     else:
         synced = estimate_cost_cny(**common, text_length=AUDIO_UNIT_CHARACTERS)
