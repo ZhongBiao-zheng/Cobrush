@@ -572,6 +572,12 @@ describe('audioUnitPriceLabel', () => {
     expect(audioUnitPriceLabel({ provider: arkProvider, model: seedAudio, audioTask: 'separate' })).toBe('0.35¥/分钟');
   });
 
+  it('方舟返回的带日期后缀的模型 ID 按同一型号计价', () => {
+    const dated = { id: 'doubao-seed-audio-1-5-261128', protocol: 'ark-audio' };
+    expect(audioUnitPriceLabel({ provider: arkProvider, model: dated })).toBe('1¥/分钟');
+    expect(audioUnitPriceLabel({ provider: arkProvider, model: dated, audioTask: 'dub' })).toBe('4¥/分钟');
+  });
+
   it('非火山直连渠道不套用直连单价', () => {
     expect(audioUnitPriceLabel({
       provider: { provider: 'custom', baseUrl: 'https://api.example.com/v1' },

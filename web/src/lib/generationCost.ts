@@ -417,7 +417,8 @@ export interface AudioUnitPriceRequest {
 export function audioUnitPriceLabel(request: AudioUnitPriceRequest): string | null {
   if (!request.model?.id || !request.provider || request.provider.provider === 'jimeng_cli') return null;
   if (!isArkDirect(request.provider) || !protocolMatches(request.model.protocol, 'ark-audio')) return null;
-  const table = ARK_SEED_AUDIO_YUAN_PER_MINUTE[normalize(request.model.id)];
+  // 方舟模型 ID 带 6 位日期后缀（-261128），价格表按去掉后缀的型号记，与后端 generation_pricing 同一规则。
+  const table = ARK_SEED_AUDIO_YUAN_PER_MINUTE[normalize(request.model.id).replace(/-\d{6}$/, '')];
   if (!table) return null;
   const rateKey = request.audioTask === 'dub'
     ? 'dub'

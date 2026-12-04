@@ -781,10 +781,10 @@ describe('PromptInput 音频模式', () => {
     fireEvent.click(screen.getByRole('option', { name: '音频' }));
 
     fireEvent.click(screen.getByLabelText('选择模型'));
-    expect(screen.getByText('Seed Audio 1.5')).toBeInTheDocument();
-    expect(screen.getByText('OpenAI TTS')).toBeInTheDocument();
-    expect(screen.queryByText('Seedream 5.0')).not.toBeInTheDocument();
-    expect(screen.queryByText('Seedance 2.0')).not.toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Seed Audio 1.5' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'OpenAI TTS' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Seedream 5.0' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Seedance 2.0' })).not.toBeInTheDocument();
     cleanup();
   });
 

@@ -3263,7 +3263,7 @@ it('音频模式提交 kind=audio 并对参数执行规整', async () => {
     model: 'doubao-seed-audio-1-5',
     prompt: '旁白：欢迎来到海边',
     params: expect.objectContaining({
-      response_format: 'mp3',
+      response_format: 'wav',
       speed: 1,
       loudness: 100,
     }),
