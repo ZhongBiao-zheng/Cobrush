@@ -191,3 +191,12 @@ describe('六家对话模型预置', () => {
     expect(presetInitial(byId('tuzi')).billing_group).toBe('default');
   });
 });
+
+// 走 custom 的预置只能靠域名认出来：漏登记域名，保存后列表和目录都认不出它（「已添加」失效）。
+describe('custom 预置的域名识别', () => {
+  it.each(PROVIDER_PRESETS.filter(preset => preset.value === 'custom' && preset.defaultBaseUrl).map(preset => [preset.id, preset.defaultBaseUrl]))(
+    '%s 的默认地址识别回它自己', (id, url) => {
+      expect(providerPresetId({ provider: 'custom', base_url: url })).toBe(id);
+    },
+  );
+});

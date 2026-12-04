@@ -51,13 +51,6 @@ const CAPABILITY_FILTERS: readonly { value: CapabilityKey; label: string }[] = [
   { value: 'llm', label: '对话' },
 ];
 
-const MODALITY_LABELS: Record<string, string> = {
-  image: '图片',
-  video: '视频',
-  audio: '音频',
-  llm: '对话',
-};
-
 /** 订阅探测超过这么久才显示「加载中…」：本机毫秒级返回时不闪一下占位字。 */
 const SUBSCRIPTION_LOADING_DELAY_MS = 200;
 
@@ -80,8 +73,10 @@ function matchesQuery(preset: ProviderPreset, keyword: string): boolean {
 }
 
 function modalitySummary(preset: ProviderPreset): string {
-  return preset.modalities
-    .map(modality => MODALITY_LABELS[modality] ?? modality)
+  // 固定按筛选按钮的顺序显示，不随预置表里的书写顺序变。
+  return CAPABILITY_FILTERS
+    .filter(cap => preset.modalities.includes(cap.value))
+    .map(cap => cap.label)
     .join(' · ');
 }
 
