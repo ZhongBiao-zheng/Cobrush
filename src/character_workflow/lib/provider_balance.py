@@ -5,7 +5,6 @@ import hashlib
 import logging
 import threading
 from datetime import datetime, timezone
-from pathlib import Path
 from time import monotonic
 from urllib.parse import urlsplit
 
@@ -14,7 +13,9 @@ from .jimeng_cli_contract import CliError
 from .keys import KeySpec
 
 
-_cache: dict[tuple[Path, str, str, str, str, str], tuple[float, dict]] = {}
+# 键：供应商额度为 (data_root, alias, provider, created_at, base_url, 密钥指纹)；
+# New API 站点状态为 (data_root, "new-api-status", origin)。同一 TTL。
+_cache: dict[tuple, tuple[float, dict]] = {}
 _lock = threading.Lock()
 _TTL_SECONDS = 300
 
@@ -59,19 +60,45 @@ def _openrouter(key: KeySpec):
         raise BalanceUnavailable("额度查询缺少字段") from error
 
 
+def _number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _quota_per_unit(origin: str) -> float | None:
+    """不带密钥读 /api/status：data.quota_per_unit 是正数才算 New API 站点。按 origin 缓存。"""
+    identity = (data_root.resolve_data_root(), "new-api-status", origin)
+    with _lock:
+        cached = _cache.get(identity)
+        if cached and monotonic() - cached[0] < _TTL_SECONDS:
+            return cached[1]["quota_per_unit"]
+    started = monotonic()
+    try:
+        status = _get_json(f"{origin}/api/status")
+    except (BalanceUnavailable, TimeoutError):
+        status = None
+    data = status.get("data") if isinstance(status, dict) else None
+    per_unit = data.get("quota_per_unit") if isinstance(data, dict) else None
+    per_unit = per_unit if _number(per_unit) and per_unit > 0 else None
+    with _lock:
+        _cache[identity] = (started, {"quota_per_unit": per_unit})
+    return per_unit
+
+
 def _new_api(key: KeySpec):
-    """New API 站点的令牌额度：/api/usage/token，按 /api/status 的 quota_per_unit 折成美元。"""
+    """New API 站点的令牌额度：先不带密钥认站点，是 New API 才带密钥查 /api/usage/token，
+    按 /api/status 的 quota_per_unit 折成美元。不是 New API 的站点不发带密钥的请求。"""
     origin = _origin(key.base_url or "")
+    per_unit = _quota_per_unit(origin)
+    if per_unit is None:
+        return None, None, None
     body = _get_json(f"{origin}/api/usage/token", key.access_key)
     data = body.get("data") if isinstance(body, dict) and body.get("code") is True else None
     if not isinstance(data, dict):
         raise BalanceUnavailable("额度查询缺少字段")
     if data.get("unlimited_quota") is True:
         return None, None, "令牌不限额度"
-    status = _get_json(f"{origin}/api/status")
-    per_unit = status.get("data", {}).get("quota_per_unit") if isinstance(status, dict) else None
     available = data.get("total_available")
-    if not isinstance(per_unit, (int, float)) or per_unit <= 0 or not isinstance(available, (int, float)):
+    if not _number(available):
         raise BalanceUnavailable("额度查询缺少字段")
     return available / per_unit, "usd", None
 
@@ -84,7 +111,7 @@ def _probe(key: KeySpec):
         return account["credits"], "credits", account["membership"] or None
     if key.provider == "openrouter" and key.access_key:
         return _openrouter(key)
-    # 自定义地址的中转按 New API 查令牌额度；不是 New API 的站点（如 OpenAI-HK）回非 200，显示「—」。
+    # 自定义地址的中转按 New API 查令牌额度；先不带密钥认站点，不是 New API 的不查，显示「—」。
     if key.provider == "custom" and key.access_key and (key.base_url or "").startswith(("http://", "https://")):
         return _new_api(key)
     return None, None, None

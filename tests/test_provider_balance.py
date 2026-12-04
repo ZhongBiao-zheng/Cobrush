@@ -108,3 +108,30 @@ def test_changing_key_skips_cached_balance(upstream):
     assert len(seen) == 1  # 同一把密钥 5 分钟内走缓存
     provider_balance.get_balance(key.model_copy(update={"access_key": "sk-test-rotated"}))
     assert seen[-1] == ("/api/v1/credits", "Bearer sk-test-rotated")
+
+
+@pytest.mark.parametrize("status", [
+    (404, {"error": "not found"}),
+    (200, {"data": {"quota_per_unit": "500000"}}),
+    (200, {"success": True, "data": {}}),
+])
+def test_non_new_api_site_gets_no_keyed_request(upstream, status):
+    url, routes, seen = upstream
+    routes["/api/status"] = status
+    routes["/api/usage/token"] = (200, {"code": True, "data": {"unlimited_quota": False, "total_available": 1}})
+    result = provider_balance.get_balance(_key("custom", url))
+    assert (result["value"], result["unit"], result["detail"]) == (None, None, None)
+    # 只认了一次站点，密钥没有发出去。
+    assert seen == [("/api/status", None)]
+
+
+def test_new_api_site_balance_reuses_cached_status(upstream):
+    url, routes, seen = upstream
+    routes["/api/status"] = (200, {"data": {"quota_per_unit": 500000}})
+    routes["/api/usage/token"] = (200, {"code": True, "data": {"unlimited_quota": False, "total_available": 6_200_000}})
+    first = provider_balance.get_balance(_key("custom", url))
+    second = provider_balance.get_balance(_key("custom", url).model_copy(update={"alias": "custom-other"}))
+    assert first["value"] == second["value"] == 12.4 and first["unit"] == "usd"
+    # 同一站点的 /api/status 只请求一次；令牌额度每把密钥各查一次。
+    assert seen == [("/api/status", None), ("/api/usage/token", "Bearer sk-test-only"),
+                    ("/api/usage/token", "Bearer sk-test-only")]
