@@ -131,8 +131,7 @@ it('系列开关：关闭移除这个系列的全部变体，打开只加默认�
   fireEvent.click(screen.getByRole('switch', { name: '启用 HappyHorse 1.0' }));
   await waitFor(() => expect(keys.patchKey).toHaveBeenCalledTimes(1));
   expect(sentModels(0)).toEqual(['gpt-image-2']);
-  // 关掉后系列进了折叠的未启用段。
-  await openDisabled();
+  // 关掉后系列仍留在已启用段（行不跳段），直接再打开。
   fireEvent.click(screen.getByRole('switch', { name: '启用 HappyHorse 1.0' }));
   await waitFor(() => expect(keys.patchKey).toHaveBeenCalledTimes(2));
   // 默认变体：都有后缀时取字典序第一个。
