@@ -311,16 +311,16 @@ describe('PromptInput 模型按分类过滤（模型级 modality 优先，key �
     fireEvent.click(screen.getByLabelText('选择模型'));
     expect(screen.getByRole('option', { name: /GPT Image 2/ })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: /Sora 2/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Image' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: '图片' })).toHaveAttribute('aria-selected', 'true');
     cleanup();
   });
 
-  it('视频模式仍显示两种模态，并高亮 Video 标签', () => {
+  it('视频模式仍显示两种模态，并高亮「视频」标签', () => {
     renderVideoMode({ providers: [mixedKey as any], providerAlias: 'mixed', model: 'sora-2' });
     fireEvent.click(screen.getByLabelText('选择模型'));
     expect(screen.getByRole('option', { name: /Sora 2/ })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: /GPT Image 2/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Video' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: '视频' })).toHaveAttribute('aria-selected', 'true');
     cleanup();
   });
 
