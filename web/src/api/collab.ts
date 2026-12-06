@@ -42,6 +42,8 @@ export function getRemoteDocument(peerKey: string, projectId: string) {
   return requestJson<CollabDocument>(`${remoteProjectPath(peerKey, projectId)}/document`, '读取共享画布');
 }
 
-export function remoteMediaUrl(peerKey: string, projectId: string, versionId: string, thumb = false) {
-  return `${remoteProjectPath(peerKey, projectId)}/versions/${encodeURIComponent(versionId)}/media?thumb=${thumb ? 1 : 0}`;
+export function remoteMediaUrl(peerKey: string, projectId: string, versionId: string, thumb = false, download = false) {
+  const params = new URLSearchParams({ thumb: thumb ? '1' : '0' });
+  if (download) params.set('download', '1');
+  return `${remoteProjectPath(peerKey, projectId)}/versions/${encodeURIComponent(versionId)}/media?${params.toString()}`;
 }

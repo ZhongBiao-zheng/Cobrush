@@ -122,6 +122,7 @@ export function buildCanvasMentionReferences(
   nodes: readonly CanvasNode[],
   connections: readonly CanvasConnection[],
   contentVersions: Readonly<Record<string, CanvasContentVersion>>,
+  mediaUrl?: (versionId: string, displayWidth?: number) => string,
 ): CanvasMentionReference[] {
   const nodesById = new Map(nodes.map(node => [node.id, node]));
   const seen = new Set<string>();
@@ -134,7 +135,7 @@ export function buildCanvasMentionReferences(
       const annotatedEdge = connections.find(edge => edge.role === 'input' && edge.target_node_id === surface.id
         && edge.source_node_id === sourceId && edge.annotated);
       const material = node
-        ? canvasMaterialReference(projectId, node, contentVersions, !!annotatedEdge)
+        ? canvasMaterialReference(projectId, node, contentVersions, !!annotatedEdge, mediaUrl)
         : null;
       const delivery = annotatedEdge?.role === 'input' ? annotatedEdge.annotation_delivery : null;
       return material ? [delivery ? { ...material, annotationDelivery: delivery } : material] : [];
@@ -161,9 +162,10 @@ export function buildCanvasMaterialReferences(
   projectId: string,
   nodes: readonly CanvasNode[],
   contentVersions: Readonly<Record<string, CanvasContentVersion>>,
+  mediaUrl?: (versionId: string, displayWidth?: number) => string,
 ): CanvasMaterialReference[] {
   return nodes.flatMap(node => {
-    const reference = canvasMaterialReference(projectId, node, contentVersions);
+    const reference = canvasMaterialReference(projectId, node, contentVersions, false, mediaUrl);
     return reference ? [reference] : [];
   });
 }
@@ -184,6 +186,7 @@ function canvasMaterialReference(
   node: CanvasNode,
   contentVersions: Readonly<Record<string, CanvasContentVersion>>,
   annotated = false,
+  mediaUrl?: (versionId: string, displayWidth?: number) => string,
 ): CanvasMaterialReference | null {
   if (!isMentionContentNode(node)) return null;
   const versionId = annotated && node.type === 'image' && node.data.annotation?.rendered_version_id
@@ -200,6 +203,8 @@ function canvasMaterialReference(
     // 这个 URL 只喂给素材芯片和 w-64 的悬浮详情，两处都是小图。
     previewUrl: version.kind === 'text'
       ? undefined
-      : canvasMediaUrl(projectId, version.version_id, version.kind === 'image' ? 256 : undefined),
+      : mediaUrl
+        ? mediaUrl(version.version_id, version.kind === 'image' ? 256 : undefined)
+        : canvasMediaUrl(projectId, version.version_id, version.kind === 'image' ? 256 : undefined),
   };
 }

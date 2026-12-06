@@ -671,54 +671,64 @@ def replace_canvas_node_media(
 
         node = next((candidate for candidate in current.nodes if candidate.id == node_id), None)
         if not isinstance(node, (CanvasImageNode, CanvasVideoNode, CanvasAudioNode)):
-            raise CanvasMediaReplaceError(
-                "canvas_media_node_missing",
-                "找不到可替换的媒体节点。",
-            )
-        current_version_id = node.data.current_version_id
-        if node.id in current.layer_material_node_ids() and canvas_node_has_pending_run(current, node):
-            raise CanvasMediaReplaceError(
-                "canvas_layer_material_busy", "这个图层素材正在生成，请稍后再试。",
-            )
-        current_version = (
-            current.content_versions.get(current_version_id) if current_version_id else None
-        )
-        if current_version_id and not isinstance(current_version, CanvasMediaVersion):
-            raise CanvasMediaReplaceError(
-                "canvas_media_node_missing",
-                "这个节点引用的媒体内容不存在。",
-            )
-        if (
-            isinstance(current_version, CanvasMediaVersion)
-            and current_version.kind != node.type
-        ) or media_kind != node.type:
-            raise CanvasMediaReplaceError(
-                "canvas_media_replace_kind_mismatch",
-                "上传文件必须与节点的媒体类型一致。",
-            )
-
-        timestamp = _now()
-        try:
-            version, target = _new_upload_version(
-                project_id, ext, body, media_kind, timestamp
-            )
-        except ValueError as error:
-            raise CanvasMediaReplaceError(
-                "canvas_media_decode_failed",
-                "文件内容与扩展名不匹配，或媒体格式无法识别。",
-            ) from error
-
-        replaced_node = node.model_copy(update={
-            "data": node.data.model_copy(update={"current_version_id": version.version_id}),
-        })
-        updated = current.model_copy(update={
-            "revision": current.revision + 1,
-            "updated_at": timestamp,
-            "nodes": [replaced_node if candidate.id == node_id else candidate for candidate in current.nodes],
-            "content_versions": {**current.content_versions, version.version_id: version},
-        })
-        _commit_canvas_upload(project_id, updated, target, body, timestamp)
+            raise CanvasMediaReplaceError("canvas_media_node_missing", "找不到可替换的媒体节点。")
+        version, updated = _replace_canvas_node_media_unlocked(current, node, ext, body, media_kind)
         return version, updated, _display_filename(raw_name)
+
+
+def _replace_canvas_node_media_unlocked(
+    current: CanvasDocument, node: CanvasImageNode | CanvasVideoNode | CanvasAudioNode,
+    ext: str, body: bytes, media_kind: str,
+    *, authorize: Callable[[], None] | None = None,
+) -> tuple[CanvasMediaVersion, CanvasDocument]:
+    project_id = current.project_id
+    current_version_id = node.data.current_version_id
+    if node.id in current.layer_material_node_ids() and canvas_node_has_pending_run(current, node):
+        raise CanvasMediaReplaceError(
+            "canvas_layer_material_busy", "这个图层素材正在生成，请稍后再试。",
+        )
+    current_version = (
+        current.content_versions.get(current_version_id) if current_version_id else None
+    )
+    if current_version_id and not isinstance(current_version, CanvasMediaVersion):
+        raise CanvasMediaReplaceError(
+            "canvas_media_node_missing",
+            "这个节点引用的媒体内容不存在。",
+        )
+    if (
+        isinstance(current_version, CanvasMediaVersion)
+        and current_version.kind != node.type
+    ) or media_kind != node.type:
+        raise CanvasMediaReplaceError(
+            "canvas_media_replace_kind_mismatch",
+            "上传文件必须与节点的媒体类型一致。",
+        )
+
+    timestamp = _now()
+    try:
+        version, target = _new_upload_version(
+            project_id, ext, body, media_kind, timestamp
+        )
+    except ValueError as error:
+        raise CanvasMediaReplaceError(
+            "canvas_media_decode_failed",
+            "文件内容与扩展名不匹配，或媒体格式无法识别。",
+        ) from error
+
+    data = node.data.model_copy(update={"current_version_id": version.version_id})
+    if node.type == "image":
+        data.annotation = None
+    replaced_node = node.model_copy(update={"data": data})
+    updated = current.model_copy(update={
+        "revision": current.revision + 1,
+        "updated_at": timestamp,
+        "nodes": [replaced_node if candidate.id == node.id else candidate for candidate in current.nodes],
+        "content_versions": {**current.content_versions, version.version_id: version},
+    })
+    if authorize is not None:
+        authorize()
+    _commit_canvas_upload(project_id, updated, target, body, timestamp)
+    return version, updated
 
 
 def _new_upload_version(

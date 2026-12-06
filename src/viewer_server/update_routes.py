@@ -78,9 +78,9 @@ def work_request(path: str, method: str) -> bool:
         return True
     if re.fullmatch(r"/api/studio/agent/sessions(?:/[^/]+/messages)?", path):
         return True
-    if re.fullmatch(r"/collab/v1/projects/[^/]+/runs/(?:reserve|borrowed)", path):
+    if re.fullmatch(r"/collab/v1/projects/[^/]+/(?:runs/(?:reserve|borrowed)|media-operations)", path):
         return True
-    if re.fullmatch(r"/api/collab/remote/[^/]+/projects/[^/]+/runs/(?:local|borrowed)", path):
+    if re.fullmatch(r"/api/collab/remote/[^/]+/projects/[^/]+/(?:runs/(?:local|borrowed)|media-operations)", path):
         return True
     if path.startswith("/api/canvas/projects/"):
         return bool(re.search(

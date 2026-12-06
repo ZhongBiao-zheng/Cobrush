@@ -8,6 +8,7 @@ import secrets
 import shutil
 import time
 import warnings
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from threading import BoundedSemaphore
@@ -489,6 +490,7 @@ def _build_document(
     operation_id: str,
     outputs: list[_RenderedOutput],
     split_lines: tuple[list[float], list[float]] | None,
+    creator: tuple[str, str] | None,
 ) -> tuple[CanvasDocument, list[str], list[str]]:
     timestamp = _now()
     versions = dict(current.content_versions)
@@ -543,7 +545,8 @@ def _build_document(
     shift_y = _placement_shift(positions, sizes, nodes)
     positions = [position.model_copy(update={"y": position.y + shift_y}) for position in positions]
 
-    edits_layer = source.id in current.layer_material_node_ids() and request.operation.kind != "split"
+    # Guest tools create independently owned results, including for layer materials.
+    edits_layer = creator is None and source.id in current.layer_material_node_ids() and request.operation.kind != "split"
     for output, size, position in zip(outputs, sizes, positions):
         version_id = f"version-{secrets.token_hex(12)}"
         node_id = source.id if edits_layer else f"image-{secrets.token_hex(12)}"
@@ -598,6 +601,8 @@ def _build_document(
                 "data": candidate.data.model_copy(update={"current_version_id": version_id}),
             }) if candidate.id == source.id else candidate for candidate in nodes]
         else:
+            if creator is not None:
+                node.created_by, node.created_by_client = creator
             nodes.append(node)
             connections.append(edge)
         created_version_ids.append(version_id)
@@ -616,11 +621,17 @@ def _build_document(
 def execute_canvas_media_operation(
     project_id: str,
     request: CanvasMediaOperationRequest,
+    *,
+    creator: tuple[str, str] | None = None,
+    authorize: Callable[[], None] | None = None,
+    on_committed: Callable[[CanvasDocument, CanvasDocument], None] | None = None,
 ) -> CanvasMediaOperationResponse:
     with _GLOBAL_OPERATION_GATE, file_lock(_operation_lock_path(project_id)):
         with file_lock(canvas_project_lock_path(project_id)):
             from character_workflow.lib.canvas_runs import recover_canvas_transactions_unlocked
 
+            if authorize is not None:
+                authorize()
             recover_canvas_transactions_unlocked(project_id)
             _recover_transactions_owned(project_id)
             initial = _read_document_unlocked(project_id)
@@ -682,6 +693,7 @@ def execute_canvas_media_operation(
                     operation_id,
                     outputs,
                     split_lines,
+                    creator,
                 )
                 document_payload = updated.model_dump(mode="json")
                 manifest = [
@@ -712,9 +724,13 @@ def execute_canvas_media_operation(
                         raise RuntimeError("canvas media operation output already exists")
                     stage.replace(derived)
 
+                if authorize is not None:
+                    authorize()
                 _write_canvas_document_unlocked(
                     project_id, updated, current=current, timestamp=updated.updated_at, before_write=prepare,
                 )
+                if on_committed is not None:
+                    on_committed(current, updated)
 
             shutil.rmtree(transaction, ignore_errors=True)
             return CanvasMediaOperationResponse(

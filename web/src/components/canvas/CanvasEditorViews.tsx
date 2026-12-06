@@ -349,7 +349,19 @@ export interface CanvasNodeContextValue {
   unlockNode?: (id: string) => void;
   /** 媒体地址：缺省取本机项目；共享画布的访客经房主代理取（只分缩略图与原图两档）。 */
   mediaUrl?: (versionId: string, displayWidth?: number) => string;
-  /** false：不显示节点工具条（共享画布访客用自己的操作条）。 */
+  /** 下载地址：缺省取本机下载接口；共享画布的访客经房主代理下载原文件。 */
+  downloadUrl?: (versionId: string) => string;
+  /** 图片工具条中需要隐藏的宿主专属工具（例如尚未走协作协议的反推、智能超清、多角度）。 */
+  hiddenImageToolIds?: ReadonlySet<CanvasImageQuickToolId>;
+  /** false：不显示「保存到创作资产」入口（默认 true）。 */
+  canSaveAsset?: boolean;
+  /** false：不显示「编辑视频」入口（默认 true）。 */
+  canEditVideo?: boolean;
+  /** false：不显示图层 ZIP/PSD 导出入口（默认 true）。 */
+  canExportLayers?: boolean;
+  /** 共享画布访客自定义插件节点体（如 SharedPluginNodeBody）。 */
+  renderPluginNode?: (node: CanvasPluginNode) => React.ReactNode;
+  /** false：不显示节点工具条。 */
   nodeToolbar?: boolean;
   /** 只读（共享画布仅查看）：不出生成面板、不能改尺寸与标题。 */
   readOnly?: boolean;
@@ -621,18 +633,18 @@ export function CanvasNodeCard({ data, selected, dragging = false }: NodeProps<C
   // 遮盖内容是固定按钮，排在「更多」之前；图片节点的遮盖、保存与分享收在「更多」里（U2）。
   const fixedToolbarButtons = (
     <>
-      {isCanvasContentNode(node) && node.type !== 'image' && isSavableCanvasVersion(content) && (
+      {!context.readOnly && context.canSaveAsset !== false && isCanvasContentNode(node) && node.type !== 'image' && isSavableCanvasVersion(content) && (
         <MediaToolButton label={`保存 ${node.title}`} text={CANVAS_SAVE_ASSET_TEXT} onClick={() => void context.saveAsset(node)}>
           <SaveAssetIcon />
         </MediaToolButton>
       )}
-      {isCanvasContentNode(node) && node.type !== 'image' && context.shareResult && isShareableCanvasVersion(content) && (
+      {!context.readOnly && isCanvasContentNode(node) && node.type !== 'image' && context.shareResult && isShareableCanvasVersion(content) && (
         <MediaToolButton label={`分享 ${node.title}`} text={CANVAS_SHARE_TEXT} onClick={() => context.shareResult?.(node)}>
           <ShareIcon />
         </MediaToolButton>
       )}
       {/* 遮盖后由内容区右上的「显示」按钮恢复，工具条上不再重复一个。 */}
-      {hasHideableContent && !node.hidden && <MediaToolButton
+      {!context.readOnly && hasHideableContent && !node.hidden && <MediaToolButton
         label={`遮盖 ${node.title} 的内容`}
         text="遮盖内容"
         onClick={toggleHidden}
@@ -751,14 +763,16 @@ export function CanvasNodeCard({ data, selected, dragging = false }: NodeProps<C
             <MediaToolButton label="继续查询 MJ 原任务（不重新下单）" text="继续查询" onClick={() => void context.resumeMjEdit?.(nodeJob.canvas_run!.run_id)}><ShowIcon /></MediaToolButton>
           )}
           {emptyMediaNode ? (
-            <MediaToolButton
-              label={`上传${CANVAS_GENERATION_MODE_LABELS[emptyMediaNode.type]}`}
-              text="上传素材"
-              disabled={replacingMedia}
-              onClick={() => context.replaceMedia(emptyMediaNode)}
-            >
-              <SwapIcon swapKey={Boolean(replacingMedia)}>{replacingMedia ? <LoadingIcon className="animate-spin" /> : <ReplaceFileIcon />}</SwapIcon>
-            </MediaToolButton>
+            !context.readOnly && (
+              <MediaToolButton
+                label={`上传${CANVAS_GENERATION_MODE_LABELS[emptyMediaNode.type]}`}
+                text="上传素材"
+                disabled={replacingMedia}
+                onClick={() => context.replaceMedia(emptyMediaNode)}
+              >
+                <SwapIcon swapKey={Boolean(replacingMedia)}>{replacingMedia ? <LoadingIcon className="animate-spin" /> : <ReplaceFileIcon />}</SwapIcon>
+              </MediaToolButton>
+            )
           ) : node.type === 'image' ? (
               <ImageNodeToolbar
                 node={node}
@@ -769,7 +783,7 @@ export function CanvasNodeCard({ data, selected, dragging = false }: NodeProps<C
                 context={context}
                 trailing={(
                   <>
-                    {reversePromptJob && reversePromptSucceeded && !context.reversePromptConfiguredNodeIds.has(node.id) && (
+                    {!context.readOnly && reversePromptJob && reversePromptSucceeded && !context.reversePromptConfiguredNodeIds.has(node.id) && (
                       <MediaToolButton
                         label="用反推文本生成图片"
                         text="生成图片"
@@ -781,9 +795,9 @@ export function CanvasNodeCard({ data, selected, dragging = false }: NodeProps<C
                     )}
                   </>
                 )}
-                onSave={isSavableCanvasVersion(content) ? () => void context.saveAsset(node) : undefined}
-                onShare={context.shareResult && isShareableCanvasVersion(content) ? () => context.shareResult?.(node) : undefined}
-                onToggleHidden={hasHideableContent || node.hidden ? toggleHidden : undefined}
+                onSave={!context.readOnly && context.canSaveAsset !== false && isSavableCanvasVersion(content) ? () => void context.saveAsset(node) : undefined}
+                onShare={!context.readOnly && context.shareResult && isShareableCanvasVersion(content) ? () => context.shareResult?.(node) : undefined}
+                onToggleHidden={!context.readOnly && (hasHideableContent || node.hidden) ? toggleHidden : undefined}
                 onOverlayOpenChange={setToolbarOverlayOpen}
               />
           ) : (
@@ -1032,6 +1046,7 @@ export function CanvasNodeCard({ data, selected, dragging = false }: NodeProps<C
           )}
           {node.type === 'compare' && <CanvasCompareNodeBody node={node} context={context} />}
           {node.type === 'image_edit' && <CanvasImageEditSurface node={node} projectId={context.projectId}
+            mediaUrl={context.mediaUrl}
             source={context.resolveVersion(node.data.source_version_id) as CanvasMediaVersion | undefined} />}
           {node.type === 'plugin' && <PluginNodeContent node={node} context={context} selected={Boolean(selected)} />}
         </div>
@@ -1833,6 +1848,7 @@ function CandidateFailureActions({
 function PluginNodeContent({ node, context, selected }: {
   node: CanvasPluginNode; context: CanvasNodeContextValue; selected: boolean;
 }) {
+  if (context.renderPluginNode) return <>{context.renderPluginNode(node)}</>;
   if (node.data.shared_placeholder) return <p className="p-3 text-xs text-muted-foreground">插件未声明共享字段 · 仅查看</p>;
   const hostType = hostNodeType(context.hostPlugins ?? EMPTY_HOST_PLUGINS, node);
   if (hostType && context.hostPluginApi) return <hostType.Body node={node} api={context.hostPluginApi} />;
@@ -1876,26 +1892,26 @@ function CanvasNodeToolbar({
   </>;
 
   if (node.type === 'image_edit') return <>
-    <MediaToolButton label={`编辑 ${node.title}`} text="编辑" onClick={() => context.openImageEdit?.(node.id)}>{node.data.options.mode === 'outpaint' ? <OutpaintIcon /> : <BrushIcon />}</MediaToolButton>
-    <MediaToolButton label={`生成 ${node.title}`} text="生成" disabled={submitting || !!node.data.active_run_id}
-      onClick={() => { void context.submitImageEdit?.(node.id); }}><AiIcon /></MediaToolButton>
+    {!context.readOnly && <MediaToolButton label={`编辑 ${node.title}`} text="编辑" onClick={() => context.openImageEdit?.(node.id)}>{node.data.options.mode === 'outpaint' ? <OutpaintIcon /> : <BrushIcon />}</MediaToolButton>}
+    {!context.readOnly && context.submitImageEdit && <MediaToolButton label={`生成 ${node.title}`} text="生成" disabled={submitting || !!node.data.active_run_id}
+      onClick={() => { void context.submitImageEdit?.(node.id); }}><AiIcon /></MediaToolButton>}
   </>;
 
   return (
     <>
-      {node.type === 'text' && (
+      {node.type === 'text' && !context.readOnly && (
         <>
           <MediaToolButton label={`编辑文本 ${node.title}`} text="编辑" disabled={submitting} onClick={onEditText}>
             <EditIcon />
           </MediaToolButton>
-          <MediaToolButton
+          {context.createImageFromSource && <MediaToolButton
             label={`用 ${node.title} 生成图片`}
             text="生成图片"
             disabled={content?.kind !== 'text'}
             onClick={() => context.createImageFromSource?.(node.id)}
           >
             <ImageFileIcon />
-          </MediaToolButton>
+          </MediaToolButton>}
           {context.createPluginNodeFromMedia && pluginTextActions.map(({ plugin, action, Icon }) => (
             <MediaToolButton key={`${plugin.id}:${action.id}`}
               label={`用 ${node.title} ${action.label}`}
@@ -1910,7 +1926,7 @@ function CanvasNodeToolbar({
       )}
       {node.type === 'layer_stack' && (
         <>
-          {([['zip', '下载全部图层', '下载图层', <DownloadIcon />], ['psd', '导出 PSD', 'PSD', <ExportFileIcon />]] as const).map(
+          {context.canExportLayers !== false && ([['zip', '下载全部图层', '下载图层', <DownloadIcon />], ['psd', '导出 PSD', 'PSD', <ExportFileIcon />]] as const).map(
             ([format, label, text, icon]) => (
               <MediaToolButton
                 key={format}
@@ -1928,21 +1944,21 @@ function CanvasNodeToolbar({
               </MediaToolButton>
             ),
           )}
-          <MediaToolButton
+          {!context.readOnly && <MediaToolButton
             label="展开图层到画布并分组"
             text="展开图层"
             disabled={!layersReady}
             onClick={() => context.expandLayerStack(node.id)}
           >
             <LayersIcon />
-          </MediaToolButton>
+          </MediaToolButton>}
         </>
       )}
       {node.type === 'compare' && (
         <>
-          <MediaToolButton label={`交换 ${node.title} 的前后`} text="交换" onClick={() => context.swapCompareInputs?.(node.id)}>
+          {!context.readOnly && context.swapCompareInputs && <MediaToolButton label={`交换 ${node.title} 的前后`} text="交换" onClick={() => context.swapCompareInputs?.(node.id)}>
             <ExchangeIcon />
-          </MediaToolButton>
+          </MediaToolButton>}
           <MediaToolButton label={`全屏对比 ${node.title}`} text="全屏" onClick={() => context.openCompare?.(node.id)}>
             <ExpandIcon />
           </MediaToolButton>
@@ -1965,13 +1981,13 @@ function CanvasNodeToolbar({
         <MediaToolLink
           label={`下载 ${node.title}`}
           text="下载"
-          href={canvasDownloadUrl(context.projectId, content.version_id)}
+          href={context.downloadUrl ? context.downloadUrl(content.version_id) : canvasDownloadUrl(context.projectId, content.version_id)}
           file={{ name: dragFileName(node.title, content.mime_type), mimeType: content.mime_type }}
         >
           <DownloadIcon />
         </MediaToolLink>
       )}
-      {node.type === 'video' && (
+      {node.type === 'video' && !context.readOnly && context.canEditVideo !== false && (
         <MediaToolButton
           label={`编辑视频 ${node.title}`}
           text="编辑视频"
@@ -2179,9 +2195,14 @@ function ImageNodeToolbar({
   const currentVersionId = imageContent?.version_id;
   const sourceLongEdge = Math.max(imageContent?.width ?? 0, imageContent?.height ?? 0);
   const jimengKey = useJimengKeyStatus();
-  // 本机不支持抠图时不列抠图，后面的工具顺延（默认顺延出裁剪）。
+  // 本机不支持抠图时不列抠图，后面的工具顺延（默认顺延出裁剪）；共享画布只读或隐藏宿主专属项时同步过滤。
+  const readOnlyAllowed: ReadonlySet<CanvasImageQuickToolId> = new Set(['info', 'download', 'copyPrompt']);
   const definitions = orderedCanvasImageTools(context.canvasUiPreferences.image_toolbar.tool_ids)
-    .filter(definition => definition.id !== 'removeBackground' || context.mattingAvailable !== false);
+    .filter(definition => (
+      (definition.id !== 'removeBackground' || context.mattingAvailable !== false)
+      && !context.hiddenImageToolIds?.has(definition.id)
+      && (!context.readOnly || readOnlyAllowed.has(definition.id))
+    ));
   const actions = definitions.flatMap(definition => {
     const Icon = definition.icon;
     const common = { id: definition.id, text: definition.label };
@@ -2200,7 +2221,7 @@ function ImageNodeToolbar({
       label: `下载 ${node.title}`,
       icon: <Icon />,
       disabled: !currentVersionId,
-      href: currentVersionId ? canvasDownloadUrl(context.projectId, currentVersionId) : undefined,
+      href: currentVersionId ? (context.downloadUrl ? context.downloadUrl(currentVersionId) : canvasDownloadUrl(context.projectId, currentVersionId)) : undefined,
       file: imageContent ? { name: dragFileName(node.title, imageContent.mime_type), mimeType: imageContent.mime_type } : undefined,
       run: () => undefined,
     };
@@ -2279,19 +2300,21 @@ function ImageNodeToolbar({
   const layerActionDisabled = !currentVersionId || submitting || replacing;
   const compareSource = canvasCompareSource(imageContent, context.jobsByResultNodeId.get(node.id), context.resolveVersion);
   const editDisabled = !currentVersionId || submitting || replacing;
-  const inpaintAction: ImageToolbarAction = {
+  const inpaintAction: ImageToolbarAction | null = context.readOnly ? null : {
     id: 'inpaint' as CanvasImageQuickToolId, label: `局部修改 ${node.title}`, text: '局部修改',
     icon: <BrushIcon />, disabled: editDisabled, run: () => context.openMaskEdit(node, 'inpaint'),
   };
-  const inlineActions = [inpaintAction, ...actions.slice(0, IMAGE_TOOLBAR_INLINE_LIMIT)];
+  const inlineActions = [...(inpaintAction ? [inpaintAction] : []), ...actions.slice(0, IMAGE_TOOLBAR_INLINE_LIMIT)];
   const overflowActions: ImageToolbarAction[] = [
     ...actions.slice(IMAGE_TOOLBAR_INLINE_LIMIT),
-    { id: 'annotate' as CanvasImageQuickToolId, label: `标注 ${node.title}`, text: '标注', icon: <EditIcon />,
-      disabled: editDisabled, run: () => context.annotationController?.start(node) },
-    { id: 'outpaint' as CanvasImageQuickToolId, label: `扩图 ${node.title}`, text: '扩图', icon: <OutpaintIcon />,
-      disabled: editDisabled, run: () => context.openMaskEdit(node, 'outpaint') },
-    { id: 'layers' as CanvasImageQuickToolId, label: `拆分 ${node.title} 的图层`, text: '拆分图层', icon: <LayersIcon />,
-      disabled: layerActionDisabled, run: () => context.createLayerDecomposition(node) },
+    ...(!context.readOnly && context.annotationController ? [{ id: 'annotate' as CanvasImageQuickToolId, label: `标注 ${node.title}`, text: '标注', icon: <EditIcon />,
+      disabled: editDisabled, run: () => context.annotationController?.start(node) }] : []),
+    ...(!context.readOnly ? [
+      { id: 'outpaint' as CanvasImageQuickToolId, label: `扩图 ${node.title}`, text: '扩图', icon: <OutpaintIcon />,
+        disabled: editDisabled, run: () => context.openMaskEdit(node, 'outpaint') },
+      { id: 'layers' as CanvasImageQuickToolId, label: `拆分 ${node.title} 的图层`, text: '拆分图层', icon: <LayersIcon />,
+        disabled: layerActionDisabled, run: () => context.createLayerDecomposition(node) },
+    ] : []),
   ];
 
   function openSettings() {
@@ -2403,11 +2426,13 @@ function ImageNodeToolbar({
                 onSelect={() => context.createPluginNodeFromMedia?.(node, plugin, action)} />
             ))}
           </>}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem aria-label="配置图片快捷工具" className="gap-2" onSelect={openSettings}>
-            <ParamsIcon />自定义工具条
-          </DropdownMenuItem>
-          {context.deleteNodes && <>
+          {!context.readOnly && <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem aria-label="配置图片快捷工具" className="gap-2" onSelect={openSettings}>
+              <ParamsIcon />自定义工具条
+            </DropdownMenuItem>
+          </>}
+          {!context.readOnly && context.deleteNodes && <>
             <DropdownMenuSeparator />
             <DropdownMenuItem aria-label={`删除 ${node.title}`} className="gap-2 text-destructive"
               onSelect={() => context.deleteNodes?.(new Set([node.id]))}>
@@ -3650,7 +3675,7 @@ function CandidateGrid({
             {version?.kind === 'text'
               ? <p className="line-clamp-4 min-h-20 whitespace-pre-wrap p-2 text-xs leading-relaxed text-foreground">{readablePromptVariables(version.text)}</p>
               : version
-                ? <MediaPreview kind={version.kind} src={canvasMediaUrl(context.projectId, version.version_id, version.kind === 'image' ? 160 : undefined)} />
+                ? <MediaPreview kind={version.kind} src={context.mediaUrl ? context.mediaUrl(version.version_id, version.kind === 'image' ? 160 : undefined) : canvasMediaUrl(context.projectId, version.version_id, version.kind === 'image' ? 160 : undefined)} />
                 : (
                 <div className="grid min-h-20 place-items-center px-2 text-center text-xs text-muted-foreground">
                   {candidate.status === 'pending'
@@ -3917,11 +3942,11 @@ export function CanvasLayerStackSurface({
       <div className="relative flex min-w-0 flex-1 items-center justify-center p-3"
         onClick={baseImage ? onOpenComposer : undefined}>
         {baseImage && layoutWidth && layoutHeight ? (
-          <CanvasLayerStackComposite node={node} projectId={context.projectId}
+          <CanvasLayerStackComposite node={node} projectId={context.projectId} mediaUrl={context.mediaUrl}
             resolveVersion={context.resolveVersion} hoveredLayerId={hoveredLayerId} />
         ) : sourceImage ? (
           <img
-            src={canvasMediaUrl(context.projectId, sourceImage.version_id, 1024)}
+            src={context.mediaUrl ? context.mediaUrl(sourceImage.version_id, 1024) : canvasMediaUrl(context.projectId, sourceImage.version_id, 1024)}
             alt="待拆分图片"
             draggable={false}
             className="h-full w-full object-contain"
@@ -4569,5 +4594,5 @@ function CanvasCompareNodeBody({ node, context }: {
   const afterSize = afterVersion?.kind === 'image' && afterVersion.width && afterVersion.height
     ? { width: afterVersion.width, height: afterVersion.height } : null;
   return <CanvasCompareSurface projectId={context.projectId} title={node.title} beforeVersionId={beforeVersionId}
-    afterVersionId={afterVersionId} afterSize={afterSize} frame={frame} bitmapWidth={bitmapWidth} />;
+    afterVersionId={afterVersionId} afterSize={afterSize} frame={frame} bitmapWidth={bitmapWidth} resolveMediaUrl={context.mediaUrl} />;
 }

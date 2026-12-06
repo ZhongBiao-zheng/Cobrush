@@ -2,14 +2,18 @@ import { useId } from 'react';
 import { canvasMediaUrl } from '@/api/canvas';
 import type { CanvasImageEditNode, CanvasMediaVersion } from '@/schema/canvas';
 
-export function CanvasImageEditSurface({ node, source, projectId }: {
-  node: CanvasImageEditNode; source: CanvasMediaVersion | undefined; projectId: string;
+export function CanvasImageEditSurface({ node, source, projectId, mediaUrl }: {
+  node: CanvasImageEditNode;
+  source: CanvasMediaVersion | undefined;
+  projectId: string;
+  mediaUrl?: (versionId: string, displayWidth?: number) => string;
 }) {
   const maskId = useId();
   if (!source?.width || !source.height) return null;
   const expanded = node.data.options.mode === 'outpaint';
   const frame = expanded ? node.data.editor_state.frame : { width: source.width, height: source.height, x: 0, y: 0 };
   const configured = Boolean(node.data.generation_draft) && (expanded || node.data.editor_state.strokes.length > 0);
+  const src = mediaUrl ? mediaUrl(source.version_id, 640) : canvasMediaUrl(projectId, source.version_id, 640);
   return <div className={`relative size-full ${expanded ? 'edit-dot-grid-dense' : ''}`}>
     <svg role="img" aria-label={`${node.title} 编辑预览`} viewBox={`0 0 ${frame.width} ${frame.height}`}
       className={`size-full text-primary ${configured ? '' : 'opacity-40'}`}>
@@ -28,7 +32,7 @@ export function CanvasImageEditSurface({ node, source, projectId }: {
         })}
       </mask></defs>
       <g transform={`translate(${frame.x} ${frame.y})`}>
-        <image href={canvasMediaUrl(projectId, source.version_id, 640)} width={source.width} height={source.height} />
+        <image href={src} width={source.width} height={source.height} />
         {expanded && <rect width={source.width} height={source.height} fill="none" stroke="currentColor" strokeOpacity=".6"
           strokeWidth={Math.max(frame.width, frame.height) / 300} />}
         {!expanded && <rect width={source.width} height={source.height} fill="currentColor" fillOpacity=".55" mask={`url(#${maskId})`} />}

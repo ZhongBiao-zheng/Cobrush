@@ -64,7 +64,7 @@ export function applyCollabDelta(doc: CanvasDocument, delta: DocumentDelta, revi
     content_versions: {...doc.content_versions, ...delta.content_versions}};
 }
 
-type OpAction =
+export type BatchSubOp =
   | {kind:'node_add'; node: CanvasNode; text_versions?: CanvasDocument['content_versions'][string][]}
   | {kind:'node_update' | 'annotation_update' | 'image_edit_update' | 'layer_order_update'; node_id:string; patch:Record<string, unknown>; text_versions?: CanvasDocument['content_versions'][string][]; base_version_id?: string | null}
   | {kind:'plugin_payload_update'; node_id:string; base_payload:JsonValue; patch:Record<string, unknown>}
@@ -72,6 +72,11 @@ type OpAction =
   | {kind:'node_delete'; node_ids:string[]}
   | {kind:'connection_add'; connection:CanvasConnection}
   | {kind:'connection_delete'; connection_id:string}
+  | {kind:'connection_update'; connection_id:string; annotated?: boolean | null; annotation_delivery?: 'markup' | 'composite' | null};
+
+type OpAction =
+  | BatchSubOp
+  | {kind:'batch'; ops: BatchSubOp[]}
   | {kind:'restore'; undo_of:string};
 
 interface HistoryEntry { opId: string; revision: number; touched: string[] }

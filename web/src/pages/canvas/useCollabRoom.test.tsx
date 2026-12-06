@@ -4,6 +4,7 @@ import type { CanvasDocument, CanvasImageNode } from '@/schema/canvas';
 import { ReactFlowProvider } from '@xyflow/react';
 import { SharedCanvasView } from './SharedCanvasView';
 import { remoteCanvasTransport } from './canvasTransport';
+import { cloneSharedSelection } from './sharedGraph';
 import { RoomPresence, RoomPresenceOverlay, focusPointForMember } from './RoomPresence';
 import { useCollabRoom, type RoomMember } from './useCollabRoom';
 
@@ -96,10 +97,44 @@ it('shows editing controls only while the host authorizes edits and stays connec
   act(()=>ws.message({type:'room_policy_changed',mode:'edit',allow_borrow_provider:false}));
   expect(screen.getByRole('button',{name:'上传素材'})).toBeEnabled();
   expect(screen.getByRole('button',{name:'添加节点'})).toBeEnabled();
+  expect(screen.getByRole('button',{name:'画布菜单'})).toBeEnabled();
+  expect(screen.getByRole('button',{name:'选择工具'})).toBeEnabled();
   act(()=>ws.close());
   expect(screen.getByRole('button',{name:'上传素材'})).toBeDisabled();
   expect(screen.getByRole('button',{name:'返回共享画布'})).toBeEnabled();
   unmount();
+});
+
+it('clones selected shared nodes and internal edges into atomic batch sub-ops', () => {
+  const n1: CanvasImageNode = {
+    id: 'img-1', type: 'image', title: '图1', position: { x: 10, y: 20 }, z_index: 1,
+    created_by: 'Maya', created_by_client: 'g1',
+    data: { current_version_id: 'v1', active_run_id: 'old-run', generation_draft: null, display: { fit: 'contain', free_resize: false } },
+  };
+  const n2: CanvasImageNode = {
+    id: 'img-2', type: 'image', title: '图2', position: { x: 400, y: 20 }, z_index: 2,
+    data: { current_version_id: 'v2', active_run_id: null, generation_draft: null, display: { fit: 'contain', free_resize: false } },
+  };
+  const graph: CanvasDocument = {
+    ...doc,
+    nodes: [n1, n2],
+    connections: [{ id: 'e1', role: 'input', source_node_id: 'img-1', target_node_id: 'img-2', slot: null }],
+  };
+  const { ops, nodeIds } = cloneSharedSelection(graph, [n1, n2], graph.connections, { x: 50, y: 60 });
+  expect(nodeIds).toHaveLength(2);
+  expect(ops).toHaveLength(3);
+  expect(ops[0].kind).toBe('node_add');
+  expect(ops[1].kind).toBe('node_add');
+  expect(ops[2].kind).toBe('connection_add');
+  if (ops[0].kind === 'node_add') {
+    expect(ops[0].node.position).toEqual({ x: 60, y: 80 });
+    expect(ops[0].node.created_by_client).toBeUndefined();
+    expect('active_run_id' in ops[0].node.data && ops[0].node.data.active_run_id).toBeNull();
+  }
+  if (ops[2].kind === 'connection_add') {
+    expect(ops[2].connection.source_node_id).toBe(nodeIds[0]);
+    expect(ops[2].connection.target_node_id).toBe(nodeIds[1]);
+  }
 });
 
 it('merges partial presence updates and throttles pointer broadcasts cleanly', () => {

@@ -32,8 +32,11 @@ class CollabOpError(ValueError):
         self.status, self.message = status, message
 
 
-class _Operation(BaseModel):
+class _Payload(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class _Operation(_Payload):
     op_id: str = Field(min_length=1, max_length=120)
     base_revision: int = Field(ge=0)
     undo_of: str | None = Field(default=None, max_length=120)
@@ -41,13 +44,13 @@ class _Operation(BaseModel):
     actor_name: str | None = Field(default=None, max_length=120)
 
 
-class NodeAdd(_Operation):
+class _NodeAdd(_Payload):
     kind: Literal["node_add"]
     node: CanvasNode
     text_versions: list[CanvasTextVersion] = Field(default_factory=list, max_length=1)
 
 
-class NodeUpdate(_Operation):
+class _NodeUpdate(_Payload):
     kind: Literal["node_update", "annotation_update", "image_edit_update", "layer_order_update", "plugin_payload_update"]
     node_id: str
     patch: dict[str, Any]
@@ -57,12 +60,12 @@ class NodeUpdate(_Operation):
     base_version_id: str | None = Field(default=None, max_length=200)
 
 
-class NodeMoves(_Operation):
+class _NodeMoves(_Payload):
     kind: Literal["node_move_batch"]
     positions: dict[str, CanvasPoint] = Field(min_length=1, max_length=10000)
 
 
-class NodeDelete(_Operation):
+class _NodeDelete(_Payload):
     kind: Literal["node_delete"]
     node_ids: list[str] = Field(min_length=1, max_length=10000)
 
@@ -72,18 +75,64 @@ class Restore(_Operation):
     undo_of: str = Field(min_length=1, max_length=120)
 
 
-class ConnectionAdd(_Operation):
+class _ConnectionAdd(_Payload):
     kind: Literal["connection_add"]
     connection: CanvasConnection
 
 
-class ConnectionDelete(_Operation):
+class _ConnectionDelete(_Payload):
     kind: Literal["connection_delete"]
     connection_id: str
 
 
+class _ConnectionUpdate(_Payload):
+    kind: Literal["connection_update"]
+    connection_id: str
+    annotated: bool | None = None
+    annotation_delivery: Literal["markup", "composite"] | None = None
+
+
+BatchSubOp = Annotated[
+    _NodeAdd | _NodeUpdate | _NodeMoves | _NodeDelete | _ConnectionAdd | _ConnectionDelete | _ConnectionUpdate,
+    Field(discriminator="kind"),
+]
+
+
+class BatchOp(_Operation):
+    kind: Literal["batch"]
+    ops: list[BatchSubOp] = Field(min_length=1, max_length=100)
+
+
+class NodeAdd(_Operation, _NodeAdd):
+    pass
+
+
+class NodeUpdate(_Operation, _NodeUpdate):
+    pass
+
+
+class NodeMoves(_Operation, _NodeMoves):
+    pass
+
+
+class NodeDelete(_Operation, _NodeDelete):
+    pass
+
+
+class ConnectionAdd(_Operation, _ConnectionAdd):
+    pass
+
+
+class ConnectionDelete(_Operation, _ConnectionDelete):
+    pass
+
+
+class ConnectionUpdate(_Operation, _ConnectionUpdate):
+    pass
+
+
 CollabOp = Annotated[
-    NodeAdd | NodeUpdate | NodeMoves | NodeDelete | ConnectionAdd | ConnectionDelete | Restore,
+    NodeAdd | NodeUpdate | NodeMoves | NodeDelete | ConnectionAdd | ConnectionDelete | ConnectionUpdate | BatchOp | Restore,
     Field(discriminator="kind"),
 ]
 _OP = TypeAdapter(CollabOp)
@@ -178,7 +227,7 @@ def _text_versions(doc, op, node):
 
 
 def _text_already_applied(document: CanvasDocument, op) -> bool:
-    if not isinstance(op, NodeUpdate) or not op.text_versions:
+    if not isinstance(op, _NodeUpdate) or not op.text_versions:
         return False
     version = op.text_versions[0]
     node = next((item for item in document.nodes if item.id == op.node_id), None)
@@ -272,10 +321,10 @@ def _detach_locked_members(document, group, nodes, locked):
 
 def _apply(document: CanvasDocument, op, client_id: str, actor_name: str, owner: bool, locked: set[str]):
     nodes = {node.id: node for node in document.nodes}
-    if isinstance(op, NodeAdd):
+    if isinstance(op, _NodeAdd):
         if op.node.id in nodes:
             raise CollabOpError(409, "节点已存在")
-        node = op.node.model_copy(update={"created_by_client": client_id, "created_by": actor_name})
+        node = op.node.model_copy(deep=True, update={"created_by_client": client_id, "created_by": actor_name})
         if node.collab_run is not None:
             raise CollabOpError(403, "共享生成任务只能由房主服务创建")
         if node.type == "plugin" and node.data.plugin_id not in HOST_PLUGIN_IDS:
@@ -284,17 +333,19 @@ def _apply(document: CanvasDocument, op, client_id: str, actor_name: str, owner:
             raise CollabOpError(403, "运行状态只能由房主服务更新")
         _text_versions(document, op, node)
         nodes[node.id] = node
-    elif isinstance(op, NodeUpdate):
+    elif isinstance(op, _NodeUpdate):
         existing = _checked_node(nodes, op.node_id)
         if ("base_version_id" in op.model_fields_set and existing.type == "text"
                 and existing.data.current_version_id != op.base_version_id):
             raise CollabOpError(409, "正文已被他人更新")
         node = _update_node(existing, op.patch, op.base_payload)
+        if node.id in locked and node.position != existing.position:
+            raise CollabOpError(403, "节点已锁定，请房主先解锁")
         _text_versions(document, op, node)
         nodes[node.id] = node
         if node.type == "group" and node.id not in locked and node.position != existing.position:
             _detach_locked_members(document, node, nodes, locked)
-    elif isinstance(op, NodeMoves):
+    elif isinstance(op, _NodeMoves):
         if not locked.isdisjoint(op.positions):
             raise CollabOpError(403, "节点已锁定，请房主先解锁")
         moved_groups = []
@@ -306,14 +357,24 @@ def _apply(document: CanvasDocument, op, client_id: str, actor_name: str, owner:
                 moved_groups.append(moved)
         for group in moved_groups:
             _detach_locked_members(document, group, nodes, locked)
-    elif isinstance(op, NodeDelete):
+    elif isinstance(op, _NodeDelete):
         if not locked.isdisjoint(op.node_ids):
             raise CollabOpError(403, "节点已锁定，请房主先解锁")
         _delete_nodes(document, nodes, op, client_id, owner)
         return
-    elif isinstance(op, ConnectionAdd):
-        document.connections.append(op.connection)
-    elif isinstance(op, ConnectionDelete):
+    elif isinstance(op, _ConnectionAdd):
+        document.connections.append(op.connection.model_copy())
+    elif isinstance(op, _ConnectionUpdate):
+        edge = next((edge for edge in document.connections if edge.id == op.connection_id), None)
+        if edge is None:
+            raise CollabOpError(409, "连线已删除")
+        if edge.role != "input":
+            raise CollabOpError(422, "只有输入连线支持标注")
+        if "annotated" in op.model_fields_set:
+            edge.annotated = bool(op.annotated)
+        if "annotation_delivery" in op.model_fields_set:
+            edge.annotation_delivery = op.annotation_delivery
+    elif isinstance(op, _ConnectionDelete):
         edges = [edge for edge in document.connections if edge.id != op.connection_id]
         if len(edges) == len(document.connections):
             raise CollabOpError(409, "连线已删除")
@@ -376,16 +437,22 @@ def apply_op(
                 raise CollabOpError(409, "该节点已被他人修改，无法撤回")
         direct = _read_locks_unlocked(project_id).node_ids
         document = current.model_copy(deep=True)
-        if isinstance(op, Restore):
-            document.nodes = _restore(document.nodes, previous.old_nodes)
-            document.connections = _restore(document.connections, previous.old_edges)
-        else:
-            _apply(document, op, client_id, actor_name, owner, effective_locked_node_ids(current, direct))
-        # Inspect the proposed change before graph validation (a restored/deleted group member
-        # may already invalidate the graph), and again at commit after normalization.
         try:
-            assert_locked_nodes_preserved(current, document, direct)
-        except CanvasDocumentError:
+            if isinstance(op, Restore):
+                document.nodes = _restore(document.nodes, previous.old_nodes)
+                document.connections = _restore(document.connections, previous.old_edges)
+                assert_locked_nodes_preserved(current, document, direct)
+            else:
+                original_locks = effective_locked_node_ids(current, direct)
+                items = op.ops if isinstance(op, BatchOp) else [op]
+                for item in items:
+                    # Protect original locks and any members now inside a locked group.
+                    locked = original_locks | effective_locked_node_ids(document, direct)
+                    _apply(document, item, client_id, actor_name, owner, locked)
+                    assert_locked_nodes_preserved(current, document, direct)
+        except CanvasDocumentError as error:
+            if error.code != "canvas_node_locked":
+                raise
             raise _locked_op_error(op) from None
         stamp = _now()
         checked = CanvasDocument.model_validate(document.model_dump(mode="json"))

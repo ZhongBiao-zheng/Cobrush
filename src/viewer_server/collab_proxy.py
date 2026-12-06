@@ -19,11 +19,18 @@ from character_workflow.lib.collab_discovery import discovery, lan_endpoint
 _tokens: OrderedDict[tuple[str, str, str, str], tuple[str, int]] = OrderedDict()
 _lock = threading.Lock()
 MAX_DOCUMENT = 64 * 1024 * 1024
-_MEDIA_MIMES = frozenset({
-    "image/png", "image/jpeg", "image/gif", "image/webp", "image/avif",
-    "video/mp4", "video/quicktime", "video/webm", "audio/wav", "audio/mpeg",
-    "application/x-subrip", "audio/ogg", "audio/mp4", "audio/flac", "audio/webm", "audio/x-wav", "audio/aac",
-})
+_MEDIA_EXTENSIONS = {
+    "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp",
+    "image/avif": "avif", "video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm",
+    "audio/wav": "wav", "audio/x-wav": "wav", "audio/mpeg": "mp3", "audio/ogg": "ogg",
+    "audio/mp4": "m4a", "audio/flac": "flac", "audio/webm": "webm", "audio/aac": "aac",
+    "application/x-subrip": "srt",
+}
+
+
+def media_attachment(version_id: str, mime: str) -> str:
+    stem = re.sub(r"[^a-zA-Z0-9_-]+", "-", version_id).strip("-")[:96] or "media"
+    return f'attachment; filename="{stem}.{_MEDIA_EXTENSIONS.get(mime, "bin")}"'
 
 
 def clear_tokens():
@@ -78,7 +85,9 @@ def _upstream(request, peer_key, project_id, suffix, method="GET", *, anonymous=
             raise HTTPException(416, "媒体读取范围无效")
         headers["Range"] = range_value
     try:
-        with httpx.Client(trust_env=False, follow_redirects=False, timeout=httpx.Timeout(30, connect=5)) as client:
+        # Matting can take up to three minutes on the host CPU.
+        timeout = httpx.Timeout(210 if suffix == "media-operations" else 30, connect=5)
+        with httpx.Client(trust_env=False, follow_redirects=False, timeout=timeout) as client:
             with client.stream(method, url, headers=headers, **kwargs) as response:
                 if response.status_code not in {200, 201, 202, 204, 206}:
                     status = response.status_code
@@ -88,8 +97,9 @@ def _upstream(request, peer_key, project_id, suffix, method="GET", *, anonymous=
                     if status == 401:
                         with _lock:
                             _tokens.pop(_key(request, peer_key, project_id), None)
-                    if status == 422 and suffix == "runs/borrowed":
-                        detail = _borrowed_operation_error(response)
+                    if status == 422 and suffix in {"runs/borrowed", "media-operations"}:
+                        detail = (_borrowed_operation_error(response) if suffix == "runs/borrowed"
+                                  else _media_operation_error(response))
                         if detail:
                             raise HTTPException(422, detail)
                     detail = {401: "请重新输入访问口令", 403: "共享画布拒绝了这项操作",
@@ -115,14 +125,23 @@ def _chunks(response, limit):
         yield chunk
 
 
-def _borrowed_operation_error(response) -> dict | None:
-    from character_workflow.lib.collab_borrow import OPERATION_ERRORS
-
+def _error_detail(response):
     try:
         payload = json.loads(b"".join(_chunks(response, 8192)))
     except (UnicodeError, ValueError, HTTPException):
         return None
-    detail = payload.get("detail") if isinstance(payload, dict) else None
+    return payload.get("detail") if isinstance(payload, dict) else None
+
+
+def _media_operation_error(response) -> str | None:
+    from viewer_server.collab_uploads import MEDIA_OPERATION_ERRORS
+    detail = _error_detail(response)
+    return detail if isinstance(detail, str) and detail in MEDIA_OPERATION_ERRORS.values() else None
+
+
+def _borrowed_operation_error(response) -> dict | None:
+    from character_workflow.lib.collab_borrow import OPERATION_ERRORS
+    detail = _error_detail(response)
     if isinstance(detail, dict):
         message = detail.get("message")
         if (detail.get("code") == "canvas_node_locked" and isinstance(message, str)
@@ -209,17 +228,21 @@ def remote_bytes(request, peer_key, project_id, version_id, *, max_bytes: int) -
         return b"".join(_chunks(response, max_bytes))
 
 
-def stream_media(request, peer_key, project_id, version_id=None, *, thumb=False):
+def stream_media(request, peer_key, project_id, version_id=None, *, thumb=False, download=False):
     suffix = f"versions/{_component(version_id)}/media" if version_id is not None else "cover"
     stream = _upstream(request, peer_key, project_id, suffix, anonymous=version_id is None,
-                       range_value=request.headers.get("range"), params={"thumb": int(thumb)})
+                       range_value=request.headers.get("range"), params={"thumb": int(thumb), "download": int(download and not thumb)})
     response = stream.__enter__()
     try:
         mime = response.headers.get("content-type", "").partition(";")[0].lower()
-        if mime not in _MEDIA_MIMES:
+        if mime not in _MEDIA_EXTENSIONS:
             raise HTTPException(502, "共享媒体类型不受支持")
         headers = {key: response.headers[key] for key in ("content-length", "content-range", "accept-ranges")
                    if key in response.headers}
+        if download and not thumb and version_id is not None:
+            disposition = response.headers.get("content-disposition")
+            if disposition == media_attachment(version_id, mime):
+                headers["Content-Disposition"] = disposition
         headers.update({"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
                         "Content-Security-Policy": "sandbox; default-src 'none'"})
         chunks = _chunks(response, 512 * 1024 * 1024)

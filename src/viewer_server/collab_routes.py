@@ -153,8 +153,8 @@ def document(peer_key: str, project_id: str, request: Request):
 
 
 @router.get(REMOTE + "/versions/{version_id}/media")
-def media(peer_key: str, project_id: str, version_id: str, request: Request, thumb: bool = False):
-    return stream_media(request, peer_key, project_id, version_id, thumb=thumb)
+def media(peer_key: str, project_id: str, version_id: str, request: Request, thumb: bool = False, download: bool = False):
+    return stream_media(request, peer_key, project_id, version_id, thumb=thumb, download=download)
 
 
 @router.get(REMOTE + "/cover")

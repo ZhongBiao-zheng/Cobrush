@@ -146,7 +146,8 @@ def create_collab_app() -> FastAPI:
         return FileResponse(preview or path, media_type="image/webp" if preview else version.mime_type)
 
     @app.get(PREFIX + "/versions/{version_id}/media")
-    def media(project_id: str, version_id: str, request: Request, thumb: bool = False):
+    def media(project_id: str, version_id: str, request: Request, thumb: bool = False, download: bool = False):
+        from viewer_server.collab_proxy import media_attachment
         collab_access.require_guest(request, project_id)
         try:
             owned = read_canvas_document(project_id).content_versions[version_id]
@@ -155,7 +156,8 @@ def create_collab_app() -> FastAPI:
         except (KeyError, OSError, ValueError):
             raise HTTPException(404, "找不到画布媒体") from None
         collab_access.require_guest(request, project_id)
-        return FileResponse(preview or path, media_type="image/webp" if preview else version.mime_type)
+        headers = {"Content-Disposition": media_attachment(version_id, version.mime_type)} if download and not thumb else {}
+        return FileResponse(preview or path, media_type="image/webp" if preview else version.mime_type, headers=headers)
 
     return app
 

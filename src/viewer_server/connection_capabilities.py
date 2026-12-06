@@ -134,6 +134,8 @@ GET /api/collab/peers
 POST /api/collab/peers/manual
 DELETE /api/collab/peers/manual
 POST /api/collab/remote/{peer_key}/projects/{project_id}/image-edits
+POST /api/collab/remote/{peer_key}/projects/{project_id}/nodes/{node_id}/media
+POST /api/collab/remote/{peer_key}/projects/{project_id}/media-operations
 POST /api/collab/remote/{peer_key}/projects/{project_id}/uploads
 POST /api/collab/remote/{peer_key}/projects/{project_id}/auth
 GET /api/collab/remote/{peer_key}/projects/{project_id}/document

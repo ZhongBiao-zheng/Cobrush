@@ -1,14 +1,40 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { remoteProjectPath } from '@/api/collab';
+import { getCanvasUiPreferences, saveCanvasUiPreferences } from '@/api/canvasUi';
 import { requestJson } from '@/api/http';
 import { generationKeys, listKeys, type KeyView } from '@/api/keys';
-import type { CanvasNodeContextValue } from '@/components/canvas/CanvasEditorViews';
+import {
+  copyablePromptForNode,
+  type CanvasNodeContextValue,
+} from '@/components/canvas/CanvasEditorViews';
+import type { CanvasAnnotationController } from '@/components/canvas/annotation/useCanvasAnnotation';
+import type { CanvasCompareInputs } from '@/components/canvas/canvasCompare';
 import { DEFAULT_CANVAS_UI_PREFERENCES } from '@/components/canvas/canvasImageToolbar';
+import type { CanvasMediaTool } from '@/components/canvas/CanvasMediaOperationDialog';
 import { submitSharedRun } from '@/components/canvas/sharedRunAttempts';
+import { buildCanvasMaterialReferences, buildCanvasMentionReferences } from '@/lib/canvasMentions';
 import { errorText } from '@/lib/errorText';
 import { notify } from '@/lib/notify';
-import type { CanvasContentVersion, CanvasDocument, CanvasGenerationDraft, CanvasNode, CanvasTextVersion } from '@/schema/canvas';
-import { createCanvasGenerationDraft } from '../canvasEditorModel';
+import type {
+  CanvasContentNode,
+  CanvasContentVersion,
+  CanvasDocument,
+  CanvasGenerationDraft,
+  CanvasImageQuickToolId,
+  CanvasImageToolbarPreferences,
+  CanvasMediaOperation,
+  CanvasNode,
+  CanvasPluginNode,
+  CanvasTextVersion,
+  CanvasUiPreferences,
+  CanvasVideoFrameSlot,
+} from '@/schema/canvas';
+import {
+  createCanvasGenerationDraft,
+  expandCanvasInputSource,
+  isCanvasCompareSlot,
+  isCanvasVideoFrameSlot,
+} from '../canvasEditorModel';
 import type { CollabRoom, RoomActivity } from './useCollabRoom';
 
 /** 房主开放借用的模型（`borrowable-models`）。 */
@@ -22,6 +48,12 @@ const DRAFT_DEBOUNCE_MS = 400;
 /** 文本/草稿输入停止后自动收起「编辑中」在场态的延迟。 */
 const EDIT_ACTIVITY_IDLE_MS = 2500;
 const GENERATED_NODE_TYPES = new Set(['image', 'video', 'audio', 'text']);
+/** 仅在房主本机运行的生成工具，在共享画布工具条中先隐藏。 */
+const SHARED_HIDDEN_IMAGE_TOOL_IDS: ReadonlySet<CanvasImageQuickToolId> = new Set([
+  'reversePrompt',
+  'upscale',
+  'angle',
+]);
 const noop = () => {};
 const asyncNoop = async () => {};
 
@@ -78,20 +110,47 @@ function without<T>(map: ReadonlyMap<string, T>, ids: ReadonlySet<string>) {
   return [...map.keys()].some(id => ids.has(id)) ? new Map([...map].filter(([id]) => !ids.has(id))) : map;
 }
 
-/** 共享画布访客的节点上下文：节点卡和节点内输入框与房主同款，写入经协作操作交给房主。
- *  节点草稿（提示词、模型、公开参数）是共享的；用谁的供应商生成是每个人自己的选择，存本机。 */
+/** 共享画布访客的节点上下文：复用与房主完全相同的节点卡、悬浮工具条、标注、参考连线与生成面板，
+ *  所有写操作经协作协议交给房主校验落盘。 */
 export function useSharedNodeContext({
-  doc, room, peerKey, projectId, owner, editable, mediaUrl, surfaceRef, selectNode, showDetails,
-  resultStackOwnerById, expandedResultStackIds, toggleResultStack, consumeResultStackEntrance, onResize,
+  doc, room, peerKey, projectId, owner, editable, mediaUrl, downloadUrl, surfaceRef, selectNode, showDetails,
+  resultStackOwnerById, expandedResultStackIds, toggleResultStack, consumeResultStackEntrance,
+  multiSelectionActive, showImageInfo, annotationController,
+  mediaReplaceBusyNodeIds, mediaReplaceError,
+  onResize, onReplaceMedia, onOpenMediaOperation, onSplitImage, onRemoveBackground,
+  onOpenMaskEdit, onOpenImageEdit, onCreateImageFromSource, onCreateLayerDecomposition,
+  onPreviewLayerStack, onOpenCompare, onSwapCompareInputs, onDeleteNodes, renderPluginNode,
 }: {
   doc: CanvasDocument | undefined; room: CollabRoom; peerKey: string; projectId: string; owner: string;
-  editable: boolean; mediaUrl: (versionId: string, displayWidth?: number) => string;
-  surfaceRef: RefObject<HTMLElement | null>; selectNode: (id: string) => void; showDetails: (id: string) => void;
-  resultStackOwnerById: ReadonlyMap<string, string>; expandedResultStackIds: ReadonlySet<string>;
+  editable: boolean;
+  mediaUrl: (versionId: string, displayWidth?: number) => string;
+  downloadUrl?: (versionId: string) => string;
+  surfaceRef: RefObject<HTMLElement | null>;
+  selectNode: (id: string) => void;
+  showDetails: (id: string) => void;
+  resultStackOwnerById: ReadonlyMap<string, string>;
+  expandedResultStackIds: ReadonlySet<string>;
   toggleResultStack: (id: string) => void;
-  /** 展开结果组时成员从封面背后抽出（与主画布同一套）：成员卡片挂载时各取一次起点。 */
   consumeResultStackEntrance?: CanvasNodeContextValue['consumeResultStackEntrance'];
+  multiSelectionActive?: boolean;
+  showImageInfo?: boolean;
+  annotationController?: CanvasAnnotationController;
+  mediaReplaceBusyNodeIds?: ReadonlySet<string>;
+  mediaReplaceError?: { nodeId: string; message: string } | null;
   onResize: (id: string, layout: {position: CanvasNode['position']; size: NonNullable<CanvasNode['size']>} | null) => void;
+  onReplaceMedia?: (node: CanvasContentNode) => void;
+  onOpenMediaOperation?: (node: CanvasContentNode, tool: CanvasMediaTool) => void;
+  onSplitImage?: (node: CanvasContentNode, operation: Extract<CanvasMediaOperation, { kind: 'split' }>) => void;
+  onRemoveBackground?: (node: CanvasContentNode) => void;
+  onOpenMaskEdit?: (node: CanvasContentNode, mode?: 'inpaint' | 'outpaint') => void;
+  onOpenImageEdit?: (nodeId: string) => void;
+  onCreateImageFromSource?: (nodeId: string) => void;
+  onCreateLayerDecomposition?: (node: Extract<CanvasContentNode, { type: 'image' }>) => void;
+  onPreviewLayerStack?: (nodeId: string) => void;
+  onOpenCompare?: (nodeId: string) => void;
+  onSwapCompareInputs?: (nodeId: string) => void;
+  onDeleteNodes?: (nodeIds: ReadonlySet<string>) => void;
+  renderPluginNode?: (node: CanvasPluginNode) => ReactNode;
 }) {
   const {submit, submitAndWait, allowBorrow, updatePresence} = room;
   const base = remoteProjectPath(peerKey, projectId);
@@ -99,6 +158,8 @@ export function useSharedNodeContext({
   const [mine, setMine] = useState<KeyView[]>([]);
   const [borrowable, setBorrowable] = useState<BorrowableModel[]>([]);
   const [channels, setChannels] = useState(() => readChannels(channelsKey));
+  const [uiPreferences, setUiPreferences] = useState<CanvasUiPreferences>(DEFAULT_CANVAS_UI_PREFERENCES);
+  const [uiPreferencesError, setUiPreferencesError] = useState<string | null>(null);
   /** 本机还没被房主确认的草稿与正文：输入期间不被房主回传的旧值盖掉。 */
   const [drafts, setDrafts] = useState<ReadonlyMap<string, CanvasGenerationDraft>>(new Map());
   const [texts, setTexts] = useState<ReadonlyMap<string, string>>(new Map());
@@ -123,6 +184,11 @@ export function useSharedNodeContext({
     let active = true;
     listKeys().then(({keys}) => { if (active) setMine(generationKeys(keys)); })
       .catch(reason => { if (active) notify.error(errorText(reason)); });
+    getCanvasUiPreferences()
+      .then(prefs => {
+        if (active && prefs?.image_toolbar && prefs?.generation_defaults) setUiPreferences(prefs);
+      })
+      .catch(() => undefined);
     return () => { active = false; };
   }, []);
   useEffect(() => {
@@ -247,7 +313,7 @@ export function useSharedNodeContext({
     const next = updater(current);
     if (next === current) return;
     const patch: Record<string, unknown> = {};
-    for (const field of ['title', 'hidden', 'size', 'position'] as const) {
+    for (const field of ['title', 'hidden', 'size', 'position', 'z_index'] as const) {
       if (JSON.stringify(next[field]) !== JSON.stringify(current[field])) patch[field] = next[field];
     }
     const data: Record<string, unknown> = {};
@@ -304,25 +370,180 @@ export function useSharedNodeContext({
     }
   }, [base, peerKey, projectId, host.channels, viewNode, sendDraft, updatePresence]);
 
+  const copyPrompt = useCallback(async (node: CanvasContentNode) => {
+    const content = node.data.current_version_id ? resolveVersion(node.data.current_version_id) : undefined;
+    const text = copyablePromptForNode(node, new Map())
+      || content?.frozen_generation?.prompt?.trim()
+      || '';
+    if (!text) {
+      notify.info('这个节点没有可复制的提示词');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      notify.info('已复制提示词');
+    } catch {
+      notify.error('无法写入剪贴板');
+    }
+  }, [resolveVersion]);
+
+  const toggleFreeResize = useCallback((node: CanvasContentNode) => {
+    if (node.type !== 'image' && node.type !== 'video') return;
+    updateNode(node.id, current => (
+      current.type === 'image' || current.type === 'video'
+        ? { ...current, data: { ...current.data, display: { ...current.data.display, free_resize: !current.data.display.free_resize } } }
+        : current
+    ));
+  }, [updateNode]);
+
+  const saveToolbarPrefs = useCallback(async (toolbar: CanvasImageToolbarPreferences) => {
+    setUiPreferencesError(null);
+    try {
+      const saved = await saveCanvasUiPreferences(
+        uiPreferences.revision,
+        toolbar,
+        uiPreferences.generation_defaults,
+      );
+      setUiPreferences(saved);
+    } catch (reason) {
+      const message = errorText(reason);
+      setUiPreferencesError(message);
+      throw new Error(message);
+    }
+  }, [uiPreferences]);
+
+  const setMaterialConnected = useCallback((targetNodeId: string, sourceNodeId: string, connected: boolean) => {
+    if (!editable || !latest.current.doc) return;
+    const currentDoc = latest.current.doc;
+    if (connected) {
+      const exists = currentDoc.connections.some(edge => (
+        edge.role === 'input' && !edge.slot && edge.source_node_id === sourceNodeId && edge.target_node_id === targetNodeId
+      ));
+      if (!exists) {
+        submit({
+          kind: 'connection_add',
+          connection: {
+            id: `edge-${crypto.randomUUID()}`,
+            role: 'input',
+            source_node_id: sourceNodeId,
+            target_node_id: targetNodeId,
+            slot: null,
+          },
+        });
+      }
+    } else {
+      const targets = currentDoc.connections.filter(edge => (
+        edge.role === 'input' && !edge.slot && edge.source_node_id === sourceNodeId && edge.target_node_id === targetNodeId
+      ));
+      if (targets.length === 1) {
+        submit({ kind: 'connection_delete', connection_id: targets[0].id });
+      } else if (targets.length > 1) {
+        submit({ kind: 'batch', ops: targets.map(edge => ({ kind: 'connection_delete', connection_id: edge.id })) });
+      }
+    }
+  }, [editable, submit]);
+
+  const materialReferences = useMemo(
+    () => (doc ? buildCanvasMaterialReferences(projectId, doc.nodes, doc.content_versions, mediaUrl) : []),
+    [doc, projectId, mediaUrl],
+  );
+
+  const mentionReferencesByNodeId = useMemo(() => {
+    if (!doc) return new Map();
+    return new Map(doc.nodes.map(node => [
+      node.id,
+      buildCanvasMentionReferences(projectId, node, doc.nodes, doc.connections, doc.content_versions, mediaUrl),
+    ]));
+  }, [doc, projectId, mediaUrl]);
+
+  const connectedMaterialNodeIdsByNodeId = useMemo(() => {
+    const result = new Map<string, Set<string>>();
+    for (const connection of doc?.connections ?? []) {
+      if (connection.role !== 'input' || connection.slot) continue;
+      const sources = result.get(connection.target_node_id) ?? new Set<string>();
+      for (const sourceId of doc ? expandCanvasInputSource(doc, connection.source_node_id, connection.target_node_id) : []) {
+        sources.add(sourceId);
+      }
+      result.set(connection.target_node_id, sources);
+    }
+    return result;
+  }, [doc]);
+
+  const videoFrameNodeIdsByNodeId = useMemo(() => {
+    const result = new Map<string, Partial<Record<CanvasVideoFrameSlot, string>>>();
+    for (const connection of doc?.connections ?? []) {
+      if (connection.role !== 'input' || !isCanvasVideoFrameSlot(connection.slot)) continue;
+      const frames = result.get(connection.target_node_id) ?? {};
+      frames[connection.slot] = connection.source_node_id;
+      result.set(connection.target_node_id, frames);
+    }
+    return result;
+  }, [doc]);
+
+  const compareInputsByNodeId = useMemo(() => {
+    const nodes = new Map((doc?.nodes ?? []).map(node => [node.id, node]));
+    const result = new Map<string, CanvasCompareInputs>();
+    for (const connection of doc?.connections ?? []) {
+      if (connection.role !== 'input' || !isCanvasCompareSlot(connection.slot)) continue;
+      const source = nodes.get(connection.source_node_id);
+      const sides = result.get(connection.target_node_id) ?? {};
+      sides[connection.slot] = {
+        nodeId: connection.source_node_id,
+        title: source?.title ?? '',
+        versionId: source?.type === 'image' ? source.data.current_version_id : null,
+      };
+      result.set(connection.target_node_id, sides);
+    }
+    return result;
+  }, [doc]);
+
   const submittingNodeIds = useMemo<ReadonlySet<string>>(() => new Set([
     ...submitting, ...(doc?.nodes ?? []).filter(node => node.collab_run?.status === 'pending').map(node => node.id),
   ]), [submitting, doc?.nodes]);
 
+  const emptyBusySet = useMemo(() => new Set<string>(), []);
   const context = useMemo<CanvasNodeContextValue>(() => ({
-    projectId, mediaUrl, nodeToolbar: false, readOnly: !editable,
-    keys, generationProviders: keys,
+    projectId,
+    mediaUrl,
+    downloadUrl,
+    nodeToolbar: true,
+    readOnly: !editable,
+    hiddenImageToolIds: SHARED_HIDDEN_IMAGE_TOOL_IDS,
+    canSaveAsset: false,
+    canEditVideo: false,
+    canExportLayers: false,
+    renderPluginNode,
+    keys,
+    generationProviders: keys,
     resolveVersion,
     findNode: id => latest.current.doc?.nodes.find(node => node.id === id),
     listNodes: () => latest.current.doc?.nodes ?? [],
-    materialReferences: [], connectedMaterialNodeIdsByNodeId: new Map(), mentionReferencesByNodeId: new Map(),
-    jobsByRunId: new Map(), jobsByResultNodeId: new Map(), submittingNodeIds,
-    mediaReplaceBusyNodeIds: new Set(), mediaReplaceError: null,
-    canvasUiPreferences: DEFAULT_CANVAS_UI_PREFERENCES, canvasUiPreferencesError: null,
-    showImageInfo: false, libraryBusy: false,
+    materialReferences,
+    connectedMaterialNodeIdsByNodeId,
+    mentionReferencesByNodeId,
+    videoFrameNodeIdsByNodeId,
+    compareInputsByNodeId,
+    jobsByRunId: new Map(),
+    jobsByResultNodeId: new Map(),
+    submittingNodeIds,
+    mediaReplaceBusyNodeIds: mediaReplaceBusyNodeIds ?? emptyBusySet,
+    mediaReplaceError: mediaReplaceError ?? null,
+    canvasUiPreferences: uiPreferences,
+    canvasUiPreferencesError: uiPreferencesError,
+    showImageInfo: Boolean(showImageInfo),
+    libraryBusy: false,
+    multiSelectionActive: Boolean(multiSelectionActive),
+    annotationController,
     generationPanel: {dismissedNodeId, narrowViewport: false, dismiss: setDismissedNodeId, surfaceRef},
-    resultStackOwnerById, expandedResultStackIds, toggleResultStack, consumeResultStackEntrance,
-    selectNode, previewContent: (_versionId, _title, nodeId) => showDetails(nodeId),
-    submitRun, updateNode, updateText,
+    resultStackOwnerById,
+    expandedResultStackIds,
+    toggleResultStack,
+    consumeResultStackEntrance,
+    selectNode,
+    previewContent: (_versionId, _title, nodeId) => showDetails(nodeId),
+    submitRun,
+    updateNode,
+    updateText,
     renameNode: (id, title) => updateNode(id, node => ({...node, title})),
     previewNodeResize: editable ? (id, layout) => {
       onResize(id, layout);
@@ -334,17 +555,50 @@ export function useSharedNodeContext({
       submit({kind: 'node_update', node_id: id, patch: {position: layout.position, size: layout.size}});
     } : undefined,
     recordHistory: noop,
-    // 以下只在节点工具条里用到；访客的工具条关着，第二步再逐项开放。
-    setMaterialConnected: noop, previewLayerStack: noop, selectCandidate: noop,
-    cancelRun: asyncNoop, dismissCandidate: asyncNoop, createImageFromSource: noop, saveAsset: asyncNoop,
-    copyPrompt: asyncNoop, reversePrompt: asyncNoop, createLayerDecomposition: noop, expandLayerStack: noop,
-    submitLayerDecomposition: asyncNoop, replaceLayerStackSource: noop, recoverReversePromptConfig: asyncNoop,
-    reversePromptConfiguredNodeIds: new Set(), replaceMedia: noop, toggleFreeResize: noop, splitImage: noop,
-    openMediaOperation: noop, removeBackground: noop, openMaskEdit: noop, openAngle: noop, upscaleImage: noop,
-    editVideo: noop, saveImageToolbarPreferences: asyncNoop, deleteNode: noop,
-  }), [projectId, mediaUrl, editable, keys, resolveVersion, submittingNodeIds, dismissedNodeId, surfaceRef,
-    resultStackOwnerById, expandedResultStackIds, toggleResultStack, consumeResultStackEntrance, selectNode, showDetails,
-    submitRun, updateNode, updateText, onResize, submit, updatePresence]);
+    reportError: message => notify.error(message),
+    setMaterialConnected,
+    previewLayerStack: nodeId => onPreviewLayerStack?.(nodeId),
+    selectCandidate: noop,
+    cancelRun: asyncNoop,
+    dismissCandidate: asyncNoop,
+    createImageFromSource: editable ? onCreateImageFromSource : undefined,
+    saveAsset: asyncNoop,
+    copyPrompt,
+    reversePrompt: asyncNoop,
+    createLayerDecomposition: node => onCreateLayerDecomposition?.(node),
+    expandLayerStack: noop,
+    submitLayerDecomposition: asyncNoop,
+    replaceLayerStackSource: noop,
+    recoverReversePromptConfig: asyncNoop,
+    reversePromptConfiguredNodeIds: emptyBusySet,
+    replaceMedia: node => onReplaceMedia?.(node),
+    toggleFreeResize,
+    splitImage: (node, op) => onSplitImage?.(node, op),
+    openMediaOperation: (node, tool) => onOpenMediaOperation?.(node, tool),
+    removeBackground: node => onRemoveBackground?.(node),
+    openMaskEdit: (node, mode) => onOpenMaskEdit?.(node, mode),
+    openImageEdit: editable ? onOpenImageEdit : undefined,
+    openAngle: noop,
+    upscaleImage: noop,
+    editVideo: noop,
+    openCompare: onOpenCompare,
+    swapCompareInputs: editable ? onSwapCompareInputs : undefined,
+    saveImageToolbarPreferences: saveToolbarPrefs,
+    deleteNode: id => onDeleteNodes?.(new Set([id])),
+    deleteNodes: editable ? onDeleteNodes : undefined,
+  }), [
+    projectId, mediaUrl, downloadUrl, editable, renderPluginNode, keys, resolveVersion,
+    materialReferences, connectedMaterialNodeIdsByNodeId, mentionReferencesByNodeId,
+    videoFrameNodeIdsByNodeId, compareInputsByNodeId, submittingNodeIds,
+    mediaReplaceBusyNodeIds, emptyBusySet, mediaReplaceError, uiPreferences, uiPreferencesError,
+    showImageInfo, multiSelectionActive, annotationController, dismissedNodeId, surfaceRef,
+    resultStackOwnerById, expandedResultStackIds, toggleResultStack, consumeResultStackEntrance,
+    selectNode, showDetails, submitRun, updateNode, updateText, onResize, submit, updatePresence,
+    setMaterialConnected, onPreviewLayerStack, onCreateImageFromSource, copyPrompt,
+    onCreateLayerDecomposition, onReplaceMedia, toggleFreeResize, onSplitImage,
+    onOpenMediaOperation, onRemoveBackground, onOpenMaskEdit, onOpenImageEdit,
+    onOpenCompare, onSwapCompareInputs, saveToolbarPrefs, onDeleteNodes,
+  ]);
 
   return {context, viewNode, dismissPanel: setDismissedNodeId};
 }

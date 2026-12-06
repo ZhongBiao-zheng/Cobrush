@@ -14,10 +14,12 @@ interface LayerPreviewProps {
   node: CanvasLayerStackNode;
   projectId: string;
   resolveVersion: (id: string | null | undefined) => CanvasContentVersion | undefined;
+  mediaUrl?: (versionId: string, displayWidth?: number) => string;
+  downloadUrl?: (versionId: string) => string;
 }
 
 /** 节点和详情共用同一合成逻辑，避免两处的遮挡顺序与素材位置分叉。 */
-export function CanvasLayerStackComposite({ node, projectId, resolveVersion, hoveredLayerId }: LayerPreviewProps & {
+export function CanvasLayerStackComposite({ node, projectId, resolveVersion, mediaUrl, hoveredLayerId }: LayerPreviewProps & {
   hoveredLayerId?: string | null;
 }) {
   const [failedVersions, setFailedVersions] = useState<Set<string>>(() => new Set());
@@ -35,7 +37,7 @@ export function CanvasLayerStackComposite({ node, projectId, resolveVersion, hov
       if (!part.visible || resolveVersion(part.versionId)?.kind !== 'image') return null;
       const [left, top, right, bottom] = part.layer?.bounding_box.absolute ?? [0, 0, width, height];
       return <image key={part.key} data-layer-stack-part={part.layer?.id ?? 'base'}
-        href={canvasMediaUrl(projectId, part.versionId)} x={left} y={top} width={right - left}
+        href={mediaUrl ? mediaUrl(part.versionId) : canvasMediaUrl(projectId, part.versionId)} x={left} y={top} width={right - left}
         height={bottom - top} preserveAspectRatio="xMidYMid meet"
         onError={() => setFailedVersions(current => current.has(part.versionId) ? current : new Set(current).add(part.versionId))}
         onLoad={() => setFailedVersions(current => {
@@ -54,7 +56,7 @@ export function CanvasLayerStackComposite({ node, projectId, resolveVersion, hov
   </div>;
 }
 
-export function CanvasLayerStackPreview({ node, projectId, resolveVersion, onCloseAutoFocus }: LayerPreviewProps & {
+export function CanvasLayerStackPreview({ node, projectId, resolveVersion, mediaUrl, downloadUrl, onCloseAutoFocus }: LayerPreviewProps & {
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -76,9 +78,9 @@ export function CanvasLayerStackPreview({ node, projectId, resolveVersion, onClo
     <div className="flex min-h-0 flex-1 flex-col gap-4 md:flex-row">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
         <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg border border-border">
-          {!selected && hasComposite ? <CanvasLayerStackComposite node={node} projectId={projectId} resolveVersion={resolveVersion} />
+          {!selected && hasComposite ? <CanvasLayerStackComposite node={node} projectId={projectId} resolveVersion={resolveVersion} mediaUrl={mediaUrl} />
             : image && failedVersion !== image.version_id ? <img key={image.version_id}
-              src={canvasMediaUrl(projectId, image.version_id)} alt={selected?.name ?? '原图'}
+              src={mediaUrl ? mediaUrl(image.version_id) : canvasMediaUrl(projectId, image.version_id)} alt={selected?.name ?? '原图'}
               onError={() => setFailedVersion(image.version_id)} className="h-full w-full object-contain" />
               : <p role="status" className="p-4 text-sm text-muted-foreground">图片不可用</p>}
         </div>
@@ -89,7 +91,7 @@ export function CanvasLayerStackPreview({ node, projectId, resolveVersion, onClo
             {selected?.layer?.description && <p className="max-h-20 overflow-y-auto break-words text-pretty text-sm text-muted-foreground">{selected.layer.description}</p>}
           </div>
           {image && <Button asChild variant="outline" size="sm">
-            <a href={canvasDownloadUrl(projectId, image.version_id)} download><DownloadIcon aria-hidden="true" />下载原图</a>
+            <a href={downloadUrl ? downloadUrl(image.version_id) : canvasDownloadUrl(projectId, image.version_id)} download><DownloadIcon aria-hidden="true" />下载原图</a>
           </Button>}
         </div>
       </div>
@@ -104,7 +106,7 @@ export function CanvasLayerStackPreview({ node, projectId, resolveVersion, onClo
         <ToggleGroupItem value={COMPOSITE} className="shrink-0 justify-start">合成预览</ToggleGroupItem>
         {parts.map(part => <ToggleGroupItem key={part.key} value={part.key} aria-label={`查看图层 ${part.name}`}
           className="h-auto shrink-0 justify-start gap-2 p-2 text-left font-normal whitespace-normal">
-          <img src={canvasMediaUrl(projectId, part.versionId, 128)} alt="" loading="lazy" className="size-12 shrink-0 object-contain" />
+          <img src={mediaUrl ? mediaUrl(part.versionId, 128) : canvasMediaUrl(projectId, part.versionId, 128)} alt="" loading="lazy" className="size-12 shrink-0 object-contain" />
           <span className="min-w-0 flex-1 break-words">{part.name}</span>
           {!part.visible && <HideIcon aria-label="画布中已隐藏" className="shrink-0 text-muted-foreground" />}
         </ToggleGroupItem>)}
