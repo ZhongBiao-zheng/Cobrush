@@ -583,6 +583,16 @@ export function RoundList({
     if (element) clearOnFinish(animate(element, { opacity: [0, 1] }, { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle }), element, ['opacity']);
   }, { keepWhenReduced: true });
 
+  // 嵌入式 Agent 网格的布局签名：只有本回合的卡片增删或状态切换时才变化，滚动与无关重渲染不触发 FLIP 投影。
+  const embeddedLayoutDep = useMemo(() => {
+    if (!embedded) return undefined;
+    return rounds.map(r => {
+      if (r.kind === 'agent') return '';
+      if (r.kind === 'done') return `${roundKey(r)}:done:${r.imagePaths.join(',')}`;
+      return `${roundKey(r)}:${r.kind}:${r.config?.n ?? 1}`;
+    }).join('|');
+  }, [embedded, rounds]);
+
   const renderMedia = (r: RoundState, mediaActive: boolean) => {
     const key = roundKey(r);
     const firstNumber = embeddedLayout === 'grid' ? batch.starts.get(key) : undefined;
@@ -597,6 +607,7 @@ export function RoundList({
         round={r}
         embedded={embedded}
         embeddedLayout={embeddedLayout}
+        embeddedLayoutDep={embeddedLayoutDep}
         firstNumber={firstNumber}
         showActions={!embedded || rounds.length === 1}
         onCancel={onCancel}
@@ -614,6 +625,7 @@ export function RoundList({
         round={r}
         embedded={embedded}
         embeddedLayout={embeddedLayout}
+        embeddedLayoutDep={embeddedLayoutDep}
         firstNumber={firstNumber}
         showActions={!embedded || rounds.length === 1}
         favorites={favorites}
@@ -647,6 +659,7 @@ export function RoundList({
         failedAt={failedAt(key)}
         embedded={embedded}
         embeddedLayout={embeddedLayout}
+        embeddedLayoutDep={embeddedLayoutDep}
         showActions={!embedded || rounds.length === 1}
         onDeleteFailed={fadeThen(onDeleteFailed)}
         onDismissLocal={fadeThen(onDismissLocal)}
@@ -664,6 +677,7 @@ export function RoundList({
     );
   };
   if (rounds.length === 0) return null;
+  const embeddedNeedsMediaActivation = embedded && rounds.some(r => r.kind !== 'agent' && needsMediaActivation(r));
   return (
     <>
       <div
@@ -683,7 +697,7 @@ export function RoundList({
             ? `共 ${batch.completed} ${batch.includesVideo ? '件' : '张'}作品`
             : `已产出 ${batch.completed} / ${batch.planned}`}</p>
         )}
-        {embedded ? <MediaActivationBoundary>
+        {embedded ? <MediaActivationBoundary enabled={embeddedNeedsMediaActivation}>
           {/* 同一个网格里的占位格、失败格、结果格一套进退场：新格淡入，删掉的格淡出缩小，其余格用弹簧补位。 */}
           {active => <LayoutGroup><div ref={embeddedMediaRef} className={embeddedLayout === 'grid' ? EMBEDDED_GRID_CLASS : ROUND_MEDIA_CLASS}>
             <AnimatePresence initial={false}>{rounds.map(r => r.kind !== 'agent' && (
@@ -703,7 +717,7 @@ export function RoundList({
               <div className={r === focusedRound
                 ? `rounded-xl outline-2 outline-offset-8 transition-[outline-color] ${focusHighlight ? 'outline-primary duration-300 ease-out' : 'outline-transparent duration-150'}`
                 : undefined}>
-              {r.kind === 'agent' ? renderAgent?.(r) : <MediaActivationBoundary jobId={r.jobId}>
+              {r.kind === 'agent' ? renderAgent?.(r) : <MediaActivationBoundary jobId={r.jobId} enabled={needsMediaActivation(r)}>
                 {(mediaActive) => (
                   renderMedia(r, mediaActive)
                 )}
@@ -737,7 +751,7 @@ export function RoundList({
 }
 
 function PendingBatch({
-  round, embedded, embeddedLayout, firstNumber, showActions,
+  round, embedded, embeddedLayout, embeddedLayoutDep, firstNumber, showActions,
   onCancel,
   onReEdit,
   onUsePrompt,
@@ -749,6 +763,7 @@ function PendingBatch({
 }: {
   embedded: boolean;
   embeddedLayout?: EmbeddedMediaLayout;
+  embeddedLayoutDep?: string;
   firstNumber?: number;
   showActions: boolean;
   round: Extract<RoundState, { kind: 'pending' }>;
@@ -819,7 +834,7 @@ function PendingBatch({
             <motion.div
               key={i}
               // 嵌在 Agent 回合里：新占格 4px 淡入（只给新到的格，打开历史不播），删除时与结果格同一套退场与补位。
-              {...(embedded ? EMBEDDED_TILE_MOTION : { initial: false })}
+              {...(embedded ? { ...EMBEDDED_TILE_MOTION, layoutDependency: embeddedLayoutDep } : { initial: false })}
               data-round-job={embedded && i === 0 ? round.jobId : undefined}
               data-testid={i === 0 && round.jobId ? `studio-pending-${round.jobId}` : undefined}
               data-skeleton
@@ -864,16 +879,32 @@ function visibleThumbnailRect(src: string): DOMRect | null {
   return null;
 }
 
+/** 只有带视频产物或视频参考素材的轮次需要按视口启停（避免长列表同时挂大量 <video> / 抽帧）。
+ *  纯图片轮次由 <img loading="lazy"> 自行懒加载，不建 IntersectionObserver，滚动时不触发无意义重渲染。 */
+function needsMediaActivation(round: RoundState): boolean {
+  const config = round.config;
+  if (!config) return false;
+  if (config.kind === 'video') return true;
+  if (config.kind === 'audio' && config.outputRoles?.includes('video')) return true;
+  return (config.referenceVideos?.length ?? 0) > 0;
+}
+
 function MediaActivationBoundary({
   jobId,
+  enabled = true,
   children,
 }: {
   jobId?: string;
+  enabled?: boolean;
   children: (mediaActive: boolean) => ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [mediaActive, setMediaActive] = useState(() => typeof IntersectionObserver === 'undefined');
+  const [mediaActive, setMediaActive] = useState(() => !enabled || typeof IntersectionObserver === 'undefined');
   useEffect(() => {
+    if (!enabled) {
+      setMediaActive(true);
+      return;
+    }
     const node = ref.current;
     if (!node || typeof IntersectionObserver === 'undefined') {
       setMediaActive(true);
@@ -885,10 +916,10 @@ function MediaActivationBoundary({
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, []);
+  }, [enabled]);
   return (
     <div ref={ref} data-round-job={jobId ?? undefined}>
-      {children(mediaActive)}
+      {children(enabled ? mediaActive : true)}
     </div>
   );
 }
@@ -1476,7 +1507,7 @@ function ResultMoreMenu({
 }
 
 function DoneBatch({
-  round, embedded, embeddedLayout, firstNumber, showActions,
+  round, embedded, embeddedLayout, embeddedLayoutDep, firstNumber, showActions,
   favorites,
   onToggleFavorite,
   hiddenPaths,
@@ -1501,6 +1532,7 @@ function DoneBatch({
 }: {
   embedded: boolean;
   embeddedLayout?: EmbeddedMediaLayout;
+  embeddedLayoutDep?: string;
   firstNumber?: number;
   showActions: boolean;
   round: Extract<RoundState, { kind: 'done' }>;
@@ -1527,6 +1559,11 @@ function DoneBatch({
   onShareResult?: ShareResultHandler;
   mediaActive: boolean;
 }) {
+  // 只有多图轮次（或嵌入式网格）才需要删除单张时的补位动画；单图轮次永不开 layout 投影。
+  // 记住曾经多图：2 张删到 1 张的那次提交仍保持 layoutDependency 变化，让最后一张平滑补位。
+  const [hadMultiple, setHadMultiple] = useState(() => round.imagePaths.length > 1);
+  if (round.imagePaths.length > 1 && !hadMultiple) setHadMultiple(true);
+  const frameLayoutDep = embedded ? embeddedLayoutDep : (hadMultiple ? round.imagePaths.join('\0') : undefined);
   const elapsedSec =
     round.completedAt && round.submittedAt
       ? Math.max(0, Math.round((Date.parse(round.completedAt) - Date.parse(round.submittedAt)) / 1000))
@@ -1585,6 +1622,7 @@ function DoneBatch({
         config={round.config}
         batchNumber={firstNumber === undefined ? undefined : firstNumber + index}
         uniformSquare={embeddedLayout === 'grid'}
+        layoutDependency={frameLayoutDep}
         justCompleted={justCompleted}
         startedAt={startedAt}
         progressKey={roundKey(round)}
@@ -1770,6 +1808,7 @@ function DoneBatch({
                   config={round.config}
                   batchNumber={firstNumber === undefined ? undefined : firstNumber + index}
                   uniformSquare={isGrid}
+                  layoutDependency={frameLayoutDep}
                   justCompleted={justCompleted}
                   startedAt={startedAt}
                   progressKey={roundKey(round)}
@@ -1985,6 +2024,8 @@ const ResultFrame = forwardRef<HTMLElement, {
   config: RoundConfig;
   batchNumber?: number;
   uniformSquare?: boolean;
+  /** 仅在同组结果数量/顺序变化时触发 FLIP 补位；undefined 时完全不启用 layout 投影（单图轮次）。 */
+  layoutDependency?: string;
   justCompleted: boolean;
   startedAt: number;
   /** 所属轮次的 key：交接层细条从占位细条画到的位置起冲。 */
@@ -1997,13 +2038,14 @@ const ResultFrame = forwardRef<HTMLElement, {
   onClick?: () => void;
   media: (handlers: { onSize: (width: number, height: number) => void; onReady: () => void }) => ReactNode;
   children: ReactNode;
-}>(function ResultFrame({ config, batchNumber, uniformSquare = false, justCompleted, startedAt, progressKey, seedKey, roundJob, testId, className, onClick, media, children }, ref) {
+}>(function ResultFrame({ config, batchNumber, uniformSquare = false, layoutDependency, justCompleted, startedAt, progressKey, seedKey, roundJob, testId, className, onClick, media, children }, ref) {
   const [style, onSize] = useResultAspect(aspectStyle(config));
   const [revealed, setRevealed] = useState(false);
   return (
     <motion.figure
       ref={ref}
-      layout="position"
+      layout={layoutDependency !== undefined ? 'position' : false}
+      layoutDependency={layoutDependency}
       exit={RESULT_EXIT}
       transition={{ layout: MOTION_SPRING.snappy }}
       data-round-job={roundJob} data-testid={testId} style={uniformSquare ? undefined : style} className={className} onClick={onClick}>
@@ -2073,7 +2115,7 @@ function StageBadge({ label }: { label: string }) {
 }
 
 function FailedCard({
-  round, embedded, embeddedLayout, firstNumber, showActions, failedAt,
+  round, embedded, embeddedLayout, embeddedLayoutDep, firstNumber, showActions, failedAt,
   onDeleteFailed,
   onDismissLocal,
   onReEdit,
@@ -2087,6 +2129,7 @@ function FailedCard({
 }: {
   embedded: boolean;
   embeddedLayout?: EmbeddedMediaLayout;
+  embeddedLayoutDep?: string;
   showActions: boolean;
   round: Extract<RoundState, { kind: 'failed' }>;
   firstNumber?: number;
@@ -2146,7 +2189,7 @@ function FailedCard({
   // 计划出 n 张的一轮失败：仍占 n 格（第一格放原因与动作，其余格只放图标），格数不突然变少、后面的格不跳。
   const restTiles = (layout: EmbeddedMediaLayout | undefined, motionProps?: typeof EMBEDDED_FAILED_TILE_MOTION) =>
     Array.from({ length: Math.max(0, planned - 1) }, (_, i) => (
-      <motion.div key={`rest-${i}`} {...(motionProps ?? { initial: false })} aria-hidden
+      <motion.div key={`rest-${i}`} {...(motionProps ? { ...motionProps, layoutDependency: embeddedLayoutDep } : { initial: false })} aria-hidden
         style={tileStyle(layout)} className={tileClass(layout)}>
         {statusIcon}
         {firstNumber !== undefined && <span className="absolute left-2 top-2 text-xs tabular-nums text-muted-foreground">#{firstNumber + i + 1}</span>}
@@ -2161,6 +2204,7 @@ function FailedCard({
       <>
         <motion.div
           {...EMBEDDED_FAILED_TILE_MOTION}
+          layoutDependency={embeddedLayoutDep}
           data-round-job={round.jobId}
           data-testid={round.canceled ? 'studio-canceled-note' : 'studio-failed-tile'}
           style={tileStyle(embeddedLayout)}

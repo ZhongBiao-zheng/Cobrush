@@ -23,7 +23,7 @@ function typeAgent(text: string) {
   fireEvent.input(field);
 }
 
-it('新用户默认 Agent，三种模式共用输入壳，保留 Agent 草稿并在刷新时恢复手动切换的模式', () => {
+it('新用户默认 Agent，四种模式共用输入内容并在刷新时恢复手动切换的模式', () => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ sessions: [], skills: [], models: [] }))));
   const first = render(<Page />);
   expect(screen.getByLabelText('选择生成模式')).toHaveTextContent('Agent');
@@ -35,10 +35,19 @@ it('新用户默认 Agent，三种模式共用输入壳，保留 Agent 草稿并
   expect(Array.from(track.querySelectorAll('button')).map(btn => btn.getAttribute('aria-label') ?? btn.textContent))
     .toEqual(['选择生成模式', '选择模型', '创作模式', '模型偏好', '权限模式：Auto', '选择 Skill', '打开创作资产']);
   typeAgent('未发送的草稿');
-  pickMode('视频');
-  pickMode('Agent');
-  expect(screen.getByRole('textbox')).toHaveTextContent('未发送的草稿');
   pickMode('图片');
+  expect(screen.getByRole('textbox')).toHaveTextContent('未发送的草稿');
+  pickMode('视频');
+  expect(screen.getByRole('textbox')).toHaveTextContent('未发送的草稿');
+  pickMode('音频');
+  expect(screen.getByRole('textbox')).toHaveTextContent('未发送的草稿');
+  const audioField = screen.getByRole('textbox');
+  audioField.textContent = '音频里改过的草稿';
+  fireEvent.input(audioField);
+  pickMode('Agent');
+  expect(screen.getByRole('textbox')).toHaveTextContent('音频里改过的草稿');
+  pickMode('图片');
+  expect(screen.getByRole('textbox')).toHaveTextContent('音频里改过的草稿');
   first.unmount();
   render(<Page />);
   expect(screen.getByLabelText('选择生成模式')).toHaveTextContent('图片');

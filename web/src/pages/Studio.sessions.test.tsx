@@ -366,3 +366,24 @@ it('Agent 单次产出 8 张图时按编号网格排版，点图进统一详情�
   expect(within(detail).getByText('方案提示词 8')).toBeVisible();
   expect(within(detail).getByText('8 / 8')).toBeVisible();
 });
+
+it('首页 Agent 输入在切换图片/音频模式与切到创作台后保持统一', async () => {
+  server();
+  updateStudioView({ inputMode: 'agent' });
+  const home = render(<Router hook={memoryLocation({ path: '/', record: true }).hook}><Studio compact /></Router>);
+  const agentBox = screen.getByRole('textbox', { name: 'Agent 消息' });
+  agentBox.textContent = '你好呀';
+  fireEvent.input(agentBox);
+  choose('图片');
+  expect(screen.getByRole('textbox', { name: '生图 prompt' })).toHaveTextContent('你好呀');
+  choose('音频');
+  expect(screen.getByRole('textbox')).toHaveTextContent('你好呀');
+  choose('Agent');
+  expect(screen.getByRole('textbox', { name: 'Agent 消息' })).toHaveTextContent('你好呀');
+  home.unmount();
+
+  mount();
+  expect(await screen.findByRole('textbox', { name: 'Agent 消息' })).toHaveTextContent('你好呀');
+  choose('图片');
+  expect(screen.getByRole('textbox', { name: '生图 prompt' })).toHaveTextContent('你好呀');
+});

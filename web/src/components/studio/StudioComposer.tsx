@@ -24,8 +24,6 @@ export function useStudioComposer(home = false) {
   const link = home ? null : new URLSearchParams(search).get('session');
   const [mode, setMode] = useState<StudioInputMode>(() => readStudioView().inputMode);
   const agent = useWorkspaceAgent(null, !home || mode === 'agent', home, mode === 'agent', !home);
-  const [text, setText] = useState('');
-  const [files, setFiles] = useState<File[]>([]);
   const [skill, setSkill] = useState<string | null>(null);
   const messageId = useRef<string | null>(null);
   const sending = useRef(false);
@@ -45,24 +43,31 @@ export function useStudioComposer(home = false) {
   }, []);
   /** 发出去立刻清空输入、回到对话底部，消息先以「发送中」出现在对话里；失败时把这次的文字、附件、技能填回去
    *  （输入框里已经重新打了字就不覆盖）。幂等标识留到成功才换，失败重发仍是同一条。 */
-  async function send(prompt: string) {
+  async function send(
+    prompt: string,
+    input: {
+      read: () => { text: string; files: File[] };
+      setText: (value: string) => void;
+      setFiles: (files: File[]) => void;
+    },
+  ) {
     if (sending.current) return;
     sending.current = true;
-    const sentText = text;
-    const sentFiles = files;
+    const { text: sentText, files: sentFiles } = input.read();
     const sentSkill = skill;
     try {
       messageId.current ??= crypto.randomUUID();
-      setText('');
-      setFiles([]);
+      input.setText('');
+      input.setFiles([]);
       setSkill(null);
       // 记录区是 col-reverse，scrollTop 0 就是底部；回到底部不要滚动过程（飙哥指定）。
       document.querySelector<HTMLElement>('[data-studio-history-scroll]')?.scrollTo?.({ top: 0, behavior: 'auto' });
-      const sent = await agent.sendStudio(prompt, sentFiles, [], sentSkill, messageId.current);
+      const sent = await agent.sendStudio(prompt, sentFiles.slice(0, AGENT_MAX_REFS), [], sentSkill, messageId.current);
       if (!sent) {
-        setText(current => current || sentText);
-        setFiles(current => current.length ? current : sentFiles);
-        setSkill(current => current ?? sentSkill);
+        const current = input.read();
+        if (!current.text) input.setText(sentText);
+        if (current.files.length === 0) input.setFiles(sentFiles);
+        setSkill(currentSkill => currentSkill ?? sentSkill);
         return;
       }
       messageId.current = null;
@@ -71,7 +76,7 @@ export function useStudioComposer(home = false) {
       sending.current = false;
     }
   }
-  return { home, mode, switchMode, agent, text, setText, files, setFiles, skill, setSkill, editor, send };
+  return { home, mode, switchMode, agent, skill, setSkill, editor, send };
 }
 
 export type StudioComposerState = ReturnType<typeof useStudioComposer>;
@@ -133,23 +138,33 @@ export function StudioComposer({ state, onOpenProviders, ...props }: {
     <CanvasAgentSkillPicker triggerClassName={triggerClassName} direction={menuDirection} label={skill ?? '技能'} skills={agent.skills} selected={skill}
             onSelect={name => setSkill(name === skill ? null : name)} disabled={busy} onChanged={agent.reloadSkills} />
   </>}</div>;
+  // 四种模式（Agent / 图片 / 视频 / 音频）共用同一份输入文本与参考图：父级传入受控 props 时直接复用，
+  // 独立挂载（如单测）未传时回退到组件内同一组状态，切模式不丢内容。
+  const [fallbackText, setFallbackText] = useState('');
+  const [fallbackFiles, setFallbackFiles] = useState<File[]>([]);
+  const text = props.value !== undefined && props.onValueChange !== undefined ? props.value : fallbackText;
+  const setText = props.value !== undefined && props.onValueChange !== undefined ? props.onValueChange : setFallbackText;
+  const files = props.referenceImages !== undefined && props.onReferenceImagesChange !== undefined
+    ? props.referenceImages
+    : fallbackFiles;
+  const setFiles = props.referenceImages !== undefined && props.onReferenceImagesChange !== undefined
+    ? props.onReferenceImagesChange
+    : setFallbackFiles;
+  const latestInput = useRef({ text, files });
+  latestInput.current = { text, files };
+
   const agentProps = state.mode === 'agent' ? {
-    value: state.text, onValueChange: state.setText,
-    referenceImages: state.files, onReferenceImagesChange: state.setFiles,
-    onSubmit: state.send, onSavePromptAsset: undefined, estimateLabel: null,
+    onSubmit: (prompt: string) => state.send(prompt, {
+      read: () => latestInput.current,
+      setText,
+      setFiles,
+    }),
+    onSavePromptAsset: undefined, estimateLabel: null,
     disabled: props.disabled || !ready || (busy && !detachable) || agent.waitingForSession,
-    onStop: running && !(detachable && state.text.trim()) ? agent.stop : undefined, agentControls: controls,
+    onStop: running && !(detachable && text.trim()) ? agent.stop : undefined, agentControls: controls,
     // 设置写入失败抖的是设置控件，不抖发送按钮。
     submitErrorKey: agent.error !== agent.settingsError ? agent.error : null,
   } : {};
-  // 图片和 Agent 共用参考图：两边各存一份草稿，切换时把当前这份带过去，换模式不丢已传的图。
-  const switchKind = (next: StudioInputMode) => {
-    if (props.onReferenceImagesChange) {
-      if (state.mode === 'image' && next === 'agent') state.setFiles((props.referenceImages ?? []).slice(0, AGENT_MAX_REFS));
-      if (state.mode === 'agent' && next === 'image') props.onReferenceImagesChange(state.files);
-    }
-    state.switchMode(next);
-  };
   // 报错行用 Collapse 从上沿展开，收起时保留最后一条文案播完退场。
   const lastError = useRef(agent.error);
   if (agent.error) lastError.current = agent.error;
@@ -171,6 +186,16 @@ export function StudioComposer({ state, onOpenProviders, ...props }: {
         >{notice.action === 'settings' ? '去设置' : '改为自动'}</Button>
       </p>}
     </Collapse>
-    <PromptInput {...props} {...agentProps} kind={state.mode} onKindChange={switchKind} inputRef={state.editor} />
+    <PromptInput
+      {...props}
+      value={text}
+      onValueChange={setText}
+      referenceImages={files}
+      onReferenceImagesChange={setFiles}
+      {...agentProps}
+      kind={state.mode}
+      onKindChange={state.switchMode}
+      inputRef={state.editor}
+    />
   </div>;
 }

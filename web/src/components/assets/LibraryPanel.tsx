@@ -117,7 +117,7 @@ export function LibraryPanel({ target, onTarget, onReference, onCanvas, onSubjec
           </div>
           <div className="px-3">{childFolders.map(f => row(f))}</div>
           <AssetItemList onCanvas={onCanvas} library pages={pages} position={position} onScrollTop={noop} onReference={onReference} />
-        </> : <div className="space-y-6 overflow-y-auto p-4">
+        </> : <motion.div layoutScroll className="space-y-6 overflow-y-auto p-4">
           <Button variant="ghost" className="flex h-auto w-full justify-start gap-2 p-1" onClick={() => navigate('favorites')}><FavoriteIcon />收藏
             <span className="text-xs text-muted-foreground">{folders.find(f => f.system)?.item_ids.length || 0}</span>
             <span className="ml-auto flex gap-1">{folders.find(f => f.system)?.item_ids.slice(-4).reverse().map(id =>
@@ -131,7 +131,7 @@ export function LibraryPanel({ target, onTarget, onReference, onCanvas, onSubjec
             <AnimatePresence initial={false}>{childFolders.map(f => row(f))}</AnimatePresence>
             <Button size="sm" variant="ghost" className="px-1" onClick={() => openForm()}><AddIcon />新建文件夹</Button></section>
           <section><h3 className={section}>团队共享</h3><p className="text-sm text-muted-foreground">暂无共享素材</p></section>
-        </div>}
+        </motion.div>}
       </motion.div>
     </AnimatePresence>
     <Dialog open={!!form} onOpenChange={v => { if (!v) setForm(null); }}><DialogContent><DialogTitle>{shownForm?.id ? '重命名' : '新建文件夹'}</DialogTitle>

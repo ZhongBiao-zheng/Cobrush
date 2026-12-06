@@ -154,7 +154,7 @@ interface EditorSnapshot {
 const EMPTY_SESSION_INPUT: StudioSessionInput = {
   promptText: '', promptAssetSourceTitle: null,
   referenceImages: [], referenceVideos: [], referenceAudios: [],
-  videoFrames: { first: null, last: null }, mjRefs: EMPTY_MJ_REFS, agentText: '', agentFiles: [],
+  videoFrames: { first: null, last: null }, mjRefs: EMPTY_MJ_REFS,
 };
 
 /** 历史配置 → 估价用的任务参数（与提交时写进 params 的字段同名）。 */
@@ -457,10 +457,9 @@ function StudioFull() {
   ]);
 
   // ---- 草稿按对话存：切走时留在原对话，切回来原样恢复；新对话发出第一条建了会话时，输入跟着走。 ----
-  const { setText: setAgentText, setFiles: setAgentFilesRaw } = composer;
   const sessionInput: StudioSessionInput = {
     promptText, promptAssetSourceTitle, referenceImages, referenceVideos, referenceAudios,
-    videoFrames, mjRefs, videoSeed, agentText: composer.text, agentFiles: composer.files,
+    videoFrames, mjRefs, videoSeed,
   };
   const editor: EditorSnapshot = {
     mode: composer.mode, providerAlias, model, sizeParams, count, quality, mjParams,
@@ -480,9 +479,7 @@ function StudioFull() {
     setVideoFrames(input.videoFrames);
     setVideoSeed(input.videoSeed);
     setMjRefs(input.mjRefs);
-    setAgentText(input.agentText);
-    setAgentFilesRaw(input.agentFiles);
-  }, [setAgentText, setAgentFilesRaw]);
+  }, []);
   useEffect(() => {
     const previous = draftKeyRef.current;
     if (previous === draftKey) return;
@@ -505,7 +502,7 @@ function StudioFull() {
     // sessionInput 每次渲染都是新对象：按它的各字段写。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [promptText, promptAssetSourceTitle, referenceImages, referenceVideos, referenceAudios,
-    videoFrames, mjRefs, videoSeed, composer.text, composer.files]);
+    videoFrames, mjRefs, videoSeed]);
 
   // ---- 覆盖输入：直接覆盖，输入壳上方给 8 秒「已替换当前输入 · 撤销」（悬停暂停）。 ----
   function snapshotIfFilled(): EditorSnapshot | null {
@@ -706,7 +703,7 @@ function StudioFull() {
   // 每个导入的 File 记住它的来源路径 —— 去重判据是 File 身份而不是文件名：
   // 不同 job 的输出常同名（v1.png / v2.png）。删掉后 File 不在数组里，同一张图可以再导。
   const editRefSource = useRef(new WeakMap<File, string>());
-  const { mode: inputMode, files: agentFiles, setFiles: setAgentFiles } = composer;
+  const inputMode = composer.mode;
   const handleEditAsReference = useCallback(async (path: string) => {
     const target: 'stack' | 'frame' | 'mj' = inputMode === 'agent' ? 'stack' : kind === 'video'
       ? (videoMode === 'omni' ? 'stack' : 'frame')
@@ -717,7 +714,7 @@ function StudioFull() {
     if (target === 'frame' && (videoCaps?.maxFrames ?? 2) < 1) return;
     const sourceOf = (f: File | null) => (f ? editRefSource.current.get(f) : undefined);
     const already = target === 'stack'
-      ? (inputMode === 'agent' ? agentFiles : referenceImages).some((f) => sourceOf(f) === path)
+      ? referenceImages.some((f) => sourceOf(f) === path)
       : target === 'frame'
         ? sourceOf(videoFrames.first) === path
         : mjRefs.image.some((f) => sourceOf(f) === path);
@@ -730,7 +727,8 @@ function StudioFull() {
       if (requestSequence !== reEditSequence.current) return;
       editRefSource.current.set(file, path);
       if (inputMode === 'agent') {
-        if (file.type.startsWith('image/')) setAgentFiles(prev => [...prev, file].slice(0, 16));
+        if (!file.type.startsWith('image/')) return;
+        setReferenceImages(prev => [...prev, file].slice(0, 16));
       } else if (target === 'frame') {
         setVideoFrames((prev) => ({ ...prev, first: file }));
       } else if (target === 'mj') {
@@ -742,7 +740,7 @@ function StudioFull() {
     } catch (e) {
       console.warn('[studio] 参考图导入失败（源文件取不到）', path, e);
     }
-  }, [inputMode, agentFiles, setAgentFiles, kind, videoMode, model, videoCaps?.maxFrames, videoFrames.first, mjRefs.image, referenceImages]);
+  }, [inputMode, kind, videoMode, model, videoCaps?.maxFrames, videoFrames.first, mjRefs.image, referenceImages]);
 
   // 首页作品深链（/studio?job=<id>）：目标轮出现在历史里后滚动定位（居中），一次性消费。
   useEffect(() => {
@@ -1658,7 +1656,7 @@ function StudioFull() {
             }}
             onPickSuggestion={text => {
               composer.switchMode('agent');
-              composer.setText(text);
+              setPromptText(text);
               setClickPinned(true);
               composer.editor.current?.focus();
             }} />}
@@ -1727,9 +1725,11 @@ function StudioFull() {
         </div>
       </div>
       {/* col-reverse：浏览器原生钉底，scrollTop 0 即底部；rounds 反转后最新一轮落在视觉底部。
-          pt 让出查询条空间，pb 预留输入壳实际高度（bottom-4 + 48px 间距），最后一轮不被浮层压住。 */}
-      <div
+          pt 让出查询条空间，pb 预留输入壳实际高度（bottom-4 + 48px 间距），最后一轮不被浮层压住。
+          layoutScroll：让 Motion 扣除容器滚动偏移，避免内部 ResultFrame 把滚动误判成元素位移。 */}
+      <motion.div
         ref={scrollRef}
+        layoutScroll
         onScroll={handleHistoryScroll}
         data-studio-history-scroll
         data-testid="studio-history-scroll"
@@ -1744,7 +1744,7 @@ function StudioFull() {
           ? <p className="my-auto text-center font-display text-display italic text-foreground/70">今天想一起创作什么？</p>
           : visibleRounds.length ? renderRounds(visibleRounds)
             : <FilteredEmpty />}
-      </div>
+      </motion.div>
       {/* 浮层输入：wrapper 不收事件，两侧视觉与交互都穿透到历史区；壳本体在 PromptInput 内
           pointer-events-auto。 */}
       <div ref={dockRef} className="pointer-events-none absolute inset-x-0 bottom-4 px-3 sm:px-6">
@@ -1972,7 +1972,7 @@ function StudioFull() {
                 texts.push(await (await item.read()).text());
                 added++;
               } else if (composer.mode === 'agent') {
-                if (item.kind !== 'image' || composer.files.length + agentImages.length >= 16) continue;
+                if (item.kind !== 'image' || referenceSlots.current.referenceImages.length + agentImages.length >= 16) continue;
                 agentImages.push(await item.read());
                 added++;
               } else {
@@ -1984,11 +1984,13 @@ function StudioFull() {
                 if (addReferenceFile(file, file.type, file.name)) added++;
               }
             }
-            if (agentImages.length) composer.setFiles(current => [...current, ...agentImages].slice(0, 16));
+            if (agentImages.length) {
+              setReferenceImages(current => [...current, ...agentImages].slice(0, 16));
+              setClickPinned(true);
+            }
             if (texts.length) {
-              const append = (current: string) => [current, ...texts].filter(Boolean).join('\n');
-              if (composer.mode === 'agent') composer.setText(append);
-              else { setPromptText(append); setClickPinned(true); }
+              setPromptText(current => [current, ...texts].filter(Boolean).join('\n'));
+              setClickPinned(true);
             }
             if (added < items.length) setAssetNotice(`只加入了 ${added} ${items.every(item => item.kind === 'image') ? '张' : '项'}`);
           }}
@@ -2125,7 +2127,7 @@ function StudioFull() {
   function mediaReferenceRoute(mime: string, empty = false): ReturnType<typeof routeStudioMediaAsset> {
     if (composer.mode === 'agent') {
       if (!mime.startsWith('image/')) return { notice: '只支持图片参考' } as const;
-      if (!empty && composer.files.length >= 16) return { notice: '参考图已满' } as const;
+      if (!empty && referenceSlots.current.referenceImages.length >= 16) return { notice: '参考图已满' } as const;
       return { target: 'images' } as const;
     }
     const slots = referenceSlots.current;
@@ -2142,7 +2144,10 @@ function StudioFull() {
 
   function addReferenceFile(file: File, mime: string, title: string) {
     if (composer.mode === 'agent') {
-      if (mime.startsWith('image/')) composer.setFiles(current => [...current, file].slice(0, 16));
+      if (mime.startsWith('image/')) {
+        setReferenceImages(current => [...current, file].slice(0, 16));
+        setClickPinned(true);
+      }
       return;
     }
     const slots = referenceSlots.current;
@@ -2209,13 +2214,6 @@ function StudioFull() {
   // 「使用提示词」只填正文（与提示词资产一致），不换模型、参数和参考。
   function usePrompt(config: RoundConfig) {
     setClickPinned(true);
-    if (composer.mode === 'agent') {
-      const filled = composer.text.trim() || composer.files.length > 0;
-      const before = filled ? editorRef.current : null;
-      composer.setText(config.prompt);
-      offerUndo(before);
-      return;
-    }
     const before = snapshotIfFilled();
     setPromptText(config.prompt);
     sourceTitleFile.current = null;

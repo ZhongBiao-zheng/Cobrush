@@ -353,7 +353,7 @@ export function AssetItemList({ pages, position, onReference, onScrollTop, onCan
   }
 
   return <div className="relative flex min-h-0 flex-1 flex-col">
-    <div ref={list} tabIndex={0} role="region" aria-label={library ? '素材' : '生成历史'} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-16 rounded-b-xl outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+    <motion.div ref={list} layoutScroll tabIndex={0} role="region" aria-label={library ? '素材' : '生成历史'} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-16 rounded-b-xl outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
       onScroll={event => {
         const el = event.currentTarget;
         if (!restore.current) onScrollTop(el.scrollTop);
@@ -386,7 +386,7 @@ export function AssetItemList({ pages, position, onReference, onScrollTop, onCan
       {loading && <div className="delayed-reveal my-4 flex justify-center"><LoadingIcon aria-label="加载中" className="animate-spin text-muted-foreground" /></div>}
       {error && <div role="alert" className="p-3 text-sm">{error}<Button variant="ghost" size="icon" aria-label="重试" onClick={() => void more().catch(() => {})}><RetryIcon /></Button></div>}
       {!loading && !error && !items.length && <p className="py-8 text-center text-sm text-muted-foreground">{library ? '还没有素材' : position.kind !== 'all' || position.q.trim() ? '没有匹配的记录' : '还没有生成记录'}</p>}
-    </div>
+    </motion.div>
     <AnimatePresence>{selection.size > 0 && <motion.div
       className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center"
       initial={{ opacity: 0, y: prefersReducedMotion() ? 0 : 8 }} animate={{ opacity: 1, y: 0 }}

@@ -1091,4 +1091,27 @@ describe('RoundList audio', () => {
     expect(expectedDurationMs('audio', undefined, 'separate')).toBe(60_000);
     expect(expectedDurationMs('audio', undefined, 'dub')).toBe(600_000);
   });
+
+  it('纯图片轮次不建立视口 IntersectionObserver，避免滚动时频繁重渲染', () => {
+    const observed: Element[] = [];
+    class SpyIntersectionObserver implements IntersectionObserver {
+      readonly root = null;
+      readonly rootMargin = '600px 0px';
+      readonly thresholds = [0];
+      disconnect() {}
+      observe(target: Element) { observed.push(target); }
+      takeRecords() { return []; }
+      unobserve() {}
+    }
+    vi.stubGlobal('IntersectionObserver', SpyIntersectionObserver);
+    const imageRound: RoundState = {
+      kind: 'done',
+      jobId: 'job-img-only',
+      submittedAt: new Date().toISOString(),
+      imagePaths: ['/data/studio/job-img-only/v1.png'],
+      config: { prompt: '红苹果', model: 'gpt-image-2', kind: 'image', referenceImages: [] },
+    };
+    render(<RoundList rounds={[imageRound]} />);
+    expect(observed).toHaveLength(0);
+  });
 });

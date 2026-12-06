@@ -76,12 +76,14 @@ export function AssetMasonry<T>({ items, itemKey, ratio, children, compact = fal
   children: (item: T) => ReactNode;
 }) {
   const [left, right] = useStableColumns(items, itemKey, ratio, layoutKey);
+  const leftDep = left.map(itemKey).join('\0');
+  const rightDep = right.map(itemKey).join('\0');
   return <div className={compact ? 'grid grid-cols-2 items-start gap-1' : 'grid grid-cols-2 items-start gap-2'}>
     <div className={compact ? 'min-w-0 space-y-1' : 'min-w-0 space-y-2'}>
-      {left.map(item => <motion.div key={itemKey(item)} layout="position" transition={CARD_SHIFT}>{children(item)}</motion.div>)}
+      {left.map(item => <motion.div key={itemKey(item)} layout="position" layoutDependency={leftDep} transition={CARD_SHIFT}>{children(item)}</motion.div>)}
     </div>
     <div className={compact ? 'min-w-0 space-y-1' : 'min-w-0 space-y-2'}>
-      {right.map(item => <motion.div key={itemKey(item)} layout="position" transition={CARD_SHIFT}>{children(item)}</motion.div>)}
+      {right.map(item => <motion.div key={itemKey(item)} layout="position" layoutDependency={rightDep} transition={CARD_SHIFT}>{children(item)}</motion.div>)}
     </div>
   </div>;
 }

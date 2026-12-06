@@ -70,8 +70,6 @@ export interface StudioSessionInput {
   referenceAudios: File[];
   videoFrames: FrameSlots;
   mjRefs: MjRefSlots;
-  agentText: string;
-  agentFiles: File[];
 }
 
 /** 还没建会话的「新对话」用这个键存草稿。 */
@@ -98,8 +96,7 @@ export function deleteSessionInput(key: string): void {
  * 由用户选。已经生成过的输入不算——它在记录里，重新编辑就能取回。
  */
 type TrackedInput = Pick<StudioSessionInput,
-  'promptText' | 'referenceImages' | 'referenceVideos' | 'referenceAudios' | 'videoFrames' | 'mjRefs'>
-  & Partial<Pick<StudioSessionInput, 'agentText' | 'agentFiles'>>;
+  'promptText' | 'referenceImages' | 'referenceVideos' | 'referenceAudios' | 'videoFrames' | 'mjRefs'>;
 const submittedInputs = new Map<string, TrackedInput>();
 
 /** 这段对话的输入刚提交成功：之后没改动就不算未保存。 */
@@ -112,18 +109,17 @@ function inputFiles(input: TrackedInput): (File | null)[] {
   return [
     ...input.referenceImages, ...input.referenceVideos, ...input.referenceAudios,
     input.videoFrames.first, input.videoFrames.last, ...Object.values(input.mjRefs).flat(),
-    ...(input.agentFiles ?? []),
   ];
 }
 
 function hasInput(input: TrackedInput): boolean {
-  return Boolean(input.promptText.trim() || input.agentText?.trim() || inputFiles(input).some(Boolean));
+  return Boolean(input.promptText.trim() || inputFiles(input).some(Boolean));
 }
 
 function sameInput(a: TrackedInput, b: TrackedInput): boolean {
   const filesA = inputFiles(a);
   const filesB = inputFiles(b);
-  return a.promptText === b.promptText && (a.agentText ?? '') === (b.agentText ?? '')
+  return a.promptText === b.promptText
     && filesA.length === filesB.length && filesA.every((file, index) => file === filesB[index]);
 }
 
