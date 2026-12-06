@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import time
 from http.cookies import CookieError
 
 import httpx
@@ -20,6 +21,11 @@ from viewer_server.connection_auth import ConnectionError
 lan_ws = APIRouter()
 local_ws = APIRouter()
 MAX_MESSAGE = 2 * 1024 * 1024
+_READ_AUTH_WINDOW = 0.4
+_ACTIVITY_KINDS = frozenset({
+    "dragging", "resizing", "connecting", "editing_text", "editing_draft",
+    "annotating", "inpainting", "outpainting", "generating",
+})
 
 
 def _decode(raw: str):
@@ -47,6 +53,13 @@ async def _session_tasks(*awaitables):
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
+def _valid_point(point):
+    return isinstance(point, dict) and set(point) == {"x", "y"} and all(
+        type(v) in (int, float) and abs(v) <= 1_000_000 and math.isfinite(v)
+        for v in point.values()
+    )
+
+
 def _presence(data):
     selected = data.get("selected_node_ids", [])
     positions = data.get("positions", {})
@@ -56,21 +69,51 @@ def _presence(data):
         if not isinstance(node_id, str) or len(node_id) > 120:
             raise ValueError("选区节点不合法")
     for point in positions.values():
-        if not isinstance(point, dict) or set(point) != {"x", "y"} or not all(
-            type(v) in (int, float) and math.isfinite(v) and abs(v) <= 1_000_000 for v in point.values()
-        ):
+        if not _valid_point(point):
             raise ValueError("选区坐标不合法")
-    return selected, positions
+    cursor = data.get("cursor")
+    if cursor is not None and not _valid_point(cursor):
+        raise ValueError("游标坐标不合法")
+    activity = data.get("activity")
+    if activity is not None:
+        if not isinstance(activity, dict) or activity.keys() - {"kind", "node_id", "label"}:
+            raise ValueError("协作状态不合法")
+        kind, node_id, label = activity.get("kind"), activity.get("node_id"), activity.get("label")
+        if not isinstance(kind, str) or kind not in _ACTIVITY_KINDS:
+            raise ValueError("协作状态不合法")
+        activity = {"kind": kind}
+        if node_id is not None:
+            if not isinstance(node_id, str) or not 1 <= len(node_id) <= 120:
+                raise ValueError("协作状态不合法")
+            activity["node_id"] = node_id
+        if label is not None:
+            if not isinstance(label, str) or not 1 <= len(label.strip()) <= 24:
+                raise ValueError("协作状态不合法")
+            activity["label"] = label.strip()
+    return selected, positions, cursor, activity
 
 
 async def _room_socket(ws, project_id, member, authorize):
     room = collab_room.join(project_id, member)
     try:
+        last_read_auth = 0.0
+
         def snapshot():
+            nonlocal last_read_auth
             authorize(False)
             entry = collab_access.share_entry(project_id)
             with room.lock:
-                return room.refresh(), room.locked_node_ids, entry
+                document = room.refresh()
+                last_read_auth = time.monotonic()
+                return document, room.locked_node_ids, entry
+
+        async def check_read(*, presence):
+            nonlocal last_read_auth
+            if presence and time.monotonic() - last_read_auth < _READ_AUTH_WINDOW:
+                return
+            await asyncio.to_thread(authorize, False)
+            last_read_auth = time.monotonic()
+
         document, locked, entry = await asyncio.to_thread(snapshot)
         await ws.send_json({"type": "hello_snapshot", "document": document, "revision": document["revision"],
                             "locked_node_ids": locked, "client_id": member.client_id, "members": room.list_members(), "mode": entry.mode,
@@ -91,16 +134,16 @@ async def _room_socket(ws, project_id, member, authorize):
                         member.offer({"type": "op_rejected", "op_id": op.get("op_id") if isinstance(op, dict) else None,
                                       "detail": message})
                 elif event_type == "presence_update":
-                    await asyncio.to_thread(authorize, False)
+                    await check_read(presence=True)
                     room.update_presence(member, *_presence(data))
                 elif event_type != "ping":
                     raise ValueError("未知协作事件")
 
         async def send():
             while True:
-                event = await member.queue.get()
+                event = await member.next_event()
                 if event["type"] != "room_closed":
-                    await asyncio.to_thread(authorize, False)
+                    await check_read(presence=event["type"] == "presence_state")
                 await ws.send_json(event)
                 if event["type"] == "room_closed":
                     return

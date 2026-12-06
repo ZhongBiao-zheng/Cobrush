@@ -4,8 +4,8 @@ import type { CanvasDocument, CanvasImageNode } from '@/schema/canvas';
 import { ReactFlowProvider } from '@xyflow/react';
 import { SharedCanvasView } from './SharedCanvasView';
 import { remoteCanvasTransport } from './canvasTransport';
-import { RoomPresence } from './RoomPresence';
-import { useCollabRoom } from './useCollabRoom';
+import { RoomPresence, RoomPresenceOverlay, focusPointForMember } from './RoomPresence';
+import { useCollabRoom, type RoomMember } from './useCollabRoom';
 
 const doc: CanvasDocument = {
   schema_version:2,revision:2,project_id:'p',updated_at:'now',nodes:[],connections:[],content_versions:{},
@@ -56,6 +56,14 @@ it('lists all online members while limiting the visible avatar row to four',()=>
   expect(screen.getByText('+2')).toBeTruthy();
 });
 
+it('falls back to role label when owner display_name is blank', () => {
+  render(<RoomPresence members={[{
+    client_id: 'owner-1', display_name: '  ', color_index: 0, role: 'owner', selected_node_ids: [], positions: {},
+  }]}/>);
+  expect(screen.getByLabelText('在线成员：房主')).toBeTruthy();
+  expect(screen.getByText('房')).toBeTruthy();
+});
+
 it('shows editing controls only while the host authorizes edits and stays connected',async()=>{
   const image = (id:string):CanvasImageNode => ({
     id,type:'image',title:id,position:{x:0,y:0},z_index:0,
@@ -91,5 +99,113 @@ it('shows editing controls only while the host authorizes edits and stays connec
   act(()=>ws.close());
   expect(screen.getByRole('button',{name:'上传素材'})).toBeDisabled();
   expect(screen.getByRole('button',{name:'返回共享画布'})).toBeEnabled();
+  unmount();
+});
+
+it('merges partial presence updates and throttles pointer broadcasts cleanly', () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('WebSocket', TestSocket);
+  const { result, unmount } = renderHook(() => useCollabRoom('/api/collab/test/ws'));
+  const ws = TestSocket.sockets[0];
+  act(() => {
+    ws.onopen?.();
+    ws.message({ type: 'hello_snapshot', mode: 'edit', document: doc, members: [], client_id: 'me', allow_borrow_provider: false });
+  });
+  ws.send.mockClear();
+
+  act(() => {
+    result.current.updatePresence({ selected_node_ids: ['n1'] });
+    result.current.updatePresence({ cursor: { x: 120, y: 80 } });
+    result.current.updatePresence({ activity: { kind: 'editing_text', node_id: 'n1' } });
+    vi.advanceTimersByTime(60);
+  });
+
+  const presenceFrames = ws.send.mock.calls
+    .map(([raw]) => JSON.parse(raw))
+    .filter(frame => frame.type === 'presence_update');
+  expect(presenceFrames).toHaveLength(1);
+  expect(presenceFrames[0]).toMatchObject({
+    selected_node_ids: ['n1'],
+    cursor: { x: 120, y: 80 },
+    activity: { kind: 'editing_text', node_id: 'n1' },
+  });
+  unmount();
+});
+
+it('renders semantic telepointers, suppresses duplicate node badge near cursor, shows AI pill and fades idle cursors', () => {
+  vi.useFakeTimers();
+  const node: CanvasImageNode = {
+    id: 'n1',
+    type: 'image',
+    title: '草图',
+    position: { x: 100, y: 100 },
+    size: { width: 200, height: 200 },
+    z_index: 0,
+    collab_run: {
+      run_id: 'run-1',
+      source_node_id: 'src-1',
+      model: 'gpt-image-2',
+      status: 'pending',
+      mode: 'image',
+      execution_mode: 'guest',
+      initiated_by: 'Maya',
+      started_at: '2026-12-06T00:00:00Z',
+    },
+    data: { current_version_id: null, active_run_id: null, generation_draft: null, display: { fit: 'contain', free_resize: false } },
+  };
+  const graph: CanvasDocument = { ...doc, nodes: [node] };
+  const nearMember: RoomMember = {
+    client_id: 'g1',
+    display_name: 'Maya',
+    color_index: 0,
+    role: 'guest',
+    selected_node_ids: ['n1'],
+    positions: {},
+    cursor: { x: 150, y: 150 },
+    activity: { kind: 'editing_text', node_id: 'n1' },
+  };
+  const farMember: RoomMember = {
+    client_id: 'g2',
+    display_name: 'Henry',
+    color_index: 1,
+    role: 'guest',
+    selected_node_ids: ['n1'],
+    positions: {},
+    cursor: { x: 900, y: 900 },
+    activity: null,
+  };
+
+  const { rerender, unmount } = render(
+    <ReactFlowProvider>
+      <RoomPresenceOverlay members={[nearMember, farMember]} document={graph} />
+    </ReactFlowProvider>,
+  );
+
+  // 指针胶囊包含姓名与操作语义；指针在节点附近时不重复画节点角标
+  expect(screen.getByTestId('remote-cursor-g1')).toHaveTextContent('Maya · 编辑文本');
+  expect(screen.queryByTestId('remote-selection-badge-g1-n1')).not.toBeInTheDocument();
+  // 指针远离节点时，节点角标正常显示
+  expect(screen.getByTestId('remote-cursor-g2')).toHaveTextContent('Henry');
+  expect(screen.getByTestId('remote-selection-badge-g2-n1')).toHaveTextContent('Henry');
+  // 节点有进行中的 collab_run 时显示 AI 胶囊
+  expect(screen.getByTestId('room-ai-presence-n1')).toHaveTextContent('AI · 生成中');
+  expect(screen.getByTestId('room-ai-presence-n1')).toHaveTextContent('Maya');
+
+  // 超过 6s 无操作时，无 activity 的指针淡出，有 activity 的保持常亮
+  act(() => { vi.advanceTimersByTime(7000); });
+  expect(screen.getByTestId('remote-cursor-g2')).toHaveAttribute('data-idle', 'true');
+  expect(screen.getByTestId('remote-cursor-g1')).toHaveAttribute('data-idle', 'false');
+
+  // 点击在线成员头像可定位到其他成员（优先游标，其次选中节点中心）
+  const onFocus = vi.fn();
+  rerender(
+    <ReactFlowProvider>
+      <RoomPresence members={[nearMember, farMember]} selfClientId="g1" onFocusMember={onFocus} />
+    </ReactFlowProvider>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: '定位到 Henry' }));
+  expect(onFocus).toHaveBeenCalledWith(farMember);
+  expect(focusPointForMember(nearMember, graph)).toEqual({ x: 150, y: 150 });
+  expect(focusPointForMember({ ...nearMember, cursor: null }, graph)).toEqual({ x: 200, y: 200 });
   unmount();
 });

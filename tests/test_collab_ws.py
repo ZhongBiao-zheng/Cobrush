@@ -1,3 +1,4 @@
+import asyncio
 import io
 
 import pytest
@@ -8,6 +9,8 @@ from starlette.websockets import WebSocketDisconnect
 from character_workflow.lib import collab_config as config
 from character_workflow.lib.canvas_projects import create_canvas_project, read_canvas_document
 from viewer_server.collab_app import create_collab_app
+from viewer_server.collab_room import Member
+from viewer_server.collab_ws import _presence
 
 
 def event(socket, expected):
@@ -23,6 +26,80 @@ def token(client, base, name, proof=None):
     res = client.post(base + "/auth", json=payload)
     assert res.status_code == 200
     return res.json()
+
+
+def test_presence_cursor_and_activity_reach_peers_and_new_joiners():
+    project_id = create_canvas_project("共享画布").project_id
+    base = f"/collab/v1/projects/{project_id}"
+    config.enable_share(project_id, config.ShareSettings())
+    with TestClient(create_collab_app(), base_url="http://127.0.0.1",
+                    client=("127.0.0.1", 4321)) as client:
+        def connect(identity):
+            return client.websocket_connect("ws://127.0.0.1" + base + "/ws",
+                                            headers={"Authorization": "Bearer " + identity["collab_token"]})
+
+        author = token(client, base, "Kai")
+        with connect(author) as one, connect(token(client, base, "Lou")) as two:
+            event(one, "hello_snapshot")
+            initial = event(two, "hello_snapshot")
+            assert all(type(row["updated_at"]) in (int, float) for row in initial["members"])
+            event(two, "presence_state")
+
+            cursor = {"x": -15.5, "y": 120}
+            activity = {"kind": "dragging", "node_id": "node", "label": "移动"}
+            one.send_json({"type": "presence_update", "cursor": cursor,
+                           "activity": {**activity, "label": "  移动  "}})
+            presence = event(two, "presence_state")
+            with connect(token(client, base, "Mia")) as three:
+                snapshot = event(three, "hello_snapshot")
+                for message in (presence, snapshot):
+                    row = next(m for m in message["members"] if m["client_id"] == author["client_id"])
+                    assert row["cursor"] == cursor
+                    assert row["activity"] == activity
+                    assert type(row["updated_at"]) in (int, float)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("cursor", {"x": float("nan"), "y": 0}),
+    ("cursor", {"x": 0, "y": -1_000_001}),
+    ("cursor", {"x": 0}),
+    ("activity", {"kind": "unknown"}),
+    ("activity", {"kind": "dragging", "node_id": "n" * 121}),
+    ("activity", {"kind": "editing_draft", "label": "字" * 25}),
+    ("activity", {"kind": "annotating", "label": "   "}),
+])
+def test_invalid_presence_raises_and_closes_socket(field, value):
+    frame = {"type": "presence_update", field: value}
+    with pytest.raises(ValueError, match="游标坐标不合法" if field == "cursor" else "协作状态不合法"):
+        _presence(frame)
+
+    project_id = create_canvas_project("共享画布").project_id
+    base = f"/collab/v1/projects/{project_id}"
+    config.enable_share(project_id, config.ShareSettings())
+    with TestClient(create_collab_app(), base_url="http://127.0.0.1",
+                    client=("127.0.0.1", 4321)) as client:
+        headers = {"Authorization": "Bearer " + token(client, base, "Kai")["collab_token"]}
+        with client.websocket_connect("ws://127.0.0.1" + base + "/ws", headers=headers) as socket:
+            event(socket, "hello_snapshot")
+            socket.send_json(frame)
+            event(socket, "room_closed")
+            with pytest.raises(WebSocketDisconnect) as closed:
+                socket.receive_json()
+            assert closed.value.code == 1008
+
+
+async def test_presence_burst_preserves_reliable_events_and_only_latest_presence():
+    member = Member("guest", "Kai", False, asyncio.get_running_loop())
+    for i in range(200):
+        member.offer_presence({"type": "presence_state", "seq": i})
+        if i % 40 == 0:
+            member.offer({"type": "op_applied", "revision": i // 40 + 1})
+
+    for revision in range(1, 6):
+        assert await asyncio.wait_for(member.next_event(), 1) == {"type": "op_applied", "revision": revision}
+    assert await asyncio.wait_for(member.next_event(), 1) == {"type": "presence_state", "seq": 199}
+    assert member.pending_presence is None
+    assert member.queue.empty()
 
 
 def test_guest_room_presence_operations_upload_and_immediate_revocation():
@@ -43,7 +120,10 @@ def test_guest_room_presence_operations_upload_and_immediate_revocation():
             one.send_json({"type": "presence_update", "selected_node_ids": ["selected"]})
             while True:
                 presence = event(two, "presence_state")
-                if any(row["selected_node_ids"] == ["selected"] for row in presence["members"]):
+                row = next(m for m in presence["members"] if m["client_id"] == first["client_id"])
+                if row["selected_node_ids"] == ["selected"]:
+                    assert row["cursor"] is None
+                    assert row["activity"] is None
                     break
             op = {"kind": "node_add", "base_revision": initial["revision"], "op_id": "abc",
                   "node": {"id": "fresh-node", "title": "文字", "position": {"x": 1, "y": 2},

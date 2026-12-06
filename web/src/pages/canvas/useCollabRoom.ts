@@ -4,10 +4,43 @@ import { notify } from '@/lib/notify';
 import type { CanvasConnection, CanvasDocument, CanvasNode, CanvasPoint, JsonValue } from '@/schema/canvas';
 import type { CollabMode } from '@/schema/collab';
 
-export interface RoomMember {
-  client_id: string; display_name: string; color_index: number; role: 'owner' | 'guest';
-  selected_node_ids: string[]; positions: Record<string, CanvasPoint>;
+export type RoomActivityKind =
+  | 'dragging'
+  | 'resizing'
+  | 'connecting'
+  | 'editing_text'
+  | 'editing_draft'
+  | 'annotating'
+  | 'inpainting'
+  | 'outpainting'
+  | 'generating';
+
+export interface RoomActivity {
+  kind: RoomActivityKind;
+  node_id?: string;
+  label?: string;
 }
+
+export interface RoomMember {
+  client_id: string;
+  display_name: string;
+  color_index: number;
+  role: 'owner' | 'guest';
+  selected_node_ids: string[];
+  positions: Record<string, CanvasPoint>;
+  cursor?: CanvasPoint | null;
+  activity?: RoomActivity | null;
+  updated_at?: number | null;
+}
+
+export interface PresencePatch {
+  selected_node_ids?: string[];
+  positions?: Record<string, CanvasPoint>;
+  cursor?: CanvasPoint | null;
+  activity?: RoomActivity | null;
+}
+
+const PRESENCE_THROTTLE_MS = 50;
 
 interface DocumentDelta {
   nodes: CanvasNode[]; removed_nodes: string[]; connections: CanvasConnection[]; removed_connections: string[];
@@ -91,12 +124,18 @@ export function useCollabRoom(path: string | null, onRevision?: (revision:number
   const pending = useRef(new Map<string, PendingOp>());
   /** 已确认的 op_id → revision：迟到回执与幂等重试的回执只进一次撤销栈，重试直接拿已有结果。 */
   const confirmed = useRef(new Map<string, number>());
-  const presence = useRef({selected_node_ids:[] as string[], positions:{} as Record<string, CanvasPoint>});
+  const presence = useRef<{
+    selected_node_ids: string[];
+    positions: Record<string, CanvasPoint>;
+    cursor: CanvasPoint | null;
+    activity: RoomActivity | null;
+  }>({ selected_node_ids: [], positions: {}, cursor: null, activity: null });
   const presenceTimer = useRef<number>();
   const onUpdate = useRef(onRevision);
   onUpdate.current = onRevision;
 
   useEffect(() => {
+    presence.current = { ...presence.current, positions: {}, cursor: null, activity: null };
     if (!path) { setConnected(false); setMembers([]); setDocument(null); setClosed(''); setReconnecting(false); return; }
     let active = true;
     let retry: number;
@@ -238,13 +277,20 @@ export function useCollabRoom(path: string | null, onRevision?: (revision:number
       if (entry && !submit({kind:'restore', undo_of:entry.opId}, undefined, stack, entry)) history.current[stack].push(entry);
     } catch (error) { notify.info((error as Error).message); }
   };
-  const updatePresence = useCallback((selected: string[], positions: Record<string, CanvasPoint> = {}) => {
-    presence.current = {selected_node_ids:selected, positions};
+  const updatePresence = useCallback((patch: PresencePatch) => {
+    const next = { ...presence.current };
+    if (patch.selected_node_ids !== undefined) next.selected_node_ids = patch.selected_node_ids;
+    if (patch.positions !== undefined) next.positions = patch.positions;
+    if (patch.cursor !== undefined) next.cursor = patch.cursor;
+    if (patch.activity !== undefined) next.activity = patch.activity;
+    presence.current = next;
     if (presenceTimer.current !== undefined) return;
     presenceTimer.current = window.setTimeout(() => {
       presenceTimer.current = undefined;
-      if (ws.current?.readyState === WebSocket.OPEN) ws.current.send(JSON.stringify({type:'presence_update',...presence.current}));
-    }, 80);
+      if (ws.current?.readyState === WebSocket.OPEN) {
+        ws.current.send(JSON.stringify({ type: 'presence_update', ...presence.current }));
+      }
+    }, PRESENCE_THROTTLE_MS);
   }, []);
   function recordCommand(result:{op_id:string; revision:number; touched_node_ids:string[]}) {
     history.current.applied({opId:result.op_id,revision:result.revision,touched:result.touched_node_ids},null);

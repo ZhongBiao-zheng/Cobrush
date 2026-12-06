@@ -9,7 +9,7 @@ import { errorText } from '@/lib/errorText';
 import { notify } from '@/lib/notify';
 import type { CanvasContentVersion, CanvasDocument, CanvasGenerationDraft, CanvasNode, CanvasTextVersion } from '@/schema/canvas';
 import { createCanvasGenerationDraft } from '../canvasEditorModel';
-import type { CollabRoom } from './useCollabRoom';
+import type { CollabRoom, RoomActivity } from './useCollabRoom';
 
 /** 房主开放借用的模型（`borrowable-models`）。 */
 export interface BorrowableModel {
@@ -19,6 +19,8 @@ export interface BorrowableModel {
 
 /** 访客改共享草稿的节流：连续输入合成一次操作。 */
 const DRAFT_DEBOUNCE_MS = 400;
+/** 文本/草稿输入停止后自动收起「编辑中」在场态的延迟。 */
+const EDIT_ACTIVITY_IDLE_MS = 2500;
 const GENERATED_NODE_TYPES = new Set(['image', 'video', 'audio', 'text']);
 const noop = () => {};
 const asyncNoop = async () => {};
@@ -91,7 +93,7 @@ export function useSharedNodeContext({
   consumeResultStackEntrance?: CanvasNodeContextValue['consumeResultStackEntrance'];
   onResize: (id: string, layout: {position: CanvasNode['position']; size: NonNullable<CanvasNode['size']>} | null) => void;
 }) {
-  const {submit, submitAndWait, allowBorrow} = room;
+  const {submit, submitAndWait, allowBorrow, updatePresence} = room;
   const base = remoteProjectPath(peerKey, projectId);
   const channelsKey = 'shared-channels:' + JSON.stringify([peerKey, projectId]);
   const [mine, setMine] = useState<KeyView[]>([]);
@@ -105,6 +107,15 @@ export function useSharedNodeContext({
   const latest = useRef({doc, drafts, texts});
   latest.current.doc = doc;
   const timers = useRef(new Map<string, number>());
+  const activityTimer = useRef<number>();
+  const pulseActivity = useCallback((activity: RoomActivity) => {
+    updatePresence({ activity });
+    window.clearTimeout(activityTimer.current);
+    activityTimer.current = window.setTimeout(() => {
+      activityTimer.current = undefined;
+      updatePresence({ activity: null });
+    }, EDIT_ACTIVITY_IDLE_MS);
+  }, [updatePresence]);
   /** 节点 → 回传文档追上这个版本号后清掉本机覆盖（0 = 被拒，下次回传就清）。 */
   const confirmedAt = useRef(new Map<string, number>());
 
@@ -124,7 +135,10 @@ export function useSharedNodeContext({
   }, [base, allowBorrow]);
   useEffect(() => {
     const pending = timers.current;
-    return () => { for (const timer of pending.values()) window.clearTimeout(timer); };
+    return () => {
+      for (const timer of pending.values()) window.clearTimeout(timer);
+      window.clearTimeout(activityTimer.current);
+    };
   }, []);
 
   const host = useMemo(() => hostProviders(borrowable, owner), [borrowable, owner]);
@@ -248,18 +262,20 @@ export function useSharedNodeContext({
       if (draft.alias && draft.alias !== previous?.alias) rememberChannel(id, draft.alias);
       if (JSON.stringify(publicDraft(draft)) !== JSON.stringify(previous ? publicDraft(previous) : null)) {
         setOverlay('drafts', id, draft);
+        pulseActivity({ kind: 'editing_draft', node_id: id });
         schedule(id, sendDraft);
       }
     }
     if (Object.keys(data).length) patch.data = data;
     if (Object.keys(patch).length) submit({kind: 'node_update', node_id: id, patch});
-  }, [editable, viewNode, rememberChannel, setOverlay, schedule, sendDraft, submit]);
+  }, [editable, viewNode, rememberChannel, setOverlay, pulseActivity, schedule, sendDraft, submit]);
 
   const updateText = useCallback((id: string, text: string) => {
     if (!editable) return;
     setOverlay('texts', id, text);
+    pulseActivity({ kind: 'editing_text', node_id: id });
     schedule(id, id => void sendText(id));
-  }, [editable, setOverlay, schedule, sendText]);
+  }, [editable, setOverlay, pulseActivity, schedule, sendText]);
 
   const submitRun = useCallback(async (id: string) => {
     const original = latest.current.doc?.nodes.find(node => node.id === id);
@@ -273,6 +289,7 @@ export function useSharedNodeContext({
     if (!draft?.alias || !draft.model) { notify.error('请选择生成模型'); return; }
     const borrowed = host.channels.get(draft.alias);
     setSubmitting(set => new Set(set).add(id));
+    updatePresence({ activity: { kind: 'generating', node_id: id } });
     try {
       await submitSharedRun(base, 'shared-generation:' + JSON.stringify([peerKey, projectId, id]), {
         source: borrowed ? 'borrowed' : 'local', channel: borrowed ?? draft.alias, model: draft.model,
@@ -283,8 +300,9 @@ export function useSharedNodeContext({
       notify.error(errorText(reason));
     } finally {
       setSubmitting(set => { const next = new Set(set); next.delete(id); return next; });
+      updatePresence({ activity: null });
     }
-  }, [base, peerKey, projectId, host.channels, viewNode, sendDraft]);
+  }, [base, peerKey, projectId, host.channels, viewNode, sendDraft, updatePresence]);
 
   const submittingNodeIds = useMemo<ReadonlySet<string>>(() => new Set([
     ...submitting, ...(doc?.nodes ?? []).filter(node => node.collab_run?.status === 'pending').map(node => node.id),
@@ -306,9 +324,13 @@ export function useSharedNodeContext({
     selectNode, previewContent: (_versionId, _title, nodeId) => showDetails(nodeId),
     submitRun, updateNode, updateText,
     renameNode: (id, title) => updateNode(id, node => ({...node, title})),
-    previewNodeResize: editable ? (id, layout) => onResize(id, layout) : undefined,
+    previewNodeResize: editable ? (id, layout) => {
+      onResize(id, layout);
+      updatePresence({ activity: { kind: 'resizing', node_id: id } });
+    } : undefined,
     completeNodeResize: editable ? (id, layout) => {
       onResize(id, null);
+      updatePresence({ activity: null });
       submit({kind: 'node_update', node_id: id, patch: {position: layout.position, size: layout.size}});
     } : undefined,
     recordHistory: noop,
@@ -322,7 +344,7 @@ export function useSharedNodeContext({
     editVideo: noop, saveImageToolbarPreferences: asyncNoop, deleteNode: noop,
   }), [projectId, mediaUrl, editable, keys, resolveVersion, submittingNodeIds, dismissedNodeId, surfaceRef,
     resultStackOwnerById, expandedResultStackIds, toggleResultStack, consumeResultStackEntrance, selectNode, showDetails,
-    submitRun, updateNode, updateText, onResize, submit]);
+    submitRun, updateNode, updateText, onResize, submit, updatePresence]);
 
   return {context, viewNode, dismissPanel: setDismissedNodeId};
 }

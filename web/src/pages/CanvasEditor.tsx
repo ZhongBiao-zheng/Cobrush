@@ -132,8 +132,8 @@ import { JimengKeyDialog } from '@/components/JimengKeyDialog';
 import { smartUpscaleRetryChoice } from '@/lib/smartUpscale';
 import { ApiError } from '@/api/http';
 import { rebaseOwnerHistory } from './canvas/sharedOwnerHistory';
-import { useCollabRoom } from './canvas/useCollabRoom';
-import { RoomPresence, RoomSelectionOverlay } from './canvas/RoomPresence';
+import { useCollabRoom, type RoomMember } from './canvas/useCollabRoom';
+import { RoomPresence, RoomPresenceOverlay, focusPointForMember, type RoomAiActivity } from './canvas/RoomPresence';
 import { SharedStatusButton, useSharedCanvases } from '@/components/canvas/SharedCanvasList';
 import { SharedCanvasView } from './canvas/SharedCanvasView';
 import { localCanvasTransport, type CanvasTransport } from './canvas/canvasTransport';
@@ -860,7 +860,9 @@ function CanvasEditorInner({
   const ownerRoom = useCollabRoom(sharedOwner ? '/api/collab/shares/'+encodeURIComponent(projectId)+'/ws' : null,
     revision=>remoteDocumentChanged.current(revision));
   const {updatePresence:ownerPresence} = ownerRoom;
-  useEffect(()=>{ if (sharedOwner) ownerPresence([...selectedNodeIds]); },[sharedOwner,ownerPresence,selectedNodeIds]);
+  useEffect(()=>{ if (sharedOwner) ownerPresence({ selected_node_ids: [...selectedNodeIds] }); },[sharedOwner,ownerPresence,selectedNodeIds]);
+  const ownerEditActivityTimer = useRef<number>();
+  useEffect(() => () => window.clearTimeout(ownerEditActivityTimer.current), []);
   const history = useRef<{ past: CanvasDocument[]; future: CanvasDocument[] }>({ past: [], future: [] });
   const projectIdRef = useRef(projectId);
   projectIdRef.current = projectId;
@@ -1849,16 +1851,18 @@ function CanvasEditorInner({
   const previewNodeResize = useCallback((nodeId: string, layout: Omit<LiveNodeLayout, 'nodeId'>) => {
     activeResizeNodeId.current = nodeId;
     pendingLiveNodeLayout.current = { nodeId, ...layout };
+    if (sharedOwner) ownerPresence({ activity: { kind: 'resizing', node_id: nodeId } });
     if (resizePreviewFrame.current !== null) return;
     resizePreviewFrame.current = window.requestAnimationFrame(() => {
       resizePreviewFrame.current = null;
       setLiveNodeLayout(pendingLiveNodeLayout.current);
     });
-  }, []);
+  }, [sharedOwner, ownerPresence]);
 
   const completeNodeResize = useCallback((nodeId: string, layout: Omit<LiveNodeLayout, 'nodeId'>) => {
     activeResizeNodeId.current = null;
     pendingLiveNodeLayout.current = null;
+    if (sharedOwner) ownerPresence({ activity: null });
     if (resizePreviewFrame.current !== null) window.cancelAnimationFrame(resizePreviewFrame.current);
     resizePreviewFrame.current = null;
     setLiveNodeLayout(null);
@@ -1872,7 +1876,7 @@ function CanvasEditorInner({
         size: clampCanvasNodeSize(layout.size),
       } : node),
     }));
-  }, [commit]);
+  }, [commit, sharedOwner, ownerPresence]);
 
   // 结果组：成员 → 封面。封面没展开、或正在重新生成时，成员收起不显示，连到成员的线画到封面上。
   // 按内容签名缓存：打字、拖动都会换 document.nodes，但结果组关系没变时要给出同一个对象，
@@ -2587,7 +2591,11 @@ function CanvasEditorInner({
   function broadcastDrag(items: readonly { id: string; position: XYPosition }[]) {
     if (!ownerRoom.connected) return;
     const positions = Object.fromEntries(items.map(item => [item.id, snapController.snapped(item.position)]));
-    ownerPresence(Object.keys(positions), positions);
+    ownerPresence({
+      selected_node_ids: Object.keys(positions),
+      positions,
+      activity: { kind: 'dragging', ...(items[0]?.id ? { node_id: items[0].id } : {}) },
+    });
   }
 
   /** 选中与 key 同类、看得见的全部节点；选择不进撤销栈。 */
@@ -6378,6 +6386,45 @@ function CanvasEditorInner({
   // 框选时选中数每帧在变；context 只关心「是否多选」，依赖写成 size 会让所有节点跟着每帧重渲染。
   const multiSelectionActive = selectedNodeIds.size > 1;
   const annotationController = useCanvasAnnotation(document, selectedNodeIds, commit, undo, redo, history.current.past.length > 0, history.current.future.length > 0);
+  // 房主在共享房间里的语义操作态：标注 / 局部修改 / 扩图 / 发起生成同步广播给访客。
+  useEffect(() => {
+    if (!sharedOwner || !ownerRoom.connected) return;
+    if (maskEdit?.open) {
+      ownerPresence({ activity: { kind: maskEdit.mode === 'outpaint' ? 'outpainting' : 'inpainting', node_id: maskEdit.nodeId } });
+      return;
+    }
+    if (annotationController.nodeId) {
+      ownerPresence({ activity: { kind: 'annotating', node_id: annotationController.nodeId } });
+      return;
+    }
+    const firstSubmitting = submittingNodeIds.values().next().value as string | undefined;
+    if (firstSubmitting) {
+      ownerPresence({ activity: { kind: 'generating', node_id: firstSubmitting } });
+      return;
+    }
+    ownerPresence({ activity: null });
+  }, [sharedOwner, ownerRoom.connected, maskEdit?.open, maskEdit?.mode, maskEdit?.nodeId, annotationController.nodeId, submittingNodeIds, ownerPresence]);
+
+  const ownerRemoteMembers = useMemo(
+    () => ownerRoom.members.filter(member => member.client_id !== ownerRoom.clientId),
+    [ownerRoom.members, ownerRoom.clientId],
+  );
+  const ownerAiActivities = useMemo<RoomAiActivity[]>(() => {
+    if (!ownerRoom.connected || !document) return [];
+    const items: RoomAiActivity[] = [];
+    for (const [nodeId, jobs] of jobsByResultNodeId) {
+      const pendingJob = jobs.find(job => job.status === 'pending' || job.status === 'pending_confirm');
+      if (pendingJob) {
+        items.push({ key: `job:${pendingJob.job_id}`, nodeId, label: 'AI · 生成中' });
+      }
+    }
+    return items;
+  }, [ownerRoom.connected, document, jobsByResultNodeId]);
+  const focusCollaborator = useCallback((member: RoomMember) => {
+    if (!document) return;
+    const point = focusPointForMember(member, document);
+    if (point) void runViewportCommand(() => setCenter(point.x, point.y, { zoom: getZoom(), ...canvasViewportMove('travel') }));
+  }, [document, runViewportCommand, setCenter, getZoom]);
   const editWithAnnotation = useCallback(async (nodeId: string) => {
     setError(null);
     setSubmittingNodeIds(current => new Set(current).add(nodeId));
@@ -6928,6 +6975,28 @@ function CanvasEditorInner({
         tabIndex={-1}
         className="canvas-editor-region relative h-full min-h-0 overflow-hidden bg-background outline-none"
         aria-label={`画布编辑器 ${projectName}`}
+        onPointerMove={event => {
+          if (!sharedOwner || !ownerRoom.connected) return;
+          ownerPresence({ cursor: screenToFlowPosition({ x: event.clientX, y: event.clientY }) });
+        }}
+        onPointerLeave={() => {
+          if (sharedOwner && ownerRoom.connected) ownerPresence({ cursor: null });
+        }}
+        onInputCapture={event => {
+          if (!sharedOwner || !ownerRoom.connected) return;
+          const target = event.target as HTMLElement | null;
+          if (!target) return;
+          const nodeEl = target.closest<HTMLElement>('.react-flow__node[data-id]');
+          const nodeId = nodeEl?.dataset.id;
+          if (!nodeId) return;
+          const node = latestDocument.current?.nodes.find(item => item.id === nodeId);
+          ownerPresence({ activity: { kind: node?.type === 'text' ? 'editing_text' : 'editing_draft', node_id: nodeId } });
+          window.clearTimeout(ownerEditActivityTimer.current);
+          ownerEditActivityTimer.current = window.setTimeout(() => {
+            ownerEditActivityTimer.current = undefined;
+            ownerPresence({ activity: null });
+          }, 2500);
+        }}
         onMouseDown={event => {
           // Windows 的 Chrome / Edge 在中键按下时启动浏览器自动滚动（十字光标 + 跟着鼠标滚
           // 最近的可滚动祖先），会和中键平移抢同一串事件。xyflow 的 d3-zoom 监听器直接挂在
@@ -6949,11 +7018,17 @@ function CanvasEditorInner({
           onConnect={onConnect}
           connectOnClick={false}
           connectionDragThreshold={0}
-          onConnectStart={event => {
+          onConnectStart={(event, params) => {
             gestureStart.current = pointerPosition(event);
             dragStarted.current = false;
+            if (sharedOwner && ownerRoom.connected) {
+              ownerPresence({ activity: { kind: 'connecting', ...(params.nodeId ? { node_id: params.nodeId } : {}) } });
+            }
           }}
-          onConnectEnd={onConnectEnd}
+          onConnectEnd={(event, state) => {
+            if (sharedOwner && ownerRoom.connected) ownerPresence({ activity: null });
+            onConnectEnd(event, state);
+          }}
           isValidConnection={isValidConnection}
           onEdgesChange={onEdgesChange}
           onNodesChange={onNodesChange}
@@ -7007,7 +7082,7 @@ function CanvasEditorInner({
           onNodeDrag={(_,node,moved)=>broadcastDrag(moved.length ? moved : [node])}
           onNodeDragStop={()=>{
             snapController.end();
-            if (ownerRoom.connected) ownerPresence([...selectedNodeIds]);
+            if (ownerRoom.connected) ownerPresence({ selected_node_ids: [...selectedNodeIds], positions: {}, activity: null });
           }}
           onMoveStart={event => {
             if (!event) return;
@@ -7075,7 +7150,7 @@ function CanvasEditorInner({
         >
           <CanvasZoomCssVars />
           <CanvasSnapGuides controller={snapController} />
-          {ownerRoom.connected && document && <RoomSelectionOverlay members={ownerRoom.members.filter(member=>member.client_id !== ownerRoom.clientId)} document={document}/>}
+          {ownerRoom.connected && document && <RoomPresenceOverlay members={ownerRemoteMembers} document={document} aiActivities={ownerAiActivities} />}
           {background && <Background variant={background} gap={22} size={1} />}
           <AnimatePresence initial={false}>
           {document.settings.show_minimap && !materialPick && (
@@ -7230,7 +7305,7 @@ function CanvasEditorInner({
             <Button variant="ghost" size="icon" className="size-9 shrink-0" aria-label="返回画布项目列表" onClick={() => leaveCanvas(onBack)}><BackIcon /></Button>
             <div className="h-6 w-px bg-border" />
             <SharedStatusButton shares={ownShares} refresh={refreshShares} />
-            <RoomPresence members={ownerRoom.members}/>
+            <RoomPresence members={ownerRoom.members} selfClientId={ownerRoom.clientId} onFocusMember={focusCollaborator} />
             <div className="flex min-w-0 items-center">
                 <EditableText
                   ref={projectNameEditorRef}

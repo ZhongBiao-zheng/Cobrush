@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from dataclasses import dataclass, field
 
 from character_workflow.lib import data_root
@@ -27,20 +28,42 @@ class Member:
     color_index: int = 0
     selected: list[str] = field(default_factory=list)
     positions: dict = field(default_factory=dict)
+    cursor: dict | None = None
+    activity: dict | None = None
+    updated_at: float | None = None
+    pending_presence: dict | None = field(default=None, init=False)
+    _wake: asyncio.Event = field(default_factory=asyncio.Event, init=False)
 
     def public(self):
         return {"client_id": self.client_id, "display_name": self.display_name,
                 "role": "owner" if self.owner else "guest", "color_index": self.color_index,
-                "selected_node_ids": self.selected, "positions": self.positions}
+                "selected_node_ids": self.selected, "positions": self.positions,
+                "cursor": self.cursor, "activity": self.activity, "updated_at": self.updated_at}
 
     def offer(self, event):
         if self.queue.full():
             # A slow consumer must reconnect for a fresh snapshot rather than miss a mutation.
             while not self.queue.empty():
                 self.queue.get_nowait()
-            self.queue.put_nowait({"type": "room_closed", "reason": "同步积压，请重连"})
-            return
+            event = {"type": "room_closed", "reason": "同步积压，请重连"}
         self.queue.put_nowait(event)
+        self._wake.set()
+
+    def offer_presence(self, event):
+        self.pending_presence = event
+        self._wake.set()
+
+    async def next_event(self):
+        while True:
+            if not self.queue.empty():
+                return self.queue.get_nowait()
+            if self.pending_presence is not None:
+                event = self.pending_presence
+                self.pending_presence = None
+                return event
+            self._wake.clear()
+            if self.queue.empty() and self.pending_presence is None:
+                await self._wake.wait()
 
 
 class Room:
@@ -57,6 +80,7 @@ class Room:
         with self.lock:
             used = {m.color_index for m in self.members}
             member.color_index = next((i for i in range(6) if i not in used), len(self.members) % 6)
+            member.updated_at = time.time()
             self.members.add(member)
             self._presence()
 
@@ -69,13 +93,21 @@ class Room:
         with self.lock:
             return [m.public() for m in sorted(self.members, key=lambda m: (not m.owner, m.client_id))]
 
-    def update_presence(self, member, selected, positions):
+    def update_presence(self, member, selected, positions, cursor=None, activity=None):
         with self.lock:
             member.selected, member.positions = selected, positions
+            member.cursor, member.activity = cursor, activity
+            member.updated_at = time.time()
             self._presence()
 
     def _presence(self):
-        self.broadcast({"type": "presence_state", "members": self.list_members()})
+        self.broadcast_presence({"type": "presence_state", "members": self.list_members()})
+
+    def broadcast_presence(self, event):
+        with self.lock:
+            for member in self.members:
+                if not member.loop.is_closed():
+                    member.loop.call_soon_threadsafe(member.offer_presence, event)
 
     def broadcast(self, event, clients=None):
         with self.lock:
