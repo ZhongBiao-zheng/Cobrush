@@ -10,6 +10,7 @@ from character_workflow.lib import data_root
 from character_workflow.lib.canvas_locks import _read_document_with_locks_unlocked
 from character_workflow.lib.canvas_projects import canvas_project_dir, canvas_project_lock_path
 from character_workflow.lib.file_lock import file_lock
+from character_workflow.lib.collab_ops import register_commit_listener as _register_commit_listener
 from character_workflow.lib.collab_sanitize import public_document_with_locks
 
 
@@ -203,3 +204,42 @@ def close_room(project_id, reason):
         room = _rooms.get((data_root.resolve_data_root(), project_id))
         if room:
             room.broadcast({"type": "room_closed", "reason": reason})
+
+
+def notify_committed(
+    project_id, before, after, result, *, op_id: str, client_id: str, actor_name: str,
+):
+    """Push an incremental op_applied delta to an active collab room after a non-WS host/Agent commit."""
+    with _registry_lock:
+        room = _rooms.get((data_root.resolve_data_root(), project_id))
+    if room is None:
+        return
+    with room.lock:
+        if not room.members:
+            return
+        previous = room.document
+        if previous is None or previous.get("revision") != before.revision:
+            previous, _ = public_document_with_locks(before, room.locked_node_ids)
+        doc = room.refresh(notify=False)
+        event = {
+            "type": "op_applied",
+            "op_id": op_id,
+            "client_id": client_id,
+            "actor_name": actor_name,
+            "revision": doc["revision"],
+            "touched_node_ids": sorted(result.touched_node_ids),
+        }
+        if doc["revision"] != after.revision:
+            event["document"] = doc
+        else:
+            event["base_revision"] = previous["revision"]
+            event["delta"] = document_delta(previous, doc)
+        room.broadcast(event)
+        if result.conflict_clients:
+            room.broadcast(
+                {"type": "conflict_notice", "node_ids": sorted(result.touched_node_ids), "by": actor_name},
+                result.conflict_clients,
+            )
+
+
+_register_commit_listener(notify_committed)

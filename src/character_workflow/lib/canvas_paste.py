@@ -200,9 +200,18 @@ def paste_from_document(
         })
         # model_copy 不跑校验：落盘前按 CanvasDocument 整体校验一次。
         document = CanvasDocument.model_validate(updated.model_dump(mode="json"))
+        from character_workflow.lib import collab_ops
         from character_workflow.lib.collab_pending_media import pending_writes
         writes.extend(pending_writes(project_id, copied_by_id.values()))
         _commit(project_id, document, writes, timestamp)
+        op_id = f"paste-{secrets.token_hex(8)}"
+        applied = collab_ops.record_committed_change(
+            project_id, current, document, op_id=op_id, client_id="host",
+        )
+    collab_ops.notify_committed_change(
+        project_id, current, document, applied,
+        op_id=op_id, client_id="host", actor_name="房主",
+    )
     return document
 
 

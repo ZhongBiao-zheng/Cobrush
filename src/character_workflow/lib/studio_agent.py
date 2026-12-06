@@ -831,14 +831,14 @@ class StudioWorkspace:
                 info = video.probe(path)
                 if name == "read_media":
                     return {"kind": kind, **info}
-                if not 1 <= args.get("count", 6) <= 9:
-                    raise ValueError("需要视频素材与 1–9 帧")
+                if not 1 <= args.get("count", 6) <= 12:
+                    raise ValueError("需要视频素材与 1–12 帧")
                 frames = video.sample_indices(
                     info, args.get("count", 6), args.get("start_ms"), args.get("end_ms")
                 )
                 return {**info, "frames": frames, "attach_images": ["frames:" + json.dumps(args)]}
             if name == "read_video_frames":
-                raise ValueError("需要视频素材与 1–9 帧")
+                raise ValueError("需要视频素材与 1–12 帧")
             if kind == "image":
                 _, width, height = library.image_preview(path)
                 return {
@@ -847,6 +847,12 @@ class StudioWorkspace:
                     "height": height,
                     "attach_images": [args["media_ref"]],
                 }
+            if kind == "audio":
+                from character_workflow.lib import canvas_agent_audio as audio
+                try:
+                    return {"kind": kind, "audio_metrics": audio.inspect_audio(path)}
+                except audio.AudioReadError as error:
+                    return {"kind": kind, "audio_error": str(error)}
             return {"kind": kind}
         raise ValueError("这个工具不属于创作台")
 

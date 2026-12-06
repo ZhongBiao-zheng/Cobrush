@@ -66,10 +66,12 @@ export function agentDoneLabel(elapsed: number | null | undefined): string {
 /** 一轮结束后的操作行：复制本轮回复（成功图标原位弹成勾；失败换警示图标、按钮微抖并提示），可附「已完成 · 用时」。
  *  appear：只有刚结束的那一轮挂载时依次淡入（fast + subtle，上移 4px；减弱动态效果时只淡入）；
  *  打开历史、切会话、加载更早的记录时直接在位。 */
-export function AgentReplyActions({ text, elapsed, appear = false, className }: {
+export function AgentReplyActions({ text, elapsed, cost, appear = false, className }: {
   text: string;
   /** 本轮用时（秒）；不给就不显示。 */
   elapsed?: number | null;
+  /** 本轮合并花费（对话 + 生成）；不给或 null 就不显示。 */
+  cost?: { text: string; detail: string } | null;
   appear?: boolean;
   className?: string;
 }) {
@@ -118,6 +120,11 @@ export function AgentReplyActions({ text, elapsed, appear = false, className }: 
         <span className="flex items-center gap-1 tabular-nums">
           <CheckIcon size="sm" aria-hidden="true" />{agentDoneLabel(elapsed)}
         </span>
+      )}
+      {cost && (
+        <Hint label={cost.detail}>
+          <span className="cursor-default tabular-nums">· {cost.text}</span>
+        </Hint>
       )}
     </div>
   );

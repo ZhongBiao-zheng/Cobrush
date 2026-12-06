@@ -33,6 +33,12 @@ from character_workflow.lib.canvas_tool_common import CanvasToolError
 BUILTIN_ROOT = Path(__file__).resolve().parents[1] / "agent_skills"
 SKILL_FILE = "SKILL.md"
 NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+# Layer 1 Always-on 保留名：不可被个人 Skill 占用。
+RESERVED_SKILL_NAMES = frozenset({
+    "core", "system", "cobrush", "cobrush-core", "always-on", "default", "builtin",
+})
+MAX_DESCRIPTION_CHARS = 1024
+MAX_PERSONAL_TEXT_BYTES = 128 * 1024
 MAX_TOTAL_BYTES = 20 * 1024 * 1024
 MAX_FILES = 500
 MAX_SCANNED_ENTRIES = 4096
@@ -73,10 +79,13 @@ class SkillInfo:
     version: str
     imported_at: float
     diagnostics: list[str] = field(default_factory=list)
+    overrides_builtin: bool = False
+    text_bytes: int = 0
 
     def as_dict(self) -> dict:
         return {"name": self.name, "description": self.description, "has_scripts": self.has_scripts,
-                "builtin": self.builtin, "diagnostics": self.diagnostics}
+                "builtin": self.builtin, "overrides_builtin": self.overrides_builtin,
+                "bytes": self.text_bytes, "diagnostics": self.diagnostics}
 
 
 def skills_dir() -> Path:
@@ -231,8 +240,12 @@ def _info(directory: Path) -> SkillInfo | None:
     if scripts or REQUIRES_TOOL.search(body) or (isinstance(compatibility, str) and
                                                   REQUIRES_TOOL.search("requires " + compatibility)):
         issues.append(READ_ONLY_NOTICE)
-    return SkillInfo(directory.name, description, scripts, directory.parent == BUILTIN_ROOT,
-                     _version_record(directory, report)["digest"], imported_at, issues)
+    is_builtin = directory.parent == BUILTIN_ROOT
+    overrides_builtin = (not is_builtin) and (BUILTIN_ROOT / directory.name / SKILL_FILE).is_file()
+    text_bytes = len(description.encode("utf-8")) + len(body.encode("utf-8"))
+    return SkillInfo(directory.name, description, scripts, is_builtin,
+                     _version_record(directory, report)["digest"], imported_at, issues,
+                     overrides_builtin=overrides_builtin, text_bytes=text_bytes)
 
 
 def _registry_lock():
@@ -245,25 +258,103 @@ def list_skills() -> list[SkillInfo]:
         return _list_installed()
 
 
+def personal_text_bytes(rows: list[SkillInfo] | None = None, *, exclude_name: str | None = None) -> int:
+    items = list_skills() if rows is None else rows
+    return sum(item.text_bytes for item in items if not item.builtin and item.name != exclude_name)
+
+
 def _list_installed() -> list[SkillInfo]:
-    rows = {}
-    for root in (BUILTIN_ROOT, skills_dir()):
+    # Layer 3（个人目录）同名优先覆盖 Layer 2（内置目录）；结果按内置在前、再按名称稳定排序。
+    rows: dict[str, SkillInfo] = {}
+    for root in (skills_dir(), BUILTIN_ROOT):
         if root.is_dir():
             for path in sorted(root.iterdir()):
                 if NAME_PATTERN.fullmatch(path.name) and path.name not in rows:
                     if info := _info(path):
                         rows[path.name] = info
-    return list(rows.values())
+    return sorted(rows.values(), key=lambda item: (not item.builtin, item.name))
 
 
 def _skill_path(name: str) -> Path:
     if not isinstance(name, str) or not NAME_PATTERN.fullmatch(name):
         raise CanvasToolError("INVALID_TARGET", f"没有名为 {name} 的 Skill", 404)
-    for path in (BUILTIN_ROOT / name, skills_dir() / name):
+    for path in (skills_dir() / name, BUILTIN_ROOT / name):
         entry = path / SKILL_FILE
         if not path.is_symlink() and not entry.is_symlink() and entry.is_file():
             return path
     raise CanvasToolError("INVALID_TARGET", f"没有名为 {name} 的 Skill", 404)
+
+
+def get_skill_detail(name: str) -> dict:
+    """读取单个 Skill 的可编辑内容（用于查看内置或编辑个人副本）。"""
+    with _registry_lock():
+        path = _skill_path(name)
+        info = _info(path)
+        if info is None:
+            raise CanvasToolError("INVALID_TARGET", f"没有名为 {name} 的 Skill", 404)
+        _, body, _ = parse_skill_md((path / SKILL_FILE).read_text(encoding="utf-8"))
+        return {**info.as_dict(), "body": body.strip()}
+
+
+def _render_skill_md(name: str, description: str, body: str) -> str:
+    frontmatter = yaml.safe_dump(
+        {"name": name, "description": description},
+        allow_unicode=True,
+        sort_keys=False,
+        width=1000,
+    ).strip()
+    return f"---\n{frontmatter}\n---\n\n{body.strip()}\n"
+
+
+def save_personal_skill(name: str, description: str, body: str) -> SkillInfo:
+    """新建或更新个人 Skill（Layer 3，允许覆盖 Layer 2 内置 Skill，禁止占用 Layer 1 保留名）。"""
+    if not isinstance(name, str) or not NAME_PATTERN.fullmatch(name):
+        raise CanvasToolError("INVALID_PARAMETERS", "Skill 名称须为小写字母、数字或连字符（1–64 字符）", 422)
+    if name in RESERVED_SKILL_NAMES:
+        raise CanvasToolError("RESERVED_SKILL_NAME", f"{name} 为系统保留名称，不能使用", 422)
+    clean_desc = (description or "").strip() if isinstance(description, str) else ""
+    clean_body = (body or "").strip() if isinstance(body, str) else ""
+    if not clean_desc:
+        raise CanvasToolError("INVALID_PARAMETERS", "Skill 描述不能为空", 422)
+    if len(clean_desc) > MAX_DESCRIPTION_CHARS:
+        raise CanvasToolError("INVALID_PARAMETERS", f"Skill 描述不能超过 {MAX_DESCRIPTION_CHARS} 个字符", 422)
+    if not clean_body:
+        raise CanvasToolError("INVALID_PARAMETERS", "Skill 正文不能为空", 422)
+    rendered = _render_skill_md(name, clean_desc, clean_body)
+    incoming_bytes = len(clean_desc.encode("utf-8")) + len(clean_body.encode("utf-8"))
+
+    root = skills_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    target = root / name
+    with _registry_lock():
+        existing_rows = _list_installed()
+        used = personal_text_bytes(existing_rows, exclude_name=name)
+        if used + incoming_bytes > MAX_PERSONAL_TEXT_BYTES:
+            raise CanvasToolError(
+                "SKILL_QUOTA_EXCEEDED",
+                f"个人 Skill 文本总量超出上限（{MAX_PERSONAL_TEXT_BYTES // 1024} KB）",
+                413,
+            )
+        target.mkdir(parents=True, exist_ok=True)
+        skill_md = target / SKILL_FILE
+        tmp = target / f".skill-{uuid.uuid4().hex}.tmp"
+        try:
+            tmp.write_text(rendered, encoding="utf-8")
+            tmp.replace(skill_md)
+        finally:
+            if tmp.exists():
+                tmp.unlink(missing_ok=True)
+        report = _import_report(target)
+        version = _version_record(target, {})
+        atomic_write_json(target / IMPORT_REPORT, {
+            **version,
+            "imported_at": datetime.now(timezone.utc).isoformat(),
+            "skipped": report.get("skipped", []) if isinstance(report.get("skipped"), list) else [],
+        })
+        info = _info(target)
+    if info is None:  # pragma: no cover
+        raise CanvasToolError("INVALID_PARAMETERS", "SKILL.md 无法读取", 422)
+    return info
 
 
 def _resource_mime(path: Path) -> str | None:
@@ -412,13 +503,17 @@ def install_skill(files: dict[str, bytes], *, replace: bool = False) -> SkillInf
     fallback = folder.name.lower().replace("_", "-").replace(" ", "-")
     if not NAME_PATTERN.fullmatch(fallback):
         fallback = "skill-" + hashlib.sha256(cleaned[SKILL_FILE]).hexdigest()[:16]
-    name, *_ = _metadata(text, fallback)
+    name, description, body, *_ = _metadata(text, fallback)
 
-    if (BUILTIN_ROOT / name / SKILL_FILE).is_file():
-        raise CanvasToolError("BUILTIN_SKILL", f"{name} 是内置 Skill，请改名后导入", 422)
+    if name in RESERVED_SKILL_NAMES:
+        raise CanvasToolError("RESERVED_SKILL_NAME", f"{name} 为系统保留名称，不能导入", 422)
+    if len(description) > MAX_DESCRIPTION_CHARS:
+        raise CanvasToolError("INVALID_PARAMETERS", f"Skill 描述不能超过 {MAX_DESCRIPTION_CHARS} 个字符", 422)
+    incoming_bytes = len(description.encode("utf-8")) + len(body.encode("utf-8"))
     root = skills_dir()
     root.mkdir(parents=True, exist_ok=True)
     target = root / name
+    has_builtin = (BUILTIN_ROOT / name / SKILL_FILE).is_file()
     staging = root / f".import-{uuid.uuid4().hex}"
     try:
         for path, data in cleaned.items():
@@ -427,6 +522,13 @@ def install_skill(files: dict[str, bytes], *, replace: bool = False) -> SkillInf
             destination.write_bytes(data)
         version = _version_record(staging, {})
         with _registry_lock():
+            used = personal_text_bytes(_list_installed(), exclude_name=name)
+            if used + incoming_bytes > MAX_PERSONAL_TEXT_BYTES:
+                raise CanvasToolError(
+                    "SKILL_QUOTA_EXCEEDED",
+                    f"个人 Skill 文本总量超出上限（{MAX_PERSONAL_TEXT_BYTES // 1024} KB）",
+                    413,
+                )
             atomic_write_json(staging / IMPORT_REPORT, {
                 **version, "imported_at": datetime.now(timezone.utc).isoformat(), "skipped": skipped,
             })
@@ -436,6 +538,8 @@ def install_skill(files: dict[str, bytes], *, replace: bool = False) -> SkillInf
                     raise CanvasToolError("SKILL_EXISTS", f"已经有名为 {name} 的 Skill", 409)
                 previous = root / f".replaced-{uuid.uuid4().hex}"
                 target.rename(previous)
+            elif has_builtin and not replace:
+                raise CanvasToolError("SKILL_EXISTS", f"内置 Skill 已有同名「{name}」，确认后将以个人版本覆盖", 409)
             try:
                 staging.rename(target)
             except OSError:

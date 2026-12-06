@@ -21,7 +21,7 @@ import { CanvasAgentApprovalCard, type ApprovalCanvasLinks } from '@/components/
 import { AgentSessionList, type AgentSessionListItem } from '@/components/agent/AgentSessionList';
 import { CanvasAgentPlanList } from '@/components/agent/CanvasAgentPlanList';
 import { CanvasAgentPermissionMenu } from '@/components/agent/CanvasAgentPermissionMenu';
-import { agentUsageLabel } from '@/components/agent/canvasAgentUsage';
+import { agentTurnCostBadge, agentUsageLabel } from '@/components/agent/canvasAgentUsage';
 import { CanvasAgentModelPicker } from '@/components/agent/CanvasAgentModelPicker';
 import { CanvasAgentPreferencePicker } from '@/components/agent/CanvasAgentPreferencePicker';
 import { CanvasAgentReferenceThumb } from './CanvasAgentReferenceThumb';
@@ -254,9 +254,9 @@ function BottomNotice({ show, children }: { show: boolean; children: ReactNode }
   return <Collapse open={show}><div className="px-3 pb-2">{show ? children : last.current}</div></Collapse>;
 }
 
-/** 每一轮最后一条回复的 message_id → 本轮回复全文与用时。inProgress 时最后一轮还没结束，不算。 */
+/** 每一轮最后一条回复的 message_id → 本轮回复全文、用时与用户轮次 ID。inProgress 时最后一轮还没结束，不算。 */
 function buildTurnFooters(messages: CanvasAgentMessage[], inProgress: boolean) {
-  const footers = new Map<string, { text: string; elapsed: number | null }>();
+  const footers = new Map<string, { text: string; elapsed: number | null; userId: string | null }>();
   const turns: CanvasAgentMessage[][] = [];
   for (const message of messages) {
     if (message.role === 'user' || turns.length === 0) turns.push([]);
@@ -268,8 +268,12 @@ function buildTurnFooters(messages: CanvasAgentMessage[], inProgress: boolean) {
       .filter(reply => reply.body);
     const last = replies.at(-1);
     if (!last) return;
-    const start = turn[0].role === 'user' ? turn[0].created_at : undefined;
-    footers.set(last.id, { text: replies.map(reply => reply.body).join('\n\n'), elapsed: elapsedBetween(start, turn.at(-1)?.created_at) });
+    const userMessage = turn[0].role === 'user' ? turn[0] : null;
+    footers.set(last.id, {
+      text: replies.map(reply => reply.body).join('\n\n'),
+      elapsed: elapsedBetween(userMessage?.created_at, turn.at(-1)?.created_at),
+      userId: userMessage?.message_id ?? null,
+    });
   });
   return footers;
 }
@@ -571,9 +575,10 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
           }
           const footerMessage = block.kind === 'message' ? block.message : null;
           const footer = footerMessage ? turnFooters.get(footerMessage.message_id) : undefined;
+          const turnCost = footer?.userId ? agentTurnCostBadge(agent.usage?.turns?.[footer.userId]) : null;
           const withFooter = footer && footerMessage
             ? [node, <div key={handoff.footerKeyOf(footerMessage.message_id)} className={FOOTER_SLOT}>
-              <AgentReplyActions text={footer.text} elapsed={footer.elapsed}
+              <AgentReplyActions text={footer.text} elapsed={footer.elapsed} cost={turnCost}
                 appear={handoff.handedOff(footerMessage.message_id) || arriving(footerMessage)} />
             </div>]
             : [node];

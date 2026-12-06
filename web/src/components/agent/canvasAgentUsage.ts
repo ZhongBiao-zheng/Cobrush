@@ -1,11 +1,39 @@
 import { formatGenerationCost } from '@/lib/generationCost';
-import type { CanvasAgentSessionUsage } from '@/schema/canvas';
+import type { CanvasAgentSessionUsage, CanvasAgentTurnUsage } from '@/schema/canvas';
 
 export function formatTokens(count: number): string {
   return count >= 10_000 ? `${(count / 10_000).toFixed(1)}万` : String(count);
 }
 
-type Totals = Omit<CanvasAgentSessionUsage, 'turn'>;
+type Totals = Omit<CanvasAgentSessionUsage, 'turn' | 'turns'>;
+
+/** 单轮页脚上的轻量花费摘要（合并本轮对话 LLM 与生成任务花费）；零花费且无积分时不显示。 */
+export function agentTurnCostBadge(turn: CanvasAgentTurnUsage | undefined): { text: string; detail: string } | null {
+  if (!turn) return null;
+  const hasMoney = turn.total_cost_cny !== null && turn.total_cost_cny > 0;
+  const hasCredits = turn.jimeng_credits > 0;
+  const lanPending = !hasMoney && !hasCredits && turn.source === 'lan' && turn.requests > 0;
+  if (!hasMoney && !hasCredits && !lanPending) return null;
+
+  const parts: string[] = [];
+  if (hasMoney && turn.total_cost_cny !== null) parts.push(formatGenerationCost(turn.total_cost_cny));
+  if (hasCredits) parts.push(`${turn.jimeng_credits} 积分`);
+  if (lanPending) parts.push('主机结算');
+
+  const details: string[] = [];
+  if (turn.requests > 0) {
+    const llmPart = turn.llm_cost_cny !== null ? formatGenerationCost(turn.llm_cost_cny)
+      : turn.source === 'lan' ? '主机结算' : '未计价';
+    details.push(`对话 ${formatTokens(turn.input_tokens + turn.output_tokens)} token · ${llmPart}`);
+  }
+  if (turn.generation_jobs > 0) {
+    const genParts: string[] = [];
+    if (turn.generation_cost_cny !== null) genParts.push(formatGenerationCost(turn.generation_cost_cny));
+    if (turn.jimeng_credits > 0) genParts.push(`${turn.jimeng_credits} 积分`);
+    details.push(`生成 ${turn.generation_jobs} 项${genParts.length ? ` · ${genParts.join(' + ')}` : ''}`);
+  }
+  return { text: parts.join(' + '), detail: details.join('\n') || parts.join(' + ') };
+}
 
 /** 面板上的用量：显示本轮（最后一条用户消息之后），悬停看本轮明细与对话累计。经局域网网关的金额是查回来的主机结算额，查回之前显示「主机结算」。没有请求时不显示。 */
 export function agentUsageLabel(usage: CanvasAgentSessionUsage | null): { text: string; detail: string } | null {

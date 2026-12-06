@@ -212,6 +212,8 @@ GET /api/canvas/agent/generation-models
 GET /api/canvas/agent/settings
 PUT /api/canvas/agent/settings
 GET /api/canvas/agent/skills
+GET /api/canvas/agent/skills/{name}
+PUT /api/canvas/agent/skills/{name}
 POST /api/canvas/agent/skills/import
 DELETE /api/canvas/agent/skills/{name}
 GET /api/creation-assets

@@ -120,7 +120,14 @@ def _estimated_size(change: dict, drafts: dict[str, dict]) -> tuple[float, float
     if change.get("op") == "add_text":
         return TEXT_SIZE
     if change.get("op") == "add_surface" and change.get("kind") in {"image", "video"}:
-        params = drafts.get(str(change.get("node_id") or ""), {}).get("params")
+        alias = str(change.get("as") or change.get("as_ref") or "")
+        draft = (
+            drafts.get(str(change.get("node_id") or ""))
+            or (drafts.get(alias) if alias else None)
+            or (drafts.get(f"${alias}") if alias else None)
+            or {}
+        )
+        params = draft.get("params")
         if isinstance(params, dict):
             from character_workflow.lib.canvas_runs import _result_image_size
             try:

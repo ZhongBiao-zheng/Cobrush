@@ -169,8 +169,8 @@ def test_confirm_amount_defaults_to_ten_and_survives_a_broken_file(isolated_data
     ("run_generation", "auto", True, True),
     ("run_generation", "auto", False, False),
     ("run_generation", "review", False, True),
-    # Auto 下删除维持不确认（2026-11-19 飙哥定）。
-    ("apply_changes", "auto", True, False),
+    # Auto 下删除节点强制确认，disconnect 等非删除写操作维持不打断（2026-12-06 飙哥定）。
+    ("apply_changes", "auto", True, True),
     ("get_canvas", "review", True, False),
 ])
 def test_confirmation_rules(monkeypatch, tool, mode, over, expected):
@@ -178,6 +178,9 @@ def test_confirmation_rules(monkeypatch, tool, mode, over, expected):
     remove = {"changes": [{"op": "remove_node", "node_id": "cat-1"}]}
     args = {"surface_node_id": "cat-1"} if tool == "run_generation" else remove
     assert confirmation_required("canvas-aaaaaaaa", tool, args, mode) is expected
+    if tool == "apply_changes" and mode == "auto":
+        disconnect = {"changes": [{"op": "disconnect", "connection_id": "edge-1"}]}
+        assert confirmation_required("canvas-aaaaaaaa", tool, disconnect, mode) is False
 
 
 @pytest.mark.parametrize(("estimate", "expected"), [

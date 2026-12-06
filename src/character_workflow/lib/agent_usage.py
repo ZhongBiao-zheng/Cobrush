@@ -257,16 +257,128 @@ def _cache_reported(row: dict) -> bool:
                 or _number(row.get("cache_write_tokens")))
 
 
+def _job_turn_cost(job) -> tuple[float | None, int]:
+    """与 usage_stats 保持同口径：优先 actual_cost_cny，未落账且非失败取 estimated_cost_cny；即梦计积分。"""
+    settled_charge = job.status == "canceled" and (job.params.actual_cost_cny or 0) > 0
+    if job.status == "pending_confirm" or (job.status == "canceled" and not settled_charge):
+        return 0.0, 0
+    if job.provider == "jimeng_cli":
+        credits = int(job.params.jimeng_credits or 0) if job.status in {"done", "partial"} else 0
+        return None, credits
+    cost = job.params.actual_cost_cny
+    if cost is None and job.status != "failed":
+        cost = job.params.estimated_cost_cny
+    if cost is None:
+        return (0.0 if job.status == "failed" else None), 0
+    return float(cost), 0
+
+
+def _canvas_session_job_prefixes(project_id: str, session_id: str) -> tuple[str, ...]:
+    from character_workflow.lib.canvas_agent_sessions import canvas_agent_submissions_dir
+
+    directory = canvas_agent_submissions_dir(project_id, session_id)
+    if not directory.is_dir():
+        return ()
+    return tuple(f"canvas-agent-{p.stem}" for p in directory.glob("*.json"))
+
+
+def _session_generation_jobs(project_id: str | None, session_id: str) -> list:
+    from character_workflow.lib.jobs import list_jobs
+
+    try:
+        all_jobs = list_jobs()
+    except (OSError, ValueError):
+        return []
+    if project_id is None:
+        from character_workflow.lib import studio_agent_sessions
+        return [job for job in all_jobs if studio_agent_sessions.owns_job(session_id, job)]
+    prefixes = _canvas_session_job_prefixes(project_id, session_id)
+    if not prefixes:
+        return []
+    return [
+        job for job in all_jobs
+        if job.namespace == "canvas"
+        and job.canvas_project_id == project_id
+        and any(job.job_id == prefix or job.job_id.startswith(prefix + "-") for prefix in prefixes)
+    ]
+
+
+def _turn_windows(messages) -> list[tuple[str, datetime, datetime | None]]:
+    users = [(m.message_id, datetime.fromisoformat(m.created_at)) for m in messages if m.role == "user"]
+    windows = []
+    for index, (msg_id, start) in enumerate(users):
+        end = users[index + 1][1] if index + 1 < len(users) else None
+        windows.append((msg_id, start, end))
+    return windows
+
+
+def _per_turn_totals(
+    project_id: str | None, session_id: str, found: list[dict], messages, jobs: list | None = None,
+) -> dict[str, dict]:
+    windows = _turn_windows(messages)
+    if not windows:
+        return {}
+    session_jobs = _session_generation_jobs(project_id, session_id) if jobs is None else jobs
+    parsed_rows = []
+    for row in found:
+        try:
+            parsed_rows.append((datetime.fromisoformat(row["time"]), row))
+        except (KeyError, TypeError, ValueError):
+            continue
+    parsed_jobs = []
+    for job in session_jobs:
+        try:
+            parsed_jobs.append((datetime.fromisoformat(job.submitted_at), job))
+        except (AttributeError, TypeError, ValueError):
+            continue
+
+    turns: dict[str, dict] = {}
+    for msg_id, start, end in windows:
+        turn_rows = [row for ts, row in parsed_rows if ts >= start and (end is None or ts < end)]
+        turn_jobs = [job for ts, job in parsed_jobs if ts >= start and (end is None or ts < end)]
+        llm = _totals(turn_rows)
+        gen_costs: list[float] = []
+        gen_unpriced = 0
+        gen_credits = 0
+        for job in turn_jobs:
+            cost_val, credits = _job_turn_cost(job)
+            gen_credits += credits
+            if cost_val is not None:
+                gen_costs.append(cost_val)
+            elif credits == 0:
+                gen_unpriced += 1
+        gen_cost_cny = round(sum(gen_costs), 6) if gen_costs else None
+        llm_cost_cny = llm["cost_cny"]
+        total_parts = [c for c in (llm_cost_cny, gen_cost_cny) if c is not None]
+        total_cost_cny = round(sum(total_parts), 6) if total_parts else None
+        turns[msg_id] = {
+            "requests": llm["requests"],
+            "input_tokens": llm["input_tokens"],
+            "output_tokens": llm["output_tokens"],
+            "cached_tokens": llm["cached_tokens"],
+            "llm_cost_cny": llm_cost_cny,
+            "generation_cost_cny": gen_cost_cny,
+            "total_cost_cny": total_cost_cny,
+            "generation_jobs": len(turn_jobs),
+            "jimeng_credits": gen_credits,
+            "unpriced": llm["unpriced"] + gen_unpriced,
+            "source": llm["source"],
+        }
+    return turns
+
+
 def session_totals(project_id: str | None, session_id: str, since: datetime,
-                   turn_since: datetime | None = None) -> dict:
+                   turn_since: datetime | None = None, messages=None, jobs: list | None = None) -> dict:
     """一个会话的累计用量。cost_cny 合计有价格的请求与主机结算行；unpriced 是没有价格的请求数
     （经网关的请求也算在这里：它们的金额只在主机结算行上）。给了 turn_since（最后一条用户消息的时间）
-    时多带一项 turn：从那一刻起的同口径合计，即本轮用量。"""
+    时多带一项 turn：从那一刻起的同口径合计，即本轮用量。给了 messages 时附带每轮 turns 映射。"""
     found = [row for row in read_rows(since)
              if _in_workspace(row, project_id) and row.get("session_id") == session_id]
     totals = _totals(found)
     if turn_since is not None:
         totals["turn"] = _totals([row for row in found if datetime.fromisoformat(row["time"]) >= turn_since])
+    if messages is not None:
+        totals["turns"] = _per_turn_totals(project_id, session_id, found, messages, jobs)
     return totals
 
 

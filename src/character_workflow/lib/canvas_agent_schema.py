@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import Field, StringConstraints
+from pydantic import ConfigDict, Field, StringConstraints
 
 from character_workflow.lib.canvas_tool_common import Identifier, StrictInput
 
@@ -31,25 +31,31 @@ class CanvasPointInput(StrictInput):
 
 
 class AddTextChange(StrictInput):
+    model_config = ConfigDict(extra="forbid", strict=True, populate_by_name=True)
     op: Literal["add_text"]
     title: Title
     text: Text
     position: CanvasPointInput
     node_id: NodeId | None = None
+    as_ref: NodeId | None = Field(default=None, alias="as")
 
 
 class AddMediaNodeChange(StrictInput):
+    model_config = ConfigDict(extra="forbid", strict=True, populate_by_name=True)
     op: Literal["add_media_node"]
     title: Title
     version_id: EdgeId
     position: CanvasPointInput
     node_id: NodeId | None = None
+    as_ref: NodeId | None = Field(default=None, alias="as")
 
 
 class AddAssetNodeChange(StrictInput):
+    model_config = ConfigDict(extra="forbid", strict=True, populate_by_name=True)
     op: Literal["add_asset_node"]
     asset_id: EdgeId
-    node_id: NodeId
+    node_id: NodeId | None = None
+    as_ref: NodeId | None = Field(default=None, alias="as")
     position: CanvasPointInput = Field(default_factory=lambda: CanvasPointInput(x=0, y=0))
 
 
@@ -70,11 +76,13 @@ class CanvasReadSpecInput(CanvasProjectInput):
 
 class AddSurfaceChange(StrictInput):
     """空的图片 / 视频 / 音频节点：Web 的生成面就是它，跑完产物直接落在同一个节点上。"""
+    model_config = ConfigDict(extra="forbid", strict=True, populate_by_name=True)
     op: Literal["add_surface"]
     kind: Literal["image", "video", "audio"]
     title: Title
     position: CanvasPointInput
     node_id: NodeId | None = None
+    as_ref: NodeId | None = Field(default=None, alias="as")
 
 
 class SetTextChange(StrictInput):
@@ -170,7 +178,7 @@ class CanvasReadMediaInput(CanvasProjectInput):
 
 class CanvasReadVideoFramesInput(CanvasProjectInput):
     version_id: EdgeId
-    count: int = Field(default=6, ge=1, le=9)
+    count: int = Field(default=6, ge=1, le=12)
     start_ms: int | None = Field(default=None, ge=0)
     end_ms: int | None = Field(default=None, ge=1)
 

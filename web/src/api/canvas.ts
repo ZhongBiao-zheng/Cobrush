@@ -15,6 +15,8 @@ import type {
   CanvasAgentSessionUsage,
   CanvasAgentSettings,
   CanvasAgentSkill,
+  CanvasAgentSkillDetail,
+  CanvasAgentSkillsResponse,
   CanvasAgentTurnCreate,
   CanvasConnection,
   CanvasDocument,
@@ -196,8 +198,30 @@ export function listCanvasAgentGenerationModels(): Promise<{ models: CanvasAgent
   return requestJson<{ models: CanvasAgentGenerationModel[] }>('/api/canvas/agent/generation-models', '读取生成模型');
 }
 
-export function listCanvasAgentSkills(): Promise<{ skills: CanvasAgentSkill[] }> {
-  return requestJson<{ skills: CanvasAgentSkill[] }>('/api/canvas/agent/skills', '读取 Skill');
+export function listCanvasAgentSkills(): Promise<CanvasAgentSkillsResponse> {
+  return requestJson<CanvasAgentSkillsResponse>('/api/canvas/agent/skills', '读取 Skill');
+}
+
+export function getCanvasAgentSkill(name: string): Promise<CanvasAgentSkillDetail> {
+  return requestJson<CanvasAgentSkillDetail>(
+    `/api/canvas/agent/skills/${encodeURIComponent(name)}`,
+    '读取 Skill 详情',
+  );
+}
+
+export function saveCanvasAgentSkill(
+  name: string,
+  payload: { description: string; body: string },
+): Promise<CanvasAgentSkill> {
+  return requestJson<CanvasAgentSkill>(
+    `/api/canvas/agent/skills/${encodeURIComponent(name)}`,
+    '保存 Skill',
+    {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  );
 }
 
 /** zip：传一个 .zip；文件夹：files 与 paths（相对路径）一一对应；也可只传一个 SKILL.md。 */

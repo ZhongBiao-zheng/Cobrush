@@ -576,8 +576,37 @@ export interface CanvasAgentSkill {
   /** 带脚本的 Skill 只用文字说明，脚本不执行。 */
   has_scripts: boolean;
   builtin: boolean;
+  /** 个人副本同名覆盖了内置 Skill；删除后自动回退内置版本。 */
+  overrides_builtin?: boolean;
+  /** description + body 的 UTF-8 字节数。 */
+  bytes?: number;
   /** 导入诊断：只读说明不执行脚本、frontmatter 宽松解析的原因等，只是提示。 */
   diagnostics?: string[];
+}
+
+export interface CanvasAgentSkillDetail extends CanvasAgentSkill {
+  body: string;
+}
+
+export interface CanvasAgentSkillsResponse {
+  skills: CanvasAgentSkill[];
+  omitted_count?: number;
+  personal_bytes?: number;
+  personal_bytes_limit?: number;
+}
+
+export interface CanvasAgentTurnUsage {
+  requests: number;
+  input_tokens: number;
+  output_tokens: number;
+  cached_tokens?: number;
+  llm_cost_cny: number | null;
+  generation_cost_cny: number | null;
+  total_cost_cny: number | null;
+  generation_jobs: number;
+  jimeng_credits: number;
+  unpriced: number;
+  source: 'local' | 'lan' | 'mixed';
 }
 
 /** 会话调对话模型的累计用量（服务端 agent_usage.session_totals）。cost_cny 只合计有价格的请求。 */
@@ -599,7 +628,9 @@ export interface CanvasAgentSessionUsage {
   cacheable_tokens?: number;
   cacheable_input_tokens?: number;
   /** 本轮用量：最后一条用户消息之后的同口径合计。 */
-  turn?: Omit<CanvasAgentSessionUsage, 'turn'>;
+  turn?: Omit<CanvasAgentSessionUsage, 'turn' | 'turns'>;
+  /** 按用户轮次 message_id 索引的每轮合计（含对话模型 + 生成任务花费）。 */
+  turns?: Record<string, CanvasAgentTurnUsage>;
 }
 
 /** Agent 发起的生成本轮累计估价超过 confirm_above_cny 时，Auto 下也先确认（服务端 canvas_agent_cost）。 */

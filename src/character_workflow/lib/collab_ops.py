@@ -480,17 +480,61 @@ def apply_op(
         return AppliedOp(checked.revision, touched, conflicts)
 
 
+_commit_listeners: list[Callable[..., None]] = []
+
+
+def register_commit_listener(listener: Callable[..., None]) -> None:
+    if listener not in _commit_listeners:
+        _commit_listeners.append(listener)
+
+
+def notify_committed_change(
+    project_id: str, before: CanvasDocument, after: CanvasDocument, result: AppliedOp, *,
+    op_id: str, client_id: str, actor_name: str,
+) -> None:
+    """Broadcast a committed host/Agent batch outside the project file lock."""
+    for listener in list(_commit_listeners):
+        listener(project_id, before, after, result, op_id=op_id, client_id=client_id, actor_name=actor_name)
+
+
+def conflicting_nodes_since(
+    project_id: str, since_revision: int, target_node_ids: set[str] | frozenset[str], *,
+    exclude_client: str | None = None,
+) -> frozenset[str]:
+    """Return target nodes touched by another collab actor after since_revision."""
+    if not target_node_ids:
+        return frozenset()
+    path = str(canvas_project_lock_path(project_id))
+    history = _histories.get(path)
+    if history is None:
+        return frozenset()
+    touched: set[str] = set()
+    for entry in history.entries:
+        if entry.revision <= since_revision:
+            continue
+        if exclude_client is not None and entry.client == exclude_client:
+            continue
+        touched.update(entry.touched.intersection(target_node_ids))
+    return frozenset(touched)
+
+
 def record_committed_change(
     project_id: str, before: CanvasDocument, after: CanvasDocument, *, op_id: str, client_id: str,
+    base_revision: int | None = None,
 ) -> AppliedOp:
-    """Register a host-side upload or mask transaction while its caller still holds the project lock."""
+    """Register a host-side upload, template paste, Agent batch, or mask transaction under the project lock."""
     if before.project_id != project_id or after.project_id != project_id or after.revision <= before.revision:
         raise ValueError("共享操作版本不匹配")
     path = str(canvas_project_lock_path(project_id))
     history = _history(path, before)
     nodes, edges = _fingerprints(after)
     touched = _changed_nodes(history, nodes, edges)
+    conflicts = frozenset(
+        e.client for e in history.entries
+        if base_revision is not None and e.revision > base_revision
+        and e.client != client_id and e.touched.intersection(touched)
+    )
     history.entries.append(_Entry(op_id, client_id, after.revision, touched,
                                   _changes(before.nodes, after.nodes), _changes(before.connections, after.connections)))
     history.nodes, history.edges, history.revision = nodes, edges, after.revision
-    return AppliedOp(after.revision, touched, frozenset())
+    return AppliedOp(after.revision, touched, conflicts)

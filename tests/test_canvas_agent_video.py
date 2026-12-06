@@ -37,7 +37,7 @@ def test_sampling_respects_a_window_and_drops_duplicates():
     assert video.sample_indices(info, 9, start_ms=0, end_ms=84) == [(0, 0), (1, 42)]
 
 
-@pytest.mark.parametrize(("count", "start", "end"), [(0, None, None), (10, None, None),
+@pytest.mark.parametrize(("count", "start", "end"), [(0, None, None), (13, None, None),
                                                     (3, 600, 500), (3, None, 1001), (3, -1, None)])
 def test_sampling_rejects_bad_requests(count, start, end):
     with pytest.raises(ValueError):
@@ -120,7 +120,7 @@ def test_agent_reads_a_video_as_one_attached_contact_sheet(video_project):
 
 @pytest.mark.parametrize(("arguments", "code"), [
     ({"which": "image"}, "INVALID_TARGET"),
-    ({"count": 10}, "参数错误"),  # 入参模型校验失败走所有工具共用的「参数错误」
+    ({"count": 13}, "参数错误"),  # 入参模型校验失败走所有工具共用的「参数错误」
     ({"start_ms": 900, "end_ms": 500}, "INVALID_PARAMETERS"),
 ])
 def test_agent_gets_a_readable_error(video_project, arguments, code):

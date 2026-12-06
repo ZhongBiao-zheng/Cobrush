@@ -341,7 +341,8 @@ def usage(session_id: CanvasAgentSessionId):
     row = sessions.read(session_id)
     agent_usage.settle_pending(None, session_id)
     return agent_usage.session_totals(None, session_id, datetime.fromisoformat(row.created_at),
-                                      agent_usage.last_user_turn(row.messages))
+                                      agent_usage.last_user_turn(row.messages),
+                                      messages=row.messages)
 
 
 @router.get(T + "/jobs")

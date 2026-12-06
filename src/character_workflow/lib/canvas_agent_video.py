@@ -13,9 +13,9 @@ from pathlib import Path
 import cv2
 from PIL import Image, ImageDraw, ImageFont
 
-MAX_FRAMES = 9
+MAX_FRAMES = 12
 DEFAULT_FRAMES = 6
-SHEET_LONG_EDGE = 1024
+SHEET_LONG_EDGE = 1280
 LABEL_HEIGHT = 22
 GAP = 4
 

@@ -12,8 +12,8 @@ import json
 import sys
 from pathlib import Path
 
-# Includes locally bundled Latin/CJK fonts for offline and cross-platform rendering.
-MAX_SIZE_MB = 25
+# Includes locally bundled Latin/CJK fonts, built-in plugins, and web/dist for offline rendering.
+MAX_SIZE_MB = 30
 REQUIRED_TOP_FIELDS = ("name", "version", "description")
 EXCLUDED_TOP_LEVEL = {
     ".claude",

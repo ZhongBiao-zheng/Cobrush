@@ -239,15 +239,28 @@ def _apply(
     nodes: list[CanvasNode] = list(document.nodes)
     connections: list[CanvasConnection] = list(document.connections)
     versions = dict(document.content_versions)
-    created: dict[str, list[str]] = {"node_ids": [], "connection_ids": [], "version_ids": []}
+    created: dict[str, Any] = {"node_ids": [], "connection_ids": [], "version_ids": []}
     existing_ids = {n.id for n in nodes}
+    local_aliases: dict[str, str] = {}
     touched_drafts: set[str] = set()
     disconnected_by_target: dict[str, set[str]] = {}
 
-    def new_node_id(requested: str | None) -> str:
+    def resolve_id(raw: str) -> str:
+        if raw in local_aliases:
+            return local_aliases[raw]
+        if raw.startswith("$") and raw[1:] in local_aliases:
+            return local_aliases[raw[1:]]
+        return raw
+
+    def new_node_id(requested: str | None, alias: str | None = None) -> str:
         node_id = requested or f"mcp-{uuid.uuid4().hex[:12]}"
         if node_id in existing_ids:
             raise CanvasToolError("INVALID_TARGET", f"节点 {node_id} 已存在", 422)
+        if alias:
+            if alias in local_aliases:
+                raise CanvasToolError("INVALID_PARAMETERS", f"局部别名 {alias} 重复", 422)
+            local_aliases[alias] = node_id
+            created.setdefault("aliases", {})[alias] = node_id
         existing_ids.add(node_id)
         created["node_ids"].append(node_id)
         return node_id
@@ -267,7 +280,7 @@ def _apply(
             versions[version.version_id] = version
             created["version_ids"].append(version.version_id)
             nodes.append(CanvasTextNode(
-                id=new_node_id(change.node_id), title=change.title,
+                id=new_node_id(change.node_id, change.as_ref), title=change.title,
                 position=CanvasPoint(**change.position.model_dump()), type="text",
                 data=CanvasTextNodeData(current_version_id=version.version_id),
             ))
@@ -275,13 +288,14 @@ def _apply(
             version = versions.get(change.version_id)
             if version is None or version.kind == "text":
                 raise CanvasToolError("REFERENCE_NOT_ALLOWED", "媒体版本不属于这个画布", 403)
-            nodes.append(_media_node(version.kind, new_node_id(change.node_id), change.title,
+            nodes.append(_media_node(version.kind, new_node_id(change.node_id, change.as_ref), change.title,
                                      CanvasPoint(**change.position.model_dump()), version.version_id))
         elif change.op == "add_surface":
-            nodes.append(_media_node(change.kind, new_node_id(change.node_id), change.title,
+            nodes.append(_media_node(change.kind, new_node_id(change.node_id, change.as_ref), change.title,
                                      CanvasPoint(**change.position.model_dump()), None))
         elif change.op == "set_text":
-            node = _find_node(document.model_copy(update={"nodes": nodes}), change.node_id)
+            target_id = resolve_id(change.node_id)
+            node = _find_node(document.model_copy(update={"nodes": nodes}), target_id)
             if node.type != "text":
                 raise CanvasToolError("INVALID_TARGET", "只能改写文本节点的内容", 422)
             version = _text_version(change.text, timestamp)
@@ -295,7 +309,8 @@ def _apply(
                                   if edge.role == "input"
                                   and edge.source_node_id == node.id and edge.slot is None)
         elif change.op == "set_draft":
-            node = _find_node(document.model_copy(update={"nodes": nodes}), change.node_id)
+            target_id = resolve_id(change.node_id)
+            node = _find_node(document.model_copy(update={"nodes": nodes}), target_id)
             if node.type not in {"text", "image", "video", "audio"}:
                 raise CanvasToolError("INVALID_TARGET", "这个节点不能承载生成配置", 422)
             # 生成面的类型决定产物落点：文本节点只能生成文本，图片 / 视频 / 音频节点模式必须与
@@ -315,9 +330,11 @@ def _apply(
             replace(node.id, node.model_copy(update={"data": node.data.model_copy(update={field: draft})}))
             touched_drafts.add(node.id)
         elif change.op == "connect":
+            source_id = resolve_id(change.source_node_id)
+            target_id = resolve_id(change.target_node_id)
             scratch = document.model_copy(update={"nodes": nodes})
-            _find_node(scratch, change.source_node_id)
-            target = _find_node(scratch, change.target_node_id)
+            _find_node(scratch, source_id)
+            target = _find_node(scratch, target_id)
             slot = change.slot
             if target.type == "compare":
                 # 与画布里拖线一致：未指定时先填 Before 再填 After；指定的一路已有图就替换它。
@@ -329,11 +346,11 @@ def _apply(
                     disconnected(old)
                     connections = [e for e in connections if e.id != old.id]
             edge = CanvasInputConnection(id=f"edge-{uuid.uuid4().hex[:12]}", role="input",
-                                         source_node_id=change.source_node_id,
-                                         target_node_id=change.target_node_id, slot=slot)
+                                         source_node_id=source_id,
+                                         target_node_id=target_id, slot=slot)
             connections.append(edge)
             created["connection_ids"].append(edge.id)
-            touched_drafts.add(change.target_node_id)
+            touched_drafts.add(target_id)
         elif change.op == "disconnect":
             edge = next((e for e in connections if e.id == change.connection_id), None)
             if edge is None or edge.role != "input":
@@ -341,22 +358,24 @@ def _apply(
             disconnected(edge)
             connections = [e for e in connections if e.id != edge.id]
         elif change.op == "move":
-            node = _find_node(document.model_copy(update={"nodes": nodes}), change.node_id)
+            target_id = resolve_id(change.node_id)
+            node = _find_node(document.model_copy(update={"nodes": nodes}), target_id)
             if node.id in locked:
                 raise _node_locked_error()
             replace(node.id, node.model_copy(update={
                 "position": CanvasPoint(**change.position.model_dump())}))
         elif change.op == "remove_node":
-            if change.node_id in locked:
+            target_id = resolve_id(change.node_id)
+            if target_id in locked:
                 raise _node_locked_error()
-            _find_node(document.model_copy(update={"nodes": nodes}), change.node_id)
-            nodes = [n for n in nodes if n.id != change.node_id]
+            _find_node(document.model_copy(update={"nodes": nodes}), target_id)
+            nodes = [n for n in nodes if n.id != target_id]
             for edge in connections:
-                if change.node_id in (edge.source_node_id, edge.target_node_id):
+                if target_id in (edge.source_node_id, edge.target_node_id):
                     disconnected(edge)
             connections = [e for e in connections
-                           if change.node_id not in (e.source_node_id, e.target_node_id)]
-            existing_ids.discard(change.node_id)
+                           if target_id not in (e.source_node_id, e.target_node_id)]
+            existing_ids.discard(target_id)
     nodes = _sync_prompt_references(
         nodes, connections, touched_drafts, disconnected_by_target, timestamp,
     )
@@ -411,16 +430,22 @@ def _sync_prompt_references(
     return result
 
 
-def apply_changes(principal: Any, payload: ApplyChangesInput) -> dict:
+def apply_changes(principal: Any, payload: ApplyChangesInput, *,
+                  actor_client_id: str = "agent", actor_name: str = "Agent",
+                  base_revision: int | None = None) -> dict:
+    from character_workflow.lib import collab_ops
+
     authorize(principal, payload.project_id, "canvas_edit")
     if any(change.op == "add_asset_node" for change in payload.changes):
         from character_workflow.lib.canvas_agent_library import apply_asset_changes
         try:
-            return apply_asset_changes(payload)
+            return apply_asset_changes(payload, actor_client_id=actor_client_id, actor_name=actor_name,
+                                       base_revision=base_revision)
         except CanvasDocumentError as error:
             if error.code == "canvas_node_locked":
                 raise _node_locked_error() from None
             raise
+    op_id = f"agent-{uuid.uuid4().hex[:16]}"
     with file_lock(canvas_project_lock_path(payload.project_id)):
         document, locks = _read_document_with_locks_unlocked(payload.project_id)
         if document.revision != payload.expected_revision:
@@ -434,6 +459,18 @@ def apply_changes(principal: Any, payload: ApplyChangesInput) -> dict:
             raise CanvasToolError("INVALID_PARAMETERS", error.message, 422) from None
         except ValueError as error:
             raise CanvasToolError("INVALID_PARAMETERS", str(error), 422) from None
+        applied = (
+            collab_ops.record_committed_change(
+                payload.project_id, document, saved, op_id=op_id, client_id=actor_client_id,
+                base_revision=base_revision,
+            )
+            if saved.revision > document.revision else None
+        )
+    if applied is not None:
+        collab_ops.notify_committed_change(
+            payload.project_id, document, saved, applied,
+            op_id=op_id, client_id=actor_client_id, actor_name=actor_name,
+        )
     return {"project_id": saved.project_id, "revision": saved.revision, **created}
 
 
@@ -681,6 +718,16 @@ def read_media(principal: Any, payload: CanvasReadMediaInput) -> dict:
         except PreviewTooLarge as error:
             raise CanvasToolError("CONTENT_TOO_LARGE", str(error), 413) from error
         result["preview"] = {"mime_type": "image/jpeg", "data_base64": url.partition(",")[2]}
+    elif version.kind == "audio":
+        from character_workflow.lib import canvas_agent_audio as audio
+        try:
+            metrics = audio.inspect_audio(path)
+        except audio.AudioReadError as error:
+            result["audio_error"] = str(error)
+        else:
+            result["audio_metrics"] = metrics
+            if result.get("duration_ms") is None:
+                result["duration_ms"] = metrics["duration_ms"]
     result.setdefault("mime_type", mimetypes.guess_type(path.name)[0] or "application/octet-stream")
     return result
 
@@ -764,6 +811,28 @@ def _candidate_checks(project_id: str, version: Any, params: Any) -> list[dict]:
             checks.append(_transparency(path))
         except (OSError, KeyError, PermissionError, ValueError):
             checks.append({"name": "transparency", "actual": "读不出图片", "ok": False})
+    if version.kind == "audio":
+        from character_workflow.lib import canvas_agent_audio as audio
+        try:
+            path, _ = resolve_canvas_media(project_id, version.version_id)
+            metrics = audio.inspect_audio(path)
+        except (OSError, KeyError, PermissionError, ValueError):
+            checks.append({"name": "audio_metrics", "actual": "读不出音频", "ok": False})
+        else:
+            checks.append({
+                "name": "duration",
+                "actual": f"{round(metrics['duration_ms'] / 1000, 1)}s",
+                "ok": metrics["duration_ms"] > 0,
+            })
+            loudness = f"{metrics['lufs']} LUFS" if metrics["lufs"] is not None else "静音"
+            peak = f"{metrics['peak_dbfs']} dBFS" if metrics["peak_dbfs"] is not None else "静音"
+            checks.append({
+                "name": "loudness",
+                "actual": f"{loudness} / 峰值 {peak}",
+                "ok": not metrics["silent"] and not metrics["issues"],
+            })
+            if metrics["issues"]:
+                checks.append({"name": "audio_issues", "actual": "；".join(metrics["issues"]), "ok": False})
     checks.append({"name": "format", "actual": version.mime_type, "ok": None})
     return checks
 

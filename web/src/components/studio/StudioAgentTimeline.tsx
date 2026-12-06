@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { getCanvasAgentBatchItems, agentSessionPath } from '@/api/canvas';
 import { creationAssetMediaUrl } from '@/api/creationAssets';
 import { AgentReplyActions, AgentStatusSwap, AgentWorkingLabel, agentWorkingPhase, elapsedBetween, formatAgentElapsed } from '@/components/agent/AgentTurnStatus';
+import { agentTurnCostBadge } from '@/components/agent/canvasAgentUsage';
 import { TOOL_LABELS, agentToolStatusLabel, useAgentToolLabels } from '@/components/agent/AgentMarkdown';
 import { AgentReplyBody, useAgentStreamHandoff } from '@/components/agent/AgentStreamHandoff';
 import { AgentSuggestions, parseAgentReply } from '@/components/agent/AgentSuggestions';
@@ -260,6 +261,7 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
   const [sawLive, setSawLive] = useState(running || awaiting);
   if ((running || awaiting) && !sawLive) setSawLive(true);
   const showActions = !running && !awaiting && Boolean(replyText);
+  const turnCost = !running && user ? agentTurnCostBadge(agent.usage?.turns?.[user.message_id]) : null;
   const showRetry = Boolean(onRetry && last && (turn.status === 'failed' || turn.status === 'interrupted'));
   const attachmentUrls = [
     ...turn.attachment_ids.map(id => ({
@@ -319,7 +321,7 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
               on={agentToolStatusLabel(agent.tool.name, toolLabels, true)}
               off={agentToolStatusLabel(agent.tool.name, toolLabels, false)} />
           </p>
-        ) : <AgentReplyActions text={replyText} appear={sawLive} />}
+        ) : <AgentReplyActions text={replyText} cost={turnCost} appear={sawLive} />}
       </div>
     )}
     {hasJobs && <div data-testid="agent-multi-job-batch" className="pt-1">{renderJobs(sortedJobs)}</div>}

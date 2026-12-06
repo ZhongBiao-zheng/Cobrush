@@ -163,7 +163,8 @@ def _session_usage(project_id: str, session_id: str) -> dict:
                      name="agent-host-settlement", daemon=True).start()
     return agent_usage.session_totals(project_id, session_id,
                                       datetime.fromisoformat(session.created_at),
-                                      agent_usage.last_user_turn(session.messages))
+                                      agent_usage.last_user_turn(session.messages),
+                                      messages=session.messages)
 
 
 def _settle_quietly(project_id: str, session_id: str) -> None:
@@ -269,13 +270,34 @@ async def post_cancel(project_id: str, session_id: str) -> CanvasAgentSession:
     return public_session(await _call(recover_if_stale, session))
 
 
+class _SaveSkillBody(BaseModel):
+    description: str
+    body: str
+
+
 @router.get("/agent/skills")
 async def get_skills() -> dict:
     def listing():
         rows = skills.list_skills()
         _, omitted = SkillCatalog.capture(rows).directory()
-        return {"skills": [row.as_dict() for row in rows], "omitted_count": omitted}
+        return {
+            "skills": [row.as_dict() for row in rows],
+            "omitted_count": omitted,
+            "personal_bytes": skills.personal_text_bytes(rows),
+            "personal_bytes_limit": skills.MAX_PERSONAL_TEXT_BYTES,
+        }
     return await asyncio.to_thread(listing)
+
+
+@router.get("/agent/skills/{name}")
+async def get_skill_detail(name: str) -> dict:
+    return await asyncio.to_thread(skills.get_skill_detail, name)
+
+
+@router.put("/agent/skills/{name}")
+async def put_skill(name: str, payload: _SaveSkillBody) -> dict:
+    info = await asyncio.to_thread(skills.save_personal_skill, name, payload.description, payload.body)
+    return info.as_dict()
 
 
 async def _read_upload(upload: UploadFile, budget: int) -> bytes:

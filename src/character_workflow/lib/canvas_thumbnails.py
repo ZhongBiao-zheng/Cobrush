@@ -72,6 +72,32 @@ def resolve_canvas_thumbnail(
     return cached_image_thumbnail(cached, source, target_width)
 
 
+def resolve_video_contact_sheet(
+    project_id: str,
+    version: CanvasMediaVersion,
+    source: Path,
+    count: int = 12,
+) -> Path | None:
+    """按需生成并缓存视频联系表（4×3 最高 12 帧），失败返回 None。"""
+    if version.kind != "video":
+        return None
+    from character_workflow.lib import canvas_agent_video as video
+
+    clamped = max(1, min(video.MAX_FRAMES, int(count)))
+    cached = (
+        canvas_thumbnails_dir(project_id)
+        / f"{_SAFE_ID.sub('-', version.version_id)}-sheet-{clamped}.jpg"
+    )
+    if cached.is_file():
+        return cached
+    try:
+        _, _, sheet = video.contact_sheet_for(source, count=clamped)
+    except (OSError, ValueError):
+        return None
+    atomic_write_bytes(cached, sheet)
+    return cached
+
+
 def cached_image_thumbnail(cached: Path, source: Path, target_width: int) -> Path | None:
     """Return the existing rendition or atomically publish it after decoding the source."""
     from PIL import Image, UnidentifiedImageError

@@ -158,7 +158,9 @@ def existing_asset_node(document: CanvasDocument, asset_id: str):
     return None
 
 
-def apply_asset_changes(payload, *, preview_only=False) -> dict | CanvasDocument:
+def apply_asset_changes(payload, *, preview_only=False, actor_client_id: str = "agent",
+                        actor_name: str = "Agent", base_revision: int | None = None) -> dict | CanvasDocument:
+    from character_workflow.lib import collab_ops
     from character_workflow.lib.canvas_locks import _read_locks_unlocked
     from character_workflow.lib.canvas_agent_tools import _apply, _now
     from character_workflow.lib.canvas_reproduce import _commit
@@ -211,23 +213,33 @@ def apply_asset_changes(payload, *, preview_only=False) -> dict | CanvasDocument
         added_versions = []
         for change in changes_with_ids:
             if change.op != "add_asset_node":
-                updates = {key: aliases[value] for key, value in change.model_dump().items()
-                           if key in {"node_id", "source_node_id", "target_node_id"} and value in aliases}
+                updates = {}
+                for key, value in change.model_dump().items():
+                    if key in {"node_id", "source_node_id", "target_node_id"} and isinstance(value, str):
+                        if value in aliases:
+                            updates[key] = aliases[value]
+                        elif value.startswith("$") and value[1:] in aliases:
+                            updates[key] = aliases[value[1:]]
                 changes.append(change.model_copy(update=updates))
                 continue
-            if change.node_id in requested:
+            target_node_id = change.node_id or f"mcp-{secrets.token_hex(6)}"
+            if target_node_id in requested:
                 raise ValueError("同一批资产节点 ID 不能重复")
-            requested.add(change.node_id)
+            requested.add(target_node_id)
             asset, media, body = prepared_assets[change.asset_id]
             existing = existing_asset_node(document, asset.asset_id)
             existing_id = asset_nodes.get(asset.asset_id) or (existing.id if existing else None)
-            if change.node_id in node_ids and change.node_id != existing_id:
+            if target_node_id in node_ids and target_node_id != existing_id:
                 raise ValueError("节点 ID 已存在")
             used.add(asset.asset_id)
             if existing_id:
-                aliases[change.node_id] = existing_id
+                aliases[target_node_id] = existing_id
+                if change.as_ref:
+                    aliases[change.as_ref] = existing_id
                 asset_nodes[asset.asset_id] = existing_id
                 continue
+            if change.as_ref:
+                aliases[change.as_ref] = target_node_id
             kind = media.mime_type.split("/", 1)[0]
             width = height = None
             if kind == "image":
@@ -247,10 +259,10 @@ def apply_asset_changes(payload, *, preview_only=False) -> dict | CanvasDocument
             added_versions.append(version_id)
             writes.append((canvas_project_dir(project_id) / relative, body))
             changes.append(AddMediaNodeChange(op="add_media_node", version_id=version_id,
-                                              node_id=change.node_id, title=asset.title,
+                                              node_id=target_node_id, title=asset.title,
                                               position=CanvasPointInput(**change.position.model_dump())))
-            node_ids.add(change.node_id)
-            asset_nodes[asset.asset_id] = change.node_id
+            node_ids.add(target_node_id)
+            asset_nodes[asset.asset_id] = target_node_id
         prepared = document.model_copy(update={"content_versions": versions})
         updated, created = _apply(prepared, changes, timestamp, _read_locks_unlocked(project_id).node_ids)
         updated = CanvasDocument.model_validate(updated.model_dump(mode="json") | {
@@ -268,6 +280,14 @@ def apply_asset_changes(payload, *, preview_only=False) -> dict | CanvasDocument
                 adopted_ids[planned_id] = stored.asset_id
 
         _commit(project_id, updated, writes, timestamp, before_write=persist_adoptions)
+        op_id = f"agent-{secrets.token_hex(8)}"
+        applied = collab_ops.record_committed_change(
+            project_id, document, updated, op_id=op_id, client_id=actor_client_id, base_revision=base_revision,
+        )
+    collab_ops.notify_committed_change(
+        project_id, document, updated, applied,
+        op_id=op_id, client_id=actor_client_id, actor_name=actor_name,
+    )
     team_assets = {ref: adopted_ids[plan.asset.asset_id] for ref, plan in team_refs.items()}
     asset_nodes = {adopted_ids.get(key, key): value for key, value in asset_nodes.items()}
     for asset_id in used:

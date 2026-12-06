@@ -15,6 +15,7 @@ import re
 import threading
 import time
 from collections import OrderedDict
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, replace
 from functools import cached_property
 from pathlib import PurePosixPath
@@ -185,6 +186,9 @@ class TurnContext:
     generation_tried: bool = False
     last_response_generated: bool = False
     submissions: agent_output.NodeSubmissions = field(default_factory=agent_output.NodeSubmissions)
+
+    # 本轮最后一次 get_canvas 读到的修订号：用于协同模式下检测目标节点是否已被他人改写。
+    last_read_revision: int | None = None
 
     # An SDK cancellation cannot cancel a filesystem transaction already running in a thread.
     writes: dict[str, asyncio.Task] = field(default_factory=dict)
@@ -370,13 +374,64 @@ def _schedule_canvas_job(job_id: str) -> None:
     canvas_run_queue.submit(job_id).add_done_callback(report)
 
 
-def _with_fresh_revision(project_id: str, call: Callable[[int], dict]) -> dict:
-    """确认可能等了很久，画布早已被用户改过：执行时取当前修订号，撞车再读一次。"""
+def _has_destructive_change(tool: str, arguments: dict) -> bool:
+    """Auto 模式下删除节点仍需人工确认（disconnect 可逆，不打断）。"""
+    if tool != "apply_changes":
+        return False
+    changes = arguments.get("changes")
+    return isinstance(changes, list) and any(
+        isinstance(item, dict) and item.get("op") == "remove_node"
+        for item in changes
+    )
+
+
+def _target_node_ids(changes: list) -> set[str]:
+    """Extract existing node IDs targeted by mutating ops in apply_changes."""
+    created_refs: set[str] = set()
+    targets: set[str] = set()
+    for item in changes:
+        if not isinstance(item, dict):
+            continue
+        op = item.get("op")
+        if op in {"add_text", "add_media_node", "add_asset_node", "add_surface"}:
+            for key in ("node_id", "as", "as_ref"):
+                val = item.get(key)
+                if isinstance(val, str) and val:
+                    created_refs.add(val)
+                    created_refs.add(f"${val}")
+            continue
+        for key in ("node_id", "source_node_id", "target_node_id"):
+            val = item.get(key)
+            if isinstance(val, str) and val and val not in created_refs:
+                targets.add(val)
+    return targets
+
+
+def _with_fresh_revision(project_id: str, call: Callable[[int], dict], *,
+                         target_node_ids: set[str] | None = None,
+                         since_revision: int | None = None,
+                         actor_client_id: str = "agent") -> dict:
+    """确认可能等了很久，画布早已被用户改过：执行时取当前修订号，撞车时仅在不冲突的节点上重试一次。"""
+    from character_workflow.lib import collab_ops
+
+    if since_revision is not None and target_node_ids:
+        conflicted = collab_ops.conflicting_nodes_since(
+            project_id, since_revision, target_node_ids, exclude_client=actor_client_id,
+        )
+        if conflicted:
+            raise CanvasToolError("DOCUMENT_CONFLICT", "目标节点已被协同成员修改，请重新读取画布后再改", 409)
+    first_rev = _current_revision(project_id)
     try:
-        return call(_current_revision(project_id))
+        return call(first_rev)
     except CanvasToolError as error:
         if error.code != "DOCUMENT_CONFLICT":
             raise
+        if target_node_ids:
+            conflicted = collab_ops.conflicting_nodes_since(
+                project_id, first_rev, target_node_ids, exclude_client=actor_client_id,
+            )
+            if conflicted:
+                raise CanvasToolError("DOCUMENT_CONFLICT", "目标节点已被协同成员修改，请重新读取画布后再改", 409) from error
         return call(_current_revision(project_id))
 
 
@@ -432,7 +487,8 @@ def execute_tool(project_id: str, tool: str, arguments: dict, scope: ModelScope 
                  created_ids: frozenset[str] = frozenset(),
                  rejected: frozenset[int] = frozenset(), submission_key: str = "",
                  expected_drafts=None, check_price=None, skill_catalog=None,
-                 blocked_nodes=frozenset(), group_credits=None) -> tuple[dict, list[str]]:
+                 blocked_nodes=frozenset(), group_credits=None,
+                 last_read_revision: int | None = None, session_id: str = "") -> tuple[dict, list[str]]:
     """Run one tool call; returns (result, node ids it created). Raises CanvasToolError.
 
     created_ids: 本会话已建的节点，新节点排位时用来找「上一次出图」。
@@ -497,14 +553,23 @@ def execute_tool(project_id: str, tool: str, arguments: dict, scope: ModelScope 
         result[vision.ATTACH_KEY] = [ref]
         return result, []
     if tool == "apply_changes":
+        ctx_rev, ctx_sid = _AGENT_EDIT_CONTEXT.get()
+        effective_rev = last_read_revision if last_read_revision is not None else ctx_rev
+        effective_sid = session_id or ctx_sid
+        raw_changes = arguments.get("changes") or []
+        actor_client_id = f"agent:{effective_sid}" if effective_sid else "agent"
+
         def apply(revision: int) -> dict:
             # 新节点的位置不用模型给的，按「上一次出图右侧、不重叠」重新排（见 canvas_agent_layout）。
             document = read_canvas_document(project_id)
             changes = layout.with_auto_positions(
                 document,
-                _with_draft_aliases(arguments.get("changes") or [], scope), created_ids)
+                _with_draft_aliases(raw_changes, scope), created_ids)
             payload = ApplyChangesInput(project_id=project_id, expected_revision=revision, changes=changes)
-            result = tools.apply_changes(LOCAL, payload)
+            result = tools.apply_changes(
+                LOCAL, payload, actor_client_id=actor_client_id, actor_name="Agent",
+                base_revision=effective_rev,
+            )
             # A disconnected edge and a removed node cannot be looked up after the edit.
             edges = {edge.id: edge for edge in document.connections}
             titles = {node.id: node.title for node in document.nodes}
@@ -514,7 +579,12 @@ def execute_tool(project_id: str, tool: str, arguments: dict, scope: ModelScope 
                 if change.op == "remove_node":
                     result.setdefault("removed_nodes", {})[change.node_id] = titles.get(change.node_id)
             return result
-        result = _with_fresh_revision(project_id, apply)
+        result = _with_fresh_revision(
+            project_id, apply,
+            target_node_ids=_target_node_ids(raw_changes),
+            since_revision=effective_rev,
+            actor_client_id=actor_client_id,
+        )
         return result, list(result.get("node_ids") or [])
     if tool == "run_group":
         group_id = arguments["group_id"]
@@ -699,8 +769,14 @@ def _submitted_by_key(project_id, digest):
     return runs, groups
 
 
+_AGENT_EDIT_CONTEXT: ContextVar[tuple[int | None, str]] = ContextVar(
+    "cobrush_agent_edit_context", default=(None, ""),
+)
+
+
 def run_canvas_call(project_id, session_id, call_id, name, args, scope, created, rejected, prices,
-                    turn=0, expected_drafts=None, spend=None, skill_catalog=None, submissions=None, credit_quotes=None):
+                    turn=0, expected_drafts=None, spend=None, skill_catalog=None, submissions=None, credit_quotes=None,
+                    last_read_revision=None):
     if name in SKILL_TOOLS:
         if skill_catalog is None and session_id:
             skill_catalog = session_skill_catalog(project_id, session_id)
@@ -741,8 +817,15 @@ def run_canvas_call(project_id, session_id, call_id, name, args, scope, created,
                 if persist:
                     persist(nid, prices[selected[nid]])
 
-        text, nodes = run_tool_safely(project_id, name, args, scope, created, rejected, key, expected_drafts,
-                                      check_price, None, blocked, **({"group_credits": credit_quotes} if name == "run_group" and credit_quotes else {}))
+        token = _AGENT_EDIT_CONTEXT.set((last_read_revision, session_id or ""))
+        try:
+            text, nodes = run_tool_safely(
+                project_id, name, args, scope, created, rejected, key, expected_drafts,
+                check_price, None, blocked,
+                **({"group_credits": credit_quotes} if name == "run_group" and credit_quotes else {}),
+            )
+        finally:
+            _AGENT_EDIT_CONTEXT.reset(token)
         return cost.with_submitted_estimate(text, prices) if prices else text, nodes
 
     paid = name in cost.GENERATION_TOOLS or (name == "run_group" and args.get("quote_id"))
@@ -812,7 +895,8 @@ def run_tool_safely(project_id: str, tool: str, arguments: dict, scope: ModelSco
     """Tool output text for the model; errors become text the model can react to."""
     try:
         result, created = execute_tool(project_id, tool, arguments, scope, created_ids, rejected, submission_key,
-                                      expected_drafts, check_price, skill_catalog, blocked_nodes, **({"group_credits": group_credits} if group_credits else {}))
+                                      expected_drafts, check_price, skill_catalog, blocked_nodes,
+                                      **({"group_credits": group_credits} if group_credits else {}))
     except CanvasToolError as error:
         return f"错误（{error.code}）：{error.message}", []
     except (KeyError, TypeError, ValueError) as error:
@@ -914,7 +998,7 @@ TOOL_SPECS: dict[str, tuple[str, dict]] = {
                   "有没有透明通道与格式（ok=null 只报事实）。只读。",
                   {"type": "object", "required": ["run_id"],
                    "properties": {"run_id": {"type": "string"}}}),
-    "read_video_frames": ("看一个视频版本的画面：等间隔取 count 帧（1–9，默认 6）拼成一张带时间码的"
+    "read_video_frames": ("看一个视频版本的画面：等间隔取 count 帧（1–12，默认 6，最多 4×3 联系表）拼成一张带时间码的"
                           "联系表附给你；可用 start_ms / end_ms 限定时间范围。只读。",
                           {"type": "object", "required": ["version_id"], "properties": {
                               "version_id": {"type": "string"},
@@ -1143,7 +1227,14 @@ def build_tools(skill_catalog=None) -> list:
                 run_canvas_call, turn.project_id, turn.session_id, call_id, name, arguments,
                 turn.scope, frozenset(turn.created_node_ids), frozenset(), prices,
                 turn.turn, quote.get("digests", {}) if name in cost.GENERATION_TOOLS else None,
-                turn.spend, skill_catalog, turn.submissions)
+                turn.spend, skill_catalog, turn.submissions, None, turn.last_read_revision)
+            if name in {"get_canvas", "apply_changes"}:
+                try:
+                    parsed = json.loads(text)
+                    if isinstance(parsed, dict) and isinstance(parsed.get("revision"), int):
+                        turn.last_read_revision = parsed["revision"]
+                except ValueError:
+                    pass
             if name in cost.GENERATION_TOOLS:
                 turn.spend.finish(call_id, text)
             elif name == "run_group" and arguments.get("quote_id"):
@@ -1193,6 +1284,8 @@ def build_tools(skill_catalog=None) -> list:
                     if items and all(item.get("surface_node_id") in blocked for item in items):
                         return False
             review = await asyncio.to_thread(needs_confirmation, name, turn.permission_mode)
+            if _has_destructive_change(name, arguments):
+                return True
             if name == "run_group":
                 try:
                     group_id = arguments["group_id"]

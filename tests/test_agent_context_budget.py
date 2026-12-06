@@ -266,3 +266,47 @@ def test_shared_prefix_ratio_stops_at_the_first_changed_segment():
     head, first = current[0][1], current[1][1]
     assert budget.shared_prefix_ratio(previous, current) == (head + first) / sum(t for _, t in current)
     assert budget.shared_prefix_ratio(None, current) == 0
+
+
+def test_always_on_instructions_and_builtin_skills_stay_within_ci_budget():
+    from character_workflow.lib import agent_instructions, canvas_agent_runtime, canvas_agent_skills, studio_agent
+
+    core_bytes = len(agent_instructions.CORE.encode("utf-8"))
+    canvas_bytes = len((agent_instructions.CORE + "\n" + canvas_agent_runtime.INSTRUCTIONS).encode("utf-8"))
+    studio_bytes = len((agent_instructions.CORE + "\n" + studio_agent.INSTRUCTIONS).encode("utf-8"))
+    assert core_bytes <= 10_000, f"CORE 常驻指令膨胀：{core_bytes} bytes"
+    assert canvas_bytes <= 14_000, f"Canvas 常驻指令膨胀：{canvas_bytes} bytes"
+    assert studio_bytes <= 14_000, f"Studio 常驻指令膨胀：{studio_bytes} bytes"
+
+    builtins = [p for p in sorted(canvas_agent_skills.BUILTIN_ROOT.iterdir()) if p.is_dir()]
+    assert builtins, "未发现内置 Skill"
+    for directory in builtins:
+        assert canvas_agent_skills.NAME_PATTERN.fullmatch(directory.name)
+        assert directory.name not in canvas_agent_skills.RESERVED_SKILL_NAMES
+        raw = (directory / canvas_agent_skills.SKILL_FILE).read_text(encoding="utf-8")
+        meta, body, issues = canvas_agent_skills.parse_skill_md(raw)
+        assert not issues, f"{directory.name}: {issues}"
+        desc = str(meta.get("description") or "").strip()
+        assert 0 < len(desc) <= canvas_agent_skills.MAX_DESCRIPTION_CHARS
+        assert len(body.encode("utf-8")) <= 24_000, f"{directory.name} 正文超出预算"
+
+
+def test_system_prompt_prefix_is_independent_of_available_models(isolated_data_root):
+    from character_workflow.lib import agent_instructions, canvas_agent_runtime, studio_agent
+    from character_workflow.lib.canvas_agent_sessions import create_canvas_agent_session
+    from character_workflow.lib.canvas_projects import create_canvas_project
+    from character_workflow.lib import studio_agent_sessions
+
+    for text in (agent_instructions.CORE, canvas_agent_runtime.INSTRUCTIONS, studio_agent.INSTRUCTIONS):
+        lowered = text.lower()
+        assert "seedream" not in lowered
+        assert "gpt-image" not in lowered
+        assert "nano-banana" not in lowered
+    project = create_canvas_project("预算测试")
+    c_session = create_canvas_agent_session(project.project_id, "测试会话")
+    p1 = canvas_agent_runtime.CanvasWorkspace(project.project_id, c_session.session_id).instructions(c_session)
+    p2 = canvas_agent_runtime.CanvasWorkspace(project.project_id, c_session.session_id).instructions(c_session)
+    assert p1 == p2
+    s_session = studio_agent_sessions.create({})
+    ws = studio_agent.StudioWorkspace(s_session.session_id, lambda *_a, **_kw: None)
+    assert ws.instructions(s_session) == ws.instructions(s_session)

@@ -128,16 +128,34 @@ def test_http_import_folder_list_and_delete(isolated_data_root):
             data={"paths": ["my-skill/SKILL.md", "my-skill/references/pose.md"]},
         )
         assert imported.status_code == 200, imported.json()
-        assert imported.json() == {"name": "three-view", "description": "三视图出图流程",
-                                   "has_scripts": False, "builtin": False,
-                                   "diagnostics": ["frontmatter 的 name 已规范为 three-view"]}
+        body = imported.json()
+        assert body["name"] == "three-view"
+        assert body["description"] == "三视图出图流程"
+        assert body["has_scripts"] is False
+        assert body["builtin"] is False
+        assert body["overrides_builtin"] is False
+        assert body["bytes"] > 0
+        assert body["diagnostics"] == ["frontmatter 的 name 已规范为 three-view"]
         assert [row["name"] for row in client.get("/api/canvas/agent/skills").json()["skills"]] \
             == ["three-view"]
+        detail = client.get("/api/canvas/agent/skills/three-view")
+        assert detail.status_code == 200
+        assert "三视图" in detail.json()["body"]
+        saved = client.put("/api/canvas/agent/skills/custom-note", json={
+            "description": "个人风格规范",
+            "body": "默认保持低饱和度胶片质感。",
+        })
+        assert saved.status_code == 200
+        assert saved.json()["name"] == "custom-note"
+        assert client.delete("/api/canvas/agent/skills/custom-note").status_code == 204
         assert client.delete("/api/canvas/agent/skills/three-view").status_code == 204
-        assert client.get("/api/canvas/agent/skills").json() == {"skills": [], "omitted_count": 0}
+        assert client.get("/api/canvas/agent/skills").json() == {
+            "skills": [], "omitted_count": 0,
+            "personal_bytes": 0, "personal_bytes_limit": skills.MAX_PERSONAL_TEXT_BYTES,
+        }
 
 
-def test_builtin_skills_are_readonly_and_load_independently(isolated_data_root, monkeypatch):
+def test_builtin_skills_can_be_shadowed_and_restored_on_delete(isolated_data_root, monkeypatch):
     from pathlib import Path
     monkeypatch.setattr(skills, "BUILTIN_ROOT", Path(__file__).parent / "fixtures/agent_skills")
     skills.install_skill({"SKILL.md": SKILL_MD})
@@ -150,8 +168,32 @@ def test_builtin_skills_are_readonly_and_load_independently(isolated_data_root, 
     assert "正面" in skills.read_skill_file("model-fixture", "references/layout.md")["content"]
     with pytest.raises(CanvasToolError, match="内置"):
         skills.delete_skill("model-fixture")
-    with pytest.raises(CanvasToolError, match="改名"):
-        skills.install_skill({"SKILL.md": SKILL_MD.replace(b"Three_View", b"model-fixture")}, replace=True)
+    # Layer 3 覆盖 Layer 2 内置 Skill：未确认 replace=False 时报 SKILL_EXISTS，确认后覆盖生效，删掉后回退内置。
+    with pytest.raises(CanvasToolError) as conflict:
+        skills.install_skill({"SKILL.md": SKILL_MD.replace(b"Three_View", b"model-fixture")}, replace=False)
+    assert conflict.value.code == "SKILL_EXISTS"
+    shadowed = skills.save_personal_skill("model-fixture", "个人定制版", "自定义提示词写法")
+    assert shadowed.builtin is False
+    assert shadowed.overrides_builtin is True
+    assert "自定义提示词写法" in skills.read_skill("model-fixture")
+    skills.delete_skill("model-fixture")
+    restored = next(s for s in skills.list_skills() if s.name == "model-fixture")
+    assert restored.builtin is True
+    assert restored.overrides_builtin is False
+
+
+def test_personal_skill_reserved_names_and_utf8_quota(isolated_data_root, monkeypatch):
+    with pytest.raises(CanvasToolError) as reserved:
+        skills.save_personal_skill("core", "覆盖核心", "正文")
+    assert reserved.value.code == "RESERVED_SKILL_NAME"
+    with pytest.raises(CanvasToolError) as long_desc:
+        skills.save_personal_skill("good-name", "描述" * 600, "正文")
+    assert long_desc.value.code == "INVALID_PARAMETERS"
+    monkeypatch.setattr(skills, "MAX_PERSONAL_TEXT_BYTES", 64)
+    skills.save_personal_skill("s1", "短描述", "短正文")
+    with pytest.raises(CanvasToolError) as quota:
+        skills.save_personal_skill("s2", "超长描述", "超过配额的正文内容" * 10)
+    assert quota.value.code == "SKILL_QUOTA_EXCEEDED"
 
 
 @pytest.mark.parametrize("studio", [False, True])
