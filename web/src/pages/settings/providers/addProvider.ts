@@ -21,7 +21,7 @@ export function presetModelsFromPreview(preset: ProviderPreset, remote: ModelsPr
   if (!picked.length) return null;
   return picked.map((model): KeyModel => {
     const builtIn = own.get(model.id);
-    return builtIn?.modality === 'text' ? { ...builtIn }
+    return builtIn?.modality === 'text' || (preset.id === 'seedream' && builtIn?.protocol === 'seedance') ? { ...builtIn }
       : { name: model.name, id: model.id, modality: model.modality, protocol: model.protocol, input_modalities: model.input_modalities };
   });
 }
@@ -57,6 +57,11 @@ export async function verifyAndCreate({ preset, baseUrl, accessKey, taken }: Add
     if (!result.available) fail(result.error ?? '请先在 Codex 里用 ChatGPT 登录');
     if (!result.ok) fail(result.error ?? '无法连接 ChatGPT，请检查网络或代理设置', result.detail);
     models = preset.defaultModels;
+  } else if (preset.id === 'doubao-speech') {
+    // 官方语音服务不提供 OpenAI 模型目录，合成会计费。添加时保留未检测状态。
+    if (!key) fail('填写密钥');
+    models = preset.defaultModels;
+    healthy = null;
   } else if (preset.executable === false) {
     // 未支持的预置只存配置（SPEC C2）：不拉模型；能免费验密钥的验一下。
     if (!key) fail('填写密钥');

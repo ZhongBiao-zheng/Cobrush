@@ -1,4 +1,4 @@
-"""豆包语音合成（Seed-TTS，单向流式 SSE），经词元跳动转发。
+"""豆包语音合成（Seed-TTS，单向流式 SSE），支持官方直连和词元跳动转发。
 
 契约：`tokendance.space/docs/protocol-ark-tts.md`，官方 `volcengine.com/docs/6561/1598757`。
 - `POST /gateway/ark/v3/tts/unidirectional`，模型 id 放 `X-Api-Resource-Id` 请求头。
@@ -20,7 +20,8 @@ from urllib.parse import urlsplit
 import requests
 
 from character_workflow.lib import net_env
-from character_workflow.lib.audio_caps import AUDIO_CAPS, normalize_speech_params
+from character_workflow.lib.audio_caps import ark_speech_caps, normalize_speech_params
+from .task_submission import SubmissionUnconfirmed
 
 PROTOCOL = "ark-tts"
 _SUCCESS = 20000000
@@ -36,14 +37,21 @@ class ArkSpeechError(RuntimeError):
 def _endpoint(base_url: str) -> str:
     parts = urlsplit(base_url)
     host = (parts.hostname or "").lower()
+    if host == "openspeech.bytedance.com":
+        return "https://openspeech.bytedance.com/api/v3/tts/unidirectional/sse"
     if host == "tokendance.space" or host.endswith(".tokendance.space"):
         return f"{parts.scheme}://{parts.netloc}/gateway/ark/v3/tts/unidirectional"
-    # 官方直连要 X-Api-Key / App-Id 一类凭据，与本机密钥形状不同，暂不支持。
-    raise ArkSpeechError("豆包语音目前只支持经词元跳动调用")
+    raise ArkSpeechError("豆包语音支持官方语音地址或词元跳动")
 
 
 def _open(url: str, headers: dict[str, str], payload: dict[str, Any], timeout) -> requests.Response:
     """未送达与 502/503/504 重试；读超时等其余失败当场报错。"""
+    direct = urlsplit(url).hostname == "openspeech.bytedance.com"
+    if direct:
+        try:
+            return requests.post(url, headers=headers, json=payload, timeout=timeout, stream=True, allow_redirects=False)
+        except requests.RequestException as error:
+            raise SubmissionUnconfirmed("语音提交未确认，请先核对上游记录") from error
     for attempt in range(_ATTEMPTS):
         try:
             response = requests.post(url, headers=headers, json=payload, timeout=timeout, stream=True)
@@ -60,7 +68,15 @@ def _open(url: str, headers: dict[str, str], payload: dict[str, Any], timeout) -
     raise AssertionError("unreachable")
 
 
-def _collect(response: requests.Response) -> tuple[bytes, int | None]:
+def _vendor_error(code, message):
+    if str(code) == "40402003":
+        return "朗读文本过长，请缩短后重试"
+    if str(code) == "45000000":
+        return "音色未获授权或并发已达上限，请检查音色权限或稍后重试"
+    return str(message or "合成失败")
+
+
+def _collect(response: requests.Response, *, direct: bool = False) -> tuple[bytes, int | None]:
     """读完 SSE：返回拼好的音频与（如有）上游回报的计费字数。"""
     audio = bytearray()
     words: int | None = None
@@ -84,7 +100,8 @@ def _collect(response: requests.Response) -> tuple[bytes, int | None]:
                 finished = True
                 break
             if code not in (0, None):
-                raise ArkSpeechError(f"speech api {code}: {frame.get('message') or '合成失败'}")
+                message = frame.get("message") or "合成失败"
+                raise ArkSpeechError(f"speech api {code}: {_vendor_error(code, message) if direct else message}")
             chunk = frame.get("data")
             if isinstance(chunk, str) and chunk:
                 try:
@@ -92,10 +109,14 @@ def _collect(response: requests.Response) -> tuple[bytes, int | None]:
                 except (binascii.Error, ValueError) as error:
                     raise ArkSpeechError("speech api 返回的音频片段无法解码") from error
     except requests.RequestException as error:
+        if direct:
+            raise SubmissionUnconfirmed("豆包语音合成已开始，音频流中断，请核对账单") from error
         raise ArkSpeechError(f"语音流中途断开：{error}") from error
     finally:
         response.close()
     if not finished:
+        if direct:
+            raise SubmissionUnconfirmed("豆包语音未返回结束标志，请核对原请求")
         raise ArkSpeechError("语音流没有收到结束标志，音频可能不完整")
     if not audio:
         raise ArkSpeechError("speech api 没有返回音频")
@@ -120,13 +141,18 @@ def render(
     if key is None:
         raise ArkSpeechError(f"alias not found: {alias}")
     url = _endpoint((key.base_url or "").strip())
-    caps = AUDIO_CAPS[PROTOCOL]
+    direct = urlsplit(url).hostname == "openspeech.bytedance.com"
+    if direct and model not in {"seed-tts-1.0", "seed-tts-2.0"}:
+        raise ArkSpeechError("豆包语音直连支持 seed-tts-1.0 和 seed-tts-2.0")
+    caps = ark_speech_caps(model, direct=direct)
     text = prompt.strip()
     if not text:
         raise ArkSpeechError("请输入要朗读的文本")
     if len(text) > caps.max_chars:
         raise ArkSpeechError(f"朗读文本不能超过 {caps.max_chars} 字")
     options = params if params is not None else {}
+    if direct and options.get("voice") and options["voice"] not in caps.voices:
+        raise ArkSpeechError("所选音色与豆包语音模型版本不匹配，请重新选择音色")
     settings = normalize_speech_params(caps, options)
     payload = {"req_params": {
         "text": text,
@@ -138,19 +164,31 @@ def render(
             "loudness_rate": 0,
         },
     }}
+    if direct:
+        payload["user"] = {"uid": "cobrush"}
     headers = {
-        "Authorization": f"Bearer {key.access_key}",
+        **({"X-Api-Key": key.access_key} if direct else {"Authorization": f"Bearer {key.access_key}"}),
         "X-Api-Resource-Id": model,
         "Content-Type": "application/json",
         # 官方约定：带上它，结束帧才回 usage.text_words（计费字数）；转发方不回时按预估记账。
         "X-Control-Require-Usage-Tokens-Return": "text_words",
     }
     response = _open(url, headers, payload, timeout)
-    if response.status_code >= 400:
+    if not 200 <= response.status_code < 300:
         text_body = response.text[:500]
+        if direct and response.status_code >= 500:
+            response.close()
+            raise SubmissionUnconfirmed(f"豆包语音提交未确认（HTTP {response.status_code}），请核对原请求")
+        if direct:
+            try:
+                detail = json.loads(text_body)
+            except ValueError:
+                detail = {}
+            if isinstance(detail, dict) and detail.get("code"):
+                text_body = _vendor_error(detail["code"], detail.get("message"))
         response.close()
         raise ArkSpeechError(f"speech api {response.status_code}: {text_body}")
-    audio, words = _collect(response)
+    audio, words = _collect(response, direct=direct)
     target_dir = Path(output_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
     target = target_dir / f"speech.{settings['response_format']}"

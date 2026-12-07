@@ -385,7 +385,7 @@ caller `callers/minimax_speech.py`，能力表 `data/audio_caps.json`（前后�
 - 重试：只对连不上与 502/503/504 重试三次；读超时与其余状态码当场失败。
 - 目录识别：`minimax:t2a_v2 → minimax-t2a`；同厂的 `_ws` 流式、`voice_clone` 不算可执行协议。`ark:tts`、`kling:tts` 认作语音但本机暂无执行器（旧版会被 `tts` 字样误认成 OpenAI `audio/speech`）。
 
-## 语音契约 — 豆包语音 2.0（`ark-tts`：词元跳动）
+## 语音契约 — 豆包语音（`ark-tts`，官方直连与词元跳动）
 
 契约源：`tokendance.space/docs/protocol-ark-tts.md`，官方 `volcengine.com/docs/6561/1598757`，音色表 `docs.volcengine.com/docs/doubao-voice/tone-list-3`（2.0 音色以 `_uranus_bigtts` 结尾）。
 caller `callers/ark_speech.py`。
@@ -394,8 +394,8 @@ caller `callers/ark_speech.py`。
 - 体：`req_params.text`、`speaker`、`audio_params.{format, sample_rate, speech_rate, loudness_rate}`；`speech_rate` -50..100 按倍速 0.5–2 线性换算。
 - SSE：`code=0` 带 base64 片段按序拼接；`code=20000000` 是成功结束；其余 code 失败（如 45000000 音色无权限、40402003 文本超长）。没收到结束帧按失败处理，不落半截音频。
 - 只开放 mp3：流式 wav 每段带文件头，拼起来不合法。
-- 计费 0.24 元 / 千字（`ark:tts:characters`）。请求带 `X-Control-Require-Usage-Tokens-Return: text_words`，结束帧回 `usage.text_words` 时按它记实付，否则按预估。转发方是否回这个字段未实测。
-- 单次文本上限文档未写，本机按 1000 字限制（保守值）。官方直连（`openspeech.bytedance.com`，`X-Api-Key`）不支持。
+- 词元跳动按 0.24 元 / 千字计费（`ark:tts:characters`）。官方直连显示未计价。请求带 `X-Control-Require-Usage-Tokens-Return: text_words`，结束帧回 `usage.text_words` 时按它记实付，否则按预估。转发方是否回这个字段未实测。
+- 单次文本上限文档未写，本机按 1000 字限制（保守值）。官方直连在「豆包语音」预置中配置新版控制台 API Key，使用 `/api/v3/tts/unidirectional/sse`。2.0 预选 Vivi，手动添加 1.0 时默认灿灿。两代各自显示已核对的音色。添加时先保存配置，首次合成会计费。
 
 ## 音乐 — Suno（Tuzi）未接入
 

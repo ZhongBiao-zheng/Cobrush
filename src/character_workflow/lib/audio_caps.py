@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.resources import files
 from types import SimpleNamespace
 from typing import Any, Literal
@@ -116,8 +116,20 @@ def audio_protocol(key: Any, model: Any) -> str | None:
     return None
 
 
+def ark_speech_caps(model_id: str, *, direct: bool) -> AudioCaps:
+    caps = AUDIO_CAPS["ark-tts"]
+    if not direct:
+        return caps
+    if model_id == "seed-tts-1.0":
+        voices = tuple(row["id"] for row in _RAW["ark-tts"]["v1_voices"])
+        return replace(caps, voices=voices, default_voice=voices[0], custom_voice=False)
+    return replace(caps, custom_voice=False)
+
+
 def audio_caps(key: Any, model: Any) -> AudioCaps | None:
     protocol = audio_protocol(key, model)
+    if protocol == "ark-tts":
+        return ark_speech_caps(model.id, direct=key.provider == "custom")
     return AUDIO_CAPS.get(protocol) if protocol else None
 
 

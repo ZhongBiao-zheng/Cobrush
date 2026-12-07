@@ -266,6 +266,10 @@
     "instructions": false
   },
   "ark-tts": {
+    "v1_voices": [
+      {"id": "zh_female_cancan_mars_bigtts", "label": "灿灿"},
+      {"id": "zh_female_linjianvhai_moon_bigtts", "label": "邻家女孩"}
+    ],
     "family": "speech",
     "voices": [
       {
