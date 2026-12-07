@@ -9,6 +9,7 @@ from urllib.parse import urlencode, urlsplit
 import requests
 
 from character_workflow.lib import keys, net_env, outbound_guard
+from character_workflow.lib.image_size_catalog import agnes_image_options
 
 from .video_poll import poll_responses
 from .openai_text import _audio_url
@@ -50,9 +51,8 @@ def render(*, prompt, model, alias, output_dir, params=None, n=1,
         raise ValueError("Agnes 每次生成一张图片")
     size = params.get("resolution") or "1K"
     ratio = params.get("ratio") or "1:1"
-    if size not in ("1K", "2K", "3K", "4K") or ratio not in (
-        "1:1", "3:4", "4:3", "16:9", "9:16", "2:3", "3:2", "21:9",
-    ):
+    options = agnes_image_options()
+    if size not in options["resolutions"] or ratio not in options["ratios"]:
         raise ValueError("Agnes 图片不支持所选分辨率或比例")
     base, headers = _connection(alias)
     body = {"model": model, "prompt": prompt, "size": size, "ratio": ratio,

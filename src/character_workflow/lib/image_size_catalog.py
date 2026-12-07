@@ -34,6 +34,10 @@ def gemini_reference_limit(model: str) -> int | None:
     return _CATALOG["gemini_reference_limits"].get(model)
 
 
+def agnes_image_options() -> dict[str, list[str]]:
+    return _CATALOG["agnes"]
+
+
 def gemini_image_options(model: str) -> dict[str, list[str]]:
     return _CATALOG["gemini_native"].get(model, {})
 
@@ -52,7 +56,7 @@ def image_size_options(provider: str, base_url: str | None, model: str) -> dict[
     host = (urlsplit(base_url or "").hostname or "").lower()
     normalized = model.lower().rsplit("/", 1)[-1].replace("_", "-").replace(".", "-")
     if host == "apihub.agnes-ai.com" and model in {"agnes-image-2.5-flash", "agnes-image-2.1-flash", "agnes-image-2.0-flash"}:
-        return _CATALOG["agnes"]
+        return agnes_image_options()
     if host == "generativelanguage.googleapis.com" and (options := gemini_image_options(model)):
         return options
     nano = is_nano_image_size_model(model)

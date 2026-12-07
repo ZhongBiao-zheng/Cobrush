@@ -2543,9 +2543,9 @@ export function CanvasGenerationComposer({
   const imageCaps = draft.mode === 'image' && selectedModel
     ? selectionImageCaps(selectedKey, draft.model)
     : null;
-  // 能估价的生成入口在按钮旁显示「约 x¥」（规格 2.5）；估价接口目前只按图片计价。
   const estimate = useGenerationEstimate(draft.alias ?? undefined, draft.model ?? '',
-    draft.params as Record<string, unknown>, draft.mode === 'image' && Boolean(selectedModel));
+    draft.params as Record<string, unknown>, Boolean(selectedModel) && (draft.mode === 'image' || channelProtocol === 'agnes-video'),
+    draft.mode === 'video' ? 'video' : 'image');
   const { status: comfyStatus, recheck: recheckComfy } = useComfyStatus(
     draft.mode === 'image' ? localComfyUrl(selectedKey, selectedModel) : null,
   );
