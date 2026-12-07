@@ -2,7 +2,7 @@
 
 一起创作的 AI 画布：模型、画布、素材，团队里随手共享。
 
-[![Release](https://img.shields.io/github/v/release/ZhongBiao-zheng/game-atelier?label=版本)](https://github.com/ZhongBiao-zheng/game-atelier/releases/latest) [![平台](https://img.shields.io/badge/平台-macOS%20%7C%20Windows%20%7C%20Linux-blue)](https://github.com/ZhongBiao-zheng/game-atelier/releases/latest)
+[![Release](https://img.shields.io/github/v/release/ZhongBiao-zheng/Cobrush?label=版本)](https://github.com/ZhongBiao-zheng/Cobrush/releases/latest) [![平台](https://img.shields.io/badge/平台-macOS%20%7C%20Windows%20%7C%20Linux-blue)](https://github.com/ZhongBiao-zheng/Cobrush/releases/latest)
 
 **简体中文** · [English](README.en.md)
 
@@ -12,7 +12,7 @@ Cobrush 装在你自己的电脑上：在画布里摆素材、连节点，调用
 
 ### 方式一：安装包（推荐）
 
-1. 在 [Releases](https://github.com/ZhongBiao-zheng/game-atelier/releases/latest) 下载对应平台的安装包：`GameAtelier-<版本>-windows-x64.zip`、`-macos-arm64.tar.gz` 或 `-linux-x64.tar.gz`。
+1. 在 [Releases](https://github.com/ZhongBiao-zheng/Cobrush/releases/latest) 下载对应平台的安装包：`GameAtelier-<版本>-windows-x64.zip`、`-macos-arm64.tar.gz` 或 `-linux-x64.tar.gz`。
 2. 完整解压到一个可写目录。
 3. 双击根目录的「启动」。
 
@@ -31,7 +31,7 @@ git clone https://cnb.cool/ZhongBiao-zheng/game-atelier.git   # 国内镜像，�
 让外部 Agent 操作本机画布时再装。通过插件市场安装：
 
 ```bash
-claude plugin marketplace add ZhongBiao-zheng/game-atelier
+claude plugin marketplace add ZhongBiao-zheng/Cobrush
 claude plugin install game-atelier@atelier
 ```
 

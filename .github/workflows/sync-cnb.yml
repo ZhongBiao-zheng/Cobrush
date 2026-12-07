@@ -72,7 +72,7 @@ jobs:
                   raise RuntimeError(f'CNB release lookup failed: HTTP {error.code}') from None
               # 说明里指向 GitHub Release 页的链接换成 CNB 的同一页，国内用户不用跳 GitHub。
               notes = Path('release-notes.md').read_text().replace(
-                  'https://github.com/ZhongBiao-zheng/game-atelier/releases/',
+                  'https://github.com/ZhongBiao-zheng/Cobrush/releases/',
                   'https://cnb.cool/ZhongBiao-zheng/game-atelier/-/releases/')
               body = json.dumps({'tag_name': tag, 'name': 'Cobrush ' + tag,
                                  'body': notes, 'make_latest': 'true'}).encode()

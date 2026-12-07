@@ -24,7 +24,7 @@ Python 安装包使用 npmmirror，依赖包（含 `hatchling` 构建工具）�
 
 ```powershell
 # 1) 添加插件市场（一次性）
-claude plugin marketplace add ZhongBiao-zheng/game-atelier
+claude plugin marketplace add ZhongBiao-zheng/Cobrush
 
 # 2) 安装插件
 claude plugin install game-atelier@atelier
@@ -56,7 +56,7 @@ claude plugin update game-atelier@atelier
 
 ```powershell
 # 1) 克隆仓库
-git clone https://github.com/ZhongBiao-zheng/game-atelier.git
+git clone https://github.com/ZhongBiao-zheng/Cobrush.git
 cd game-atelier
 
 # 2) 一键把 Skill 链接到本机已装的代理（Claude / Codex 自动检测）
@@ -98,6 +98,6 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Sync
 
 ## 一句话给同事
 
-> 装好 Claude Code 和 uv → `claude plugin marketplace add ZhongBiao-zheng/game-atelier` → `claude plugin install game-atelier@atelier` → 在 Claude 里跑 `/game-atelier:viewer-server` 按向导加 Key → 开干。我发新版你就 `claude plugin update game-atelier@atelier`，你的角色和图都不受影响。
+> 装好 Claude Code 和 uv → `claude plugin marketplace add ZhongBiao-zheng/Cobrush` → `claude plugin install game-atelier@atelier` → 在 Claude 里跑 `/game-atelier:viewer-server` 按向导加 Key → 开干。我发新版你就 `claude plugin update game-atelier@atelier`，你的角色和图都不受影响。
 
 **Key 各人自己配**，别传 keys.json：里面是明文密钥，一份多人用出了问题定位不到人、轮换也得所有人一起换。首启向导就是干这个的。

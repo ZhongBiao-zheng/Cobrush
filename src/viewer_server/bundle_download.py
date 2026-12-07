@@ -32,7 +32,7 @@ from viewer_server import python_layer
 RELEASE = json.loads((Path(__file__).with_name("release_sources.json")).read_text(encoding="utf-8"))
 SOURCES = [source["base"] for source in RELEASE["sources"]]
 CNB = next(source["base"] for source in RELEASE["sources"] if source["id"] == "cnb")
-GITHUB_LATEST = "https://api.github.com/repos/ZhongBiao-zheng/game-atelier/releases/latest"
+GITHUB_LATEST = "https://api.github.com/repos/ZhongBiao-zheng/Cobrush/releases/latest"
 VERSION = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\Z")
 MAX_ARCHIVE = 2 * 1024**3
 MAX_UNPACKED = 4 * 1024**3

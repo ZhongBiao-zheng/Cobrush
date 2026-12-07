@@ -2,7 +2,7 @@
 
 The AI canvas for creating together: share models, canvases and assets with your team.
 
-[![Release](https://img.shields.io/github/v/release/ZhongBiao-zheng/game-atelier?label=version)](https://github.com/ZhongBiao-zheng/game-atelier/releases/latest) [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue)](https://github.com/ZhongBiao-zheng/game-atelier/releases/latest)
+[![Release](https://img.shields.io/github/v/release/ZhongBiao-zheng/Cobrush?label=version)](https://github.com/ZhongBiao-zheng/Cobrush/releases/latest) [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue)](https://github.com/ZhongBiao-zheng/Cobrush/releases/latest)
 
 [简体中文](README.md) · **English**
 
@@ -15,7 +15,7 @@ Cobrush runs on your own computer: lay out assets and connect nodes on a canvas,
 
 ### Option 1: Release package (recommended)
 
-1. Download the package for your platform from [Releases](https://github.com/ZhongBiao-zheng/game-atelier/releases/latest): `GameAtelier-<version>-windows-x64.zip`, `-macos-arm64.tar.gz` or `-linux-x64.tar.gz`.
+1. Download the package for your platform from [Releases](https://github.com/ZhongBiao-zheng/Cobrush/releases/latest): `GameAtelier-<version>-windows-x64.zip`, `-macos-arm64.tar.gz` or `-linux-x64.tar.gz`.
 2. Extract the whole archive into a writable folder.
 3. Double-click 「启动」 (Start) in the extracted folder.
 
@@ -24,7 +24,7 @@ No Git, uv, Python or Node needed. Later versions update inside the app. Folder 
 ### Option 2: Source (to read or change the code)
 
 ```bash
-git clone https://github.com/ZhongBiao-zheng/game-atelier.git
+git clone https://github.com/ZhongBiao-zheng/Cobrush.git
 # Mirror in mainland China, synced with GitHub main:
 # git clone https://cnb.cool/ZhongBiao-zheng/game-atelier.git
 ```
@@ -36,7 +36,7 @@ Double-click the launcher for your system: `Mac一键启动.command`, `Windows�
 Install this only if you want an external agent to work on your local canvas. From the plugin marketplace:
 
 ```bash
-claude plugin marketplace add ZhongBiao-zheng/game-atelier
+claude plugin marketplace add ZhongBiao-zheng/Cobrush
 claude plugin install game-atelier@atelier
 ```
 

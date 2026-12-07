@@ -339,8 +339,8 @@ def _venv_is_current(data_root: Path) -> bool:
 # ---------- 版本更新检查 ----------
 # CNB 的 tag 只由通过发布门禁的镜像作业推送；GitHub 只读正式 Release。
 CNB_URL = "https://cnb.cool/ZhongBiao-zheng/game-atelier.git"
-GITHUB_URL = "https://github.com/ZhongBiao-zheng/game-atelier.git"
-LATEST_RELEASE_URL = "https://api.github.com/repos/ZhongBiao-zheng/game-atelier/releases/latest"
+GITHUB_URL = "https://github.com/ZhongBiao-zheng/Cobrush.git"
+LATEST_RELEASE_URL = "https://api.github.com/repos/ZhongBiao-zheng/Cobrush/releases/latest"
 UPDATE_CACHE_CHANNEL = "tag-releases-v1"
 RELEASE_TAG = re.compile(r"v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\Z")
 # uv 找不到本机 Python 3.11+ 时要下载一份；默认源是 GitHub，国内基本下不动。

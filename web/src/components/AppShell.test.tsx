@@ -254,7 +254,7 @@ describe('in-app update controls', () => {
     view.unmount();
     updateServer({ state: { ...readyUpdate, runtime_mode: 'legacy_bundle' } });
     await renderUpdater('bundle', '5.130.0');
-    expect(screen.getByRole('link', { name: '有新版本 5.130.0' })).toHaveAttribute('href', 'https://github.com/ZhongBiao-zheng/game-atelier/releases/tag/v5.130.0');
+    expect(screen.getByRole('link', { name: '有新版本 5.130.0' })).toHaveAttribute('href', 'https://github.com/ZhongBiao-zheng/Cobrush/releases/tag/v5.130.0');
   });
   it('shows download progress before a version is ready', async () => {
     updateServer({ state: downloading });
@@ -277,7 +277,7 @@ describe('in-app update controls', () => {
   it('source mode links to the new release notes without starting an update', async () => {
     const network = updateServer({ state: { ...readyUpdate, runtime_mode: 'source' } });
     await renderUpdater('source', '5.130.0');
-    expect(screen.getByRole('link', { name: '新版本 5.130.0' })).toHaveAttribute('href', 'https://github.com/ZhongBiao-zheng/game-atelier/releases/tag/v5.130.0');
+    expect(screen.getByRole('link', { name: '新版本 5.130.0' })).toHaveAttribute('href', 'https://github.com/ZhongBiao-zheng/Cobrush/releases/tag/v5.130.0');
     expect(network.mock.calls.some(([path]) => path === '/api/update/apply')).toBe(false);
   });
   it('shows aggregated release notes in the update dialog and falls back to GitHub link when unavailable', async () => {
@@ -325,7 +325,7 @@ describe('in-app update controls', () => {
     await renderUpdater();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '更新' })); });
     expect(within(screen.getByRole('dialog')).getByRole('link', { name: /在 GitHub 查看更新内容/ }))
-      .toHaveAttribute('href', 'https://github.com/ZhongBiao-zheng/game-atelier/releases/tag/v5.130.0');
+      .toHaveAttribute('href', 'https://github.com/ZhongBiao-zheng/Cobrush/releases/tag/v5.130.0');
   });
   it('shows a 409 reason without entering recovery', async () => {
     updateServer({ applyStatus: 409 });

@@ -109,7 +109,7 @@ for attempt in range(5):
     if attempt < 4:
         time.sleep(1)
 else:
-    print("发布运行尚未可查询：https://github.com/ZhongBiao-zheng/game-atelier/actions/workflows/release.yml")
+    print("发布运行尚未可查询：https://github.com/ZhongBiao-zheng/Cobrush/actions/workflows/release.yml")
 endef
 export RELEASE_COMMAND
 

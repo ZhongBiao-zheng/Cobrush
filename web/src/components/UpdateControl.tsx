@@ -27,7 +27,7 @@ export function downloadProgress(state: UpdateState | null): { version: string; 
   }
   return { version: state.to, percent, remaining };
 }
-const releaseUrl = (version: string) => `https://github.com/ZhongBiao-zheng/game-atelier/releases/tag/v${encodeURIComponent(version)}`;
+const releaseUrl = (version: string) => `https://github.com/ZhongBiao-zheng/Cobrush/releases/tag/v${encodeURIComponent(version)}`;
 const KIND_ORDER: ChangeKind[] = ['feat', 'fix'];
 
 /** 把多版本更新日志按「新增 / 修复」聚合，保留每条对应的版本号（新版在前）。 */

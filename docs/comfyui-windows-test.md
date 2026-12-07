@@ -118,7 +118,7 @@ RunningHub、视频 / 音频输出的工作流、连接其他电脑上的 ComfyU
 
 ## 7. 首轮问题修复后的复验
 
-首轮 [Windows 报告](https://github.com/ZhongBiao-zheng/game-atelier/blob/feat/comfyui-windows-acceptance-report/docs/acceptance/2026-11-02-comfyui-windows/REPORT.md)
+首轮 [Windows 报告](https://github.com/ZhongBiao-zheng/Cobrush/blob/feat/comfyui-windows-acceptance-report/docs/acceptance/2026-11-02-comfyui-windows/REPORT.md)
 为 16 项通过、2 项失败、13 项未测，不能作为完整验收通过。以下复验追加到原报告，保留首轮记录。
 
 ### P1 / P2：输入类型与主提示词
