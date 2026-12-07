@@ -1731,7 +1731,7 @@ it('opens the shared section in the new asset library', async () => {
   await renderReadyCanvas();
   fireEvent.click(screen.getByRole('button', { name: '资产' }));
   fireEvent.mouseDown(await screen.findByRole('tab', { name: '素材库' }));
-  await waitFor(() => expect(screen.getByText('暂无共享素材')).toBeVisible());
+  await waitFor(() => expect(screen.getByRole('button', { name: '团队共享' })).toBeVisible());
 });
 
 function mockFileUpload(file: File, revision: number) {
@@ -2811,7 +2811,7 @@ it('uses the history kind to add an octet-stream Markdown output as a text node'
   await renderReadyCanvas();
   fireEvent.click(screen.getByRole('button', { name: '资产' }));
   // 资产面板记住本次运行里上次的页签（前面的用例切过素材库）。
-  fireEvent.mouseDown(await screen.findByRole('tab', { name: '历史' }));
+  fireEvent.mouseDown(await screen.findByRole('tab', { name: '生成历史' }));
   fireEvent.click(await screen.findByRole('checkbox', { name: '选择 v1.md' }));
   fireEvent.click(screen.getByRole('button', { name: '用作参考' }));
   await waitFor(() => expect(Object.values(lastSavedDocument()?.content_versions ?? {})).toContainEqual(
@@ -2962,7 +2962,7 @@ it('opens the team tab for a reminder «look» action', async () => {
     dispatchTeamAssetAction({ library_id: 'lib_0123456789abcdef', asset_id: 'ta-raw', action: 'open' });
   });
   expect(await screen.findByRole('tab', { name: '素材库' })).toHaveAttribute('aria-selected', 'true');
-  fireEvent.mouseDown(screen.getByRole('tab', { name: '历史' }));
+  fireEvent.mouseDown(screen.getByRole('tab', { name: '生成历史' }));
   expect(screen.getByRole('tab', { name: '素材库' })).toHaveAttribute('aria-selected', 'false');
   act(() => {
     dispatchTeamAssetAction({ library_id: 'lib_0123456789abcdef', asset_id: 'ta-raw', action: 'open' });
@@ -3033,7 +3033,7 @@ it('suggests related recipes after dropping a raw team asset and opens them', as
   vi.mocked(listRelatedTeamAssets).mockClear();
   fireEvent.click(screen.getByRole('button', { name: '看看' }));
   expect(await screen.findByRole('tab', { name: '素材库' })).toHaveAttribute('aria-selected', 'true');
-  await waitFor(() => expect(screen.getByText('暂无共享素材')).toBeVisible());
+  await waitFor(() => expect(screen.getByRole('button', { name: '团队共享' })).toBeVisible());
 });
 
 it('edits annotations in place, creates an annotated input and refreshes its composite before submitting', async ({ onTestFinished }) => {

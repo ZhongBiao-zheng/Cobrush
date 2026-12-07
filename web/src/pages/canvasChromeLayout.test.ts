@@ -69,7 +69,8 @@ describe('canvas chrome spatial hierarchy', () => {
     expect(tokenSource).toMatch(
       /@media \(min-width: 48rem\) and \(max-width: 63\.999rem\) \{[\s\S]*?\.canvas-library-panel \{[\s\S]*?\+ 8\.125rem/,
     );
-    expect(libraryPanelSource).toContain("'fixed bottom-56 right-4 top-24");
+    expect(libraryPanelSource).toContain("useAssetPanelBounds");
+    expect(libraryPanelSource).toContain("'fixed right-4 z-40");
     expect(tokenSource).toMatch(/\.canvas-editor-region \{[\s\S]*?overscroll-behavior: none/);
     // 已删除的遗留类名不得回流。
     expect(tokenSource).not.toContain('.canvas-tool-rail');

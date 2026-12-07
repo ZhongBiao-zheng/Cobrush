@@ -34,6 +34,7 @@ import { StudioAgentTurnCard } from '@/components/studio/StudioAgentTimeline';
 import { StudioComposer, useStudioComposer } from '@/components/studio/StudioComposer';
 import type { InputFlashRequest } from '@/components/studio/PromptInput';
 import { AssetPanel } from '@/components/assets/AssetPanel';
+import { useGlobalAssetPanel } from '@/components/assets/AssetPanelContext';
 import { SidePanelMotion } from '@/components/ui/side-panel-motion';
 import { useDelayedFlag } from '@/pages/settings/usage/useDelayedFlag';
 import {
@@ -354,7 +355,13 @@ function StudioFull() {
   // MJ 四个语义参考组；每组允许多图，垫图最终仍落 reference_images。
   const [mjRefs, setMjRefs] = useState<MjRefSlots>(draft?.mjRefs ?? EMPTY_MJ_REFS);
   const [promptText, setPromptText] = useState(draft?.promptText ?? '');
-  const [assetPanelOpen, setAssetPanelOpen] = useState(false);
+  const globalAssetPanel = useGlobalAssetPanel();
+  const [localAssetPanelOpen, setLocalAssetPanelOpen] = useState(false);
+  const assetPanelOpen = globalAssetPanel ? globalAssetPanel.open : localAssetPanelOpen;
+  const setAssetPanelOpen = useCallback((next: boolean | ((current: boolean) => boolean)) => {
+    if (globalAssetPanel) globalAssetPanel.setOpen(next);
+    else setLocalAssetPanelOpen(next);
+  }, [globalAssetPanel]);
   const [openLibrary, setOpenLibrary] = useState(false);
   // 面板只在挂载与 initialKind 变化时同步栏位；「看看」要确定落在团队栏，就换 key 重新挂载。
   const [assetPanelMount, setAssetPanelMount] = useState(0);

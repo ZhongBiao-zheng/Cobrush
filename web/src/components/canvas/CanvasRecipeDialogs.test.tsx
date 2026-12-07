@@ -104,7 +104,7 @@ describe('CanvasRecipe dialogs & panel integration', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('lists recipes in TemplatesPanel and opens apply dialog on canvas', async () => {
+  it('lists recipes in TemplatesPanel and opens inline detail apply view on canvas', async () => {
     vi.mocked(listTemplates).mockResolvedValue({ items: [] });
     vi.mocked(listRecipes).mockResolvedValue({ items: [SAMPLE_RECIPE] });
     const onApplyRecipe = vi.fn(async () => {});
@@ -116,8 +116,8 @@ describe('CanvasRecipe dialogs & panel integration', () => {
     expect(within(row).getByText('3 个节点 · 3 个参数')).toBeVisible();
 
     fireEvent.click(within(row).getByRole('button', { name: '应用' }));
-    expect(await screen.findByRole('dialog')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: '应用到画布' }));
+    expect(await screen.findByRole('button', { name: '全部模板' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '添加到当前画布' }));
 
     await waitFor(() => expect(onApplyRecipe).toHaveBeenCalledWith(SAMPLE_RECIPE.id, {
       subject: '银发少女',

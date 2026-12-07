@@ -54,7 +54,7 @@ export GAME_ATELIER_DATA_ROOT=/tmp/test-data-root
 | `.runtime/trash/<trash_id>/`（`items/` + `manifest.json`） | 各功能删除时经 `lib/trash.py` 移入（锁 `.runtime/locks/trash.lock`）；启动时清理超过 30 天的条目 | 控制台「回收站」（`/api/trash*`）还原 / 彻底删除 |
 | `.runtime/usage-archive/` | 删一轮、删项目、删失败任务前由 `lib/jobs.py` / `canvas_packages.py` 另存任务记录 | 用量页（`usage_stats` 合并计算；删除或清空回收站不改变已花的钱） |
 | `.runtime/gallery-hidden.json` | Web (`POST /api/gallery/hidden`) | viewer-server（`/api/gallery/recent` 过滤首页作品展示） |
-| `.runtime/online-library/`（`catalog.json`、`thumbs/`、`files/`） | 在线资产库同步与代理接口（`/api/online-library/*`，锁 `.runtime/locks/online-library/`） | 宽屏资产库弹窗「在线资产库」浏览、试听、缓存与收藏入库 |
+| `.runtime/online-library/`（`catalog.json`、`thumbs/`、`files/`） | 在线资产库同步与代理接口（`/api/online-library/*`，锁 `.runtime/locks/online-library/`） | 资产库侧栏「在线素材」浏览、试听、缓存与收藏入库 |
 | `.runtime/server.{pid,port,log}` | viewer-server CLI（log 为后台服务本次运行的 stdout/stderr，含 500 traceback） | viewer-server CLI / 排障 |
 | `.runtime/host-lifecycle.jsonl`（+ `.1.jsonl`、`.alive`） | 服务启动（lifespan）/ `server.py stop` / 更新执行器 / 常驻看护（无应答重启）追加启停；1 MiB 轮转留一份 | `gateway_stats` 汇总在线时长、异常结束与无应答重启 |
 | `.runtime/gateway/quarantine/` | `gateway_tasks` 把读不出的任务文件原样移入 | 排障；网关设置页显示数量 |

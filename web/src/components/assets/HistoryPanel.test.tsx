@@ -56,7 +56,6 @@ it('clears selection on search and routes the selected files in history order', 
   fireEvent.click(within(screen.getByRole('toolbar')).getByRole('button', { name: '用作参考' }));
   await waitFor(() => expect(onReference).toHaveBeenCalledOnce());
   await waitFor(() => expect(files.map(file => file.name)).toEqual(['a.png', 'b.png']));
-  fireEvent.click(screen.getByRole('button', { name: '搜索' }));
   fireEvent.change(screen.getByRole('textbox', { name: '按提示词搜索' }), { target: { value: '海边' } });
   expect(await screen.findByText('没有匹配的记录')).toBeVisible();
 });
@@ -81,8 +80,7 @@ it('waits for composition and keeps the previous page visible until search finis
     ? new Promise(resolve => { finish = resolve; }) : { items: rows, next_cursor: null });
   render(<HistoryPanel onReference={vi.fn()} />);
   await screen.findByRole('button', { name: 'a' });
-  fireEvent.click(screen.getByRole('button', { name: '搜索' }));
-  const input = screen.getByRole('textbox');
+  const input = screen.getByRole('textbox', { name: '按提示词搜索' });
   fireEvent.compositionStart(input);
   fireEvent.change(input, { target: { value: 'shan' } });
   await new Promise(resolve => setTimeout(resolve, 300));

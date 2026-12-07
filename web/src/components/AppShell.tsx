@@ -2,7 +2,11 @@ import { lazy, Suspense, useEffect, useRef } from 'react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, MOTION_SPRING, useAnimateOnChange } from '@/lib/motion';
 import { Link, Redirect, Route, Switch, useLocation } from 'wouter';
-import { AiIcon, CanvasIcon, DarkModeIcon, HomeIcon, LightModeIcon, SettingsIcon } from '@/components/ui/icons';
+import { AiIcon, CanvasIcon, DarkModeIcon, HomeIcon, LibraryIcon, LightModeIcon, SettingsIcon } from '@/components/ui/icons';
+import { AssetPanel } from '@/components/assets/AssetPanel';
+import { AssetPanelProvider, useGlobalAssetPanel } from '@/components/assets/AssetPanelContext';
+import { SidePanelMotion } from '@/components/ui/side-panel-motion';
+import { notify } from '@/lib/notify';
 
 import { ChangelogButton } from '@/components/ChangelogButton';
 import { AtelierMark } from '@/components/AtelierMark';
@@ -101,11 +105,12 @@ function NavTab({ to, label, isActive, fromNone, noneActive, icon: Icon, badge =
 }
 
 export function AppShell({ latestRelease = null, runtimeMode = 'source' }: { latestRelease?: string | null; runtimeMode?: 'source' | 'bundle' }) {
-  return <UpdateProvider latestRelease={latestRelease} runtimeMode={runtimeMode}><AppShellContent /></UpdateProvider>;
+  return <UpdateProvider latestRelease={latestRelease} runtimeMode={runtimeMode}><AssetPanelProvider><AppShellContent /></AssetPanelProvider></UpdateProvider>;
 }
 
 function AppShellContent() {
   const [loc, setLocation] = useLocation();
+  const assetPanel = useGlobalAssetPanel();
   const onStudio = loc === '/studio';
   const onCanvas = loc.startsWith('/canvas');
   const onHome = loc === '/';
@@ -191,6 +196,24 @@ function AppShellContent() {
             </nav>
           </LayoutGroup>
           <div className="flex min-w-0 shrink-0 items-center justify-end gap-1 sm:gap-2">
+            {assetPanel && (
+              <Hint label="资产库">
+                <Button
+                  variant="ghost"
+                  type="button"
+                  aria-label="打开创作资产"
+                  aria-expanded={assetPanel.open}
+                  onClick={assetPanel.toggle}
+                  className={[
+                    'h-10 gap-1.5 rounded-full bg-glass px-3 backdrop-blur-glass transition-[color,background-color,box-shadow] hover:bg-secondary/60 hover:text-foreground',
+                    assetPanel.open ? 'text-foreground ring-1 ring-border' : 'text-muted-foreground',
+                  ].join(' ')}
+                >
+                  <LibraryIcon size="lg" aria-hidden />
+                  <span className="hidden text-sm font-medium sm:inline">资产库</span>
+                </Button>
+              </Hint>
+            )}
             <UpdateButton />
             <ChangelogButton />
             <ThemeToggle />
@@ -242,6 +265,20 @@ function AppShellContent() {
           </Route>
         </Switch>
       </ContentTag>
+      {/* 全局资产库侧边栏：首页、画布列表、设置页由 AppShell 托管；创作台与沉浸式画布使用带上下文回填的实例。 */}
+      <AnimatePresence>
+        {!immersiveCanvas && !onStudio && assetPanel?.open && (
+          <SidePanelMotion key="global-assets">
+            <AssetPanel
+              key={assetPanel.mountKey}
+              onClose={assetPanel.closePanel}
+              onHistoryReference={async () => {
+                notify.info('请进入创作台或画布使用素材');
+              }}
+            />
+          </SidePanelMotion>
+        )}
+      </AnimatePresence>
       {/* 窗口按钮旁的拖动把手，只在桌面版显示（沉浸式画布没有顶栏时靠它移动窗口）。 */}
       <div aria-hidden className="desktop-window-handle" />
       <Toaster />

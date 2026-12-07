@@ -10,7 +10,7 @@ import type { StudioAgentSession } from '@/schema/canvas';
 import { DEFAULT_STUDIO_SESSION_ID } from './studioDraft';
 const sessionJobsPath = '/api/studio/agent/sessions/' + DEFAULT_STUDIO_SESSION_ID + '/jobs';
 
-import { Studio } from './Studio';
+import { AssetPanelProvider, useGlobalAssetPanel } from '@/components/assets/AssetPanelContext';
 import { clearStudioDraft, readStudioDraft, updateStudioView, writeStudioDraft, type StudioDraft } from './studioDraft';
 import type { CreationAsset, GenerationRecipe } from '@/schema/creationAssets';
 import { dispatchTeamAssetAction } from '@/lib/teamAssetActions';
@@ -106,12 +106,32 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+import { Studio } from './Studio';
+
+function TopBarAssetToggle() {
+  const panel = useGlobalAssetPanel();
+  if (!panel) return null;
+  return (
+    <button
+      type="button"
+      aria-label="打开创作资产"
+      aria-expanded={panel.open}
+      onClick={panel.toggle}
+    >
+      资产库
+    </button>
+  );
+}
+
 function renderStudio() {
   const { hook } = memoryLocation({ path: '/studio', static: true });
   return render(
-    <Router hook={hook}>
-      <Studio />
-    </Router>,
+    <AssetPanelProvider>
+      <TopBarAssetToggle />
+      <Router hook={hook}>
+        <Studio />
+      </Router>
+    </AssetPanelProvider>,
   );
 }
 
@@ -272,10 +292,11 @@ describe('Studio', () => {
     expect(await screen.findByText('只加入了 1 项')).toBeInTheDocument();
   });
 
-  it('资产入口已内聚进输入壳工具栏，与其它控制芯片同高', () => {
+  it('资产入口已移出输入壳，由全局顶栏触发打开侧边栏', () => {
     renderStudio();
 
-    expect(screen.getByLabelText('打开创作资产')).toHaveClass('h-9', 'px-3');
+    const trigger = screen.getByLabelText('打开创作资产');
+    expect(screen.getByTestId('studio-prompt-shell')).not.toContainElement(trigger);
     expect(screen.getByLabelText('生成')).toHaveClass('size-10');
   });
 
@@ -2840,7 +2861,7 @@ describe('Studio 响应团队资产动作', () => {
 
     act(() => { dispatchTeamAssetAction({ library_id: 'lib-art', asset_id: 'ta_1', action: 'open' }); });
 
-    expect(await screen.findByText('暂无共享素材')).toBeVisible();
+    expect(await screen.findByRole('button', { name: '团队共享' })).toBeVisible();
     expect(assetPanelProps.current!.openLibrary).toBe(true);
   });
 

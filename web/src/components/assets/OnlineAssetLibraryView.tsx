@@ -70,10 +70,12 @@ export function OnlineAssetLibraryView({
   onReference,
   onCanvas,
   onDone,
+  panelWidth = 960,
 }: {
   onReference: (items: HistoryReference[]) => Promise<void>;
   onCanvas?: (items: HistoryReference[]) => Promise<void>;
   onDone?: () => void;
+  panelWidth?: number;
 }) {
   const [status, setStatus] = useState<OnlineLibraryStatus | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -442,36 +444,48 @@ export function OnlineAssetLibraryView({
   const sendLabel = onCanvas ? '发送到画布' : '用作参考';
   const SendIcon = onCanvas ? CanvasIcon : AddImageIcon;
 
+  const compact = panelWidth < 640;
+  const mediaGridClass = panelWidth >= 960
+    ? 'grid grid-cols-4 gap-3'
+    : panelWidth >= 660
+      ? 'grid grid-cols-3 gap-3'
+      : 'grid grid-cols-2 gap-2.5';
+  const voiceGridClass = panelWidth >= 900
+    ? 'grid grid-cols-3 gap-3'
+    : panelWidth >= 560
+      ? 'grid grid-cols-2 gap-2.5'
+      : 'grid grid-cols-1 gap-2';
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* 顶栏：分类 + 同步与来源 */}
-      <div className="space-y-2.5 border-b border-border px-5 py-3">
+      <div className={compact ? 'space-y-2 border-b border-border px-3 py-2.5' : 'space-y-2.5 border-b border-border px-5 py-3'}>
         <div className="flex flex-wrap items-center gap-2">
-          <Segmented aria-label="素材大类" className="grid-cols-5">
+          <Segmented aria-label="素材大类" className={compact ? 'w-full grid-cols-5' : 'grid-cols-5'}>
             {CATEGORY_TABS.map(tab => (
               <SegmentedItem
                 key={tab.value}
                 value={tab.value}
                 selected={category === tab.value}
                 onSelect={() => switchCategory(tab.value)}
-                className="px-3 text-xs"
+                className={compact ? 'px-1.5 text-xs' : 'px-3 text-xs'}
               >
-                {tab.label}
+                {compact && tab.value === 'all' ? '全部' : tab.label}
               </SegmentedItem>
             ))}
           </Segmented>
 
-          <div className="relative min-w-44 flex-1">
+          <div className="relative min-w-36 flex-1">
             <SearchIcon
               size="sm"
-              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground"
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
             />
             <Input
               aria-label="搜索在线素材"
               placeholder="搜索名称、标签、姿势…"
               value={queryInput}
               onChange={e => setQueryInput(e.target.value)}
-              className="h-8 pl-8 pr-7 text-sm"
+              className="h-8 rounded-full bg-card/60 pl-8 pr-7 text-xs"
             />
             {queryInput && (
               <Button
@@ -479,20 +493,20 @@ export function OnlineAssetLibraryView({
                 size="icon"
                 aria-label="清空搜索"
                 onClick={() => setQueryInput('')}
-                className="absolute right-1 top-1/2 size-6 -translate-y-1/2"
+                className="absolute right-1 top-1/2 size-6 -translate-y-1/2 rounded-full"
               >
                 <CloseIcon size="sm" />
               </Button>
             )}
           </div>
 
-          <Button variant="outline" size="sm" onClick={() => setSourcesOpen(true)}>
-            <InfoIcon />
-            素材来源
+          <Button variant="outline" size="sm" className="h-8 px-2.5 text-xs" onClick={() => setSourcesOpen(true)}>
+            <InfoIcon size="sm" />
+            {!compact && '素材来源'}
           </Button>
-          <Button variant="outline" size="sm" disabled={syncing} onClick={() => void runSync(false)}>
-            {syncing ? <LoadingIcon className="animate-spin" /> : <RetryIcon />}
-            {syncing ? '同步中…' : '同步在线目录'}
+          <Button variant="outline" size="sm" className="h-8 px-2.5 text-xs" disabled={syncing} onClick={() => void runSync(false)}>
+            {syncing ? <LoadingIcon size="sm" className="animate-spin" /> : <RetryIcon size="sm" />}
+            {syncing ? '同步中…' : compact ? '同步' : '同步在线目录'}
           </Button>
         </div>
 
@@ -682,7 +696,7 @@ export function OnlineAssetLibraryView({
       </div>
 
       {/* 统计与批量操作栏 */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-border bg-panel px-5 py-2">
+      <div className={compact ? 'flex flex-wrap items-center gap-2 border-b border-border bg-panel px-3 py-2' : 'flex flex-wrap items-center gap-2 border-b border-border bg-panel px-5 py-2'}>
         <span className="text-xs text-muted-foreground tabular-nums">
           {status?.synced
             ? loading
@@ -724,7 +738,7 @@ export function OnlineAssetLibraryView({
       </div>
 
       {/* 列表主区 */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+      <div className={compact ? 'min-h-0 flex-1 overflow-y-auto px-3 py-3' : 'min-h-0 flex-1 overflow-y-auto px-5 py-4'}>
         {statusError && (
           <div role="alert" className="mb-4 flex items-center justify-between rounded-lg border border-border bg-panel px-4 py-3 text-sm">
             <span>{statusError}</span>
@@ -767,13 +781,13 @@ export function OnlineAssetLibraryView({
             <p className="text-sm text-muted-foreground">调整筛选条件或关键词试试。</p>
           </div>
         ) : category === 'pose' && groupPoses ? (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+          <div className={mediaGridClass}>
             {groups.map(group => (
               <OnlinePoseGroupCard key={group.group_id} group={group} actions={cardActions} />
             ))}
           </div>
         ) : category === 'voice' ? (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className={voiceGridClass}>
             {items.map(item => (
               <OnlineVoiceCard
                 key={item.id}
@@ -787,7 +801,7 @@ export function OnlineAssetLibraryView({
             ))}
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+          <div className={mediaGridClass}>
             {items.map(item =>
               item.media_kind === 'audio' ? (
                 <OnlineVoiceCard

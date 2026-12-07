@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { AssetLibraryDialog } from './AssetLibraryDialog';
+import { LibraryPanel } from './LibraryPanel';
+import { OnlineAssetLibraryView } from './OnlineAssetLibraryView';
 import {
   downloadOnlineAssets,
   getOnlineLibraryStatus,
@@ -139,8 +140,8 @@ beforeEach(() => {
   });
 });
 
-describe('AssetLibraryDialog', () => {
-  it('renders personal asset packs and creates a new pack', async () => {
+describe('Integrated asset library views', () => {
+  it('renders personal folders in LibraryPanel and creates a new folder', async () => {
     vi.mocked(libraryWrite).mockResolvedValue({
       id: 'fld_new',
       name: '古风角色',
@@ -149,22 +150,21 @@ describe('AssetLibraryDialog', () => {
     });
 
     render(
-      <AssetLibraryDialog
-        open
-        initialTab="mine"
-        onClose={vi.fn()}
+      <LibraryPanel
+        target={null}
+        onTarget={vi.fn()}
         onReference={vi.fn()}
       />,
     );
 
     expect(await screen.findByText('角色参考包')).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: '新建资产库' }));
-    const input = await screen.findByRole('textbox', { name: '名称' });
+    fireEvent.click(screen.getByRole('button', { name: '新建' }));
+    const input = await screen.findByRole('textbox', { name: '文件夹名称' });
     fireEvent.change(input, { target: { value: '古风角色' } });
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
 
     await waitFor(() =>
-      expect(libraryWrite).toHaveBeenCalledWith('folders', { name: '古风角色', parent_id: null }),
+      expect(libraryWrite).toHaveBeenCalledWith('folders', { name: '古风角色', parent_id: undefined }),
     );
   });
 
@@ -196,10 +196,8 @@ describe('AssetLibraryDialog', () => {
     });
 
     render(
-      <AssetLibraryDialog
-        open
-        initialTab="online"
-        onClose={vi.fn()}
+      <OnlineAssetLibraryView
+        panelWidth={960}
         onReference={vi.fn()}
         onCanvas={vi.fn()}
       />,
@@ -255,10 +253,8 @@ describe('AssetLibraryDialog', () => {
     });
 
     render(
-      <AssetLibraryDialog
-        open
-        initialTab="online"
-        onClose={vi.fn()}
+      <OnlineAssetLibraryView
+        panelWidth={960}
         onReference={vi.fn()}
       />,
     );

@@ -15,7 +15,7 @@ describe('素材库', () => {
     vi.mocked(listLibrary).mockResolvedValue(catalog);
     const open = vi.fn();
     render(<LibraryPanel target={null} onTarget={open} onReference={vi.fn()} />);
-    const folder = await screen.findByRole('button', { name: /包装终稿 0/ });
+    const folder = await screen.findByRole('button', { name: '包装终稿' });
     fireEvent.click(folder);
     expect(open).toHaveBeenCalledWith('fld_1');
     fireEvent.contextMenu(folder);

@@ -7,7 +7,7 @@ import { ModelBrandIcon } from '@/components/ModelBrandIcon';
 import { type KeyboardEvent, type ReactNode, type RefObject, useImperativeHandle, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { openOnboarding } from '@/lib/onboardingGuide';
-import { AddIcon, AiIcon, ArrowUpIcon, StopIcon, AspectRatioIcon, AudioFileIcon, AudioIcon, ChevronRightIcon, CloseIcon, CollapseIcon, ImageIcon, ImagesIcon, LibraryIcon, SaveAssetIcon, VideoIcon, WorkflowIcon, iconMarkup } from '@/components/ui/icons';
+import { AddIcon, AiIcon, ArrowUpIcon, StopIcon, AspectRatioIcon, AudioFileIcon, AudioIcon, ChevronRightIcon, CloseIcon, CollapseIcon, ImageIcon, ImagesIcon, SaveAssetIcon, VideoIcon, WorkflowIcon, iconMarkup } from '@/components/ui/icons';
 import { AudioSettings } from '@/components/audio/AudioSettings';
 import { CanvasMusicSettings } from '@/components/canvas/CanvasGenerationControls';
 import type { AudioCaps } from '@/lib/audioCaps';
@@ -78,6 +78,7 @@ interface Props {
   /** 外部资产面板要求在最后一次编辑光标处插入文本。 */
   insertTextRequest?: { requestId: string; text: string } | null;
   onSavePromptAsset?: () => void;
+  /** 仅兼容保留（创作台入口已上移至全局顶栏），输入框内不再渲染资产库按钮。 */
   onToggleAssetPanel?: () => void;
   assetPanelOpen?: boolean;
   providers?: KeyView[];
@@ -256,8 +257,6 @@ export function PromptInput({
   onValueChange,
   insertTextRequest,
   onSavePromptAsset,
-  onToggleAssetPanel,
-  assetPanelOpen,
   providers = [],
   providerAlias,
   model,
@@ -1760,18 +1759,6 @@ export function PromptInput({
             )
           )}
           </>}
-          {onToggleAssetPanel && (
-            <div className="relative shrink-0">
-              <ControlButton
-                active={Boolean(assetPanelOpen)}
-                aria-label="打开创作资产"
-                aria-expanded={Boolean(assetPanelOpen)}
-                onClick={onToggleAssetPanel}
-              >
-                <LibraryIcon size="sm" aria-hidden /> 资产库
-              </ControlButton>
-            </div>
-          )}
           </div>
           {/* 渐隐区拦截层：被盖住的控件不可 hover / 点击，必须先滚出来。 */}
           {canScrollRight && (

@@ -33,7 +33,7 @@ it('新用户默认 Agent，四种模式共用输入内容并在刷新时恢复�
   expect(screen.queryByLabelText('选择厂商')).toBeNull();
   const track = screen.getByLabelText('选择生成模式').parentElement!.parentElement!;
   expect(Array.from(track.querySelectorAll('button')).map(btn => btn.getAttribute('aria-label') ?? btn.textContent))
-    .toEqual(['选择生成模式', '选择模型', '创作模式', '模型偏好', '权限模式：Auto', '选择 Skill', '打开创作资产']);
+    .toEqual(['选择生成模式', '选择模型', '创作模式', '模型偏好', '权限模式：Auto', '选择 Skill']);
   typeAgent('未发送的草稿');
   pickMode('图片');
   expect(screen.getByRole('textbox')).toHaveTextContent('未发送的草稿');
@@ -148,7 +148,7 @@ it('首页 Agent 输入栏只保留模式、对话模型、出图模型和技能
   render(<Page home />);
   const track = screen.getByLabelText('选择生成模式').parentElement!.parentElement!;
   expect(Array.from(track.querySelectorAll('button')).map(btn => btn.getAttribute('aria-label') ?? btn.textContent))
-    .toEqual(['选择生成模式', '选择模型', '模型偏好', '选择 Skill', '打开创作资产']);
+    .toEqual(['选择生成模式', '选择模型', '模型偏好', '选择 Skill']);
   expect(screen.queryByLabelText('创作模式')).toBeNull();
   expect(screen.queryByLabelText(/权限模式/)).toBeNull();
 });
