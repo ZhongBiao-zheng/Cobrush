@@ -134,6 +134,14 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
             if configured.protocol == "dashscope-image" and (spec := dashscope_image_spec(model.id)):
                 limits["image"] = spec["refs"]
                 count["max"] = spec["count"]
+            if configured.protocol == "agnes-image":
+                count = {"min": 1, "max": 1}
+            if configured.protocol == "agnes-video":
+                from .callers.agnes_media import VIDEO_RATIOS
+                limits.update(image=5, audio=3, video=0)
+                duration = {"min": 4, "max": 12}
+                ratios = list(VIDEO_RATIOS)
+                resolutions = ["720P", "1080P", "1K", "2K"] if model.id == "agnes-video-2.5" else ["720P"]
             if configured.protocol == "gemini-interactions":
                 quality = None
             if configured.protocol == "gemini-omni":

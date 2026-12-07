@@ -159,6 +159,10 @@ export function imageControlCaps(
     maxCount: dashscope.count, maxRefImages: dashscope.refs, showAutoSize: false,
     qualities: null, complexities: null, gifOutput: false, transparentBackground: false,
   };
+  if (host === 'apihub.agnes-ai.com' && /^agnes-image-2\.(0|1|5)-flash$/.test(modelId ?? '')) return {
+    ...base, family, ...sizeOptions, showResolution: true, maxCount: 1, sizeKind: 'ratio', showCustomSize: false,
+    showAutoSize: false, complexities: null, gifOutput: false, transparentBackground: false,
+  };
   if (host === 'generativelanguage.googleapis.com' && isGeminiNativeImage(modelId)) return {
     ...base, family, ratios: sizeOptions.ratios, resolutions: sizeOptions.resolutions,
     showResolution: true, showAutoSize: false, sizeKind: 'ratio', maxRefImages: maxReferenceImages(modelId),

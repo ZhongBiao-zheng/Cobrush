@@ -155,6 +155,9 @@ def dispatch_video(
     if (params and params.get("provider_task_protocol") == "minimax-video" and params.get("provider_task_ids")
             and (key.provider == "atelier" or _effective_protocol(key, model) != "minimax-video")):
         raise WrongProviderError("原 MiniMax 视频订单需要使用原协议续查")
+    if (params and params.get("provider_task_protocol") == "agnes-video" and params.get("provider_task_ids")
+            and (key.provider == "atelier" or _effective_protocol(key, model) != "agnes-video")):
+        raise WrongProviderError("原 Agnes 视频订单需要使用原协议续查")
     if key.provider == "atelier":
         from .atelier_gateway import render_video
         return render_video(prompt=prompt, model=model, alias=alias,
@@ -169,7 +172,7 @@ def dispatch_video(
     if adapter is None:
         raise WrongProviderError(f"未知视频协议 {protocol!r}（模型 {model!r}）")
     seed = (params or {}).get("seed")
-    if seed is not None and int(seed) >= 0 and protocol not in {"seedance", "dashscope", "openrouter", "vidu"}:
+    if seed is not None and int(seed) >= 0 and protocol not in {"seedance", "dashscope", "openrouter", "vidu", "agnes-video"}:
         raise ValueError("当前视频接口不支持固定种子，请清除种子或更换模型")
     return adapter.render(
         prompt=prompt, model=model, alias=alias,

@@ -40,9 +40,15 @@ def _dashscope_render(**kwargs):
     return render(**kwargs)
 
 
+def _agnes_render(**kwargs):
+    from .agnes_media import render
+    return render(**kwargs)
+
+
 IMAGE_ADAPTERS: dict[str, ImageAdapter] = {
     "xai-image": ImageAdapter("xai-image", "xAI 图片", _xai_render),
     "minimax-image": ImageAdapter("minimax-image", "MiniMax H3 图片", _minimax_render),
     "dashscope-image": ImageAdapter("dashscope-image", "阿里云百炼", _dashscope_render),
+    "agnes-image": ImageAdapter("agnes-image", "Agnes 图片", _agnes_render),
     "gemini-interactions": ImageAdapter("gemini-interactions", "Gemini Interactions", _gemini_render),
 }

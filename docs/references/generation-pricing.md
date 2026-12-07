@@ -170,3 +170,7 @@ OpenAI-HK上述已核实型号的单价、Tuzi已支持规则内的单价、系�
 Grok Imagine Image 每张 0.02 美元，Image 2.0 每张 0.04 美元。编辑一张图同时计入输入和输出，Image 2.0 编辑一次估价 0.08 美元。视频按秒计，Video 1.5 为 0.08 美元，1.5 Lite 为 0.02 美元，旧版 Video 为 0.05 美元。界面按共享美元汇率换算成人民币。以上为契约估价，实际账单和耗时由管理会话实测。[官方模型定价](https://docs.grok.com/developers/models)
 
 MiniMax H3 官方图片、视频及 Speech 2.8 当前均显示未计价。官方直连尚无本批核对的价目与账单。TokenDance 的语音快照仅适用于该中转渠道。
+
+### Agnes AI
+
+Agnes 官方直连的 Flash 图片和视频按 Angel User 试用价 0 估算。视频 Flash 的公开标价为每秒 0.025 美元。目录中的标准版按实际收费估算，每秒 720P 为 0.025 美元、1080P 与 1K 为 0.040 美元、2K 为 0.055 美元。试用仅适用于默认账户，Agent Plan 以标价折算积分。价格来源见 [图片](https://wiki.agnes-ai.com/en/docs/agnes-image-25-flash.md) 和 [视频](https://wiki.agnes-ai.com/en/docs/agnes-video-25-flash.md)。

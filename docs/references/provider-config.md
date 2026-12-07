@@ -496,3 +496,7 @@ caller `callers/ark_speech.py`。
 北京使用 `dashscope.aliyuncs.com`，新加坡使用 `dashscope-intl.aliyuncs.com`，两地密钥各自配置。图片支持 Qwen Image 3.0 / 2.0（含 Pro）、万相 2.7 Image（含 Pro）、万相 2.6 T2I 和 Z-Image Turbo。万相 2.6 T2I 和 Z-Image 仅接受文本；Z-Image 每次 1 张。其余本批模型至多 3 张参考图。Qwen 协议上限为 6 张，万相为 4 张。
 
 默认语音 Qwen Audio 3.1 TTS Flash 可选择系统音色。CosyVoice 3.5 Flash / Plus 须填写对应模型已经创建的音色 ID。合成输出 MP3，采样率为 24 kHz。
+
+### Agnes AI
+
+官方地址为 `https://apihub.agnes-ai.com/v1`，使用 Bearer 密钥。对话走 OpenAI Chat。图片支持分辨率 1K、2K、3K、4K 和多图参考。视频 Flash 支持 720P、4 至 12 秒，支持首尾帧或最多 5 张参考图和 3 段音频。首尾帧与参考素材互斥。视频参考素材以 data URI 提交，厂商文档只列 URL，真机兼容性待核。

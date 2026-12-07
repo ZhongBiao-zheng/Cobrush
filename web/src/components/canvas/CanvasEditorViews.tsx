@@ -2543,9 +2543,9 @@ export function CanvasGenerationComposer({
   const imageCaps = draft.mode === 'image' && selectedModel
     ? selectionImageCaps(selectedKey, draft.model)
     : null;
-  // 能估价的生成入口在按钮旁显示「约 x¥」（规格 2.5）；估价接口目前只按图片计价。
   const estimate = useGenerationEstimate(draft.alias ?? undefined, draft.model ?? '',
-    draft.params as Record<string, unknown>, draft.mode === 'image' && Boolean(selectedModel));
+    draft.params as Record<string, unknown>, Boolean(selectedModel) && (draft.mode === 'image' || channelProtocol === 'agnes-video'),
+    draft.mode === 'video' ? 'video' : 'image');
   const { status: comfyStatus, recheck: recheckComfy } = useComfyStatus(
     draft.mode === 'image' ? localComfyUrl(selectedKey, selectedModel) : null,
   );
@@ -3114,7 +3114,7 @@ export function CanvasGenerationComposer({
             </Button>
           </Hint>
         ) : !running && estimate != null ? (
-          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">约 {formatGenerationCost(estimate)}</span>
+          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{estimate === 0 && draft.model?.startsWith('agnes-') ? '免费' : `约 ${formatGenerationCost(estimate)}`}</span>
         ) : !running && audioUnitPrice && (
           <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{audioUnitPrice}</span>
         )}

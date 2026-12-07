@@ -51,7 +51,7 @@ import { imageControlCaps, MJ_IMAGES_PER_TASK, type Quality } from '@/lib/imageC
 import { imageFamily, isEvolinkMidjourney } from '@/lib/modelFamily';
 import { promptToAssetSegments } from '@/lib/promptVariables';
 import { evolinkMjParams, hasSrefCode, MJ_DEFAULTS, mjParamsToJob, type MjParams } from '@/lib/mjParams';
-import { nearestDuration, videoControlCaps, videoFrameDurationError, type VideoMode, type VideoQuality } from '@/lib/videoControlCaps';
+import { agnesInputError, nearestDuration, videoControlCaps, videoFrameDurationError, type VideoMode, type VideoQuality } from '@/lib/videoControlCaps';
 import { deriveGenMode, filterRounds, hasHistoryFilters, mixedTimeline, type TimelineRound, DEFAULT_HISTORY_FILTERS, type HistoryFilters } from '@/lib/historyFilters';
 import { audioCapsOf, normalizeMusicParams, normalizeSpeechParams } from '@/lib/audioCaps';
 import { audioUnitPriceLabel, estimateGenerationCostForSubmission } from '@/lib/generationCost';
@@ -1246,6 +1246,16 @@ function StudioFull() {
     const bothFrames = overrideConfig ? overrideConfig.frameMode === 'firstlast'
       : videoMode === 'firstlast' && !!videoFrames.first && !!videoFrames.last;
     const frameError = videoFrameDurationError(selectedModel?.protocol, bothFrames, overrideConfig?.duration ?? duration);
+    const frameMode = overrideConfig ? !!overrideConfig.frameMode && overrideConfig.frameMode !== 'auto' : videoMode === 'firstlast';
+    const mediaError = agnesInputError(selectedModel?.protocol, frameMode,
+      overrideConfig?.referenceImages?.length ?? (frameMode ? Number(!!videoFrames.first) + Number(!!videoFrames.last) : referenceImages.length),
+      overrideConfig?.referenceAudios?.length ?? referenceAudios.length,
+      overrideConfig?.referenceVideos?.length ?? referenceVideos.length,
+      overrideConfig && frameMode ? (bothFrames ? 2 : 1) : undefined);
+    if (mediaError) {
+      notify.error(mediaError);
+      return;
+    }
     if (frameError) {
       notify.error(frameError);
       return;

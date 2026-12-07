@@ -46,6 +46,10 @@ def gemini_reference_limit(model: str) -> int | None:
     return _CATALOG["gemini_reference_limits"].get(model)
 
 
+def agnes_image_options() -> dict[str, list[str]]:
+    return _CATALOG["agnes"]
+
+
 def gemini_image_options(model: str) -> dict[str, list[str]]:
     return _CATALOG["gemini_native"].get(model, {})
 
@@ -69,6 +73,8 @@ def image_size_options(provider: str, base_url: str | None, model: str) -> dict[
         return {"ratios": list(_CATALOG["common_ratios"]), "resolutions": ["1K", "2K", "4K"]}
     if host in {"dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com"} and dashscope_image_spec(model):
         return {"ratios": list(wan26_sizes()), "resolutions": ["1K"] if model == "wan2.6-t2i" else ["2K"]}
+    if host == "apihub.agnes-ai.com" and model in {"agnes-image-2.5-flash", "agnes-image-2.1-flash", "agnes-image-2.0-flash"}:
+        return agnes_image_options()
     if host == "generativelanguage.googleapis.com" and (options := gemini_image_options(model)):
         return options
     nano = is_nano_image_size_model(model)

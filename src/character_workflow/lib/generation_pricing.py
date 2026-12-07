@@ -278,6 +278,14 @@ def estimate_cost_cny(
             seconds = 8 if duration is None else duration
             return None if rate is None or not 1 <= seconds <= 15 else _priced(
                 rate * seconds * count * p["GENERATION_USD_TO_CNY"])
+    if host == "apihub.agnes-ai.com" and proto == f"agnes-{kind}" and model_id.startswith(f"agnes-{kind}-"):
+        if model_id in p["AGNES_TRIAL_USD"]:
+            return p["AGNES_TRIAL_USD"][model_id]
+        if kind == "video" and model_id == "agnes-video-2.5":
+            rate = p["AGNES_VIDEO_25_USD_PER_SECOND"].get((resolution or "720P").upper())
+            seconds = 5 if duration is None else duration
+            return None if rate is None or not 4 <= seconds <= 12 else _priced(
+                rate * seconds * count * p["GENERATION_USD_TO_CNY"])
     if host == "generativelanguage.googleapis.com":
         if kind == "image" and proto == "gemini-interactions":
             rate = p["GEMINI_IMAGE_USD"].get(model_id, {}).get(resolution or "1K")

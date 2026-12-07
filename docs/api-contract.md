@@ -1779,3 +1779,7 @@ Job Runner 在首次提交前持久化 `params.provider_task_ids[0]` 与 `params
 ### 百炼同步图片与语音
 
 北京与新加坡分别保存密钥。对话使用该站点的 `/compatible-mode/v1`，媒体从相同站点的 `/api/v1/services` 提交，得到短效产物链接后下载。协议为 `dashscope-image` 和 `dashscope-tts`。提交读超时或 5xx 记为未确认，不自动重新提交。百炼没有返回异步订单号。Qwen Image 在创作台和本机画布一次可选 1–6 张，万相至多 4 张，Z-Image 限 1 张。
+
+Agnes 图片协议 `agnes-image` 通过 `size_mode=ratio`、`ratio` 和 `resolution` 选择画幅。
+视频协议 `agnes-video` 支持文本、首尾帧和图像／音频参考，订单号持久化到
+`provider_task_ids`。恢复时沿用原协议和地址查询订单，创作台和画布均可续查。

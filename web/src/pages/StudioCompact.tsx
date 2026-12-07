@@ -21,7 +21,7 @@ import { gptImage26JobParams, imageSizeMode, normalizeImageSizeParams, prepareIm
 import { imageControlCaps, MJ_IMAGES_PER_TASK, type Quality } from '@/lib/imageControlCaps';
 import { hasSrefCode, MJ_DEFAULTS, mjParamsToJob, type MjParams } from '@/lib/mjParams';
 import { EMPTY_MJ_REFS, type MjRefSlots } from '@/components/studio/MjReferenceSlots';
-import { nearestDuration, videoControlCaps, videoFrameDurationError, type VideoMode, type VideoQuality } from '@/lib/videoControlCaps';
+import { agnesInputError, nearestDuration, videoControlCaps, videoFrameDurationError, type VideoMode, type VideoQuality } from '@/lib/videoControlCaps';
 import { audioCapsOf, normalizeMusicParams, normalizeSpeechParams } from '@/lib/audioCaps';
 import { estimateGenerationCostForSubmission } from '@/lib/generationCost';
 import { isAutoProvider, resolveChannel, sizeContext, withAutoProvider } from '@/lib/modelRoutes';
@@ -424,6 +424,16 @@ export function StudioCompact() {
     const bothFrames = overrideConfig ? overrideConfig.frameMode === 'firstlast'
       : videoMode === 'firstlast' && !!videoFrames.first && !!videoFrames.last;
     const frameError = videoFrameDurationError(selectedModel?.protocol, bothFrames, overrideConfig?.duration ?? duration);
+    const frameMode = overrideConfig ? !!overrideConfig.frameMode && overrideConfig.frameMode !== 'auto' : videoMode === 'firstlast';
+    const mediaError = agnesInputError(selectedModel?.protocol, frameMode,
+      overrideConfig?.referenceImages?.length ?? (frameMode ? Number(!!videoFrames.first) + Number(!!videoFrames.last) : referenceImages.length),
+      overrideConfig?.referenceAudios?.length ?? referenceAudios.length,
+      overrideConfig?.referenceVideos?.length ?? referenceVideos.length,
+      overrideConfig && frameMode ? (bothFrames ? 2 : 1) : undefined);
+    if (mediaError) {
+      setCompactError(mediaError);
+      return;
+    }
     if (frameError) {
       setCompactError(frameError);
       return;

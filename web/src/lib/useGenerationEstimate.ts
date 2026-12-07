@@ -3,8 +3,8 @@ import { requestJson } from '@/api/http';
 
 /** Price the current editor intent; never display a result for an older request. */
 export function useGenerationEstimate(alias: string | undefined, model: string,
-  params: Record<string, unknown>, enabled: boolean): number | null {
-  const request = JSON.stringify({ alias, model, kind: 'image', params });
+  params: Record<string, unknown>, enabled: boolean, kind: 'image' | 'video' = 'image'): number | null {
+  const request = JSON.stringify({ alias, model, kind, params });
   const [result, setResult] = useState<{ request: string; enabled: boolean; cost: number | null }>(
     { request, enabled, cost: null });
   if (result.request !== request || result.enabled !== enabled) {

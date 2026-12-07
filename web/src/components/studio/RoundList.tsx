@@ -72,7 +72,7 @@ export interface RoundConfig {
   model: string;
   modelName?: string;
   ratio?: string;
-  resolution?: '512' | '1K' | '2K' | '4K';
+  resolution?: '512' | '1K' | '2K' | '3K' | '4K';
   quality?: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'auto';
   /** GPT Image 2.6：规划强度与 GIF 输出，字段名与 JobParams 一致，再次生成时原样回填。 */
   complexity?: 'low' | 'medium' | 'high';

@@ -268,7 +268,7 @@ class JobParams(BaseModel):
     gateway_charged_on: str | None = Field(default=None, max_length=200)
     provider_task_protocol: Literal[
         "tuzi_async", "tuzi_images", "seedance", "evolink", "atelier_gateway",
-        "yinchao", "xai-video", "minimax-video",
+        "yinchao", "xai-video", "minimax-video", "agnes-video",
     ] | None = None
     provider_task_ids: list[ProviderTaskId] | None = Field(default=None, max_length=4)
     video_submission_attempts: list[VideoSubmissionAttempt] | None = Field(default=None, max_length=4)

@@ -1,4 +1,6 @@
 {
+  "AGNES_VIDEO_25_USD_PER_SECOND": {"720P": 0.025, "1080P": 0.040, "1K": 0.040, "2K": 0.055},
+  "AGNES_TRIAL_USD": {"agnes-image-2.5-flash": 0, "agnes-image-2.1-flash": 0, "agnes-image-2.0-flash": 0, "agnes-video-2.5-flash": 0},
   "EVOLINK_MIDJOURNEY_USD_PER_REQUEST": {
     "generation": 0.08,
     "imageEdit": 0.12

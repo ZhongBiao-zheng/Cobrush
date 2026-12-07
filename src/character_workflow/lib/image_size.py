@@ -15,7 +15,7 @@ from character_workflow.lib.callers.openai_image import (
 )
 from character_workflow.lib.keys import KeySpec, ModelSpec, size_channel
 from character_workflow.lib.image_size_catalog import (
-    image_size_options, is_nano_image_size_model, wan26_sizes,
+    agnes_image_options, image_size_options, is_nano_image_size_model, wan26_sizes,
 )
 
 
@@ -88,6 +88,15 @@ def normalize_image_size_params(key: KeySpec, model: str, params: dict[str, Any]
         return result
     mode = result.get("size_mode")
     options = image_size_options(key.provider, key.base_url, model)
+    if any(item.id == model and item.protocol == "agnes-image" for item in getattr(key, "models", ())):
+        if mode not in (None, "ratio"):
+            raise ValueError("Agnes 图片仅支持分辨率与比例")
+        ratio = result.get("ratio") or "1:1"
+        options = agnes_image_options()
+        if ratio not in options["ratios"] or (result.get("resolution") or "1K") not in options["resolutions"]:
+            raise ValueError("Agnes 图片不支持所选分辨率或比例")
+        result.update(size=ratio, ratio=ratio)
+        return result
     if resolve_image_protocol(key.provider, key.base_url, model) == "evolink":
         # Midjourney owns pixel dimensions. Explicit ratio is passed by the caller as --ar;
         # AUTO leaves that choice to its native prompt and discards stale pixel settings.

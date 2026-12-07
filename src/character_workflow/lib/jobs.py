@@ -695,6 +695,11 @@ def has_resumable_minimax_video(job: Job) -> bool:
                 and job.params.provider_task_ids)
 
 
+def has_resumable_agnes_video(job: Job) -> bool:
+    return bool(job.kind == "video" and job.params.provider_task_protocol == "agnes-video"
+                and job.params.provider_task_ids)
+
+
 def has_resumable_music_task(job: Job) -> bool:
     """音乐任务拿到厂商任务号后只续查，不重新提交（音潮按首计费）。"""
     return bool(job.params.provider_task_protocol == "yinchao" and job.params.provider_task_ids)
@@ -712,7 +717,7 @@ def has_resumable_jimeng_task(job: Job) -> bool:
 
 
 def is_resumable_studio_job(job: Job) -> bool:
-    if has_resumable_comfyui_task(job) or has_resumable_jimeng_task(job) or has_resumable_xai_video(job) or has_resumable_minimax_video(job):
+    if has_resumable_comfyui_task(job) or has_resumable_jimeng_task(job) or has_resumable_xai_video(job) or has_resumable_minimax_video(job) or has_resumable_agnes_video(job):
         return job.namespace == "studio" and job.status == JobStatus.PENDING
     if job.provider == "evolink":
         from .canvas_image_edits import has_resumable_mj_task

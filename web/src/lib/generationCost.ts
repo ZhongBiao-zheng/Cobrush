@@ -3,6 +3,8 @@ import type { Quality } from '@/lib/imageControlCaps';
 import type { KeyView } from '@/api/keys';
 import type { JobParams } from '@/schema/jobs';
 import {
+  AGNES_TRIAL_USD,
+  AGNES_VIDEO_25_USD_PER_SECOND,
   ARK_SEED_AUDIO_YUAN_PER_MINUTE,
   ARK_SEEDANCE_YUAN_PER_MILLION_TOKENS,
   ARK_SEEDREAM_YUAN_PER_IMAGE,
@@ -314,6 +316,15 @@ export function estimateGenerationCost(request: GenerationCostRequest): number |
       const seconds = request.duration ?? 8;
       return rate == null || seconds < 1 || seconds > 15 ? null
         : priced(rate * seconds * safeCount(request.count) * GENERATION_USD_TO_CNY);
+    }
+  }
+  if (hostname(request.provider.baseUrl) === 'apihub.agnes-ai.com' && request.model.protocol === `agnes-${request.kind}`
+      && request.model.id.startsWith(`agnes-${request.kind}-`)) {
+    if (request.model.id in AGNES_TRIAL_USD) return AGNES_TRIAL_USD[request.model.id];
+    if (request.kind === 'video' && request.model.id === 'agnes-video-2.5') {
+      const rate = AGNES_VIDEO_25_USD_PER_SECOND[(request.resolution ?? '720P').toUpperCase()];
+      const seconds = request.duration ?? 5;
+      return rate == null || seconds < 4 || seconds > 12 ? null : priced(rate * seconds * safeCount(request.count) * GENERATION_USD_TO_CNY);
     }
   }
   if (hostname(request.provider.baseUrl) === 'generativelanguage.googleapis.com') {

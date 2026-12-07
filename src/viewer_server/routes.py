@@ -2083,6 +2083,7 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
     host = urlsplit(base_url).hostname
     google_direct = host == "generativelanguage.googleapis.com"
     dashscope_direct = host in REGIONAL_HOSTS
+    agnes_direct = host == "apihub.agnes-ai.com"
     if anthropic_listing:
         # Anthropic 默认一页 20 条；带着密钥的请求不跟随重定向，不把密钥带到别的主机。
         rows = _fetch_model_rows(f"{anthropic.models_url(base_url)}?limit=1000",
@@ -2154,6 +2155,13 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
                 native = "video"
             elif mid in AUDIO_CAPS["minimax-t2a"].official_model_ids:
                 native = "audio"
+        if agnes_direct:
+            if mid in {"agnes-image-2.5-flash", "agnes-image-2.1-flash", "agnes-image-2.0-flash"}:
+                native = "image"
+            elif mid in {"agnes-video-2.5", "agnes-video-2.5-flash"}:
+                native = "video"
+            elif mid in {"agnes-3.0-flash", "agnes-3.0-pro", "agnes-2.5-pro"}:
+                native = "text"
         category = ("video" if evolink_video else "image") if evolink else native or _classify_model(item)
         ds_image = dashscope_image_spec(mid) if dashscope_direct else None
         ds_audio = dashscope_direct and mid in SPEECH_MODELS
@@ -2189,6 +2197,8 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
             protocol = f"xai-{native}"
         elif native and host == "api.minimax.cn":
             protocol = "minimax-t2a" if native == "audio" else f"minimax-{native}"
+        elif native and agnes_direct:
+            protocol = "openai-chat" if native == "text" else f"agnes-{native}"
         elif native:
             protocol = "gemini-omni" if native == "video" else "gemini-interactions"
         inputs = ["text", "image"] if native else _model_input_modalities(item)
@@ -2205,7 +2215,9 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
             # unknown 与 excluded 都要能被前端区分：前者是「需要你确认」，不是「其他垃圾」。
             "category": category,
             "protocol": protocol,
-            "input_modalities": ["text"] if native == "audio" else inputs,
+            "input_modalities": (["text", "image", "audio"] if agnes_direct and native == "video"
+                                 else ["text"] if native == "audio" or (agnes_direct and native == "text")
+                                 else inputs),
         })
     result = {"models": models, "total": total, "excluded": excluded}
     if detected is not None:
