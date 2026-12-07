@@ -25,6 +25,12 @@ def _gemini_render(**kwargs):
     return render(**kwargs)
 
 
+def _modelscope_render(**kwargs):
+    from .modelscope import render
+    return render(**kwargs)
+
+
 IMAGE_ADAPTERS: dict[str, ImageAdapter] = {
+    "modelscope-image": ImageAdapter("modelscope-image", "ModelScope 图片", _modelscope_render),
     "gemini-interactions": ImageAdapter("gemini-interactions", "Gemini Interactions", _gemini_render),
 }

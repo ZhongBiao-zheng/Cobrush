@@ -36,6 +36,10 @@ export interface JobParams {
   size_mode?: 'auto' | 'ratio' | 'custom';
   custom_size?: string;
   size?: string;
+  loras?: { id: string; weight: number }[];
+  loras_sent?: string | Record<string, number>;
+  negative_prompt?: string;
+  guidance?: number;
   steps?: number;
   cfg_scale?: number;
   vendor?: string;
@@ -95,7 +99,7 @@ export interface JobParams {
   /** 同一把幂等键的主机扣费记在了另一条任务上（这条不记金额）；服务端写。 */
   gateway_charged_on?: string | null;
   /** 厂商订单；Web 只读。Tuzi 支持续查，Seedance 留供核对，不自动重提。 */
-  provider_task_protocol?: 'tuzi_async' | 'tuzi_images' | 'seedance' | 'evolink' | 'atelier_gateway' | 'yinchao';
+  provider_task_protocol?: 'tuzi_async' | 'tuzi_images' | 'seedance' | 'evolink' | 'atelier_gateway' | 'yinchao' | 'modelscope-image' | 'modelscope-video';
   provider_task_ids?: string[];
   video_submission_attempts?: Array<{
     attempt: number;

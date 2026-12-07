@@ -196,6 +196,10 @@ class JobParams(BaseModel):
     size: str | None = None
     size_mode: Literal["auto", "ratio", "custom"] | None = None
     custom_size: str | None = Field(default=None, max_length=40)
+    loras: list[dict[str, Any]] | None = None
+    loras_sent: str | dict[str, float] | None = None
+    negative_prompt: str | None = None
+    guidance: float | None = None
     steps: int | None = None
     cfg_scale: float | None = None
     # 出图卡片展示用 —— 让画师在确认前看到完整调用细节
@@ -268,7 +272,7 @@ class JobParams(BaseModel):
     gateway_charged_on: str | None = Field(default=None, max_length=200)
     provider_task_protocol: Literal[
         "tuzi_async", "tuzi_images", "seedance", "evolink", "atelier_gateway",
-        "yinchao",
+        "yinchao", "modelscope-image", "modelscope-video",
     ] | None = None
     provider_task_ids: list[ProviderTaskId] | None = Field(default=None, max_length=4)
     video_submission_attempts: list[VideoSubmissionAttempt] | None = Field(default=None, max_length=4)
@@ -853,7 +857,7 @@ class CanvasGenerationDraft(BaseModel):
 # Content Version，所以全部路径类字段都不在名单里；新增控件时必须同时把字段加进这里。
 CANVAS_DRAFT_PARAM_FIELDS: dict[str, frozenset[str]] = {
     "image": frozenset({
-        "workflow_inputs",
+        "workflow_inputs", "loras", "negative_prompt", "guidance", "steps", "seed",
         "n", "size", "size_mode", "custom_size", "ratio", "resolution", "quality",
         "complexity", "output_format", "frame_count", "frame_duration_ms", "background",
         "creation_asset_source_title",
@@ -866,7 +870,8 @@ CANVAS_DRAFT_PARAM_FIELDS: dict[str, frozenset[str]] = {
         "mj_seed", "mj_no", "mj_tile", "mj_style_raw", "mj_hd", "mj_iw", "mj_sw", "mj_cw", "mj_ow",
     }),
     "video": frozenset({
-        "duration", "resolution", "ratio", "mode", "frame_mode", "seed",
+        "duration", "resolution", "ratio", "mode", "frame_mode", "seed", "size",
+        "loras", "negative_prompt", "steps", "guidance",
         "generate_audio", "watermark", "creation_asset_source_title",
     }),
     "text": frozenset({
