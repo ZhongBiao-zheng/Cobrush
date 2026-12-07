@@ -30,6 +30,14 @@ def is_tuzi_gpt25(base_url: str | None, model: str) -> bool:
     )
 
 
+def dashscope_image_spec(model: str) -> dict:
+    return _CATALOG["dashscope"].get(model, {})
+
+
+def wan26_sizes() -> dict[str, str]:
+    return _CATALOG["wan26_sizes"]
+
+
 def gemini_reference_limit(model: str) -> int | None:
     return _CATALOG["gemini_reference_limits"].get(model)
 

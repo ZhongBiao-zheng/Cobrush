@@ -25,6 +25,12 @@ def _gemini_render(**kwargs):
     return render(**kwargs)
 
 
+def _dashscope_render(**kwargs):
+    from .dashscope_image import render
+    return render(**kwargs)
+
+
 IMAGE_ADAPTERS: dict[str, ImageAdapter] = {
+    "dashscope-image": ImageAdapter("dashscope-image", "阿里云百炼", _dashscope_render),
     "gemini-interactions": ImageAdapter("gemini-interactions", "Gemini Interactions", _gemini_render),
 }
