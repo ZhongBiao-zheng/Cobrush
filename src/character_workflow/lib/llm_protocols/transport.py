@@ -12,9 +12,13 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import AsyncIterator
 import httpx2 as httpx
 from httpx2._utils import URLPattern, get_environment_proxies
+from requests.utils import should_bypass_proxies
+
+from character_workflow.lib.keys import is_local_network_url
 
 from character_workflow.lib.llm_protocols import (
     ANTHROPIC_MESSAGES, GEMINI_GENERATE_CONTENT, ProtocolError, anthropic, gemini, translated_chunks,
@@ -47,6 +51,10 @@ def environment_proxy_for(url: str) -> str | None:
     直接用 httpx2 自己的两段逻辑：`get_environment_proxies`（http / https / all 三个变量与 NO_PROXY，系统代理经
     `urllib.request.getproxies`）与客户端选挂载点的规则（`URLPattern` 排序后取第一个匹配的）。不自己拼，
     才能与 SDK 默认行为一致（如只设 `ALL_PROXY`、`https_proxy` 优先于 `all_proxy`、NO_PROXY 的域名后缀匹配）。"""
+    # httpx2 URLPattern does not match IPv4 CIDRs in NO_PROXY.
+    no_proxy = os.environ.get("no_proxy") or os.environ.get("NO_PROXY")
+    if no_proxy and is_local_network_url(url) and should_bypass_proxies(url, no_proxy=no_proxy):
+        return None
     target = httpx.URL(url)
     mounts = sorted((URLPattern(key), proxy) for key, proxy in get_environment_proxies().items())
     return next((proxy for pattern, proxy in mounts if pattern.matches(target)), None)

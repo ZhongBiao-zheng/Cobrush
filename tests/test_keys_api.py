@@ -64,6 +64,7 @@ def test_custom_provider_empty_key_requires_local_address(client):
 
 def test_private_proxy_bypass(monkeypatch):
     from requests.utils import should_bypass_proxies
+    from character_workflow.lib.llm_protocols.transport import environment_proxy_for
     from character_workflow.lib.net_env import configure_proxy_bypass
 
     for name in ("no_proxy", "NO_PROXY"):
@@ -73,6 +74,7 @@ def test_private_proxy_bypass(monkeypatch):
     configure_proxy_bypass()
     for host in ("192.168.1.20", "127.0.0.1", "example.test"):
         assert should_bypass_proxies(f"http://{host}:11434", no_proxy=None)
+        assert environment_proxy_for(f"http://{host}:11434") is None
 
 
 def test_list_keys_returns_empty_initially(client):
