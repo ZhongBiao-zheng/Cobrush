@@ -90,8 +90,12 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   // executable: false 的这几家，现有 caller 只接中转站或完全没有，接入时按 docs/agents/model-onboarding.md 单独做。
   { id: 'kling', value: 'custom', label: '可灵', kind: 'official', modalities: ['video', 'image', 'audio'], executable: false, homepageUrl: 'https://klingai.com', docsUrl: 'https://klingai.com/document-api', apiKeyUrl: 'https://klingai.com/dev/api-key', defaultBaseUrl: 'https://api-beijing.klingai.com', defaultModels: [] },
   { id: 'vidu', value: 'custom', label: 'Vidu', kind: 'official', modalities: ['video', 'image', 'audio'], executable: false, homepageUrl: 'https://www.vidu.cn', docsUrl: 'https://platform.vidu.cn/docs', defaultBaseUrl: 'https://api.vidu.cn/ent/v2', defaultModels: [] },
-  // MiniMax、xAI、混元，以及下面的 302.AI、Together、派欧云、模力方舟：仓库只有 OpenAI 兼容对话能走通，能力只标对话。
-  { id: 'minimax', value: 'custom', label: 'MiniMax', kind: 'official', modalities: ['llm'], docsUrl: 'https://platform.minimax.cn/docs', apiKeyUrl: 'https://platform.minimax.cn/user-center/basic-information/interface-key', defaultBaseUrl: 'https://api.minimax.cn/v1', defaultModels: [] },
+  { id: 'minimax', value: 'custom', label: 'MiniMax', kind: 'official', modalities: ['llm', 'image', 'video', 'audio'], docsUrl: 'https://platform.minimax.cn/docs', apiKeyUrl: 'https://platform.minimax.cn/user-center/basic-information/interface-key', defaultBaseUrl: 'https://api.minimax.cn/v1', defaultModels: [
+    { id: 'MiniMax-H3-Image', name: 'MiniMax H3 Image', modality: 'image', protocol: 'minimax-image', input_modalities: ['text', 'image'] },
+    { id: 'MiniMax-H3', name: 'MiniMax H3', modality: 'video', protocol: 'minimax-video', input_modalities: ['text', 'image'] },
+    { id: 'MiniMax-H3-Lite', name: 'MiniMax H3 Lite', modality: 'video', protocol: 'minimax-video', input_modalities: ['text', 'image'] },
+    { id: 'speech-2.8-hd', name: 'MiniMax Speech 2.8 HD', modality: 'audio', protocol: 'minimax-t2a', input_modalities: ['text'] },
+  ] },
   { id: 'xai', value: 'custom', label: 'xAI', kind: 'official', modalities: ['llm', 'image', 'video'], homepageUrl: 'https://x.ai', docsUrl: 'https://docs.x.ai', apiKeyUrl: 'https://console.x.ai/team/default/api-keys', defaultBaseUrl: 'https://api.x.ai/v1', defaultModels: [
     { id: 'grok-imagine-image-2.0', name: 'Grok Imagine Image 2.0', modality: 'image', protocol: 'xai-image', input_modalities: ['text', 'image'] },
     { id: 'grok-imagine-video-1.5', name: 'Grok Imagine Video 1.5', modality: 'video', protocol: 'xai-video', input_modalities: ['text', 'image'] },

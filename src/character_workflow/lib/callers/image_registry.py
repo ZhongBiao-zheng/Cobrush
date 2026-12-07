@@ -30,7 +30,13 @@ def _xai_render(**kwargs):
     return render(**kwargs)
 
 
+def _minimax_render(**kwargs):
+    from .minimax_h3 import render
+    return render(**kwargs)
+
+
 IMAGE_ADAPTERS: dict[str, ImageAdapter] = {
     "xai-image": ImageAdapter("xai-image", "xAI 图片", _xai_render),
+    "minimax-image": ImageAdapter("minimax-image", "MiniMax H3 图片", _minimax_render),
     "gemini-interactions": ImageAdapter("gemini-interactions", "Gemini Interactions", _gemini_render),
 }

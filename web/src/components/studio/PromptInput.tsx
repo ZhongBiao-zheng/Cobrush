@@ -1779,6 +1779,9 @@ export function PromptInput({
         {/* 估价与「ComfyUI 未启动」「需先放首帧」等提示互相替换时 150ms 淡入，不硬切。 */}
         {/* pr-12 给提交按钮让位：按钮已改为绝对定位锚在壳右下角（见 shell 末尾），不再占这一行的 flex 位 */}
         <div className="flex items-center gap-3 shrink-0 pr-12">
+          {kind === 'image' && referenceImages.length > 0 && caps.editPromptNotice && (
+            <span role="status" className="text-xs text-muted-foreground">{caps.editPromptNotice}</span>
+          )}
           {estimateLabel && !workflowReferenceProblem && !lastFrameOnlyBlocked && !comfyStopped && (
             <span data-testid="studio-estimate" className="content-swap-in whitespace-nowrap text-xs tabular-nums text-muted-foreground">{estimateLabel}</span>
           )}

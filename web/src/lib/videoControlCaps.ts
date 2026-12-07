@@ -438,6 +438,10 @@ export function videoControlCaps(
     maxFrames: id === 'grok-imagine-video-1.5' ? 2 : 1, maxCount: 1, supportsAudio: true,
     durations: durationRange(1, 15), ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '3:2', '2:3', '21:9', '5:2'],
     resolutions: id.startsWith('grok-imagine-video-1.5') ? ['480p', '720p', '1080p'] : ['480p', '720p'] };
+  if (p === 'minimax-video') return { ...STANDARD_CAPS, known: true, maxRefImages: 9, maxFrames: 2,
+    maxCount: 1, supportsAudio: true, durations: durationRange(id === 'minimax-h3-max' ? 5 : 4, 15),
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    resolutions: id === 'minimax-h3' ? ['768p', '2K'] : ['480p', '768p'] };
   if (p === 'gemini-omni') return { ...STANDARD_CAPS, known: true, modes: ['firstlast', 'omni'], maxFrames: 2,
     maxRefImages: 6, durations: durationRange(3, 15), ratios: ['16:9', '9:16'], resolutions: ['360p', '720p', '1080p', '4k'] };
   if (p === 'seedance') return seedanceCaps(id);

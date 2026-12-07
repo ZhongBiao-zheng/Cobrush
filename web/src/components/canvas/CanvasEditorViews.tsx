@@ -2840,6 +2840,10 @@ export function CanvasGenerationComposer({
             : undefined}
         />
       )}
+      {imageCaps?.editPromptNotice && (mentionReferences.some(ref => ref.kind === 'image') ||
+        (node.type === 'image' && node.data.current_version_id)) && (
+        <p role="status" className="px-3 pt-1 text-xs text-muted-foreground">{imageCaps.editPromptNotice}</p>
+      )}
       {/* 摘要态 ↔ 编辑态：一块收起、一块展开，高度在 300ms 里从三行过渡到编辑框，不瞬跳。 */}
       <Collapse open={promptCollapsed}>
         <Button variant="bare"

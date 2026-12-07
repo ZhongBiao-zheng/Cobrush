@@ -122,6 +122,15 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
                 limits.update(image=2 if model.id == "grok-imagine-video-1.5" else 1)
                 duration = {"min": 1, "max": 15}
                 ratios, resolutions = list(VIDEO_RATIOS), list(video_resolutions(model.id))
+            if configured.protocol == "minimax-image":
+                quality = complexity = None
+                limits.update(image=16)
+            if configured.protocol == "minimax-video":
+                from .callers.minimax_h3 import VIDEO_RATIOS, video_options
+                options, minimum = video_options(model.id)
+                ratios, resolutions = list(VIDEO_RATIOS), list(options)
+                limits.update(image=9)
+                duration = {"min": minimum, "max": 15}
             if configured.protocol == "gemini-interactions":
                 quality = None
             if configured.protocol == "gemini-omni":

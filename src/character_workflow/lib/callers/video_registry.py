@@ -73,8 +73,14 @@ def _xai_render(**kwargs):
     return render_video(**kwargs)
 
 
+def _minimax_render(**kwargs):
+    from .minimax_h3 import render_video
+    return render_video(**kwargs)
+
+
 VIDEO_ADAPTERS: dict[str, VideoAdapter] = {
     "xai-video": VideoAdapter("xai-video", "xAI 视频", _xai_render),
+    "minimax-video": VideoAdapter("minimax-video", "MiniMax H3 视频", _minimax_render),
     "gemini-omni": VideoAdapter("gemini-omni", "Gemini Omni", _gemini_render),
     "jimeng_cli": VideoAdapter("jimeng_cli", "即梦 CLI", _jimeng_render),
     "seedance": VideoAdapter("seedance", "Seedance(火山 / Ark)", _seedance_render),

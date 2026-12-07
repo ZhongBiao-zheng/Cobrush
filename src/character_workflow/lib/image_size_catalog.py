@@ -53,6 +53,8 @@ def image_size_options(provider: str, base_url: str | None, model: str) -> dict[
     normalized = model.lower().rsplit("/", 1)[-1].replace("_", "-").replace(".", "-")
     if host == "api.x.ai" and model in {"grok-imagine-image", "grok-imagine-image-2.0"}:
         return {"ratios": [], "resolutions": []}
+    if provider == "custom" and model in {"MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed"}:
+        return {"ratios": list(_CATALOG["common_ratios"]), "resolutions": ["1K", "2K", "4K"]}
     if host == "generativelanguage.googleapis.com" and (options := gemini_image_options(model)):
         return options
     nano = is_nano_image_size_model(model)

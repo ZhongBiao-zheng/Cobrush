@@ -27,6 +27,7 @@ CUSTOM_VOICE_MAX_LENGTH = 200
 class AudioCaps:
     protocol: str
     family: Literal["speech", "music"]
+    official_model_ids: tuple[str, ...]
     voices: tuple[str, ...]
     default_voice: str
     custom_voice: bool
@@ -56,6 +57,7 @@ def _caps(protocol: str, raw: dict[str, Any]) -> AudioCaps:
     speed = raw.get("speed") or [1, 1]
     return AudioCaps(
         protocol=protocol,
+        official_model_ids=tuple(raw.get("official_model_ids", [])),
         family=raw["family"],
         voices=tuple(voice["id"] for voice in raw.get("voices") or []),
         default_voice=raw.get("default_voice", ""),

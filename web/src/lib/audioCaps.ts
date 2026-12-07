@@ -7,6 +7,7 @@
 import raw from '@audio-caps';
 
 interface RawAudioCaps {
+  official_model_ids?: string[];
   family: string;
   voices?: { id: string; label: string }[];
   default_voice?: string;
@@ -31,6 +32,7 @@ interface RawAudioCaps {
 }
 
 export interface AudioCaps {
+  officialModelIds?: readonly string[];
   protocol: string;
   family: 'speech' | 'music';
   voices: readonly { id: string; label: string }[];
@@ -66,6 +68,7 @@ const ALL_CONTROLS: ReadonlySet<'voice' | 'speed' | 'format'> = new Set(['voice'
 
 export const AUDIO_CAPS: Readonly<Record<string, AudioCaps>> = Object.fromEntries(
   Object.entries(raw as Record<string, RawAudioCaps>).map(([protocol, caps]) => [protocol, {
+    officialModelIds: caps.official_model_ids,
     protocol,
     family: caps.family === 'music' ? 'music' : 'speech',
     voices: caps.voices ?? [],

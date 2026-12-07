@@ -486,3 +486,7 @@ caller `callers/ark_speech.py`。
 ### xAI 官方
 
 在设置中选择 xAI，地址为 `https://api.x.ai/v1`。Grok Imagine Image 2.0 可用文字生成或编辑一张参考图。Video 1.5 和 Lite 支持 480p、720p、1080p，旧版 Video 最高 720p。Video 1.5 支持指定首帧、尾帧或同时指定两帧。上游受理后，Studio 和画布都用原订单号续查。[视频生成文档](https://docs.grok.com/developers/model-capabilities/video/generation)
+
+### MiniMax 官方
+
+预置地址为 `https://api.minimax.cn/v1`。默认为 H3 Image、H3、H3 Lite 和 Speech 2.8 HD。图片一次生成或编辑，多参考图编辑会增强原提示词。视频支持文字、图片帧和参考图，重启可按原订单续查。语音使用 `/v1/t2a_v2`。[官方图片编辑说明](https://platform.minimax.cn/docs/api-reference/image-generation-h3-edits.md) · [逐型号视频规格](https://platform.minimax.cn/docs/api-reference/video-generation-v2-create.md)

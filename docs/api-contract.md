@@ -1767,3 +1767,9 @@ Job Runner 在首次提交前持久化 `params.provider_task_ids[0]` 与 `params
 ### xAI Grok Imagine
 
 图片协议 `xai-image` 一次输出一张。纯文本发送 JSON 到 `/images/generations`，单张参考图作为 data URI 发送到 `/images/edits`。视频协议 `xai-video` 向 `/videos/generations` 提交后保存 `request_id`；重启时按原号查询 `/videos/{request_id}`。视频时长为 1–15 秒，声音开关映射到 `generate_audio`。文本视频可指定比例；首帧映射到 `image`，1.5 的尾帧映射到 `last_frame`，上传帧时由图片决定比例。
+
+### MiniMax H3 官方接口
+
+`minimax-image` 发送文生图至 `/v1/images/generations`，显式关闭提示词增强。编辑至多使用 16 张参考图，发送至 `/v1/images/edits`，每张对应一个 `images[].image_url`。MiniMax 编辑始终增强提示词，Studio 和画布在提交前提示。两种请求都显式指定图片数量、比例、面积、JPEG 输出和 URL 返回，同步读取超时记为提交未确认。
+
+`minimax-video` 创建 `/v2/video_generation` 任务，将订单号保存到 Job，重启后用原号查询。图生视频用帧的宽高比；普通参考图最多 9 张，可指定输出比例。标准版 H3 支持 768P / 2K，Highspeed、Lite 和 Max 支持 480P / 768P。Max 为 5–15 秒，其余为 4–15 秒。Speech 2.8 HD / Turbo 共用已有的 `minimax-t2a`。

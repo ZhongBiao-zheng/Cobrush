@@ -53,6 +53,7 @@ export interface ImageControlCaps {
   known?: boolean;
   maxCount?: number;
   maxRefImages?: number;
+  editPromptNotice?: string;
   /** 比例枚举（standard 族由 PromptInput 用 1:1 + 侧比例的特殊布局，此处仍给全集）。 */
   ratios: string[];
   /** 是否显示 2K/4K 分辨率切换。 */
@@ -146,6 +147,12 @@ export function imageControlCaps(
   const normalized = normalizedModelId(modelId);
   let host = '';
   try { host = new URL(baseUrl ?? '').hostname.toLowerCase(); } catch { /* Unconfigured key. */ }
+  if (provider === 'custom' && /^minimax-h3-image(?:-highspeed)?$/i.test(modelId ?? '')) return {
+    ...base, family, known: true, maxRefImages: 16, maxCount: 4, ratios: sizeOptions.ratios,
+    resolutions: ['1K', '2K', '4K'], showResolution: true, showAutoSize: false, showCustomSize: false,
+    sizeKind: 'ratio', qualities: null, complexities: null, gifOutput: false, transparentBackground: false,
+    editPromptNotice: 'MiniMax 会增强编辑提示词',
+  };
   if (host === 'generativelanguage.googleapis.com' && isGeminiNativeImage(modelId)) return {
     ...base, family, ratios: sizeOptions.ratios, resolutions: sizeOptions.resolutions,
     showResolution: true, showAutoSize: false, sizeKind: 'ratio', maxRefImages: maxReferenceImages(modelId),
