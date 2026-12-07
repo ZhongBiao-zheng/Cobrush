@@ -48,6 +48,13 @@ export function presentJobError(job: Pick<Job, 'error' | 'error_code' | 'params'
   const code = job.error_code ?? 'unknown';
   if (code === 'insufficient_balance') {
     const href = keySpec?.homepage_url?.trim();
+    // new-api 令牌自身的额度上限用完：账户可能还有钱，要去后台调高令牌额度，不是充值。
+    if (/token quota|pre_consume_token_quota_failed/i.test(job.error ?? '')) {
+      return {
+        message: '这把令牌的额度用完了',
+        action: href ? { label: '调高令牌额度', kind: 'topup', href } : { label: '打开供应商', kind: 'open_provider' },
+      };
+    }
     return {
       message: '供应商余额不足，无法发起生成',
       action: href ? { label: '去充值', kind: 'topup', href } : { label: '打开供应商', kind: 'open_provider' },

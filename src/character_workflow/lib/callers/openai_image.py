@@ -89,6 +89,9 @@ def single_image_per_request(model: str) -> bool:
     return any(family in m for family in _SINGLE_IMAGE_PER_REQUEST_MODELS)
 
 
+TUZI_SEEDREAM_READ_TIMEOUT = 600.0
+
+
 def render(
     *,
     prompt: str,
@@ -158,6 +161,10 @@ def render(
 
     is_hk = _is_openai_hk(base_url)
     is_tuzi = _is_tuzi_gateway(base_url)
+    # Tuzi 的 seedream 走同步接口，带多张参考图时常超过 300 秒（12-07 两单在 300 秒断开、
+    # 已扣费无图）。只放宽默认读超时，调用方显式传的超时照旧。
+    if is_tuzi and is_seedream and timeout == net_env.DEFAULT_TIMEOUT:
+        timeout = (net_env.DEFAULT_TIMEOUT[0], TUZI_SEEDREAM_READ_TIMEOUT)
     params = kwargs.get("params") if isinstance(kwargs.get("params"), dict) else None
     # 2.6 新增：complexity（规划强度）与 GIF 输出都只对支持的模型发；
     # 其他模型上这些字段即使存在也不发（Tuzi 对未知字段直接 400）。

@@ -966,3 +966,15 @@ def test_image_dimensions_reads_gif_header(project):
 
     assert job_runner.image_dimensions(gif) == (48, 32)
     assert job_runner.is_valid_image(gif) is True
+
+
+def test_friendly_error_token_quota_points_to_token_limit_not_topup():
+    # 12-07 Tuzi 实报：令牌自身额度上限不够，账户可能还有钱，充值解决不了。
+    err = RuntimeError(
+        'image api 403: {"error":{"message":"token quota is not enough, need quota: $0.330000",'
+        '"type":"new_api_error","code":"pre_consume_token_quota_failed"}}'
+    )
+    msg = job_runner._friendly_error(err)
+    assert "令牌" in msg and "调高" in msg
+    assert "充值" not in msg
+    assert job_runner._error_code(err) == "insufficient_balance"

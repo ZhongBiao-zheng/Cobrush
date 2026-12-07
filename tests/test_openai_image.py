@@ -2626,3 +2626,26 @@ def test_transparent_background_skips_openrouter():
     assert openai_image.supports_transparent_background("tokendance", "seedream-5.5")
     assert not openai_image.supports_transparent_background("openrouter", "bytedance-seed/seedream-5-5")
     assert not openai_image.supports_transparent_background("seedream", "doubao-seedream-5-0-pro-260628")
+
+
+@pytest.mark.parametrize(("base_url", "model", "read_timeout"), [
+    ("https://api.tu-zi.com", "doubao-seedream-5-5-261028", 600.0),
+    ("https://api.tu-zi.com", "gpt-image-1.5", 300.0),
+    ("https://api.example.com/v1", "doubao-seedream-5-5-261028", 300.0),
+])
+def test_only_tuzi_seedream_waits_longer_for_sync_result(tmp_path, monkeypatch, base_url, model,
+                                                         read_timeout):
+    # 12-07：Tuzi seedream 带参考图常超过 300 秒，到点断开时已扣费无图。
+    from character_workflow.lib.callers import openai_image
+    keys.add_key(KeySpec(alias="k", provider="custom", base_url=base_url,
+                         access_key="fake", created_at="2026-12-07"))
+    seen = {}
+
+    def post_json(url, key, payload, *, timeout, **kwargs):
+        seen["timeout"] = timeout
+        return {"data": [{"b64_json": "aGk="}]}
+
+    monkeypatch.setattr(openai_image, "_post_json", post_json)
+    openai_image.render(prompt="p", model=model, alias="k", output_dir=tmp_path / "o",
+                        quality="high" if model.startswith("gpt") else None)
+    assert seen["timeout"] == (30.0, read_timeout)

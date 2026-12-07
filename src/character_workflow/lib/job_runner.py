@@ -558,6 +558,12 @@ def _error_hint(low: str) -> str | None:
             "参考图或出图尺寸不被该模型接受（超出上限 / 比例或边长不合规）："
             "请缩小参考图、或换一个尺寸后重试。原始报文里有供应商给的具体限制。"
         )
+    # new-api 网关预扣时这把令牌自身的额度上限不够（账户余额可能还够），充值解决不了。
+    if "token quota" in low or "pre_consume_token_quota_failed" in low:
+        return (
+            "这把 API 令牌的额度用完了（账户余额可能还够）：请到供应商后台「令牌管理」"
+            "调高该令牌的额度或设为无限额度后重试。"
+        )
     if (
         "quota" in low
         or "insufficient" in low
