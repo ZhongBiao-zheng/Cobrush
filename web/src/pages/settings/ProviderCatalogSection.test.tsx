@@ -90,18 +90,20 @@ describe('ProviderCatalogSection', () => {
     expect(screen.getByRole('button', { name: /Anthropic/ })).toBeInTheDocument();
   });
 
-  it('只有对话能走通的七家只在「对话」筛选里，「视频」筛选里不出现', async () => {
+  it('对话专用预置在视频筛选中隐藏，MiniMax 可选视频和对话', async () => {
     const user = userEvent.setup();
     render(<ProviderCatalogSection keys={[]} onSelect={vi.fn()} />);
-    const llmOnly = ['MiniMax', 'xAI', '腾讯混元', '302.AI', 'Together AI', '派欧云', '模力方舟'];
+    const llmOnly = ['xAI', '腾讯混元', '302.AI', 'Together AI', '派欧云', '模力方舟'];
     const filterGroup = screen.getByRole('toolbar', { name: '能力筛选' });
 
     await user.click(within(filterGroup).getByRole('button', { name: '视频' }));
+    expect(screen.getByRole('button', { name: /MiniMax/ })).toBeInTheDocument();
     for (const label of llmOnly) expect(screen.queryByRole('button', { name: new RegExp(label.replace('.', '\\.')) })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /DMXAPI/ })).toBeInTheDocument();
 
     await user.click(within(filterGroup).getByRole('button', { name: '视频' }));
     await user.click(within(filterGroup).getByRole('button', { name: '对话' }));
+    expect(screen.getByRole('button', { name: /MiniMax/ })).toBeInTheDocument();
     for (const label of llmOnly) expect(screen.getByRole('button', { name: new RegExp(label.replace('.', '\\.')) })).toBeInTheDocument();
   });
 
