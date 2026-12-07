@@ -73,7 +73,7 @@ export function configForJob(job: Job, keys: KeyView[] = []): RoundConfig {
     model: job.model,
     modelName: selectedModel?.name,
     ratio: typeof p.ratio === 'string' ? p.ratio : undefined,
-    resolution: ['512', '1K', '2K', '4K'].includes(p.resolution ?? '') ? p.resolution as RoundConfig['resolution'] : undefined,
+    resolution: ['512', '1K', '2K', '3K', '4K'].includes(p.resolution ?? '') ? p.resolution as RoundConfig['resolution'] : undefined,
     size: typeof p.size === 'string' ? p.size : undefined,
     // 非法 size_mode 当缺省处理，交给 imageSizeMode 按 size 推断。
     sizeMode: imageSizeMode({ ...p, size_mode: enumValue(p.size_mode, IMAGE_SIZE_MODES) }),

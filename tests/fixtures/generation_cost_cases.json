@@ -3084,5 +3084,45 @@
       "model_id": "jimeng_i2i_seed3_tilesr_cvtob"
     },
     "expected": null
+  },
+  {
+    "request": {
+      "kind": "image",
+      "model_id": "agnes-image-2.5-flash",
+      "protocol": "agnes-image",
+      "provider": "custom",
+      "base_url": "https://apihub.agnes-ai.com/v1"
+    },
+    "expected": 0
+  },
+  {
+    "request": {
+      "kind": "image",
+      "model_id": "agnes-image-2.5-flash",
+      "protocol": "agnes-image",
+      "provider": "custom",
+      "base_url": "https://relay.example.com"
+    },
+    "expected": null
+  },
+  {
+    "request": {
+      "kind": "video",
+      "model_id": "agnes-video-2.5-flash",
+      "protocol": "agnes-video",
+      "provider": "custom",
+      "base_url": "https://apihub.agnes-ai.com/v1"
+    },
+    "expected": 0
+  },
+  {
+    "request": {
+      "kind": "video",
+      "model_id": "agnes-video-2.5-flash",
+      "protocol": "agnes-video",
+      "provider": "custom",
+      "base_url": "https://relay.example.com"
+    },
+    "expected": null
   }
 ]

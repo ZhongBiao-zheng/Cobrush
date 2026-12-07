@@ -164,3 +164,7 @@ OpenAI-HK上述已核实型号的单价、Tuzi已支持规则内的单价、系�
 调价仅影响新提交的 `params.estimated_cost_cny`。历史只读取提交时快照；有
 `actual_cost_cny` 时优先实际扣费，不因现价更新重算。OpenRouter 使用响应里的实际费用，
 不维护推测单价。完整费用语义见 [provider-config.md](provider-config.md#已核实媒体价目)。
+
+### Agnes AI
+
+Agnes 官方直连的 Flash 图片和视频按 Angel User 试用价 0 估算。视频 Flash 的公开标价为每秒 0.025 美元。价格来源见 [图片](https://wiki.agnes-ai.com/en/docs/agnes-image-25-flash.md) 和 [视频](https://wiki.agnes-ai.com/en/docs/agnes-video-25-flash.md)。

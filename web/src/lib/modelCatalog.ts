@@ -26,6 +26,9 @@ export function modelFamily(key: string | undefined): ModelFamily | undefined {
 // Order is display popularity only; it never changes automatic routing priority.
 // description 显示在创作台、画布模型菜单和供应商详情页：中文短句，不写特定中转的措辞。
 const catalog: CatalogEntry[] = [
+  { key: 'agnes-image-2.5-flash', name: 'Agnes Image 2.5 Flash', description: '文字出图、多图参考和编辑，最高 4K。', match: /^agnes-image-2\.5-flash$/ },
+  { key: 'agnes-video-2.5-flash', name: 'Agnes Video 2.5 Flash', description: '生成 4–12 秒视频，可指定首尾帧或参考图、音频。', match: /^agnes-video-2\.5-flash$/ },
+  { key: 'agnes-3.0-flash', name: 'Agnes 3.0 Flash', description: '文本对话。', match: /^agnes-3\.0-flash$/ },
   { key: 'gpt-image-2.6-sunburst', family: 'gpt-image-2.6', name: 'GPT Image 2.6 Sunburst', brand: 'openai', description: '细节最丰富，多轮编辑保持一致，可出 GIF。', match: /^gpt-image-2\.6-sunburst$/ },
   { key: 'gpt-image-2.6-flare', family: 'gpt-image-2.6', name: 'GPT Image 2.6 Flare', brand: 'openai', description: 'OpenAI 最快的图片模型，低质量档约 6 秒，可出 GIF。', match: /^gpt-image-2\.6-flare$/ },
   { key: 'gpt-image-2.6', family: 'gpt-image-2.6', name: 'GPT Image 2.6', brand: 'openai', description: 'GPT Image 2.6 的网关别名，固定 1K 档。', match: /^gpt-image-2\.6(-1k)?$/ },

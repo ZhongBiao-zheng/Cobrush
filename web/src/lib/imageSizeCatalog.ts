@@ -20,6 +20,7 @@ export function imageSizeOptions(model?: string | null, provider?: string | null
   }
   let host = '';
   try { host = new URL(baseUrl ?? '').hostname.toLowerCase(); } catch { /* Unconfigured channel. */ }
+  if (host === 'apihub.agnes-ai.com' && /^agnes-image-2\.(0|1|5)-flash$/.test(model ?? '')) return catalog.agnes as ImageSizeOptions;
   if (host === 'generativelanguage.googleapis.com') {
     const native = (catalog.gemini_native as Record<string, ImageSizeOptions>)[model ?? ''];
     if (native) return native;

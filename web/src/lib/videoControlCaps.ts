@@ -66,6 +66,13 @@ export function videoFrameDurationError(protocol: string | null | undefined, bot
     ? 'Omni 首尾帧视频时长应为 3 至 10 秒' : null;
 }
 
+export function agnesInputError(protocol: string | null | undefined, frameMode: boolean,
+  images: number, audios: number, videos: number, expectedFrames?: number) {
+  if (protocol !== 'agnes-video') return null;
+  if (frameMode && (audios || (expectedFrames != null && images !== expectedFrames))) return '首尾帧不能与其他参考素材混用';
+  return videos || images > 5 || audios > 3 ? '最多可用 5 张参考图和 3 段参考音频' : null;
+}
+
 function durationRange(min: number, max: number): number[] {
   return Array.from({ length: max - min + 1 }, (_, i) => min + i);
 }
@@ -434,6 +441,9 @@ export function videoControlCaps(
       vipResolutions: spec?.vip_resolutions };
   }
   // 显式协议优先：custom 模型 id 不含族关键词也能定族；id 仍用于族内分代（seedance 2.0 vs 1.5pro 等）。
+  if (p === 'agnes-video') return { ...STANDARD_CAPS, known: true, maxCount: 1, modes: ['firstlast', 'omni'], maxFrames: 2,
+    maxRefImages: 5, maxRefVideos: 0, maxRefAudios: 3, supportsReferenceAudio: true, durations: durationRange(4, 12),
+    ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'], resolutions: id === 'agnes-video-2.5' ? ['720P', '1080P', '1K', '2K'] : ['720P'] };
   if (p === 'gemini-omni') return { ...STANDARD_CAPS, known: true, modes: ['firstlast', 'omni'], maxFrames: 2,
     maxRefImages: 6, durations: durationRange(3, 15), ratios: ['16:9', '9:16'], resolutions: ['360p', '720p', '1080p', '4k'] };
   if (p === 'seedance') return seedanceCaps(id);

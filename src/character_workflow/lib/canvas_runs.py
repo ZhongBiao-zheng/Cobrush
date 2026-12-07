@@ -1240,6 +1240,8 @@ def _normalized_params(
     # 只在模型确实支持时由下面的视频分支重新放回。
     normalized.pop("watermark", None)
     effective_count = requested_count
+    if model.protocol in {"agnes-image", "agnes-video"} and requested_count != 1:
+        raise ValueError("Agnes 每次生成一个产物")
     if draft.mode == "image":
         from character_workflow.lib.image_size import normalize_image_size_params
 

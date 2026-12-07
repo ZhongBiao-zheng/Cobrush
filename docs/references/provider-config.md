@@ -482,3 +482,7 @@ caller `callers/ark_speech.py`。
 - TokenDance `:save` 后缀变体（seedance-2.0:save 等）含义全站无说明。
 - 产物 URL 全员短命：seedance video_url 24h（任务 ID 7 天）、happyhorse task_id/video_url 24h——出片后立即落盘。
 - seedance 参考视频仅公网直链：base64 被上游显式拒（`reference_video must be provided as a web url`，2026-06-12 经 TokenDance 网关实测）；本地参考视频由 `oss_upload.py` 中转阿里云 OSS（私有桶 + presigned 24h GET，配置在 keys.json `oss` 字段，同日真实上传冒烟通过）；参考音频 base64 内联可用（同日实测任务进 running），单段 ≤15MB（`_video_payload_url` / `_audio_payload_url`）。
+
+### Agnes AI
+
+官方地址为 `https://apihub.agnes-ai.com/v1`，使用 Bearer 密钥。对话走 OpenAI Chat。图片支持分辨率 1K、2K、3K、4K 和多图参考。视频 Flash 支持 720P、4 至 12 秒，支持首尾帧或最多 5 张参考图和 3 段音频。首尾帧与参考素材互斥。视频参考素材以 data URI 提交，厂商文档只列 URL，真机兼容性待核。

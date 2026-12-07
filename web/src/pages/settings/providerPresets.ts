@@ -66,7 +66,11 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: 'runninghub-cn', value: 'custom', label: 'RunningHub 国内站', kind: 'relay', modalities: ['image', 'video', 'audio'], executable: false, homepageUrl: 'https://www.runninghub.cn', defaultBaseUrl: 'https://www.runninghub.cn', defaultModels: [] },
   { id: 'modelscope', value: 'custom', label: 'ModelScope', kind: 'relay', modalities: ['image', 'video', 'llm'], executable: false, homepageUrl: 'https://www.modelscope.cn', docsUrl: 'https://www.modelscope.cn/docs/model-service/API-Inference/intro.md', apiKeyUrl: 'https://modelscope.cn/my/myaccesstoken', defaultBaseUrl: 'https://api-inference.modelscope.cn', defaultModels: [] },
   { id: 'modelscope-global', value: 'custom', label: 'ModelScope Global', kind: 'relay', modalities: ['image', 'video', 'llm'], executable: false, defaultBaseUrl: 'https://api-inference.modelscope.ai', defaultModels: [] },
-  { id: 'agnes', value: 'custom', label: 'Agnes AI', kind: 'official', modalities: ['image', 'video', 'llm'], executable: false, docsUrl: 'https://wiki.agnes-ai.com/llms.txt', defaultBaseUrl: 'https://apihub.agnes-ai.com/v1', defaultModels: [] },
+  { id: 'agnes', value: 'custom', label: 'Agnes AI', kind: 'official', modalities: ['image', 'video', 'llm'], textProtocol: 'openai-chat', docsUrl: 'https://wiki.agnes-ai.com/llms.txt', defaultBaseUrl: 'https://apihub.agnes-ai.com/v1', defaultModels: [
+    { id: 'agnes-image-2.5-flash', name: 'Agnes Image 2.5 Flash', modality: 'image', protocol: 'agnes-image', input_modalities: ['text', 'image'] },
+    { id: 'agnes-video-2.5-flash', name: 'Agnes Video 2.5 Flash', modality: 'video', protocol: 'agnes-video', input_modalities: ['text', 'image', 'audio'] },
+    { id: 'agnes-3.0-flash', name: 'Agnes 3.0 Flash', modality: 'text', protocol: 'openai-chat', input_modalities: ['text'] },
+  ] },
   { id: 'doubao-speech', value: 'custom', label: '豆包语音', kind: 'official', modalities: ['audio'], executable: false, docsUrl: 'https://docs.volcengine.com/docs/6561/1598757', defaultBaseUrl: 'https://openspeech.bytedance.com', defaultModels: [] },
   { id: 'ollama', value: 'custom', label: 'Ollama', kind: 'local', modalities: ['llm'], textProtocol: 'openai-chat', homepageUrl: 'https://ollama.com', docsUrl: 'https://docs.ollama.com', defaultBaseUrl: 'http://127.0.0.1:11434/v1', defaultModels: [] },
   { id: 'comfyui', value: 'comfyui', label: 'ComfyUI', kind: 'local', modalities: ['image'], defaultBaseUrl: 'http://127.0.0.1:8188', defaultModels: [] },

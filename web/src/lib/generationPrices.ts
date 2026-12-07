@@ -7,6 +7,7 @@
  */
 import prices from '@pricing';
 
+export const AGNES_TRIAL_USD: Record<string, number> = prices.AGNES_TRIAL_USD;
 export const GEMINI_IMAGE_USD: Record<string, Record<string, number>> = prices.GEMINI_IMAGE_USD;
 export const GEMINI_OMNI_1_2_USD_PER_SECOND: Record<string, number> = prices.GEMINI_OMNI_1_2_USD_PER_SECOND;
 

@@ -88,6 +88,12 @@ def normalize_image_size_params(key: KeySpec, model: str, params: dict[str, Any]
         return result
     mode = result.get("size_mode")
     options = image_size_options(key.provider, key.base_url, model)
+    if any(item.id == model and item.protocol == "agnes-image" for item in key.models):
+        if mode not in (None, "ratio"):
+            raise ValueError("Agnes 图片仅支持分辨率与比例")
+        ratio = result.get("ratio") or "1:1"
+        result.update(size=ratio, ratio=ratio)
+        return result
     if resolve_image_protocol(key.provider, key.base_url, model) == "evolink":
         # Midjourney owns pixel dimensions. Explicit ratio is passed by the caller as --ar;
         # AUTO leaves that choice to its native prompt and discards stale pixel settings.

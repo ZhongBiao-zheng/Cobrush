@@ -81,7 +81,7 @@ export function studioEstimateLabel(input: {
       ...(videoCaps.supportsAudio ? { generate_audio: input.generateAudio } : {}),
       ...(input.referenceVideos ? { reference_videos: Array(input.referenceVideos).fill('reference') } : {}),
     });
-    return cost != null ? `${n} 条 · ${costLabel(cost)}` : null;
+    return cost != null ? `${n} 条 · ${cost === 0 && modelId.startsWith('agnes-') ? '免费' : costLabel(cost)}` : null;
   }
   if (imageSizeMode(input.sizeParams) === 'auto') return null;
   const n = imageCaps.family === 'midjourney'
@@ -93,5 +93,5 @@ export function studioEstimateLabel(input: {
     quality: imageCaps.qualities?.includes(input.quality) ? input.quality : undefined,
     ...(input.referenceImages ? { reference_images: Array(input.referenceImages).fill('reference') } : {}),
   });
-  return cost != null ? `${n} 张 · ${costLabel(cost)}` : null;
+  return cost != null ? `${n} 张 · ${cost === 0 && modelId.startsWith('agnes-') ? '免费' : costLabel(cost)}` : null;
 }

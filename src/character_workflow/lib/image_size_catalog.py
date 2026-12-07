@@ -51,6 +51,8 @@ def image_size_options(provider: str, base_url: str | None, model: str) -> dict[
 
     host = (urlsplit(base_url or "").hostname or "").lower()
     normalized = model.lower().rsplit("/", 1)[-1].replace("_", "-").replace(".", "-")
+    if host == "apihub.agnes-ai.com" and model in {"agnes-image-2.5-flash", "agnes-image-2.1-flash", "agnes-image-2.0-flash"}:
+        return _CATALOG["agnes"]
     if host == "generativelanguage.googleapis.com" and (options := gemini_image_options(model)):
         return options
     nano = is_nano_image_size_model(model)

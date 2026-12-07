@@ -3,6 +3,7 @@ import type { Quality } from '@/lib/imageControlCaps';
 import type { KeyView } from '@/api/keys';
 import type { JobParams } from '@/schema/jobs';
 import {
+  AGNES_TRIAL_USD,
   ARK_SEED_AUDIO_YUAN_PER_MINUTE,
   ARK_SEEDANCE_YUAN_PER_MILLION_TOKENS,
   ARK_SEEDREAM_YUAN_PER_IMAGE,
@@ -299,6 +300,10 @@ function estimateDashScopeVideo(request: GenerationCostRequest): number | null {
 export function estimateGenerationCost(request: GenerationCostRequest): number | null {
   if (!request.model?.id || !request.provider || request.provider.provider === 'jimeng_cli') return null;
 
+  if (hostname(request.provider.baseUrl) === 'apihub.agnes-ai.com' && request.model.protocol === `agnes-${request.kind}`
+      && request.model.id.startsWith(`agnes-${request.kind}-`) && request.model.id in AGNES_TRIAL_USD) {
+    return AGNES_TRIAL_USD[request.model.id];
+  }
   if (hostname(request.provider.baseUrl) === 'generativelanguage.googleapis.com') {
     const { id, protocol } = request.model;
     if (request.kind === 'image' && protocol === 'gemini-interactions') {

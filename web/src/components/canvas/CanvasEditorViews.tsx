@@ -3110,7 +3110,7 @@ export function CanvasGenerationComposer({
             </Button>
           </Hint>
         ) : !running && estimate != null ? (
-          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">约 {formatGenerationCost(estimate)}</span>
+          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{estimate === 0 && draft.model?.startsWith('agnes-') ? '免费' : `约 ${formatGenerationCost(estimate)}`}</span>
         ) : !running && audioUnitPrice && (
           <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{audioUnitPrice}</span>
         )}
