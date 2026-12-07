@@ -223,7 +223,7 @@ def _post_json(
         return requests.post(
             url,
             headers=headers or {
-                "Authorization": f"Bearer {access_key}",
+                **({"Authorization": f"Bearer {access_key}"} if access_key.strip() else {}),
                 "Content-Type": "application/json",
             },
             json=payload,

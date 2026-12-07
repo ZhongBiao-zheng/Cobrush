@@ -22,6 +22,43 @@ def _make_payload(alias: str = "lov") -> dict:
     }
 
 
+@pytest.mark.parametrize(("url", "expected"), [
+    ("http://localhost:11434", True), ("http://127.10.0.1", True),
+    ("http://192.168.1.20:11434", True), ("http://10.1.2.3", True),
+    ("http://172.31.255.255", True), ("http://172.32.0.1", False),
+    ("http://ollama.local:11434", True), ("http://[::1]:11434", True),
+    ("http://[fd00::2]", True), ("http://169.254.2.3", True),
+    ("http://8.8.8.8", False), ("https://api.x.ai/v1", False), ("", False),
+    ("http://localhost:invalid", False), ("http://[", False),
+])
+def test_local_network_urls(url, expected):
+    assert keys.is_local_network_url(url) is expected
+
+
+def test_custom_provider_empty_key_requires_local_address(client):
+    body = {**_make_payload(), "provider": "custom", "access_key": ""}
+    public = "https://public.example"
+    local = "http://192.168.1.20:11434/v1"
+    assert client.post("/api/keys", json={**body, "base_url": public}).status_code == 422
+    assert client.post("/api/keys", json={**body, "base_url": local}).status_code == 201
+    assert client.patch("/api/keys/lov", json={"access_key": ""}).status_code == 200
+    assert client.patch("/api/keys/lov", json={"base_url": public}).status_code == 422
+    assert keys.find_by_alias("lov").base_url == local
+
+
+def test_private_proxy_bypass(monkeypatch):
+    from requests.utils import should_bypass_proxies
+    from character_workflow.lib.net_env import configure_proxy_bypass
+
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.setenv(name, "example.test")
+    for name in ("HTTP_PROXY", "HTTPS_PROXY"):
+        monkeypatch.setenv(name, "http://proxy.invalid:8080")
+    configure_proxy_bypass()
+    for host in ("192.168.1.20", "127.0.0.1", "example.test"):
+        assert should_bypass_proxies(f"http://{host}:11434", no_proxy=None)
+
+
 def test_list_keys_returns_empty_initially(client):
     resp = client.get("/api/keys")
     assert resp.status_code == 200

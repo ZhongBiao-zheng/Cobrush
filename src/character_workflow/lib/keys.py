@@ -5,6 +5,9 @@ which strips secrets, and turn-start uses `keys_for_turn_start()` (same).
 """
 from __future__ import annotations
 
+from ipaddress import ip_address, ip_network
+from urllib.parse import urlsplit
+
 import json
 import logging
 import os
@@ -22,6 +25,28 @@ from character_workflow.lib import data_root
 from character_workflow.lib.atomic_io import _replace_with_retry, atomic_write_json, read_text_with_retry
 from character_workflow.lib.file_lock import file_lock
 from character_workflow.lib.comfyui_schema import WorkflowInput, local_base_url
+
+_LOCAL_NETWORKS = tuple(map(ip_network, (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7",
+)))
+
+
+def is_local_network_url(base_url: str | None) -> bool:
+    try:
+        parsed = urlsplit(base_url or "")
+        host = (parsed.hostname or "").rstrip(".")
+        if (parsed.scheme not in {"http", "https"} or not host or parsed.username is not None
+                or parsed.port == 0):
+            return False
+        if host == "localhost" or host.endswith(".local"):
+            return all(label and all(c.isalnum() or c == "-" for c in label)
+                       for label in host.split("."))
+        address = ip_address(host)
+    except ValueError:
+        return False
+    return (address.is_loopback or address.is_link_local
+            or any(address in network for network in _LOCAL_NETWORKS))
+
 
 Provider = Literal[
     "comfyui",
@@ -242,6 +267,10 @@ class DuplicateAliasError(Exception):
 
 
 class DuplicateJimengCliError(ValueError):
+    pass
+
+
+class MissingAccessKeyError(ValueError):
     pass
 
 
@@ -586,6 +615,11 @@ def patch_key(alias: str, patch: dict) -> None:
         for i, k in enumerate(db.keys):
             if k.alias == alias:
                 updated = KeySpec.model_validate({**k.model_dump(), **patch})
+                if ("access_key" in patch or (updated.provider == "custom" and "base_url" in patch)):
+                    if not updated.access_key.strip() and not (
+                        updated.provider == "custom" and is_local_network_url(updated.base_url)
+                    ):
+                        raise MissingAccessKeyError("供应商密钥不能为空")
                 updated.models = updated.active_models
                 if "models" in patch or "modalities" in patch:
                     _check_video_prices(updated)
