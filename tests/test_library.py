@@ -146,3 +146,98 @@ def test_history_subject_display_search_and_library_download_share_saved_title(c
     assert result["title"] == rows[1]["title"] == "@阿橙在海边 · 2"
     with ZipFile(BytesIO(client.post("/api/library/download", json=[result["id"]]).content)) as zipped:
         assert zipped.namelist() == ["@阿橙在海边 · 2.png"]
+
+
+def _zip_upload(entries, filename="素材包.zip"):
+    archive = BytesIO()
+    with ZipFile(archive, "w") as zipped:
+        for name, body in entries:
+            zipped.writestr(name, body)
+    return {"file": (filename, archive.getvalue(), "application/zip")}
+
+
+def test_import_zip_round_trip_restores_folder_and_media(client):
+    root = library.folder("分镜")
+    child = library.folder("定稿", root["id"])
+    library.insert(root["id"], "脚本", b"# v1", "text", ".md", {})
+    library.insert(child["id"], "台词.md", "你好".encode(), "text", ".md", {})
+    export = client.post("/api/library/download", json=[root["id"]])
+    assert export.status_code == 200
+    result = client.post("/api/library/import-zip", files={"file": ("library.zip", export.content)}).json()
+    assert (result["imported"], result["skipped"]) == (2, 0)
+    folder = result["folder"]
+    assert folder["name"] == "分镜" and folder["id"] != root["id"] and folder["parent_id"] is None
+    catalog = client.get("/api/library").json()
+    imported_child, = [f for f in catalog["folders"] if f["parent_id"] == folder["id"]]
+    assert imported_child["name"] == "定稿"
+    for owner, title, body in [(folder, "脚本.md", b"# v1"), (imported_child, "台词.md", "你好".encode())]:
+        item, = [catalog["items"][key] for key in owner["item_ids"]]
+        assert item["title"] == title and item["source"] == {"kind": "import_zip"}
+        assert client.get(f"/api/library/{item['id']}/content").content == body
+
+
+def test_import_zip_skips_unsupported_flattens_depth_and_renames(client):
+    from PIL import Image
+    gif = BytesIO()
+    Image.new("RGB", (1, 1)).save(gif, "GIF")
+    files = _zip_upload([("old/目录/更深/示例.gif", gif.getvalue()), ("old/说明.txt", b"hi"),
+                         ("another/bad.bin", b"unknown"), ("another/bad.png", b"not an image"),
+                         ("__MACOSX/._meta", b""), (".DS_Store", b""), ("old/._示例.gif", b""),
+                         ("old/空/", b"")])
+    result = client.post("/api/library/import-zip", files=files, data={"name": "  新库  "}).json()
+    assert (result["imported"], result["skipped"]) == (2, 2)
+    root = result["folder"]
+    assert root["name"] == "新库" and len(root["item_ids"]) == 1
+    catalog = client.get("/api/library").json()
+    child, = [f for f in catalog["folders"] if f["parent_id"] == root["id"]]
+    assert child["name"] == "目录" and len(child["item_ids"]) == 1
+    assert catalog["items"][child["item_ids"][0]]["kind"] == "image"
+    assert catalog["items"][root["item_ids"][0]]["kind"] == "text"
+    assert not any(f["parent_id"] == child["id"] for f in catalog["folders"])
+
+
+@pytest.mark.parametrize(("filename", "name"), [("短片.ZIP", "短片"), (".zip", "导入的资产库")])
+def test_import_zip_multiple_roots_use_archive_name(client, filename, name):
+    files = _zip_upload([("a/a.md", b"a"), ("b/b.md", b"b")], filename)
+    result = client.post("/api/library/import-zip", files=files).json()
+    assert result["folder"]["name"] == name
+
+
+@pytest.mark.parametrize("path", ["../bad.txt", "ok/../b.txt", "/absolute/x.txt", r"C:\absolute\x",
+                                  r"ok\..\bad.txt", "__MACOSX/../", "//host/share/"])
+def test_import_zip_rejects_unsafe_entries_before_publish(client, path):
+    before = library.catalog()
+    files = _zip_upload([("good/ok.md", b"ok"), (path, b"")])
+    assert client.post("/api/library/import-zip", files=files).status_code == 422
+    assert library.catalog() == before
+
+
+def test_import_zip_empty_and_invalid_do_not_publish(client):
+    before = library.catalog()
+    for entries in ([], [("misc.bin", b"data"), ("__MACOSX/info.md", b"")]):
+        response = client.post("/api/library/import-zip", files=_zip_upload(entries))
+        assert response.status_code == 422 and response.json()["detail"] == "压缩包里没有可导入的素材"
+    for body in (b"not a zip", _zip_upload([("a.md", b"payload")])["file"][1].replace(b"payload", b"changed")):
+        assert client.post("/api/library/import-zip", files={"file": ("bad.zip", body)}).status_code == 422
+    assert library.catalog() == before
+
+
+def test_import_zip_enforces_size_and_count_limits(client, monkeypatch):
+    from viewer_server import library_routes
+    before = library.catalog()
+    files = _zip_upload([(f"{i}.md", b"ok") for i in range(501)])
+    assert client.post("/api/library/import-zip", files=files).status_code == 413
+    monkeypatch.setattr(library_routes, "_ZIP_MAX_BYTES", 6)
+    files = _zip_upload([("1.md", b"1234"), ("2.txt", b"5678")])
+    assert client.post("/api/library/import-zip", files=files).status_code == 413
+    monkeypatch.setattr(library_routes, "upload_max_bytes", lambda ext: 3)
+    assert client.post("/api/library/import-zip", files=_zip_upload([("a.md", b"1234")])).status_code == 413
+    assert library.catalog() == before
+
+
+def test_import_zip_invalid_text_rolls_back_staged_library_items(client):
+    before = library.catalog()
+    files = _zip_upload([("pack/sub/first.md", b"ok"), ("pack/sub/second.md", bytes([255]))])
+    assert client.post("/api/library/import-zip", files=files).status_code == 422
+    assert library.catalog() == before
+    assert not list((library.root() / "items").glob("*"))

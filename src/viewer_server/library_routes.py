@@ -4,9 +4,10 @@ from __future__ import annotations
 import mimetypes
 import tempfile
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Annotated, Literal
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
+from zlib import error as ZlibError
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
@@ -121,14 +122,93 @@ def _upload_source(file):
     body = file.file.read(limit + 1)
     if len(body) > limit:
         raise HTTPException(413, "文件过大")
-    if ext in {".md", ".txt"}:
-        kind = "text"
-    else:
-        mime = _sniff_media_mime(body)
-        if not mime or mime not in _ACCEPTED_MIMES.get(ext, set()) | ({"image/gif"} if ext == ".gif" else set()):
-            raise HTTPException(422, "不支持的素材格式")
-        kind = mime.split("/")[0]
+    kind = _upload_kind(ext, body)
+    if not kind:
+        raise HTTPException(422, "不支持的素材格式")
     return title, body, kind, ext, {"kind": "upload"}
+
+
+def _upload_kind(ext, body):
+    if ext in {".md", ".txt"}:
+        return "text"
+    mime = _sniff_media_mime(body)
+    if mime and mime in _ACCEPTED_MIMES.get(ext, set()) | ({"image/gif"} if ext == ".gif" else set()):
+        return mime.split("/")[0]
+    return None
+
+
+_ZIP_MAX_BYTES = 256 * 1024 * 1024
+_ZIP_MAX_FILES = 500
+
+
+def _stage_zip(upload, staged):
+    entries = []
+    skipped = 0
+    total = 0
+    with ZipFile(upload) as archive:
+        for info in archive.infolist():
+            path = PurePosixPath(info.orig_filename.replace("\\", "/"))
+            if path.is_absolute() or PureWindowsPath(path).drive or ".." in path.parts:
+                raise HTTPException(422, "压缩包包含不安全的路径")
+            if info.is_dir() or "__MACOSX" in path.parts or path.name == ".DS_Store" or path.name.startswith("._"):
+                continue
+            total += info.file_size
+            if total > _ZIP_MAX_BYTES:
+                raise HTTPException(413, "压缩包解压后超过 256 MiB")
+            ext = path.suffix.lower()
+            if ext not in _ACCEPTED_MIMES and ext not in {".md", ".txt", ".gif"}:
+                skipped += 1
+                continue
+            if info.file_size > upload_max_bytes(ext):
+                raise HTTPException(413, "文件过大")
+            with archive.open(info) as member:
+                body = member.read(info.file_size + 1)
+            if len(body) != info.file_size:
+                raise BadZipFile("素材大小与压缩包目录不符")
+            kind = _upload_kind(ext, body)
+            if not kind:
+                skipped += 1
+                continue
+            if len(entries) >= _ZIP_MAX_FILES:
+                raise HTTPException(413, "最多导入 500 个文件")
+            entries.append((path, len(body), kind))
+            staged.write(body)
+    return entries, skipped
+
+
+@router.post("/import-zip")
+def import_zip(file: UploadFile, name: Annotated[str | None, Form()] = None):
+    with tempfile.TemporaryFile() as staged:
+        try:
+            entries, skipped = _stage_zip(file.file, staged)
+        except (BadZipFile, RuntimeError, EOFError, ZlibError, UnicodeDecodeError) as exc:
+            raise HTTPException(422, "无法读取压缩包") from exc
+        if not entries:
+            raise HTTPException(422, "压缩包里没有可导入的素材")
+        wrapper = entries[0][0].parts[0]
+        if not all(len(path.parts) > 1 and path.parts[0] == wrapper for path, _, _ in entries):
+            wrapper = None
+        filename = PureWindowsPath(file.filename or "").name
+        basename = filename[:-4] if filename.lower().endswith(".zip") else filename
+        title = (name or "").strip() or wrapper or basename.strip() or "导入的资产库"
+        staged.seek(0)
+        with errors(), library.transaction() as tx:
+            def folder_id(label, parent=None):
+                return tx.put(dict(id=library._new("fld"), name=library._title(label),
+                                   parent_id=parent, item_ids=[]))["id"]
+
+            root = folder_id(title)
+            children = {}
+            for path, size, kind in entries:
+                parts = path.parts[1:] if wrapper else path.parts
+                owner = root
+                if len(parts) > 1:
+                    if parts[0] not in children:
+                        children[parts[0]] = folder_id(parts[0], root)
+                    owner = children[parts[0]]
+                library._insert(tx, owner, path.name, staged.read(size), kind,
+                                path.suffix.lower(), {"kind": "import_zip"})
+            return {"folder": tx.get(root), "imported": len(entries), "skipped": skipped}
 
 
 @router.post("/{owner}/history")

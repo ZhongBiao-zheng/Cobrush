@@ -1692,8 +1692,19 @@ ComfyUI 的 `params.workflow_inputs` 按来源模型声明的创作控件 ID 保
 POST /folders、/subjects 新建容器，PATCH /{key} 修改名称或容器字段。
 POST /{owner}/upload、/history、/canvas 从上传、可见的稳定产出序号或所属项目的内容版本复制文件。
 POST /{key}/copy（可选 target）、/favorite 均创建独立素材，/move 只改变归属。
-GET /{key}/content 返回素材正文，POST /download 接受 ID 数组并打包。DELETE /{key} 返回 trash_id，
+GET /{key}/content 返回素材正文，POST /download 接受 ID 数组并打包，POST /import-zip 上传 `.zip` 分享包并新建顶层文件夹（保留一层子文件夹，校验 MIME 与路径穿越，返回 `{folder, imported, skipped}`）。DELETE /{key} 返回 trash_id，
 撤销走通用回收站还原接口，恢复素材顺序、归属和封面。
+
+## 在线资产库
+
+本机 `/api/online-library/*` 代理并按需缓存开源参考库（`anhao/ai-pose-gallery-zh` 角色/服装/姿势 + `jaymunshi/open-swara` 人声音色），全部使用本地会话 cookie，客户端仅传目录内 `item_id`，不接受外部 URL。缓存落盘在 `.runtime/online-library/{catalog.json,thumbs/,files/}`。
+
+- `GET /api/online-library/status`：返回 `{synced, synced_at, counts, downloaded_count, downloaded_bytes, sources, facets}`。
+- `POST /api/online-library/sync`：拉取并归一化上游目录 JSON（支持 CDN 与镜像回退），返回同 status 字段及 `warnings`。
+- `GET /api/online-library/items`：支持 `category, q, subcategory, subfilter, angle, group_poses, language, gender, voice_type, downloaded_only, offset, limit`；`category=pose&group_poses=true` 时按姿势编号聚合返回 `groups`。
+- `GET /api/online-library/items/{item_id:path}/thumb` 与 `/content`：校验上游域名白名单、图片 MIME 与 WAV `RIFF/WAVE` 头（拒绝 Git LFS 指针）后落盘返回 `FileResponse`（支持音频 `Range` 试听）。
+- `POST /api/online-library/items/download`：批量预下载至本地缓存，返回 `{downloaded, already_cached, failed, total_bytes}`。
+- `POST /api/online-library/items/save`：接收 `{item_ids, target}`，下载后通过 `library.insert()` 写入指定文件夹/收藏/主体（`source.kind="online"`），返回 `{saved, failed}`。
 
 POST /subject-editor 用 multipart 同时保存主体、封面和新增参考。payload 带名称、描述、可选 handle、
 已有主体的 id 和 revision、从零计数的 cover_index、additions 和待移入回收站的素材 ID 数组 removed。封面序号对应移除后再追加的最终顺序。版本冲突返回 409。每个来源使用上传文件序号、

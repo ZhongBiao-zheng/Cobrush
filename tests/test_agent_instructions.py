@@ -20,9 +20,12 @@ def test_core_ends_every_turn_with_output_and_leaves_confirmation_to_permissions
     assert "早期内容只留引用时，用引用按需读取（get_canvas / read_media / load_skill），不要凭记忆复述" in CORE
     assert "目录有省略时先 list_skills" in CORE
     assert "复用上下文中的 <skill_content> 正文" in CORE
+    assert "完整提示词直通" in CORE
+    assert "必读 usecase-edit + 目标 model-*" in CORE
     assert "## 每一轮都要有产出" in CORE
     assert "每一轮都以生成结束，不停在文字上" in CORE
-    assert "只有连创作主体都判断不了时才调用 ask_user_choice" in CORE
+    assert "连创作主体都判断不了" in CORE
+    assert "多资产/多镜头项目级模糊需求" in CORE
     assert "主体清楚时不问，先建议再生成" in CORE
     assert "不要问「要不要生成」" in CORE
     assert "以 `→ ` 开头" in CORE

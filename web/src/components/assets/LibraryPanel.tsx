@@ -7,7 +7,7 @@ import { restoreTrash } from '@/api/trash';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { AddIcon, BackIcon, FavoriteIcon, FolderIcon, MoreIcon, TextFileIcon, AudioFileIcon, VideoFileIcon } from '@/components/ui/icons';
+import { AddIcon, BackIcon, FavoriteIcon, FolderIcon, LibraryIcon, MoreIcon, TextFileIcon, AudioFileIcon, VideoFileIcon } from '@/components/ui/icons';
 import { FileInput } from '@/components/ui/file-input';
 import { Input } from '@/components/ui/input';
 import { useRetained, useRetainedSession } from '@/components/ui/retained';
@@ -18,13 +18,15 @@ import { AssetItemList } from './HistoryPanel';
 import { FolderPicker } from './FolderPicker';
 import { LibrarySourcePicker, saveSource, type Source } from './LibrarySourcePicker';
 import { SubjectSheet } from './SubjectSheet';
+import type { AssetLibraryTab } from './AssetLibraryDialog';
 
 type Group = LibraryFolder | LibrarySubject;
 type Action = 'open' | 'edit' | 'move' | 'copy' | 'download' | 'delete';
 const position = { top: 0, kind: 'all' as const, q: '' };
 const noop = () => {};
-export function LibraryPanel({ target, onTarget, onReference, onCanvas, onSubject }: {
+export function LibraryPanel({ target, onTarget, onReference, onCanvas, onSubject, onOpenDialog }: {
   onCanvas?: (items: HistoryReference[]) => Promise<void>; onSubject?: (token: string) => void;
+  onOpenDialog?: (tab: AssetLibraryTab) => void;
   target: string | null; onTarget: (id: string | null) => void; onReference: (items: HistoryReference[]) => Promise<void>;
 }) {
   const [data, setData] = useState<LibraryCatalog | null>(null);
@@ -118,6 +120,18 @@ export function LibraryPanel({ target, onTarget, onReference, onCanvas, onSubjec
           <div className="px-3">{childFolders.map(f => row(f))}</div>
           <AssetItemList onCanvas={onCanvas} library pages={pages} position={position} onScrollTop={noop} onReference={onReference} />
         </> : <motion.div layoutScroll className="space-y-6 overflow-y-auto p-4">
+          {onOpenDialog && (
+            <div className="grid grid-cols-2 gap-2">
+              <Button variant="outline" size="sm" className="justify-start gap-2" onClick={() => onOpenDialog('mine')}>
+                <FolderIcon size="sm" />
+                我的资产库
+              </Button>
+              <Button variant="outline" size="sm" className="justify-start gap-2" onClick={() => onOpenDialog('online')}>
+                <LibraryIcon size="sm" />
+                在线资产库
+              </Button>
+            </div>
+          )}
           <Button variant="ghost" className="flex h-auto w-full justify-start gap-2 p-1" onClick={() => navigate('favorites')}><FavoriteIcon />收藏
             <span className="text-xs text-muted-foreground">{folders.find(f => f.system)?.item_ids.length || 0}</span>
             <span className="ml-auto flex gap-1">{folders.find(f => f.system)?.item_ids.slice(-4).reverse().map(id =>

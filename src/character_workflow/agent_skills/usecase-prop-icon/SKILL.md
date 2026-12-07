@@ -1,6 +1,6 @@
 ---
 name: usecase-prop-icon
-description: 道具与图标的配方：游戏道具、装备、技能图标、物品图标、成套图标、应用图标。用户要画道具、武器、物品、图标、一套 icon 时读。
+description: 游戏道具与图标的配方：游戏道具、装备、武器、技能图标、物品图标、成套 icon。用户要画游戏道具、武器、物品图标时读。商业商品摄影主图见 usecase-ecommerce-product，Logo 与 App 图标见 usecase-brand-logo。
 metadata:
   title: 道具与图标
 ---

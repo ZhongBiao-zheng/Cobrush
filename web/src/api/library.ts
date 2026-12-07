@@ -6,7 +6,15 @@ export interface LibraryItem {
   id: string; title: string; kind: HistoryKind; created_at: string; revision: number;
   width?: number; height?: number; file: string; text_preview?: string;
 }
-export interface LibraryFolder { id: string; name: string; item_ids: string[]; parent_id: string | null; system?: string }
+export interface LibraryFolder {
+  id: string;
+  name: string;
+  item_ids: string[];
+  parent_id: string | null;
+  system?: string;
+  created_at?: string;
+  updated_at?: string;
+}
 export interface LibrarySubject {
   id: string; revision: number; name: string; handle: string; description: string; item_ids: string[]; cover_item_id: string | null;
 }
@@ -32,6 +40,24 @@ export async function uploadItem(owner: string, file: File) {
   window.dispatchEvent(new Event(LIBRARY_CHANGED));
   return item;
 }
+export interface LibraryZipImportResult {
+  folder: LibraryFolder;
+  imported: number;
+  skipped: number;
+}
+
+export async function importLibraryZip(file: File, name?: string) {
+  const body = new FormData();
+  body.append('file', file);
+  if (name && name.trim()) body.append('name', name.trim());
+  const result = await requestJson<LibraryZipImportResult>('/api/library/import-zip', '导入分享包', {
+    method: 'POST',
+    body,
+  });
+  window.dispatchEvent(new Event(LIBRARY_CHANGED));
+  return result;
+}
+
 export async function downloadLibrary(ids: string[], name: string) {
   if (ids.length === 1 && ids[0].startsWith('itm_')) {
     return downloadResponse(await request(itemUrl(ids[0]) + '?download=true', '下载'), name);

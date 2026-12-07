@@ -1,6 +1,6 @@
 ---
 name: usecase-video-character-action
-description: 角色动作镜头的配方：让一个角色动起来的短视频，待机、行走、攻击、施法、转身展示、登场镜头。用户要让角色或立绘动起来、做一段角色动作视频时读。
+description: 游戏单角色动作镜头的配方：让一个角色或立绘动起来的短视频，待机、行走、攻击、施法、转身展示、登场循环。用户要让角色立绘动起来、做单角色动作视频时读。多人交互、影视短剧与商业广告视频见 usecase-video-narrative。
 metadata:
   title: 角色动作视频
 ---

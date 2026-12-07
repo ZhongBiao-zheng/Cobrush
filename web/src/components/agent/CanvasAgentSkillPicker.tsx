@@ -33,6 +33,7 @@ export function CanvasAgentSkillPicker({ skills, selected, triggerClassName, dir
 }) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<'user' | 'builtin'>('user');
+  const [showHiddenBuiltin, setShowHiddenBuiltin] = useState(false);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   // 触发导入的那个按钮：导入期间换成「导入中…」。
@@ -50,14 +51,23 @@ export function CanvasAgentSkillPicker({ skills, selected, triggerClassName, dir
 
   const userSkills = useMemo(() => skills.filter(item => !item.builtin), [skills]);
   const builtinSkills = useMemo(() => skills.filter(item => item.builtin), [skills]);
-  const currentList = tab === 'user' ? userSkills : builtinSkills;
+  const hiddenBuiltinCount = useMemo(
+    () => builtinSkills.filter(item => item.picker_hidden).length,
+    [builtinSkills],
+  );
+  const visibleBuiltinSkills = useMemo(
+    () => (showHiddenBuiltin ? builtinSkills : builtinSkills.filter(item => !item.picker_hidden)),
+    [builtinSkills, showHiddenBuiltin],
+  );
+  const currentList = tab === 'user' ? userSkills : visibleBuiltinSkills;
 
   const matches = useMemo(() => {
     const needle = query.trim().toLowerCase();
+    const pool = tab === 'builtin' && needle ? builtinSkills : currentList;
     return needle
-      ? currentList.filter(item => `${item.name} ${item.description}`.toLowerCase().includes(needle))
-      : currentList;
-  }, [currentList, query]);
+      ? pool.filter(item => `${item.name} ${item.description}`.toLowerCase().includes(needle))
+      : pool;
+  }, [builtinSkills, currentList, query, tab]);
 
   const otherPersonalBytes = useMemo(() => {
     const editingName = editorTarget?.mode === 'edit' ? editorTarget.name : null;
@@ -159,7 +169,7 @@ export function CanvasAgentSkillPicker({ skills, selected, triggerClassName, dir
         aria-expanded={open}
         disabled={disabled}
         // 每次打开都从空搜索与个人列表开始；关闭时不清，退场期间列表内容不变。
-        onClick={() => { if (!open) { setQuery(''); setTab('user'); } setOpen(!open); }}
+        onClick={() => { if (!open) { setQuery(''); setTab('user'); setShowHiddenBuiltin(false); } setOpen(!open); }}
         className={cn(
           'grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:opacity-40',
           selected && 'text-primary',
@@ -218,12 +228,15 @@ export function CanvasAgentSkillPicker({ skills, selected, triggerClassName, dir
           />
         </div>
         <div role="listbox" aria-label="Skill 列表" className="min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-lg bg-popover p-1">
-          {currentList.length === 0 && (
-            <p className="px-2 py-3 text-xs text-muted-foreground">
-              {tab === 'user' ? '还没有导入 Skill' : '没有内置 Skill'}
-            </p>
+          {tab === 'user' && userSkills.length === 0 && (
+            <p className="px-2 py-3 text-xs text-muted-foreground">还没有导入 Skill</p>
           )}
-          {currentList.length > 0 && matches.length === 0 && <p className="px-2 py-3 text-xs text-muted-foreground">没有匹配的 Skill</p>}
+          {tab === 'builtin' && builtinSkills.length === 0 && (
+            <p className="px-2 py-3 text-xs text-muted-foreground">没有内置 Skill</p>
+          )}
+          {((tab === 'user' && userSkills.length > 0) || (tab === 'builtin' && builtinSkills.length > 0)) && matches.length === 0 && query.trim() !== '' && (
+            <p className="px-2 py-3 text-xs text-muted-foreground">没有匹配的 Skill</p>
+          )}
           {matches.map(item => (
             <div key={item.name} className="group flex items-start gap-1 rounded-md hover:bg-secondary">
               <Button variant="bare"
@@ -270,6 +283,19 @@ export function CanvasAgentSkillPicker({ skills, selected, triggerClassName, dir
               )}
             </div>
           ))}
+          {tab === 'builtin' && hiddenBuiltinCount > 0 && !query.trim() && (
+            <div className="mt-1 border-t border-border pt-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                type="button"
+                onClick={() => setShowHiddenBuiltin(prev => !prev)}
+                className="h-7 w-full justify-center text-xs text-muted-foreground hover:text-foreground"
+              >
+                {showHiddenBuiltin ? '隐藏底层写法' : `显示底层写法（${hiddenBuiltinCount}）`}
+              </Button>
+            </div>
+          )}
         </div>
         {notice && (
           <p role={notice.error ? 'alert' : 'status'} className={cn('px-2 py-1.5 text-xs', notice.error ? 'text-destructive' : 'text-muted-foreground')}>{notice.text}</p>
