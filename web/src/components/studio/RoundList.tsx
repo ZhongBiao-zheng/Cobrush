@@ -64,6 +64,8 @@ const MEDIA_ROOT_MARGIN = '600px 0px';
 const HISTORY_LOAD_ROOT_MARGIN = '800px 0px 0px';
 
 export interface RoundConfig {
+  loras?: JobParams['loras'];
+  lorasSent?: JobParams['loras_sent'];
   workflowInputs?: JobParams['workflow_inputs'];
   prompt: string;
   kind?: 'image' | 'video' | 'audio';
@@ -217,6 +219,7 @@ function buildLightboxMeta(item: {
     ? config.size
     : [config.ratio, config.resolution].filter(Boolean).join(' · ') || config.size || undefined;
   const tags = [
+    ...(config.lorasSent ? [typeof config.lorasSent === 'string' ? `LoRA ${config.lorasSent}` : Object.entries(config.lorasSent).map(([id, weight]) => `${id} ${weight}`).join('、')] : []),
     config.complexity ? COMPLEXITY_LABELS[config.complexity] : null,
     config.background === 'transparent' ? '透明背景' : null,
     config.output_format === 'gif' ? gifSummary(config) : null,
@@ -299,6 +302,7 @@ function SpecChips({ config, reuseParameter, testId, children }: {
   ].filter((tag): tag is string => Boolean(tag)) : [];
   return (
     <div data-testid={testId} className="flex flex-wrap items-center gap-1.5 text-xs text-foreground">
+      {Boolean(config.loras?.length) && <MetaTag>LoRA ×{config.loras?.length}</MetaTag>}
       {config.provider === 'chatgpt' && <MetaTag>ChatGPT 订阅</MetaTag>}
       {values.map(({ parameter, label }) => {
         const result = reuseParameter?.(config, parameter);

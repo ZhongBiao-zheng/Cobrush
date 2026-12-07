@@ -102,6 +102,7 @@ export function StudioCompact() {
   }, []);
   const [providerAlias, setProviderAlias] = useState('');
   const [model, setModel] = useState('');
+  const [loras, setLoras] = useState<NonNullable<JobParams['loras']>>([]);
   const [sizeParams, setSizeParams] = useState<JobParams>(draft?.sizeParams ?? saved.sizeParams ?? {});
   // 张数与质量也记住（D7，与完整创作台同一份存档）。
   const [count, setCount] = useState(draft?.count ?? clampImageCount(saved.count ?? 1));
@@ -368,6 +369,8 @@ export function StudioCompact() {
 
     // 控件隐藏的参数不写进 params（同 Studio.onSubmit）：openrouter 会把 resolution 当 API 参数发。
     const jobParams: JobParams = {
+      ...(channel.key?.models.find(m => m.id === channel.modelId)?.protocol === "modelscope-image"
+        ? { loras: overrideConfig ? overrideConfig.loras : loras } : {}),
       ...(effectiveProvider === 'comfyui' ? { workflow_inputs: effectiveSizeParams.workflow_inputs } : {}),
       ...(caps.ratios.length || caps.showCustomSize || caps.showAutoSize ? { size_mode: effectiveMode } : {}),
       ...(effectiveSize ? { size: effectiveSize } : {}),
@@ -478,6 +481,8 @@ export function StudioCompact() {
     const effectiveGenerateAudio = overrideConfig ? !!overrideConfig.generateAudio : generateAudio;
 
     const videoParams: JobParams = {
+      ...(channel.key?.models.find(m => m.id === channel.modelId)?.protocol === "modelscope-video"
+        ? { loras: overrideConfig ? overrideConfig.loras : loras } : {}),
       ...(effectiveCaps.durations.length > 0 ? { duration: effectiveDuration } : {}),
       ...(effectiveResolution ? { resolution: effectiveResolution } : {}),
       ...(effectiveCaps.ratios.length > 0 ? { ratio: effectiveRatio } : {}),
@@ -611,7 +616,8 @@ export function StudioCompact() {
         providers={providers}
         providerAlias={providerAlias}
         model={model}
-        sizeParams={sizeParams}
+        loras={loras} onLorasChange={setLoras}
+          sizeParams={sizeParams}
         onSizeParamsChange={handleSizeParamsChange}
         count={count}
         quality={quality}
