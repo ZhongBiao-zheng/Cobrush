@@ -60,3 +60,22 @@ def test_timeout_never_resubmits(monkeypatch, tmp_path):
     with pytest.raises(SubmissionUnconfirmed):
         gemini.render(alias="google", model="gemini-3.1-flash-image", prompt="draw", n=3, output_dir=tmp_path)
     assert calls == [1]
+
+
+def test_omni_inline_video_and_frame_limits(tmp_path):
+    from character_workflow.lib.callers import dispatch_video
+    from tests.fake_http_vendor import MP4
+
+    model = "gemini-omni-1.2-flash"
+    with FakeVendor() as server:
+        configure(server.url, model, "gemini-omni", "video")
+        server.on("POST", "/v1beta/interactions", response("video", MP4))
+        options = dict(alias="google", model=model, prompt="film", output_dir=tmp_path)
+        with pytest.raises(ValueError, match="10 秒"):
+            dispatch_video(**options, params={"frame_mode": "firstlast", "duration": 12,
+                                              "reference_images": ["a", "b"]})
+        assert dispatch_video(**options, params={"duration": 15}) == [str(tmp_path / "v1.mp4")]
+        assert (tmp_path / "v1.mp4").read_bytes() == MP4
+        assert len(server.received) == 1
+        assert server.received[0].json()["response_format"] == {
+            "type": "video", "aspect_ratio": "16:9", "duration": "15s", "resolution": "720p"}

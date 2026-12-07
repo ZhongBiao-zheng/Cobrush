@@ -63,7 +63,13 @@ def _jimeng_render(**kw):
     return render_video(**kw)
 
 
+def _gemini_render(**kwargs):
+    from .gemini_interactions import render_video
+    return render_video(**kwargs)
+
+
 VIDEO_ADAPTERS: dict[str, VideoAdapter] = {
+    "gemini-omni": VideoAdapter("gemini-omni", "Gemini Omni", _gemini_render),
     "jimeng_cli": VideoAdapter("jimeng_cli", "即梦 CLI", _jimeng_render),
     "seedance": VideoAdapter("seedance", "Seedance(火山 / Ark)", _seedance_render),
     "kling": VideoAdapter("kling", "可灵 Kling（OpenAI-HK 旧版接口）", _kling_render),

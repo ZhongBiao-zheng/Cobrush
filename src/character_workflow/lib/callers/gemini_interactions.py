@@ -82,3 +82,32 @@ def render(*, prompt, model, alias, output_dir, params=None, n=1, size=None,
         data = _result(alias, model, blocks, fmt, i, record, timeout)
         paths.append(str(write_image(directory, f"v{i}", data)))
     return paths
+
+
+def render_video(*, prompt, model, alias, output_dir, params=None, on_submission=None,
+                 should_cancel=None, timeout=(30, 900), **kwargs):
+    params = params or {}
+    duration = params.get("duration") or 10
+    references = params.get("reference_images") or []
+    ratio = params.get("ratio") or "16:9"
+    resolution = (params.get("resolution") or "720p").lower()
+    if not isinstance(duration, int) or not 3 <= duration <= 15:
+        raise ValueError("Omni 视频时长应为 3 至 15 秒")
+    if ratio not in {"16:9", "9:16"} or resolution not in {"360p", "720p", "1080p", "4k"}:
+        raise ValueError("Omni 视频不支持所选比例或分辨率")
+    if len(references) > 6:
+        raise ValueError("Omni 视频最多使用 6 张参考图")
+    if references and params.get("frame_mode") in {"first", "last", "firstlast"}:
+        if params["frame_mode"] == "firstlast" and duration > 10:
+            raise ValueError("Omni 首尾帧视频时长应为 3 至 10 秒")
+        raise ValueError("当前 Omni 接口仅支持普通参考图")
+    if should_cancel and should_cancel():
+        raise ValueError("生成已按请求停止")
+    fmt = {"type": "video", "aspect_ratio": ratio, "resolution": resolution, "duration": f"{duration}s"}
+    data = _result(alias, model, _input(prompt, references), fmt, 1, on_submission, timeout)
+    if data[4:8] != b"ftyp":
+        raise ValueError("Google 返回的视频不是 MP4")
+    output = Path(output_dir) / "v1.mp4"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(data)
+    return [str(output)]
