@@ -132,7 +132,10 @@ def audio_caps(key: Any, model: Any) -> AudioCaps | None:
     protocol = audio_protocol(key, model)
     if protocol == "ark-tts":
         return ark_speech_caps(model.id, direct=key.provider == "custom")
-    return AUDIO_CAPS.get(protocol) if protocol else None
+    caps = AUDIO_CAPS.get(protocol) if protocol else None
+    if caps and protocol == "dashscope-tts" and model.id.startswith("cosyvoice-v3.5-"):
+        return replace(caps, voices=(), default_voice="", custom_voice=True)
+    return caps
 
 
 def _valid_custom_voice(value: str) -> bool:
@@ -230,7 +233,11 @@ def audio_submission_params(caps: AudioCaps | None, model: str, prompt: str, par
         raise ValueError(f"音频一次最多生成 {caps.max_count} 条")
     if caps.family == "music":
         return normalize_music_params(caps, model, {**params, "n": count})
-    return normalize_speech_params(caps, params)
+    normalized = normalize_speech_params(caps, params)
+    if caps.protocol == "dashscope-tts" and caps.custom_voice:
+        if not normalized["voice"] or normalized["voice"] == "longanyang":
+            raise ValueError("请填写该 CosyVoice 3.5 模型已创建的音色 ID")
+    return normalized
 
 
 def supports_instrumental(caps: AudioCaps, model_id: str) -> bool:

@@ -348,7 +348,7 @@ function StudioFull() {
   const [model, setModel] = useState('');
   // 尺寸、质量、张数都记住（与视频参数一致）：刷新后回到上次的选择。
   const [sizeParams, setSizeParams] = useState<JobParams>(draft?.sizeParams ?? saved.sizeParams ?? {});
-  const [count, setCount] = useState(draft?.count ?? clampImageCount(saved.count ?? 1));
+  const [count, setCount] = useState(draft?.count ?? clampImageCount(saved.count ?? 1, 6));
   const [quality, setQuality] = useState<Quality>(draft?.quality ?? saved.quality ?? 'low');
   // MJ 参数不进 localStorage —— 与 ratio/像素/质量/数量 同一政策：出图配置每次启动回默认。
   const [mjParams, setMjParams] = useState<MjParams>(draft?.mjParams ?? MJ_DEFAULTS);
@@ -1037,7 +1037,7 @@ function StudioFull() {
     // MJ 一次 imagine 固定回 4 张方案，张数不由画师定（见 MJ_IMAGES_PER_TASK）。
     const effectiveCount = caps.family === 'midjourney'
       ? MJ_IMAGES_PER_TASK
-      : Math.max(caps.minCount ?? 1, Math.min(caps.maxCount ?? 4, clampImageCount(overrideConfig?.n ?? count)));
+      : Math.max(caps.minCount ?? 1, Math.min(caps.maxCount ?? 4, clampImageCount(overrideConfig?.n ?? count, caps.maxCount)));
     const rawSizeParams: JobParams = overrideConfig
       ? { workflow_inputs: overrideConfig.workflowInputs, size_mode: overrideConfig.sizeMode ?? 'ratio', size: overrideConfig.size, ratio: overrideConfig.ratio, resolution: overrideConfig.resolution }
       : sizeParams;
@@ -2270,7 +2270,7 @@ function StudioFull() {
       setAudioParams(config.audioParams ?? {});
     } else {
       setSizeParams({ workflow_inputs: config.workflowInputs, size_mode: config.sizeMode ?? 'ratio', size: config.size, ratio: config.ratio, resolution: config.resolution, ...(config.sizeMode === 'custom' ? { custom_size: config.size } : {}), complexity: config.complexity, output_format: config.output_format, frame_count: config.frame_count, frame_duration_ms: config.frame_duration_ms, background: config.background });
-      if (config.n) setCount(clampImageCount(config.n));
+      if (config.n) setCount(clampImageCount(config.n, 6));
       if (config.quality) setQuality(config.quality);
       if (config.mjParams) setMjParams(config.mjParams);
     }

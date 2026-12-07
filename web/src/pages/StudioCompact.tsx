@@ -104,7 +104,7 @@ export function StudioCompact() {
   const [model, setModel] = useState('');
   const [sizeParams, setSizeParams] = useState<JobParams>(draft?.sizeParams ?? saved.sizeParams ?? {});
   // 张数与质量也记住（D7，与完整创作台同一份存档）。
-  const [count, setCount] = useState(draft?.count ?? clampImageCount(saved.count ?? 1));
+  const [count, setCount] = useState(draft?.count ?? clampImageCount(saved.count ?? 1, 6));
   const [quality, setQuality] = useState<Quality>(draft?.quality ?? saved.quality ?? 'low');
   // 与 StudioFull 同一政策：MJ 参数不进 localStorage，每次启动回默认。
   const [mjParams, setMjParams] = useState<MjParams>(draft?.mjParams ?? MJ_DEFAULTS);
@@ -324,7 +324,7 @@ export function StudioCompact() {
     // MJ 一次 imagine 固定回 4 张方案（同 Studio.onSubmit）。
     const effectiveCount = caps.family === 'midjourney'
       ? MJ_IMAGES_PER_TASK
-      : Math.max(caps.minCount ?? 1, Math.min(caps.maxCount ?? 4, clampImageCount(overrideConfig?.n ?? count)));
+      : Math.max(caps.minCount ?? 1, Math.min(caps.maxCount ?? 4, clampImageCount(overrideConfig?.n ?? count, caps.maxCount)));
     const rawSizeParams: JobParams = overrideConfig
       ? { workflow_inputs: overrideConfig.workflowInputs, size_mode: overrideConfig.sizeMode ?? 'ratio', size: overrideConfig.size, ratio: overrideConfig.ratio, resolution: overrideConfig.resolution }
       : sizeParams;
@@ -671,8 +671,8 @@ export function StudioCompact() {
   );
 }
 
-function clampImageCount(value: unknown): number {
+function clampImageCount(value: unknown, max = 4): number {
   const parsed = typeof value === 'number' ? value : parseInt(String(value ?? 1), 10);
   if (!Number.isFinite(parsed)) return 1;
-  return Math.min(4, Math.max(1, Math.floor(parsed)));
+  return Math.min(max, Math.max(1, Math.floor(parsed)));
 }

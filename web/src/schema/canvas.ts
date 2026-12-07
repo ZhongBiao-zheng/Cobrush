@@ -61,6 +61,7 @@ export interface CanvasTextDefaultParams {
 }
 
 export interface CanvasImageDefaultParams {
+  /** 可用张数按协议与型号限制，Qwen Image 最多 6 张。 */
   size_mode?: 'auto' | 'ratio' | 'custom';
   custom_size?: string;
   n?: number;

@@ -2,6 +2,10 @@ import catalog from '../../../src/character_workflow/image_size_catalog.json';
 import { normalizedModelId } from './modelFamily';
 import type { Resolution } from './studioSize';
 
+export function dashscopeImageSpec(id?: string | null) {
+  return (catalog.dashscope as Record<string, { count: number; refs: number }>)[id ?? ''];
+}
+
 export interface ImageSizeOptions {
   ratios: string[];
   resolutions: Resolution[];
@@ -23,6 +27,9 @@ export function imageSizeOptions(model?: string | null, provider?: string | null
   if (host === 'api.x.ai' && /^grok-imagine-image(?:-2\.0)?$/.test(model ?? '')) return { ratios: [], resolutions: [] };
   if (provider === 'custom' && /^minimax-h3-image(?:-highspeed)?$/i.test(model ?? '')) {
     return { ratios: catalog.common_ratios, resolutions: ['1K', '2K', '4K'] };
+  }
+  if (['dashscope.aliyuncs.com', 'dashscope-intl.aliyuncs.com'].includes(host) && dashscopeImageSpec(model)) {
+    return { ratios: Object.keys(catalog.wan26_sizes), resolutions: model === 'wan2.6-t2i' ? ['1K'] : ['2K'] };
   }
   if (host === 'generativelanguage.googleapis.com') {
     const native = (catalog.gemini_native as Record<string, ImageSizeOptions>)[model ?? ''];

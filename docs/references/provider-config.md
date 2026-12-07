@@ -490,3 +490,9 @@ caller `callers/ark_speech.py`。
 ### MiniMax 官方
 
 预置地址为 `https://api.minimax.cn/v1`。默认为 H3 Image、H3、H3 Lite 和 Speech 2.8 HD。图片一次生成或编辑，多参考图编辑会增强原提示词。视频支持文字、图片帧和参考图，重启可按原订单续查。语音使用 `/v1/t2a_v2`。[官方图片编辑说明](https://platform.minimax.cn/docs/api-reference/image-generation-h3-edits.md) · [逐型号视频规格](https://platform.minimax.cn/docs/api-reference/video-generation-v2-create.md)
+
+### 阿里云百炼（北京、新加坡）
+
+北京使用 `dashscope.aliyuncs.com`，新加坡使用 `dashscope-intl.aliyuncs.com`，两地密钥各自配置。图片支持 Qwen Image 3.0 / 2.0（含 Pro）、万相 2.7 Image（含 Pro）、万相 2.6 T2I 和 Z-Image Turbo。万相 2.6 T2I 和 Z-Image 仅接受文本；Z-Image 每次 1 张。其余本批模型至多 3 张参考图。Qwen 协议上限为 6 张，万相为 4 张。
+
+默认语音 Qwen Audio 3.1 TTS Flash 可选择系统音色。CosyVoice 3.5 Flash / Plus 须填写对应模型已经创建的音色 ID。合成输出 MP3，采样率为 24 kHz。

@@ -1341,7 +1341,7 @@ function canvasImageModelIsRoutable(key: KeyView, model: KeyView['models'][numbe
   if (!['openai', 'midjourney', 'seedream', 'tokendance', 'custom'].includes(key.provider)) {
     return false;
   }
-  return model.protocol == null || ['openai', 'ark', 'xai-image', 'minimax-image', 'gemini-interactions'].includes(model.protocol);
+  return model.protocol == null || ['openai', 'ark', 'xai-image', 'minimax-image', 'gemini-interactions', 'dashscope-image'].includes(model.protocol);
 }
 
 function canvasVideoModelIsRoutable(key: KeyView, model: KeyView['models'][number]) {
@@ -1703,7 +1703,7 @@ export function normalizeCanvasImageParams(
   if (isEvolinkMidjourney(model, provider)) {
     for (const field of ['bot_type', 'mode', 'mj_version', 'mj_profile', 'mj_style_raw', 'mj_hd', 'mj_cref', 'mj_cw', 'mj_oref', 'mj_ow']) delete params[field];
   }
-  params.n = caps.family === 'midjourney' ? MJ_IMAGES_PER_TASK : Math.max(1, Math.min(4, Number(current.n) || 1));
+  params.n = caps.family === 'midjourney' ? MJ_IMAGES_PER_TASK : Math.max(1, Math.min(caps.maxCount ?? 4, Number(current.n) || 1));
   if (caps.qualities?.length) {
     params.quality = caps.qualities.includes(quality as Quality) ? quality : caps.qualities[0];
   }

@@ -977,7 +977,9 @@ def _gif_params(kwargs: dict) -> dict[str, int] | None:
 
 def max_reference_images(model: str) -> int:
     """Return the image-reference limit shared by submission and provider callers."""
-    from character_workflow.lib.image_size_catalog import gemini_reference_limit
+    from character_workflow.lib.image_size_catalog import dashscope_image_spec, gemini_reference_limit
+    if spec := dashscope_image_spec(model):
+        return spec["refs"]
     if model in {"grok-imagine-image", "grok-imagine-image-2.0"}:
         return 1
     if model in {"MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed"}:

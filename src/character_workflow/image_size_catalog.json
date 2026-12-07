@@ -1,4 +1,55 @@
 {
+  "dashscope": {
+    "qwen-image-3.0": {
+      "count": 6,
+      "refs": 3,
+      "min_edge": 512,
+      "max_edge": 2048
+    },
+    "qwen-image-3.0-pro": {
+      "count": 6,
+      "refs": 3,
+      "min_edge": 512,
+      "max_edge": 2048
+    },
+    "qwen-image-2.0": {
+      "count": 6,
+      "refs": 3,
+      "min_edge": 512,
+      "max_edge": 2048
+    },
+    "qwen-image-2.0-pro": {
+      "count": 6,
+      "refs": 3,
+      "min_edge": 512,
+      "max_edge": 2048
+    },
+    "wan2.7-image": {
+      "count": 4,
+      "refs": 3,
+      "min_edge": 768,
+      "max_edge": 2048
+    },
+    "wan2.7-image-pro": {
+      "count": 4,
+      "refs": 3,
+      "min_edge": 768,
+      "max_edge": 4096
+    },
+    "wan2.6-t2i": {
+      "count": 4,
+      "refs": 0,
+      "min_edge": 1280,
+      "max_edge": 1440
+    },
+    "z-image-turbo": {
+      "count": 1,
+      "refs": 0,
+      "min_edge": 512,
+      "max_edge": 2048
+    }
+  },
+  "wan26_sizes": {"1:1":"1280x1280","16:9":"1712x976","9:16":"976x1712","4:3":"1488x1120","3:4":"1120x1488"},
   "gemini_native": {
     "gemini-nano-banana-2.1": {
       "ratios": [

@@ -13,7 +13,7 @@ import { derivedModalities, rememberPreview, withTextInput } from './modelStore'
  *  自己填地址的供应商不替用户预选（同名模型不代表同一套接口），返回 null。没有可选的也返回 null。 */
 export function presetModelsFromPreview(preset: ProviderPreset, remote: ModelsPreview): KeyModel[] | null {
   if (preset.id === 'ollama') return remote.models.filter(model => model.modality === 'text').map(model => ({ ...model, modality: 'text' }));
-  if (preset.id === 'gemini' || preset.id === 'xai' || preset.id === 'minimax') return preset.defaultModels;
+  if (['gemini', 'xai', 'minimax', 'qwen', 'dashscope-intl'].includes(preset.id)) return preset.defaultModels;
   if (preset.id === 'custom') return null;
   const own = new Map(preset.defaultModels.map(model => [model.id, model]));
   const picked = remote.models.filter(model => own.has(model.id)

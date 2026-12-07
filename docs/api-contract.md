@@ -1775,3 +1775,7 @@ Job Runner 在首次提交前持久化 `params.provider_task_ids[0]` 与 `params
 `minimax-video` 创建 `/v2/video_generation` 任务，将订单号保存到 Job，重启后用原号查询。图生视频用帧的宽高比；普通参考图最多 9 张，可指定输出比例。标准版 H3 支持 768P / 2K，Highspeed、Lite 和 Max 支持 480P / 768P。Max 为 5–15 秒，其余为 4–15 秒。Speech 2.8 HD / Turbo 共用已有的 `minimax-t2a`。
 
 豆包语音直连 `openspeech.bytedance.com` 时，`ark-tts` 使用 V3 单向 SSE，鉴权为 `X-Api-Key` 加 `X-Api-Resource-Id`。默认资源 ID 为 `seed-tts-2.0`，手动配置 `seed-tts-1.0` 时按 1.0 音色合成。结束码 `20000000` 后才写出 MP3。过长文本和音色权限／并发错误会回写任务记录。火山方舟视频预置使用 `doubao-seedance-2-0-260128` 和 `seedance` 协议。
+
+### 百炼同步图片与语音
+
+北京与新加坡分别保存密钥。对话使用该站点的 `/compatible-mode/v1`，媒体从相同站点的 `/api/v1/services` 提交，得到短效产物链接后下载。协议为 `dashscope-image` 和 `dashscope-tts`。提交读超时或 5xx 记为未确认，不自动重新提交。百炼没有返回异步订单号。Qwen Image 在创作台和本机画布一次可选 1–6 张，万相至多 4 张，Z-Image 限 1 张。

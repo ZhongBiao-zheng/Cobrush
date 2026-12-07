@@ -220,7 +220,7 @@ export function CanvasImageSettings({
             ) : (
               <OptionTrack
                 label="选择图片生成数量"
-                values={[1, 2, 3, 4].filter(value => value >= (caps.minCount ?? 1) && value <= (caps.maxCount ?? 4))}
+                values={Array.from({ length: caps.maxCount ?? 4 }, (_, i) => i + 1).filter(value => value >= (caps.minCount ?? 1))}
                 selected={String(count)}
                 getLabel={value => `${value} 张`}
                 onSelect={value => onPatch({ n: Number(value) })}

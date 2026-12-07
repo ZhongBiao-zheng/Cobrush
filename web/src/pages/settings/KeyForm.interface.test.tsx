@@ -173,7 +173,7 @@ describe('六家对话模型预置', () => {
   ])('按域名识别 %s → %s，预置地址也落在这个域名上', (url, id) => {
     expect(providerPresetId({ provider: 'custom', base_url: url })).toBe(id);
     expect(providerPresetId({ provider: 'custom', base_url: byId(id).defaultBaseUrl })).toBe(id);
-    expect(byId(id)).toMatchObject({ value: 'custom', modalities: id === 'gemini' ? ['llm', 'image', 'video'] : ['llm'] });
+    expect(byId(id)).toMatchObject({ value: 'custom', modalities: id === 'gemini' ? ['llm', 'image', 'video'] : id === 'qwen' ? ['llm', 'image', 'audio'] : ['llm'] });
   });
 
   it('对话预置保留原默认模型，Gemini 带官方媒体模型', () => {
@@ -182,7 +182,9 @@ describe('六家对话模型预置', () => {
       ['gemini-nano-banana-2.1', 'gemini-interactions'], ['gemini-omni-1.2-flash', 'gemini-omni']]);
     for (const id of ['deepseek', 'kimi', 'zhipu', 'siliconflow']) expect(byId(id).defaultModels).toEqual([]);
     expect(byId('qwen').defaultModels.map(model => [model.id, model.modality, model.protocol])).toEqual([
-      ['qwen-plus', 'text', 'openai-chat']]);
+      ['qwen-plus', 'text', 'openai-chat'], ['qwen-image-3.0', 'image', 'dashscope-image'],
+      ['qwen-image-3.0-pro', 'image', 'dashscope-image'], ['wan2.7-image', 'image', 'dashscope-image'],
+      ['qwen-audio-3.1-tts-flash', 'audio', 'dashscope-tts'], ['cosyvoice-v3.5-flash', 'audio', 'dashscope-tts']]);
   });
 
   it('Tuzi 推荐预置带 Midjourney 和一个能看图的便宜对话模型，新用户直接能用 Agent', () => {

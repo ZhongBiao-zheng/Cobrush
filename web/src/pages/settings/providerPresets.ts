@@ -23,7 +23,7 @@ export function providerPresetId(key?: { provider?: string; base_url?: string | 
     if ((url.port === '11434' || key?.homepage_url === 'https://ollama.com') && isLocalNetworkUrl(url.href)) return 'ollama';
     for (const [domain, id] of [['tu-zi.com', 'tuzi'], ['openai-hk.com', 'openai-hk'], ['api.anthropic.com', 'anthropic'],
       ['generativelanguage.googleapis.com', 'gemini'], ['api.deepseek.com', 'deepseek'], ['api.moonshot.cn', 'kimi'],
-      ['api.moonshot.ai', 'kimi'], ['open.bigmodel.cn', 'zhipu'], ['dashscope.aliyuncs.com', 'qwen'],
+      ['api.moonshot.ai', 'kimi'], ['open.bigmodel.cn', 'zhipu'], ['dashscope.aliyuncs.com', 'qwen'], ['dashscope-intl.aliyuncs.com', 'dashscope-intl'],
       ['api.siliconflow.cn', 'siliconflow'], ['seedance.nz', 'zhenzhen'], ['klingai.com', 'kling'], ['vidu.cn', 'vidu'],
       ['vidu.com', 'vidu'], ['minimax.cn', 'minimax'], ['minimaxi.com', 'minimax'], ['minimax.io', 'minimax'],
       ['bfl.ai', 'bfl'], ['runwayml.com', 'runway'], ['lumalabs.ai', 'luma'], ['pixverse.ai', 'pixverse'],
@@ -61,6 +61,15 @@ export interface ProviderPreset {
   executable?: boolean;
 }
 
+const dashscopeModels: KeyModel[] = [
+  { id: 'qwen-plus', name: 'Qwen Plus', modality: 'text', protocol: 'openai-chat', input_modalities: ['text'] },
+  { id: 'qwen-image-3.0', name: 'Qwen Image 3.0', modality: 'image', protocol: 'dashscope-image', input_modalities: ['text', 'image'] },
+  { id: 'qwen-image-3.0-pro', name: 'Qwen Image 3.0 Pro', modality: 'image', protocol: 'dashscope-image', input_modalities: ['text', 'image'] },
+  { id: 'wan2.7-image', name: '万相 2.7 Image', modality: 'image', protocol: 'dashscope-image', input_modalities: ['text', 'image'] },
+  { id: 'qwen-audio-3.1-tts-flash', name: 'Qwen Audio 3.1 TTS Flash', modality: 'audio', protocol: 'dashscope-tts', input_modalities: ['text'] },
+  { id: 'cosyvoice-v3.5-flash', name: 'CosyVoice 3.5 Flash', modality: 'audio', protocol: 'dashscope-tts', input_modalities: ['text'] },
+];
+
 export const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: 'runninghub', value: 'custom', label: 'RunningHub', kind: 'relay', modalities: ['image', 'video', 'audio', 'llm'], executable: false, homepageUrl: 'https://www.runninghub.ai', docsUrl: 'https://www.runninghub.ai/runninghub-api-doc-en/llms.txt', defaultBaseUrl: 'https://www.runninghub.ai', defaultModels: [] },
   { id: 'runninghub-cn', value: 'custom', label: 'RunningHub 国内站', kind: 'relay', modalities: ['image', 'video', 'audio'], executable: false, homepageUrl: 'https://www.runninghub.cn', defaultBaseUrl: 'https://www.runninghub.cn', defaultModels: [] },
@@ -83,7 +92,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: 'deepseek', value: 'custom', label: 'DeepSeek', kind: 'official', modalities: ['llm'], docsUrl: 'https://api-docs.deepseek.com', apiKeyUrl: 'https://platform.deepseek.com/api_keys', defaultBaseUrl: 'https://api.deepseek.com', defaultModels: [] },
   { id: 'kimi', value: 'custom', label: 'Kimi', kind: 'official', modalities: ['llm'], docsUrl: 'https://platform.kimi.com/docs', apiKeyUrl: 'https://platform.kimi.com/console/api-keys', defaultBaseUrl: 'https://api.moonshot.cn/v1', defaultModels: [] },
   { id: 'zhipu', value: 'custom', label: '智谱', kind: 'official', modalities: ['llm'], homepageUrl: 'https://bigmodel.cn', docsUrl: 'https://docs.bigmodel.cn/cn/guide/start/quick-start', apiKeyUrl: 'https://bigmodel.cn/usercenter/proj-mgmt/apikeys', defaultBaseUrl: 'https://open.bigmodel.cn/api/paas/v4', defaultModels: [] },
-  { id: 'qwen', value: 'custom', label: '阿里云百炼', searchAliases: ['通义', '百炼', 'DashScope', 'Qwen'], kind: 'official', modalities: ['llm'], docsUrl: 'https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope', apiKeyUrl: 'https://bailian.console.aliyun.com/model/settings/api-key', defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', defaultModels: [{ name: 'Qwen Plus', id: 'qwen-plus', modality: 'text', protocol: 'openai-chat', input_modalities: ['text'] }] },
+  { id: 'qwen', value: 'custom', label: '阿里云百炼', searchAliases: ['通义', '百炼', 'DashScope', 'Qwen'], kind: 'official', modalities: ['llm', 'image', 'audio'], docsUrl: 'https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope', apiKeyUrl: 'https://bailian.console.aliyun.com/model/settings/api-key', defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', defaultModels: dashscopeModels },
+  { id: 'dashscope-intl', value: 'custom', label: '阿里云百炼（新加坡）', searchAliases: ['通义', '百炼', 'DashScope', 'Qwen'], kind: 'official', modalities: ['llm', 'image', 'audio'], docsUrl: 'https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope', apiKeyUrl: 'https://bailian.console.aliyun.com/model/settings/api-key', defaultBaseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1', defaultModels: dashscopeModels },
   { id: 'siliconflow', value: 'custom', label: '硅基流动', kind: 'relay', modalities: ['llm'], docsUrl: 'https://docs.siliconflow.cn/cn/userguide/quickstart', apiKeyUrl: 'https://cloud.siliconflow.cn/account/ak', defaultBaseUrl: 'https://api.siliconflow.cn/v1', defaultModels: [] },
   { id: 'seedream', value: 'seedream', label: 'Volcengine Ark', kind: 'official', modalities: ['image', 'video', 'audio', 'llm'], searchAliases: ['火山方舟', '火山引擎', '豆包'], homepageUrl: 'https://www.volcengine.com', docsUrl: 'https://www.volcengine.com/docs/82379/1399008', apiKeyUrl: 'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey', defaultBaseUrl: 'https://ark.cn-beijing.volces.com/api/v3', defaultModels: [{ name: '图片 5.0', id: 'doubao-seedream-5-0-260128' }, { name: 'Seedance 2.0', id: 'doubao-seedance-2-0-260128', modality: 'video', protocol: 'seedance', input_modalities: ['text', 'image', 'video', 'audio'] }, { name: 'Seed Audio 1.5', id: 'doubao-seed-audio-1-5-261128', modality: 'audio', protocol: 'ark-audio' }, { name: '豆包 Seed 1.8', id: 'doubao-seed-1-8-251228', modality: 'text', protocol: 'openai-chat', input_modalities: ['text'] }] },
   // 12-03 起扩充的官方预置：地址与鉴权照 .scratch 核实表（官方文档 + 免费探针）。
