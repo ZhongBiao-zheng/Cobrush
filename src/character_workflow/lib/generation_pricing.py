@@ -394,6 +394,9 @@ def estimate_text_cost_cny(
     拿不到同步价时，用主机手设的输入 / 输出单价（`ModelSpec.input_cny_per_m` / `output_cny_per_m`，
     元 / 百万 token，两个都填才生效）；同步价优先。网关受理、结算与本机花费显示都经过这里。
     """
+    from character_workflow.lib.ollama import is_local_key
+    if is_local_key(key):
+        return 0.0
     cache_write_tokens = min(max(0, cache_write_tokens), max(0, input_tokens - max(0, cached_tokens)))
     synced = _synced_text_cost(model_id, input_tokens, output_tokens, key=key,
                                cached_tokens=cached_tokens, cache_write_tokens=cache_write_tokens)

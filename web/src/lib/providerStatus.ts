@@ -1,4 +1,5 @@
 /** 供应商列表的状态、额度与最近使用（SPEC A2、A3、A5）：纯函数，列表与测试共用。 */
+import { isLocalNetworkUrl } from './localNetwork';
 import type { KeyBalance, ProviderHealth } from '@/api/keys';
 
 export type ProviderStatusValue = '待配置' | '未登录' | '未启动' | '余额不足' | '调用失败' | '可用' | '未检测';
@@ -40,7 +41,8 @@ const status = (value: ProviderStatusValue, detail: string | null = null): Provi
 
 /** 按优先级取第一个命中的状态（SPEC A2）。 */
 export function providerStatus(input: ProviderStatusInput): ProviderStatus {
-  if (!KEYLESS.has(input.provider) && input.keyMissing) return status('待配置', '缺少密钥');
+  const localCustom = input.provider === 'custom' && isLocalNetworkUrl(input.base_url);
+  if (!localCustom && !KEYLESS.has(input.provider) && input.keyMissing) return status('待配置', '缺少密钥');
   if (input.provider === 'atelier' && !input.base_url?.trim()) return status('待配置', '缺少请求地址');
   const live = input.live;
   if (live?.state === 'logged_out') return status('未登录', live.error ?? null);

@@ -124,6 +124,11 @@ def _fetch(key: keys.KeySpec) -> dict[str, dict]:
     模型的 KEY 不发 Bearer 那一次。"""
     from character_workflow.lib.callers.atelier_gateway import DIRECT_PROXIES
 
+    from character_workflow.lib.ollama import is_local_key
+    if is_local_key(key):
+        # Ollama's enabled chat models and vision capabilities come from /api/show.
+        # Its chat catalogue exposes no verified reasoning setting.
+        return {}
     models = enabled_text_models(key)
     out: dict[str, dict] = {}
     if any(speaks_openai(model.protocol) for model in models):

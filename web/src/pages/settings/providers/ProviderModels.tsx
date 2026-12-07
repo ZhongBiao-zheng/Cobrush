@@ -180,6 +180,7 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
     const entry = entryOf.get(id);
     const model = entry?.enabled;
     if (entry?.tab === 'text') {
+      if (providerPresetId(provider) === 'ollama') return <span className="text-muted-foreground">本地</span>;
       if (model?.input_cny_per_m != null && model.output_cny_per_m != null) {
         return <Hint label="元/百万 token"><span className="text-muted-foreground">{model.input_cny_per_m} / {model.output_cny_per_m}</span></Hint>;
       }

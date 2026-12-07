@@ -1592,6 +1592,7 @@ def chatgpt_subscription_test(response: Response) -> dict:
 
 
 class _ModelsPreviewPayload(BaseModel):
+    ollama: bool = False
     model_config = {"extra": "forbid"}
     alias: str | None = None
     provider: str | None = None
@@ -2032,7 +2033,7 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
             # 发到哪」。viewer-server 没有 TrustedHost / CSRF 防线，DNS rebinding 下本机页面
             # 就能触发。换 host 属于换供应商，本来就该重新填密钥。同 host 换路径照常放行。
             stored_base = stored.base_url or ""
-            if base_url and _url_host(base_url) != _url_host(stored_base):
+            if stored.access_key and base_url and _url_host(base_url) != _url_host(stored_base):
                 raise HTTPException(
                     400, "服务地址换了域名，请先填写该地址对应的密钥再拉取模型列表"
                 )
@@ -2044,6 +2045,16 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
 
     from character_workflow.lib import llm_protocols
     from character_workflow.lib.llm_protocols import anthropic, detect, gemini
+
+    from character_workflow.lib import ollama
+    ollama_preset = payload.ollama or bool(payload.alias and stored.homepage_url == "https://ollama.com")
+    if preview_provider == "custom" and ollama.is_local_endpoint(base_url, preset=ollama_preset):
+        import requests
+        try:
+            models = ollama.discover(base_url, access_key)
+        except (requests.RequestException, ValueError) as exc:
+            raise HTTPException(502, "连不上 Ollama，确认它已启动；局域网访问需要在那台机器上设置 OLLAMA_HOST=0.0.0.0") from exc
+        return {"models": models, "total": len(models), "excluded": 0}
 
     text_protocol = payload.text_protocol if "text_protocol" in payload.model_fields_set else (
         stored.text_protocol if payload.alias else None)

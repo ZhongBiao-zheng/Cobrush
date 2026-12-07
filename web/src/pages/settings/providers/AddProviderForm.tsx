@@ -10,6 +10,7 @@ import { useRetained } from '@/components/ui/retained';
 import { SecretInput } from '@/components/ui/secret-input';
 import { SwapIcon } from '@/components/ui/swap-icon';
 import { SwapLabel } from '@/components/ui/swap-label';
+import { isLocalNetworkUrl } from '@/lib/localNetwork';
 import { errorText } from '@/lib/errorText';
 import { isHttpUrl, testProviderConnection } from '@/lib/providerConnectionTest';
 import { IssueText } from '../KeyForm';
@@ -67,7 +68,7 @@ export function AddProviderForm({ preset, taken, onBack, onCreated }: Props) {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- 打开时探测一次
 
   const needsUrl = !subscription;
-  const needsKey = !subscription && !comfy;
+  const needsKey = !subscription && !comfy && !(preset.id === 'ollama' && isLocalNetworkUrl(baseUrl));
   const ready = (!needsUrl || baseUrl.trim()) && (!needsKey || accessKey.trim());
 
   const submit = async (event: FormEvent) => {
@@ -76,7 +77,7 @@ export function AddProviderForm({ preset, taken, onBack, onCreated }: Props) {
     setVerifying(true);
     setError(null);
     try {
-      const alias = await verifyAndCreate({ preset, baseUrl, accessKey, taken });
+      const alias = await verifyAndCreate({ preset, baseUrl, accessKey: needsKey ? accessKey : '', taken });
       onCreated(alias);
     } catch (e) {
       if (alive.current) {

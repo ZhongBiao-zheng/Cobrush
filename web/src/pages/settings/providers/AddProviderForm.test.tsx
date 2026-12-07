@@ -49,6 +49,21 @@ beforeEach(() => {
 afterEach(() => { vi.clearAllMocks(); forgetPreview('Tuzi'); forgetPreview('Tuzi 2'); });
 
 describe('AddProviderForm', () => {
+  it('在局域网地址验证 Ollama，保存已安装模型的输入能力', async () => {
+    vi.mocked(keys.previewModels).mockResolvedValueOnce({
+      total: 1, excluded: 0, models: [{ ...remote('local-model', 'text'), protocol: 'openai-chat', input_modalities: ['text', 'image'] }],
+    });
+    const onCreated = renderForm(preset('ollama'));
+    const url = 'http://192.168.1.20:11434/v1';
+    fill('请求地址', url);
+    expect(screen.queryByLabelText('密钥')).toBeNull();
+    verify();
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('Ollama'));
+    expect(keys.previewModels).toHaveBeenCalledWith(expect.objectContaining({ base_url: url, ollama: true }));
+    expect(created()).toMatchObject({ access_key: '', base_url: url, modalities: ['llm'],
+      models: [{ id: 'local-model', protocol: 'openai-chat', input_modalities: ['text', 'image'] }] });
+  });
+
   it('官方 / 中转预置只填密钥：测试连接拉模型，预选认识的模型，保存后写健康记录并交回 alias', async () => {
     const tuzi = preset('tuzi');
     const onCreated = renderForm(tuzi);

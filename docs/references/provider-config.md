@@ -3,6 +3,10 @@
 > 配置 key、设计出图/出视频参数、排错时只看这份。汇总自官方文档与实测，2026-06-11 起持续更新（最近一次 2026-09-09）。
 > Skill 按任务挑模型、按模型族写提示词 → [model-routing.md](model-routing.md)。
 
+## Ollama
+
+在「设置 → 供应商 → 添加供应商」选择 Ollama，默认地址为 `http://127.0.0.1:11434/v1`。局域网部署可改填服务器地址。验证并添加会读取当地已安装的模型及识图能力；在供应商详情中同步模型可以刷新目录。对话使用 OpenAI Chat Completions，本地调用按零元计入花费。
+
 ## 配置在哪
 
 - 唯一存储 `<data_root>/.config/keys.json`（默认 `~/game-atelier/.config/keys.json`），Web 与 Skill 经 `lib/keys.py` 读同一份，`.config/` 始终 gitignore。
