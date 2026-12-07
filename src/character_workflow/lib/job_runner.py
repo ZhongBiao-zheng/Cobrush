@@ -1292,8 +1292,7 @@ def _run_video_job(job: Job, *, park_gateway_wait: bool = False) -> Job:
         if task_id not in ids:
             ids.append(task_id)
         params["provider_task_ids"] = ids
-        # 网关自己记录订单协议，其余内置视频 caller 记作 seedance。
-        if job.provider != "jimeng_cli" and params.get("provider_task_protocol") != "atelier_gateway":
+        if job.provider != "jimeng_cli" and not params.get("provider_task_protocol"):
             params["provider_task_protocol"] = "seedance"
         update_job_params(job.job_id, params)
 

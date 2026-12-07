@@ -115,3 +115,104 @@ def render(*, prompt, model, alias, output_dir, n=1, params=None, on_params_chan
             raise ValueError(reason)
         raise result.unconfirmed(reason)
     return paths
+
+
+VIDEO_RATIOS = ("16:9", "9:16", "1:1", "4:3", "3:4", "21:9")
+
+
+def video_options(model):
+    if model == "MiniMax-H3":
+        return ("768p", "2K"), 4
+    if model in {"MiniMax-H3-Highspeed", "MiniMax-H3-Lite", "MiniMax-H3-Max"}:
+        return ("480p", "768p"), 5 if model == "MiniMax-H3-Max" else 4
+    raise ValueError("未知 MiniMax H3 视频型号")
+
+
+def _video_body(prompt, model, params):
+    resolutions, minimum = video_options(model)
+    duration = params.get("duration")
+    duration = 5 if duration is None else duration
+    resolution = str(params.get("resolution") or "768p").upper()
+    if resolution not in {r.upper() for r in resolutions}:
+        raise ValueError("当前 MiniMax H3 型号不支持所选分辨率")
+    if type(duration) is not int or not minimum <= duration <= 15:
+        raise ValueError(f"当前 MiniMax H3 型号时长应为 {minimum} 至 15 秒")
+    ratio = params.get("ratio") or "16:9"
+    if ratio not in VIDEO_RATIOS:
+        raise ValueError("MiniMax H3 视频不支持此比例")
+    refs = params.get("reference_images") or []
+    if params.get("reference_videos") or params.get("reference_audios"):
+        raise ValueError("当前 MiniMax H3 接入支持文字与图片")
+    mode = params.get("frame_mode") or "auto"
+    if mode in {"first", "last", "firstlast"}:
+        roles = {"first": ["first_frame"], "last": ["last_frame"],
+                 "firstlast": ["first_frame", "last_frame"]}[mode]
+        if len(refs) != len(roles):
+            raise ValueError("MiniMax H3 的参考图数量与帧模式不符")
+        ratio = "adaptive"
+    elif mode == "auto" and len(refs) <= 9:
+        roles = ["reference_image"] * len(refs)
+    else:
+        raise ValueError("MiniMax H3 视频最多使用 9 张参考图")
+    content = [{"type": "text", "text": prompt}]
+    for role, ref in zip(roles, refs, strict=True):
+        content.append({"type": "image_url", "role": role, "image_url": {"url": _image_data_url(str(ref))}})
+    return {"model": model, "content": content, "resolution": resolution, "duration": duration,
+            "ratio": ratio, "generate_audio": params.get("generate_audio") is not False,
+            "aigc_watermark": False, "response_format": "flat"}
+
+
+def render_video(*, prompt, model, alias, output_dir, params=None, on_submission=None,
+                 on_task_id=None, on_phase=None, should_cancel=None, max_polls=240,
+                 poll_interval=5, timeout=60, **kwargs):
+    from .video_poll import poll_responses
+
+    params = params if params is not None else {}
+    root, headers = _connection(alias)
+    path = "/v2/video_generation"
+    ids = params.get("provider_task_ids") or []
+    if ids:
+        if len(ids) != 1 or params.get("provider_task_protocol") != "minimax-video":
+            raise ValueError("原订单与 MiniMax 视频协议不符")
+        if any(a.get("url") != root + path for a in params.get("video_submission_attempts") or []):
+            raise ValueError("MiniMax 地址已更改，请恢复原供应商地址后续查")
+        order = ids[0]
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,512}", order):
+            raise ValueError("MiniMax 视频订单号无效")
+    else:
+        if should_cancel and should_cancel():
+            raise ValueError("生成已按请求停止")
+        result = _submit(root, path, headers, _video_body(prompt, model, params), "视频", timeout, on_submission)
+        order = result.payload.get("task_id")
+        if not isinstance(order, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,512}", order):
+            raise result.unconfirmed("MiniMax 已响应，但缺少有效订单号")
+        params.update(provider_task_ids=[order], provider_task_protocol="minimax-video")
+        if on_task_id:
+            on_task_id(order)
+    if on_phase:
+        on_phase("sent")
+    for response in poll_responses(url=f"{root}/v2/query/video_generation/{order}", headers=headers,
+                                   timeout=timeout, max_polls=max_polls, poll_interval=poll_interval,
+                                   task_ref=order, error_cls=ValueError, should_cancel=should_cancel):
+        if not response.ok:
+            raise ValueError(f"MiniMax 视频订单 {order} 查询失败（HTTP {response.status_code}）")
+        payload = response.json()
+        _check_status(payload)
+        status = payload.get("status")
+        if status in {"queued", "running"}:
+            continue
+        if status in {"failed", "cancelled"}:
+            raise ValueError(f"MiniMax 视频订单 {order} {status}：{_message(payload, '厂商未提供原因')}")
+        url = (payload.get("content") or {}).get("url")
+        if status != "succeeded" or not isinstance(url, str):
+            raise ValueError(f"MiniMax 视频订单 {order} 缺少有效状态或视频地址")
+        if on_phase:
+            on_phase("downloading")
+        data = outbound_guard.fetch(url, trusted=outbound_guard.origin(urlsplit(root)), max_bytes=256 * 1024 * 1024)
+        if data[4:8] != b"ftyp":
+            raise ValueError(f"MiniMax 视频订单 {order} 返回无效 MP4")
+        out = Path(output_dir) / "v1.mp4"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(data)
+        return [str(out)]
+    raise ValueError(f"MiniMax 视频订单 {order} 等待超时")

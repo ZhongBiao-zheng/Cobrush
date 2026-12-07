@@ -1206,6 +1206,16 @@ def _validate_input_capabilities(
                 raise ValueError("HappyHorse i2v 需要 1 张首帧图")
         else:
             limit = 0
+    elif protocol == "minimax-video":
+        from .callers.minimax_h3 import video_options, VIDEO_RATIOS
+        resolutions, minimum = video_options(model.id)
+        if params.duration is not None and not minimum <= params.duration <= 15:
+            raise ValueError(f"当前 MiniMax 视频时长应为 {minimum} 至 15 秒")
+        if params.resolution and params.resolution not in resolutions:
+            raise ValueError("当前 MiniMax 型号不支持所选分辨率")
+        if params.ratio and params.ratio not in VIDEO_RATIOS:
+            raise ValueError("MiniMax H3 不支持所选比例")
+        limit = 9
     elif protocol == "gemini-omni":
         if params.frame_mode == "firstlast" and (params.duration or 10) > 10:
             raise ValueError("Omni 首尾帧视频时长应为 3 至 10 秒")
@@ -3964,7 +3974,7 @@ def reconcile_canvas_jobs(
     两遍：这里一遍，路由拼列表时又一遍。
     """
     from character_workflow.lib.canvas_image_edits import has_resumable_mj_task
-    from character_workflow.lib.jobs import has_resumable_gateway_task, has_resumable_music_task
+    from character_workflow.lib.jobs import has_resumable_gateway_task, has_resumable_music_task, has_resumable_minimax_video
     reconciled: list[str] = []
     for job in (list_jobs() if jobs is None else jobs):
         if job.namespace != "canvas" or not job.canvas_project_id:
@@ -3994,7 +4004,7 @@ def reconcile_canvas_jobs(
                 _fail_pending_canvas_candidates(job.canvas_project_id, job.job_id,
                                                 "共享画布连接已中断，请回到画布重新生成")
             elif (has_resumable_comfyui_task(job) or has_resumable_jimeng_task(job) or has_resumable_mj_task(job) or has_resumable_gateway_task(job)
-                  or has_resumable_music_task(job)):
+                  or has_resumable_music_task(job) or has_resumable_minimax_video(job)):
                 # Only resume a known order. The caller reuses its durable task ID.
                 reconciled.append(job.job_id)
                 continue

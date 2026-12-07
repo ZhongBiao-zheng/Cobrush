@@ -77,3 +77,85 @@ def test_minimax_image_timeout_is_one_post(tmp_path, monkeypatch):
         with pytest.raises(SubmissionUnconfirmed):
             dispatch(prompt="sea", model=IMAGE, alias="mm", output_dir=tmp_path)
         assert sent == [api.url + "/v1/images/generations"]
+
+
+@pytest.mark.parametrize("canvas", [False, True], ids=["studio", "canvas"])
+def test_minimax_restart_is_one_paid_submission(monkeypatch, canvas):
+    from character_workflow.lib import canvas_projects, canvas_runs, job_runner, jobs
+    from character_workflow.lib.callers import video_poll
+    from character_workflow.lib.schemas import JobKind, JobStatus
+    from tests.fake_http_vendor import MP4
+    from tests.test_generation_recipe import NOW, _media_node, _save_nodes
+
+    with FakeVendor() as api:
+        configure(api, VIDEO, "minimax-video", "video")
+        api.on("POST", "/v2/video_generation", {"task_id": "order-1"})
+        api.on("GET", "/v2/query/video_generation/order-1", (502, {}), {"status": "queued"},
+               {"status": "running"}, {"status": "succeeded", "content": {"url": api.url + "/result"}})
+        api.on("GET", "/result", MP4)
+        params = {"duration": 4, "resolution": "2K", "ratio": "3:4", "generate_audio": False}
+        if canvas:
+            pid = canvas_projects.create_canvas_project("MiniMax 视频").project_id
+            doc = _save_nodes(pid, [_media_node("video", dict(mode="video", prompt="sea", model=VIDEO, alias="mm",
+                                                               params=params, updated_at=NOW), "video")], [])
+            job, _ = canvas_runs.submit_canvas_run(pid, "video", doc.revision)
+            run = canvas_runs.run_canvas_job
+        else:
+            job = jobs.write_job(job_id="mm-order", character_id="mm", prompt="sea", model=VIDEO, alias="mm",
+                                 params=params, kind=JobKind.VIDEO, status=JobStatus.PENDING)
+            run = job_runner.run_job
+        def stop(**kw):
+            raise SystemExit
+        with monkeypatch.context() as patch:
+            patch.setattr(video_poll, "poll_responses", stop)
+            with pytest.raises(SystemExit):
+                run(job.job_id)
+        saved = jobs.read_job(job.job_id)
+        assert saved.params.provider_task_ids == ["order-1"]
+        assert saved.params.provider_task_protocol == "minimax-video"
+        if canvas:
+            assert canvas_runs.reconcile_canvas_jobs(fail_pending=True) == [job.job_id]
+        else:
+            assert jobs.is_resumable_studio_job(saved)
+        poll = video_poll.poll_responses
+        monkeypatch.setattr(video_poll, "poll_responses", lambda **kw: poll(**{**kw, "poll_interval": 0}))
+        final = run(job.job_id)
+        assert final.status == JobStatus.DONE and Path(final.output_paths[0]).read_bytes() == MP4
+        if canvas:
+            assert final.canvas_run.candidates[0].version_id
+        [post] = api.calls("POST")
+        assert post.json() == {"model": VIDEO, "content": [{"type": "text", "text": "sea"}],
+                               "ratio": "3:4", "resolution": "2K", "duration": 4,
+                               "generate_audio": False, "aigc_watermark": False, "response_format": "flat"}
+
+
+@pytest.mark.parametrize(("mode", "role", "ratio"), [("first", "first_frame", "adaptive"),
+                                                     ("auto", "reference_image", "16:9")])
+@pytest.mark.parametrize("status", ["failed", "cancelled"])
+def test_minimax_video_inputs_and_terminal_refusal(tmp_path, mode, role, ratio, status):
+    from character_workflow.lib.callers import dispatch_video
+    with FakeVendor() as api:
+        configure(api, VIDEO, "minimax-video", "video")
+        api.on("POST", "/v2/video_generation", {"task_id": "1"})
+        api.on("GET", "/v2/query/video_generation/1", {"status": status, "error": {"message": "已结束"}})
+        ref = tmp_path / "ref.png"
+        ref.write_bytes(png_bytes())
+        with pytest.raises(ValueError, match=f"{status}.*已结束"):
+            dispatch_video(alias="mm", model=VIDEO, prompt="sea", output_dir=tmp_path, poll_interval=0,
+                           params={"frame_mode": mode, "reference_images": [str(ref)]})
+        body = api.calls("POST")[0].json()
+        assert body["ratio"] == ratio and body["resolution"] == "768P"
+        assert body["content"][1]["role"] == role
+        assert body["content"][1]["image_url"]["url"].startswith("data:image/png;base64,")
+
+
+@pytest.mark.parametrize(("model", "invalid"), [(VIDEO, {"resolution": "480p"}),
+                                                ("MiniMax-H3-Lite", {"resolution": "2K"}),
+                                                ("MiniMax-H3-Max", {"duration": 4})])
+def test_minimax_video_invalid_model_option_never_submits(tmp_path, model, invalid):
+    from character_workflow.lib.callers import dispatch_video
+    with FakeVendor() as api:
+        configure(api, model, "minimax-video", "video")
+        with pytest.raises(ValueError, match="MiniMax"):
+            dispatch_video(alias="mm", model=model, prompt="sea", output_dir=tmp_path, params=invalid)
+        assert not api.received
