@@ -2,7 +2,7 @@
 
 为什么要单独抽一层：视频任务的轮询窗口是 15-30 分钟（180×5s / 120×15s），
 这段时间里本机网络抖一下是常态（Clash 切节点、DNS 解析失败、TCP 被重置）。
-原先四个 caller 的轮询 GET 全裸奔，一次抖动就冒泡到 job_runner 把 job 标 FAILED
+原先四个 caller 的轮询状态 全裸奔，一次抖动就冒泡到 job_runner 把 job 标 FAILED
 —— 而上游任务照常跑完照常计费，产物没人认领（task_id / hosted url 过期后彻底丢），
 画师重试等于再付一次钱。
 
@@ -17,7 +17,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Iterator
 from math import ceil
-from typing import Any
+from typing import Any, Literal
 
 import requests
 
@@ -84,6 +84,8 @@ def poll_responses(
     error_cls: type[Exception],
     should_cancel: Callable[[], bool] | None = None,
     max_elapsed_seconds: float | None = None,
+    method: Literal["GET", "POST"] = "GET",
+    json_body: dict | None = None,
 ) -> Iterator[Any]:
     """按 poll_interval 节奏轮询 GET，逐次 yield「值得解读」的响应。
 
@@ -110,7 +112,11 @@ def poll_responses(
         if remaining <= 0:
             return
         try:
-            resp = requests.get(url, headers=headers, timeout=min(timeout, remaining))
+            request_timeout = min(timeout, remaining)
+            if method == "POST":
+                resp = requests.post(url, headers=headers, json=json_body, timeout=request_timeout)
+            else:
+                resp = requests.get(url, headers=headers, timeout=request_timeout)
         except requests.RequestException as e:
             consecutive += 1
             if consecutive >= limit:

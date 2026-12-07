@@ -1337,7 +1337,9 @@ def create_key(payload: _KeyCreatePayload) -> dict:
         payload.modalities = ["image", "video"]
     elif payload.auth_source == "dreamina-cli":
         raise HTTPException(422, "只有即梦 CLI 可使用即梦登录")
-    if payload.provider not in {"chatgpt", "comfyui", "jimeng_cli"} and not payload.access_key.strip():
+    local_custom = payload.provider == "custom" and keys.is_local_network_url(payload.base_url)
+    if (not local_custom and payload.provider not in {"chatgpt", "comfyui", "jimeng_cli"}
+            and not payload.access_key.strip()):
         raise HTTPException(422, "供应商密钥不能为空")
     if payload.provider == "comfyui" and payload.models:
         raise HTTPException(422, "请通过工作流导入添加 ComfyUI 模型")
@@ -1440,12 +1442,10 @@ def patch_key_endpoint(alias: str, payload: _KeyPatchPayload) -> dict:
         patch_data["icon"] = _checked_icon(payload.icon)
     if "display_name" in payload.model_fields_set:
         patch_data["display_name"] = _checked_display_name(alias, payload.display_name)
-    if "access_key" in patch_data and not str(patch_data["access_key"]).strip():
-        raise HTTPException(422, "供应商密钥不能为空")
     try:
         with _provider_config_io():
             keys.patch_key(alias, patch_data)
-    except keys.InvalidVideoPriceError as error:
+    except (keys.MissingAccessKeyError, keys.InvalidVideoPriceError) as error:
         raise HTTPException(422, str(error)) from None
     except keys.NoSuchAliasError:
         raise HTTPException(404, f"找不到别名「{alias}」的密钥（可能已被删除）") from None

@@ -42,6 +42,23 @@ def _drain(*, max_polls=3, poll_interval=0.0, task_ref="task-1"):
     ))
 
 
+def test_post_poll_repeats_same_query_after_transient_response(monkeypatch):
+    seen = []
+    replies = iter([_Resp(503), _Resp()])
+
+    def post(url, **kwargs):
+        seen.append(kwargs)
+        return next(replies)
+
+    monkeypatch.setattr(video_poll.requests, "post", post)
+    result = list(video_poll.poll_responses(
+        url="https://vendor/query", method="POST", json_body={"taskId": "abc"},
+        headers={}, timeout=2, max_polls=1, poll_interval=0, task_ref="abc", error_cls=_Err,
+    ))
+    assert len(result) == 1
+    assert seen == [dict(headers={}, timeout=2, json={"taskId": "abc"})] * 2
+
+
 def test_transient_network_error_does_not_consume_poll_budget(monkeypatch):
     # 关键不变式：抖动不吃 max_polls。否则一次切节点等价于偷偷缩短轮询窗口，
     # 15-30 分钟的长任务会在真出结果前被判超时。

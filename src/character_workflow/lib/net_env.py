@@ -23,6 +23,12 @@ SOCKS_PROXY_MESSAGE = "当前对话连接不支持此 SOCKS 代理格式，请�
 # 去下载那张图。这两个 host 早先不在白名单 —— 坏代理下「上游已出图并计费、图却下不回来」
 # （download image failed）正是这么来的：第一版 NO_PROXY 只放行了 API host，漏了图片 CDN。
 DIRECT_HOST_SUFFIXES: tuple[str, ...] = (
+    "modelscope.cn",
+    "runninghub.cn",
+    "minimax.cn",
+    "openspeech.bytedance.com",
+    "aistudio-app.com",
+    "minimaxi.com",
     "openai-hk.com",
     "volces.com",
     "volcengineapi.com",  # 火山视觉 OpenAPI（即梦智能超清，AK/SK 签名）。
@@ -64,7 +70,9 @@ def configure_proxy_bypass(extra_hosts: tuple[str, ...] = ()) -> None:
         for entry in os.environ.get(var, "").split(","):
             if entry.strip() and entry.strip() not in merged:
                 merged.append(entry.strip())
-    for suffix in (*DIRECT_HOST_SUFFIXES, *extra_hosts):
+    local_entries = ("localhost", "127.0.0.0/8", "::1", "10.0.0.0/8",
+                     "172.16.0.0/12", "192.168.0.0/16", ".local")
+    for suffix in (*DIRECT_HOST_SUFFIXES, *local_entries, *extra_hosts):
         if suffix not in merged:
             merged.append(suffix)
     for var in ("NO_PROXY", "no_proxy"):

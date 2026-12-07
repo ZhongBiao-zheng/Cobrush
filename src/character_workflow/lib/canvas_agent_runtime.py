@@ -1839,7 +1839,7 @@ def _agent_client(key: keys.KeySpec, protocol: str | None,
     http_client = DefaultAsyncHttpxClient(trust_env=False, transport=transport)
     # 经网关时带关联标记，主机把它记在这把密钥的用量行上，成员每轮结束按它查回结算额。
     headers = {"X-Atelier-Call-Tag": call_tag} if key.provider == "atelier" and call_tag else None
-    return AsyncOpenAI(base_url=chat_base_url(key), api_key=key.access_key, max_retries=0,
+    return AsyncOpenAI(base_url=chat_base_url(key), api_key=key.access_key.strip() or "local", max_retries=0,
                        http_client=http_client, default_headers=headers)
 
 
