@@ -1154,6 +1154,10 @@ def _validate_input_capabilities(
                 f"{spec.label} 最多参考 {spec.max_images} 张图、{spec.max_videos} 个视频"
             )
         return
+    if protocol == "agnes-video":
+        from .callers.agnes_media import video_options
+        video_options(model.id, params.model_dump(), counts["image"], counts["audio"], counts["video"])
+        return
     if protocol == "vidu":
         from character_workflow.lib.video_caps import vidu_spec
 
@@ -3964,7 +3968,7 @@ def reconcile_canvas_jobs(
     两遍：这里一遍，路由拼列表时又一遍。
     """
     from character_workflow.lib.canvas_image_edits import has_resumable_mj_task
-    from character_workflow.lib.jobs import has_resumable_gateway_task, has_resumable_music_task
+    from character_workflow.lib.jobs import has_resumable_gateway_task, has_resumable_music_task, has_resumable_agnes_video
     reconciled: list[str] = []
     for job in (list_jobs() if jobs is None else jobs):
         if job.namespace != "canvas" or not job.canvas_project_id:
@@ -3994,7 +3998,7 @@ def reconcile_canvas_jobs(
                 _fail_pending_canvas_candidates(job.canvas_project_id, job.job_id,
                                                 "共享画布连接已中断，请回到画布重新生成")
             elif (has_resumable_comfyui_task(job) or has_resumable_jimeng_task(job) or has_resumable_mj_task(job) or has_resumable_gateway_task(job)
-                  or has_resumable_music_task(job)):
+                  or has_resumable_music_task(job) or has_resumable_agnes_video(job)):
                 # Only resume a known order. The caller reuses its durable task ID.
                 reconciled.append(job.job_id)
                 continue

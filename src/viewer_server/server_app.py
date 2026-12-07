@@ -286,13 +286,14 @@ async def normal_lifespan(app: FastAPI):
     from character_workflow.lib.canvas_image_edits import has_resumable_mj_task
     from character_workflow.lib.jobs import (
         has_resumable_comfyui_task, has_resumable_jimeng_task, has_resumable_gateway_task, has_resumable_music_task,
+        has_resumable_agnes_video,
     )
     resumable = [
         job_id for job_id in reconciled
         if (
             (job := read_job(job_id)).status.value in {"pending", "pending_confirm"}
             and (job.runner_started_at is None or has_resumable_mj_task(job)
-                 or has_resumable_gateway_task(job) or has_resumable_music_task(job)
+                 or has_resumable_gateway_task(job) or has_resumable_music_task(job) or has_resumable_agnes_video(job)
                  or has_resumable_comfyui_task(job) or has_resumable_jimeng_task(job))
         )
     ]

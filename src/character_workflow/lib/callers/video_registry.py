@@ -68,7 +68,13 @@ def _gemini_render(**kwargs):
     return render_video(**kwargs)
 
 
+def _agnes_render(**kwargs):
+    from .agnes_media import render_video
+    return render_video(**kwargs)
+
+
 VIDEO_ADAPTERS: dict[str, VideoAdapter] = {
+    "agnes-video": VideoAdapter("agnes-video", "Agnes 视频", _agnes_render),
     "gemini-omni": VideoAdapter("gemini-omni", "Gemini Omni", _gemini_render),
     "jimeng_cli": VideoAdapter("jimeng_cli", "即梦 CLI", _jimeng_render),
     "seedance": VideoAdapter("seedance", "Seedance(火山 / Ark)", _seedance_render),
