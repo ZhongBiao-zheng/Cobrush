@@ -34,7 +34,7 @@ export function RunningHubConnection({ domestic, onBack, onCreated }: {
       onCreated(aliases[0]);
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   };
-  return <form className="space-y-4" aria-label="添加 RunningHub" onSubmit={e => { e.preventDefault(); if (!busy) void save(); }}>
+  return <form autoComplete="off" className="space-y-4" aria-label="添加 RunningHub" onSubmit={e => { e.preventDefault(); if (!busy) void save(); }}>
     <h3 className="text-sm font-medium">RunningHub</h3>
     <Segmented aria-label="站点" className="grid-cols-2">
       <SegmentedItem value="global" disabled={busy} selected={!cn} onSelect={() => switchSite(false)}>国际站</SegmentedItem>
