@@ -101,7 +101,11 @@ def dispatch(
 
         return smart_upscale(prompt=prompt, model=model, alias=alias, **kwargs)
     key = _dispatch_key(alias, model)
-    fn = _provider_render(key, model)
+    from .image_registry import IMAGE_ADAPTERS
+
+    protocol = next((m.protocol for m in key.models if m.id == model), None)
+    adapter = IMAGE_ADAPTERS.get(protocol) if protocol else None
+    fn = adapter.render if adapter else _provider_render(key, model)
     if fn is None:
         raise WrongProviderError(f"unknown provider {key.provider!r}")
     params = kwargs.get("params")

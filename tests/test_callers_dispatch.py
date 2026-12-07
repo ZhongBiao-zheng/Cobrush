@@ -63,6 +63,15 @@ def test_dispatch_custom_key_routes_to_openai_image(
     assert paths == ["/tmp/hk-v1.png"]
 
 
+def test_dispatch_registered_image_protocol(isolated_keys_db, monkeypatch):
+    from character_workflow.lib.callers.image_registry import IMAGE_ADAPTERS, ImageAdapter
+
+    _add("native", "custom", models=[keys.ModelSpec(name="M", id="m", protocol="native")])
+    adapter = ImageAdapter("native", "Native", lambda **kwargs: [kwargs["prompt"]])
+    monkeypatch.setitem(IMAGE_ADAPTERS, "native", adapter)
+    assert dispatch(alias="native", model="m", prompt="drawing") == ["drawing"]
+
+
 def test_dispatch_unknown_alias_raises_no_such_key(isolated_keys_db):
     with pytest.raises(NoSuchKeyError, match="missing-alias"):
         dispatch(
