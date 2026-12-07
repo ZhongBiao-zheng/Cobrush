@@ -167,7 +167,8 @@ export function AudioSettings({
   const hasDubVideo = !rememberedOnly && (dubbing || (generating && hasVideoReference && (caps.maxReferenceVideos ?? 0) > 0));
   const hasInstructions = generating && caps.instructions;
 
-  const supportsAutoVoice = caps.defaultVoice === '';
+  const requiresVoiceId = caps.protocol === 'dashscope-tts' && caps.customVoice;
+  const supportsAutoVoice = caps.defaultVoice === '' && !requiresVoiceId;
   const discreteSpeeds = caps.speeds.length > 0;
   const builtinVoice = caps.voices.some(item => item.id === voice);
   const customVoice = builtinVoice ? '' : voice;
@@ -216,7 +217,7 @@ export function AudioSettings({
       if (normalizedVoice && normalizedVoice !== committedRef.current.customVoice) {
         patch.voice = normalizedVoice;
         committedRef.current.customVoice = normalizedVoice;
-      } else if (!normalizedVoice && committedRef.current.customVoice && supportsAutoVoice) {
+      } else if (!normalizedVoice && committedRef.current.customVoice && (supportsAutoVoice || requiresVoiceId)) {
         // 支持「自动」音色的协议清空自定义音色即回到自动。
         patch.voice = undefined;
         committedRef.current.customVoice = '';
@@ -332,7 +333,7 @@ export function AudioSettings({
               {caps.customVoice && (
                 <Input
                   aria-label="自定义音色 ID"
-                  placeholder="音色 ID"
+                  placeholder={requiresVoiceId ? '已创建的音色 ID' : '音色 ID'}
                   maxLength={CUSTOM_VOICE_MAX_LENGTH}
                   value={customVoiceDraft}
                   onChange={event => setCustomVoiceDraft(event.target.value)}

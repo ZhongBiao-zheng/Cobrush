@@ -89,7 +89,7 @@ export const AUDIO_CAPS: Readonly<Record<string, AudioCaps>> = Object.fromEntrie
     subtitles: caps.subtitles ?? false,
     dubLanguages: caps.dub_languages ?? [],
     priceUnit: caps.price_unit ?? (caps.family === 'music' ? 'song' : '1000_chars'),
-    controls: ALL_CONTROLS,
+    controls: protocol === 'dashscope-tts' ? new Set<'voice' | 'format'>(['voice', 'format']) : ALL_CONTROLS,
     speeds: [],
     instrumentalSupported: true,
   }]),
@@ -122,6 +122,9 @@ export function audioCapsOf(
   protocol: string | null | undefined,
 ): AudioCaps | null {
   const resolved = audioProtocolOf(modelId, provider, protocol);
+  if (resolved === 'dashscope-tts' && modelId.startsWith('cosyvoice-v3.5-')) {
+    return { ...AUDIO_CAPS[resolved], voices: [], defaultVoice: '', customVoice: true };
+  }
   return resolved ? AUDIO_CAPS[resolved] : null;
 }
 

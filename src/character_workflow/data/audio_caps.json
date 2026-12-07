@@ -1,4 +1,15 @@
 {
+  "dashscope-tts": {
+    "family": "speech",
+    "voices": [
+      {"id": "longanhuan_v3.1", "label": "龙安欢"},
+      {"id": "longanlingxin_v3.1", "label": "龙安灵心"}
+    ],
+    "default_voice": "longanhuan_v3.1",
+    "formats": ["mp3"],
+    "default_format": "mp3",
+    "max_chars": 40000
+  },
   "ark-audio": {
     "family": "speech",
     "voices": [
