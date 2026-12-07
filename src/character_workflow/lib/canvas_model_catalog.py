@@ -25,7 +25,8 @@ def model_configuration(alias: str, model_id: str, kind: str):
     if key is not None and not key.enabled:
         raise CanvasToolError("MODEL_UNAVAILABLE", "供应商已停用", 422)
     model = next((m for m in key.active_models if m.id == model_id), None) if key else None
-    if key is None or model is None or (not key.access_key and key.provider != "jimeng_cli"):
+    local_custom = key and key.provider == "custom" and keys.is_local_network_url(key.base_url)
+    if key is None or model is None or (not key.access_key and key.provider != "jimeng_cli" and not local_custom):
         raise CanvasToolError("MODEL_UNAVAILABLE", "模型没有在本机配置，请先在设置中配置", 422)
     modalities = key.modalities or (["image"] if key.capabilities else [])
     if (model.modality is not None and model.modality != kind) or (
