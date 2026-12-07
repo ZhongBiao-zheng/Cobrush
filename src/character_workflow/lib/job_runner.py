@@ -638,6 +638,9 @@ def _freeze_estimated_cost(job: Job, params: dict[str, Any]) -> None:
     key = find_by_alias(job.alias or "")
     if key is None:
         return
+    if any(m.id == job.model and m.protocol in {"runninghub-workflow", "runninghub-app"} for m in key.models):
+        params.pop("estimated_cost_cny", None)
+        return
     if key.provider in {"chatgpt", "comfyui"} or _is_workflow_job(job):
         # Subscription and local workflows have no per-image charge, including cancellation.
         params["estimated_cost_cny"] = 0.0
@@ -1336,7 +1339,8 @@ def _run_video_job(job: Job, *, park_gateway_wait: bool = False) -> Job:
             output_paths: list[str] = []
             with asset_output_lock(output_dir):
                 for src in valid:
-                    target = next_asset_path(output_dir, "mp4")
+                    extension = src.suffix if params.get("provider_task_protocol") in {"runninghub-workflow", "runninghub-app"} else "mp4"
+                    target = next_asset_path(output_dir, extension)
                     shutil.move(str(src), target)
                     output_paths.append(str(target))
             job = _save_params(read_job(job.job_id), params)

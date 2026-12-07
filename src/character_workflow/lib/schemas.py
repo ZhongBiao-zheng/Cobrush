@@ -192,6 +192,8 @@ class SubjectSnapshot(BaseModel):
 
 class JobParams(BaseModel):
     model_config = ConfigDict(extra="allow")
+    runninghub_money: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    runninghub_coins: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     workflow_inputs: dict[str, str | int | float | bool | None] | None = None
     size: str | None = None
     size_mode: Literal["auto", "ratio", "custom"] | None = None
@@ -268,7 +270,7 @@ class JobParams(BaseModel):
     gateway_charged_on: str | None = Field(default=None, max_length=200)
     provider_task_protocol: Literal[
         "tuzi_async", "tuzi_images", "seedance", "evolink", "atelier_gateway",
-        "yinchao",
+        "yinchao", "runninghub-workflow", "runninghub-app",
     ] | None = None
     provider_task_ids: list[ProviderTaskId] | None = Field(default=None, max_length=4)
     video_submission_attempts: list[VideoSubmissionAttempt] | None = Field(default=None, max_length=4)
@@ -866,7 +868,7 @@ CANVAS_DRAFT_PARAM_FIELDS: dict[str, frozenset[str]] = {
         "mj_seed", "mj_no", "mj_tile", "mj_style_raw", "mj_hd", "mj_iw", "mj_sw", "mj_cw", "mj_ow",
     }),
     "video": frozenset({
-        "duration", "resolution", "ratio", "mode", "frame_mode", "seed",
+        "duration", "resolution", "ratio", "mode", "frame_mode", "seed", "workflow_inputs",
         "generate_audio", "watermark", "creation_asset_source_title",
     }),
     "text": frozenset({

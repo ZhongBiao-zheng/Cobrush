@@ -25,6 +25,13 @@ def _gemini_render(**kwargs):
     return render(**kwargs)
 
 
+def _runninghub_render(**kwargs):
+    from .runninghub import render
+    return render(**kwargs)
+
+
 IMAGE_ADAPTERS: dict[str, ImageAdapter] = {
+    "runninghub-workflow": ImageAdapter("runninghub-workflow", "RunningHub 工作流", _runninghub_render),
+    "runninghub-app": ImageAdapter("runninghub-app", "RunningHub AI 应用", _runninghub_render),
     "gemini-interactions": ImageAdapter("gemini-interactions", "Gemini Interactions", _gemini_render),
 }

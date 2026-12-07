@@ -2545,6 +2545,8 @@ def _prepare_user_job(
     params.audio_tracks = None
     params.billed_duration_ms = None
     params.provider_task_protocol = None
+    params.runninghub_money = None
+    params.runninghub_coins = None
     params.provider_task_ids = None
     params.video_submission_attempts = None
     params.mask_image = None

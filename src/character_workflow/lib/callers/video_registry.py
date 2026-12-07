@@ -68,7 +68,14 @@ def _gemini_render(**kwargs):
     return render_video(**kwargs)
 
 
+def _runninghub_render(**kwargs):
+    from .runninghub import render_video
+    return render_video(**kwargs)
+
+
 VIDEO_ADAPTERS: dict[str, VideoAdapter] = {
+    "runninghub-workflow": VideoAdapter("runninghub-workflow", "RunningHub 工作流", _runninghub_render),
+    "runninghub-app": VideoAdapter("runninghub-app", "RunningHub AI 应用", _runninghub_render),
     "gemini-omni": VideoAdapter("gemini-omni", "Gemini Omni", _gemini_render),
     "jimeng_cli": VideoAdapter("jimeng_cli", "即梦 CLI", _jimeng_render),
     "seedance": VideoAdapter("seedance", "Seedance(火山 / Ark)", _seedance_render),

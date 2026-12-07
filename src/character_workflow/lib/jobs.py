@@ -690,6 +690,11 @@ def has_resumable_music_task(job: Job) -> bool:
     return bool(job.params.provider_task_protocol == "yinchao" and job.params.provider_task_ids)
 
 
+def has_resumable_runninghub_task(job: Job) -> bool:
+    return bool(job.params.provider_task_ids and job.params.provider_task_protocol in
+                {"runninghub-workflow", "runninghub-app"} and job.kind in {"image", "video"})
+
+
 def has_resumable_comfyui_task(job: Job) -> bool:
     state = job.params.comfyui_resume or {}
     return (job.provider == "comfyui" and bool(job.params.provider_task_ids)
@@ -702,7 +707,7 @@ def has_resumable_jimeng_task(job: Job) -> bool:
 
 
 def is_resumable_studio_job(job: Job) -> bool:
-    if has_resumable_comfyui_task(job) or has_resumable_jimeng_task(job):
+    if has_resumable_comfyui_task(job) or has_resumable_jimeng_task(job) or has_resumable_runninghub_task(job):
         return job.namespace == "studio" and job.status == JobStatus.PENDING
     if job.provider == "evolink":
         from .canvas_image_edits import has_resumable_mj_task

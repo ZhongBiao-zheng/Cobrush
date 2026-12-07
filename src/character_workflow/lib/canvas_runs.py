@@ -42,7 +42,7 @@ from character_workflow.lib.job_runner import (
 from character_workflow.lib.media_probe import video_dimensions
 from character_workflow.lib.jobs import (
     _load_job,
-    has_resumable_comfyui_task, has_resumable_jimeng_task,
+    has_resumable_comfyui_task, has_resumable_jimeng_task, has_resumable_runninghub_task,
     job_lock,
     list_jobs,
     new_job_id,
@@ -1089,6 +1089,16 @@ def _validate_input_capabilities(
         caps = audio_caps(SimpleNamespace(provider=provider), model)
         validate_audio_inputs(caps, task=params.audio_task, voice=params.voice,
                               dub_language=params.dub_language, **counts)
+        return
+    if model.protocol in {"runninghub-workflow", "runninghub-app"}:
+        from character_workflow.lib.comfyui_workflows import validate_values
+
+        mappings = model.workflow_inputs or []
+        declared = [item for item in mappings if item.type == "image"]
+        if (counts["video"] or counts["audio"] or counts["image"] > len(declared)
+                or any(item.required for item in declared[counts["image"]:])):
+            raise ValueError("请按 RunningHub 工作流声明连接参考图")
+        validate_values(mappings, params.workflow_inputs or {})
         return
     if kind == JobKind.IMAGE:
         if counts["video"] or counts["audio"]:
@@ -3994,7 +4004,7 @@ def reconcile_canvas_jobs(
                 _fail_pending_canvas_candidates(job.canvas_project_id, job.job_id,
                                                 "共享画布连接已中断，请回到画布重新生成")
             elif (has_resumable_comfyui_task(job) or has_resumable_jimeng_task(job) or has_resumable_mj_task(job) or has_resumable_gateway_task(job)
-                  or has_resumable_music_task(job)):
+                  or has_resumable_music_task(job) or has_resumable_runninghub_task(job)):
                 # Only resume a known order. The caller reuses its durable task ID.
                 reconciled.append(job.job_id)
                 continue
