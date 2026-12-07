@@ -30,6 +30,14 @@ def is_tuzi_gpt25(base_url: str | None, model: str) -> bool:
     )
 
 
+def gemini_image_options(model: str) -> dict[str, list[str]]:
+    options = _CATALOG["openrouter"].get(f"google/{model}")
+    extra_ratios = model in {"gemini-nano-banana-2.1", "gemini-3.1-flash-image"}
+    ratios = options["ratios"] if options else _CATALOG["common_ratios"]
+    return {"ratios": [r for r in ratios if r != "auto" and (extra_ratios or r not in {"4:1", "1:4", "8:1", "1:8"})],
+            "resolutions": (["512"] if model == "gemini-3.1-flash-image" else []) + ["1K", "2K", "4K"]}
+
+
 def image_size_options(provider: str, base_url: str | None, model: str) -> dict[str, list[str]]:
     # Subscription sizes are unverified. ComfyUI dimensions come from workflow inputs.
     if provider in {"chatgpt", "comfyui"}:

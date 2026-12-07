@@ -12,4 +12,11 @@ class ImageAdapter:
     render: Callable[..., list[str]]
 
 
-IMAGE_ADAPTERS: dict[str, ImageAdapter] = {}
+def _gemini_render(**kwargs):
+    from .gemini_interactions import render
+    return render(**kwargs)
+
+
+IMAGE_ADAPTERS: dict[str, ImageAdapter] = {
+    "gemini-interactions": ImageAdapter("gemini-interactions", "Gemini Interactions", _gemini_render),
+}
