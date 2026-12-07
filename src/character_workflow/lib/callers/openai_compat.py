@@ -14,6 +14,10 @@ _KNOWN_SUFFIXES = (
 )
 
 
+def is_modelscope(base_url: str | None) -> bool:
+    return urlsplit(base_url or "").hostname in {"api-inference.modelscope.cn", "api-inference.modelscope.ai"}
+
+
 def api_root(base_url: str) -> str:
     base = base_url.rstrip("/")
     for suffix in _KNOWN_SUFFIXES:

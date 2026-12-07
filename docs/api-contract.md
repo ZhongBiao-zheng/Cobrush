@@ -1783,3 +1783,8 @@ Job Runner 在首次提交前持久化 `params.provider_task_ids[0]` 与 `params
 Agnes 图片协议 `agnes-image` 通过 `size_mode=ratio`、`ratio` 和 `resolution` 选择画幅。
 视频协议 `agnes-video` 支持文本、首尾帧和图像／音频参考，订单号持久化到
 `provider_task_ids`。恢复时沿用原协议和地址查询订单，创作台和画布均可续查。
+
+ModelScope 的中国站和 Global 分别保存根地址。对话走 OpenAI Chat，图片与视频分别使用
+`modelscope-image` 和 `modelscope-video`。两种任务均持久化订单号，重启后续查。
+两端提交可带 `params.loras` 数组，每条含 `id` 和 `weight`。厂商实际收到的单个 ID
+或归一化权重字典记录在 `params.loras_sent`。LoRA 仅随本次草稿和历史记录保存。

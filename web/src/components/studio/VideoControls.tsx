@@ -21,6 +21,7 @@ import { NumberInput } from '@/components/ui/number-input';
 import { VIP_ONLY_HINT, firstUnlocked, useJimengVip, vipLocked } from '@/lib/jimengVip';
 
 interface Props extends ToolbarPopoverMenuProps {
+  extraControls?: ReactNode;
   caps: VideoControlCaps;
   mode: VideoMode;
   duration: number;
@@ -48,7 +49,7 @@ interface Props extends ToolbarPopoverMenuProps {
  * 分区按 caps 渲染：modes 只有一种隐藏生成方式；resolutions 为空隐藏清晰度；qualities 存在显示档位。
  */
 export function VideoControls({
-  caps,
+  extraControls, caps,
   mode,
   duration,
   resolution,
@@ -251,6 +252,7 @@ export function VideoControls({
               </Section>
             )}
 
+            {extraControls}
             {caps.supportsWatermark && onWatermarkChange && (
               <Section title="视频水印">
                 <Segmented aria-label="视频水印开关" className="grid h-9 grid-cols-2 rounded-lg bg-popover p-0.5">

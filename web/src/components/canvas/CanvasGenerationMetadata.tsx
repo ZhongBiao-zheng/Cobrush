@@ -175,6 +175,9 @@ export function CanvasGenerationMetadata({ snapshot, job, nodes }: {
       label: PARAM_LABELS[key] ?? key,
       value: formatParameter(value, key),
     }));
+  if (job.params.loras_sent) parameters.push({ key: 'loras_sent', label: '实际发送的 LoRA',
+    value: typeof job.params.loras_sent === 'string' ? job.params.loras_sent
+      : Object.entries(job.params.loras_sent).map(([id, weight]) => `${id} ${weight}`).join('、') });
   const warnings = job.params.warnings ?? [];
 
   return (

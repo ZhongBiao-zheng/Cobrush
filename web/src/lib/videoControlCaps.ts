@@ -452,6 +452,10 @@ export function videoControlCaps(
   if (p === 'agnes-video') return { ...STANDARD_CAPS, known: true, maxCount: 1, modes: ['firstlast', 'omni'], maxFrames: 2,
     maxRefImages: 5, maxRefVideos: 0, maxRefAudios: 3, supportsReferenceAudio: true, durations: durationRange(4, 12),
     ratios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'], resolutions: id === 'agnes-video-2.5' ? ['720P', '1080P', '1K', '2K'] : ['720P'] };
+  if (p === 'modelscope-video') return { ...STANDARD_CAPS, known: true, maxCount: 1, modes: ['firstlast'],
+    maxFrames: id.includes('t2v') ? 0 : 1, maxRefImages: 1,
+    durations: id.includes('minimax') ? [3, 5, 10] : id.includes('ltx-2.3') ? [1, 2, 3, 4, 5, 10] : durationRange(1, 5),
+    ratios: [], resolutions: ['768x1280', '1280x768'] };
   if (p === 'gemini-omni') return { ...STANDARD_CAPS, known: true, modes: ['firstlast', 'omni'], maxFrames: 2,
     maxRefImages: 6, durations: durationRange(3, 15), ratios: ['16:9', '9:16'], resolutions: ['360p', '720p', '1080p', '4k'] };
   if (p === 'seedance') return seedanceCaps(id);

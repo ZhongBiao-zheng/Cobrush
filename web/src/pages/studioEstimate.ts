@@ -54,6 +54,8 @@ export function studioEstimateLabel(input: {
 }): string | null {
   const { key, modelId, imageCaps, videoCaps } = input;
   if (!key || !modelId) return null;
+  const configured = key.models.find(item => item.id === modelId);
+  if (configured && routeChannel(key, configured)?.model.protocol?.startsWith('modelscope-')) return '免费额度';
   if (input.kind === 'audio') {
     const selectedModel = key.models.find(item => item.id === modelId);
     const channel = selectedModel ? routeChannel(key, selectedModel) : null;

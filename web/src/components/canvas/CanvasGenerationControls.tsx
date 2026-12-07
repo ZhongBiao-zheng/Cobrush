@@ -132,6 +132,7 @@ export function CanvasModelPicker({ choices, alias, model, onSelect, params = {}
 }
 
 export function CanvasImageSettings({
+  extraControls,
   workflowInputs,
   caps,
   model,
@@ -141,6 +142,7 @@ export function CanvasImageSettings({
   menuDirection = 'up',
   portalContainerRef,
 }: {
+  extraControls?: ReactNode;
   caps: ImageControlCaps;
   workflowInputs?: WorkflowInput[] | null;
   model: string;
@@ -195,6 +197,7 @@ export function CanvasImageSettings({
         )}
       >
         <div className="space-y-4">
+          {extraControls}
           {(caps.ratios.length > 0 || caps.showAutoSize || caps.showCustomSize) && <ImageSizeFields caps={caps} model={model} baseUrl={baseUrl} params={params} onPatch={onPatch} />}
 
           {caps.qualities && (

@@ -500,3 +500,7 @@ caller `callers/ark_speech.py`。
 ### Agnes AI
 
 官方地址为 `https://apihub.agnes-ai.com/v1`，使用 Bearer 密钥。对话走 OpenAI Chat。图片支持分辨率 1K、2K、3K、4K 和多图参考。视频 Flash 支持 720P、4 至 12 秒，支持首尾帧或最多 5 张参考图和 3 段音频。首尾帧与参考素材互斥。视频参考素材以 data URI 提交，厂商文档只列 URL，真机兼容性待核。
+
+### ModelScope 中国站与 Global
+
+中国站根地址为 `https://api-inference.modelscope.cn`，Global 为 `https://api-inference.modelscope.ai`，凭证分别配置。中国站使用已绑定阿里云且完成实名认证的账号 Token。两站均提供对话、异步图片和视频。预置 Qwen-Image、Z-Image-Turbo、FLUX.2 Klein 4B 与 Qwen3.5-35B-A3B；其他已开通模型可按类型手填 Model-Id。LoRA 可添加 1 至 6 个，多个按权重比例分配。详见[官方推理指南](https://www.modelscope.cn/docs/model-service/API-Inference/intro.md)。

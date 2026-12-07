@@ -21,6 +21,7 @@ import { hasImageSizeSelection, imageSizeMode, imageSizeSummary, imageSizeError,
 import { isAutoProvider, sizeContext } from '@/lib/modelRoutes';
 import { localComfyUrl, useComfyStatus } from '@/lib/useComfyStatus';
 import { normalizeImagePixelSize } from '@/lib/studioSize';
+import { LoraList } from './LoraList';
 import { ImageSizeFields } from './ImageSizeFields';
 import { GptImage26Fields } from './GptImage26Fields';
 import { TransparentBackgroundField } from './TransparentBackgroundField';
@@ -84,6 +85,8 @@ interface Props {
   providers?: KeyView[];
   providerAlias?: string;
   model?: string;
+  loras?: JobParams['loras'];
+  onLorasChange?: (value: NonNullable<JobParams['loras']>) => void;
   sizeParams?: JobParams;
   onSizeParamsChange?: (patch: JobParams) => void;
   count?: number;
@@ -260,6 +263,7 @@ export function PromptInput({
   providers = [],
   providerAlias,
   model,
+  loras, onLorasChange,
   sizeParams = { size_mode: 'ratio', ratio: '1:1', resolution: '2K' },
   onSizeParamsChange,
   count = 1,
@@ -398,6 +402,8 @@ export function PromptInput({
   const selectedModel = isAgent ? undefined : models.find((item) => item.id === model);
   const { status: comfyStatus, recheck: recheckComfy } = useComfyStatus(isAgent || isAudio ? null : localComfyUrl(provider, selectedModel));
   const comfyStopped = comfyStatus === 'stopped';
+  const loraEditor = onLorasChange && (selectedModel?.protocol === 'modelscope-image' || selectedModel?.protocol === 'modelscope-video')
+    ? <LoraList value={loras} onChange={onLorasChange} /> : null;
   const workflowInputs = selectedModel?.workflow_inputs;
   const fixedWorkflowSeed = workflowInputs?.some(input => input.type === 'seed' && sizeParams.workflow_inputs?.[input.id] != null) ?? false;
   const noWorkflowPrompt = workflowInputs != null && !workflowInputs.some(input => input.type === 'prompt');
@@ -1610,6 +1616,7 @@ export function PromptInput({
               className="w-[320px] max-h-[70vh] overflow-y-auto rounded-xl border border-border bg-card p-3"
             >
                 <div className="space-y-4">
+                  {loraEditor}
                   <ImageSizeFields caps={caps} model={size.modelId} baseUrl={size.baseUrl} params={sizeParams} onPatch={patch => onSizeParamsChange?.(patch)} />
 
                   {caps.qualities && (
@@ -1694,6 +1701,7 @@ export function PromptInput({
           {isVideo && videoCaps && (
             <>
               <VideoControls
+                extraControls={loraEditor}
                 seed={videoSeed}
                 onClearSeed={onClearVideoSeed}
                 caps={videoCaps}

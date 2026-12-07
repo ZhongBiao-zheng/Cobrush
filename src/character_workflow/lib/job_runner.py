@@ -1065,7 +1065,7 @@ def _run_once(
             first_dims: tuple[int, int] | None = None
             selected_outputs = (
                 selected
-                if params.get("layer_decomposition") or _is_workflow_job(job)
+                if params.get("layer_decomposition") or _is_workflow_job(job) or params.get("provider_task_protocol") == "modelscope-image"
                 else selected[: max(1, int(params.get("n") or 1))]
             )
             with asset_output_lock(output_dir):

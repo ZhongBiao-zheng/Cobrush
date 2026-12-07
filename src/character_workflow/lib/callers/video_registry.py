@@ -83,10 +83,16 @@ def _agnes_render(**kwargs):
     return render_video(**kwargs)
 
 
+def _modelscope_render(**kwargs):
+    from .modelscope import render_video
+    return render_video(**kwargs)
+
+
 VIDEO_ADAPTERS: dict[str, VideoAdapter] = {
     "xai-video": VideoAdapter("xai-video", "xAI 视频", _xai_render),
     "minimax-video": VideoAdapter("minimax-video", "MiniMax H3 视频", _minimax_render),
     "agnes-video": VideoAdapter("agnes-video", "Agnes 视频", _agnes_render),
+    "modelscope-video": VideoAdapter("modelscope-video", "ModelScope 视频", _modelscope_render),
     "gemini-omni": VideoAdapter("gemini-omni", "Gemini Omni", _gemini_render),
     "jimeng_cli": VideoAdapter("jimeng_cli", "即梦 CLI", _jimeng_render),
     "seedance": VideoAdapter("seedance", "Seedance(火山 / Ark)", _seedance_render),
@@ -104,6 +110,9 @@ def resolve_protocol(provider: str, base_url: str | None, model: str) -> str | N
 
     规则与历史一一对应，故回填后命名 provider 行为逐字节不变。
     """
+    from .openai_compat import is_modelscope
+    if is_modelscope(base_url):
+        return "modelscope-video"
     m = (model or "").lower()
     if provider == "jimeng_cli":
         return "jimeng_cli"

@@ -327,6 +327,7 @@ export function estimateGenerationCost(request: GenerationCostRequest): number |
       return rate == null || seconds < 4 || seconds > 12 ? null : priced(rate * seconds * safeCount(request.count) * GENERATION_USD_TO_CNY);
     }
   }
+  if (request.model.protocol === 'modelscope-image' || request.model.protocol === 'modelscope-video') return null;
   if (hostname(request.provider.baseUrl) === 'generativelanguage.googleapis.com') {
     const { id, protocol } = request.model;
     if (request.kind === 'image' && protocol === 'gemini-interactions') {

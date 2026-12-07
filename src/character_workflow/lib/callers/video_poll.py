@@ -86,6 +86,7 @@ def poll_responses(
     max_elapsed_seconds: float | None = None,
     method: Literal["GET", "POST"] = "GET",
     json_body: dict | None = None,
+    retry_rate_limit: bool = True,
 ) -> Iterator[Any]:
     """按 poll_interval 节奏轮询 GET，逐次 yield「值得解读」的响应。
 
@@ -122,7 +123,8 @@ def poll_responses(
             if consecutive >= limit:
                 raise error_cls(_abandon_message(task_ref, consecutive, None)) from e
             continue
-        if is_transient_status(int(getattr(resp, "status_code", 0) or 0)):
+        status_code = int(getattr(resp, "status_code", 0) or 0)
+        if is_transient_status(status_code) and (status_code != 429 or retry_rate_limit):
             consecutive += 1
             if consecutive >= limit:
                 raise error_cls(_abandon_message(task_ref, consecutive, resp.status_code))

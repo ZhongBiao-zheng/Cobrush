@@ -111,6 +111,7 @@ import {
   isReversePromptJob,
 } from '@/components/canvas/CanvasNodeRunStatus';
 import { formatCanvasBytes, formatCanvasImageInfo } from '@/components/canvas/canvasMediaFormatting';
+import { LoraList } from '@/components/studio/LoraList';
 import { useGenerationEstimate } from '@/lib/useGenerationEstimate';
 import { localComfyUrl, useComfyStatus } from '@/lib/useComfyStatus';
 import { audioUnitPriceLabel, formatGenerationCost } from '@/lib/generationCost';
@@ -2540,6 +2541,10 @@ export function CanvasGenerationComposer({
     : null;
   const channelModelId = channel?.model.id ?? draft.model;
   const channelProtocol = channel?.model.protocol;
+  const loraEditor = channelProtocol === 'modelscope-image' || channelProtocol === 'modelscope-video'
+    ? <LoraList value={draft.params.loras} onChange={loras => updateDraftWithHistory(current => ({
+      ...current, params: { ...current.params, loras },
+    }))} /> : null;
   const imageCaps = draft.mode === 'image' && selectedModel
     ? selectionImageCaps(selectedKey, draft.model)
     : null;
@@ -2991,6 +2996,7 @@ export function CanvasGenerationComposer({
         )}
           {draft.mode === 'image' && imageCaps && (
           <CanvasImageSettings
+            extraControls={loraEditor}
             caps={imageCaps}
             workflowInputs={selectedModel?.workflow_inputs}
             model={channelModelId}
@@ -3017,6 +3023,7 @@ export function CanvasGenerationComposer({
         )}
           {draft.mode === 'video' && videoCaps && (
           <VideoControls
+            extraControls={loraEditor}
             seed={draft.params.seed}
             onClearSeed={() => updateDraftWithHistory(current => ({
               ...current, params: { ...current.params, seed: undefined },
@@ -3113,6 +3120,8 @@ export function CanvasGenerationComposer({
               ComfyUI 未启动
             </Button>
           </Hint>
+        ) : !running && channelProtocol?.startsWith('modelscope-') ? (
+          <span className="shrink-0 text-xs text-muted-foreground">免费额度</span>
         ) : !running && estimate != null ? (
           <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{estimate === 0 && draft.model?.startsWith('agnes-') ? '免费' : `约 ${formatGenerationCost(estimate)}`}</span>
         ) : !running && audioUnitPrice && (

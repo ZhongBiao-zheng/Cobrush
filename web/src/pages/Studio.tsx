@@ -347,6 +347,7 @@ function StudioFull() {
   const [providerAlias, setProviderAlias] = useState('');
   const [model, setModel] = useState('');
   // 尺寸、质量、张数都记住（与视频参数一致）：刷新后回到上次的选择。
+  const [loras, setLoras] = useState<NonNullable<JobParams['loras']>>([]);
   const [sizeParams, setSizeParams] = useState<JobParams>(draft?.sizeParams ?? saved.sizeParams ?? {});
   const [count, setCount] = useState(draft?.count ?? clampImageCount(saved.count ?? 1, 6));
   const [quality, setQuality] = useState<Quality>(draft?.quality ?? saved.quality ?? 'low');
@@ -1090,6 +1091,7 @@ function StudioFull() {
     const baseConfig: RoundConfig = {
       prompt, alias: effectiveAlias, provider: effectiveProvider, model: effectiveModel,
       modelName: selectedModel?.name ?? overrideConfig?.modelName,
+      ...(selectedModel?.protocol === "modelscope-image" ? { loras: overrideConfig ? overrideConfig.loras : loras } : {}),
       ratio: effectiveRatio, resolution: caps.showResolution ? effectiveResolution : undefined,
       size: effectiveSize, sizeMode: effectiveMode, n: effectiveCount, quality: effectiveQuality,
       referenceImages: overrideConfig && !overrideFiles ? overrideConfig.referenceImages : [],
@@ -1132,6 +1134,7 @@ function StudioFull() {
       provider: effectiveProvider,
       model: effectiveModel,
       modelName: selectedModel?.name ?? overrideConfig?.modelName,
+      ...(selectedModel?.protocol === "modelscope-image" ? { loras: overrideConfig ? overrideConfig.loras : loras } : {}),
       ratio: effectiveRatio,
       resolution: caps.showResolution ? effectiveResolution : undefined,
       size: effectiveSize,
@@ -1149,6 +1152,8 @@ function StudioFull() {
     // 控件隐藏的参数一律不写进 params（与视频侧同写法）：后端 openrouter_image 会把
     // params.resolution 原样当 API 参数发出去，在别的 key 上选过 4K 就会被带过来按 4K 计费。
     const jobParams: JobParams = {
+      ...(channel.key?.models.find(m => m.id === channel.modelId)?.protocol === "modelscope-image"
+        ? { loras: overrideConfig ? overrideConfig.loras : loras } : {}),
       ...(effectiveProvider === 'comfyui' ? { workflow_inputs: effectiveSizeParams.workflow_inputs } : {}),
       ...(caps.ratios.length || caps.showCustomSize || caps.showAutoSize ? { size_mode: effectiveMode } : {}),
       ...(effectiveSize ? { size: effectiveSize } : {}),
@@ -1296,6 +1301,7 @@ function StudioFull() {
     const baseConfig: RoundConfig = {
       prompt, kind: 'video', alias: effectiveAlias, provider: effectiveProvider, model: effectiveModel,
       modelName: selectedModel?.name ?? overrideConfig?.modelName,
+      ...(selectedModel?.protocol === "modelscope-video" ? { loras: overrideConfig ? overrideConfig.loras : loras } : {}),
       ratio: overrideConfig?.ratio ?? videoRatio, n: clampImageCount(overrideConfig?.n ?? videoCount),
       duration: overrideConfig?.duration ?? duration,
       videoSeed: overrideConfig ? overrideConfig.videoSeed : videoSeed,
@@ -1355,6 +1361,8 @@ function StudioFull() {
 
     // duration / ratio 仅在该族确有此参数时写入（happyhorse video-edit 随输入、i2v 比例随首帧）。
     const videoParams: JobParams = {
+      ...(channel.key?.models.find(m => m.id === channel.modelId)?.protocol === "modelscope-video"
+        ? { loras: overrideConfig ? overrideConfig.loras : loras } : {}),
       ...(baseConfig.videoSeed != null ? { seed: baseConfig.videoSeed } : {}),
       ...(effectiveCaps.durations.length > 0 ? { duration: effectiveDuration } : {}),
       ...(effectiveResolution ? { resolution: effectiveResolution } : {}),
@@ -1386,6 +1394,7 @@ function StudioFull() {
       provider: effectiveProvider,
       model: effectiveModel,
       modelName: selectedModel?.name ?? overrideConfig?.modelName,
+      ...(selectedModel?.protocol === "modelscope-video" ? { loras: overrideConfig ? overrideConfig.loras : loras } : {}),
       ratio: effectiveRatio,
       n: effectiveCount,
       duration: effectiveDuration,
@@ -1923,6 +1932,7 @@ function StudioFull() {
           providers={providers}
           providerAlias={providerAlias}
           model={model}
+          loras={loras} onLorasChange={setLoras}
           sizeParams={sizeParams}
           onSizeParamsChange={handleSizeParamsChange}
           count={count}
@@ -2257,6 +2267,7 @@ function StudioFull() {
   // 素材全部取回后再一次性替换编辑器快照（重新编辑 / 复刻共用）；取回失败时调用方不会走到这里，
   // 用户当前编辑内容原样保留。全能参考按实际取回的素材判：复刻时 config 的路径字段是空的。
   function applyRoundConfig(config: RoundConfig, refs: RoundReferenceFiles) {
+    setLoras(config.loras ?? []);
     const targetKind = config.kind ?? 'image';
     setVideoSeed(targetKind === 'video' ? config.videoSeed : undefined);
     const omni = isOmniVideoConfig(config.frameMode, {

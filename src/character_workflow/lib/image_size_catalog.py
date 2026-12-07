@@ -75,6 +75,8 @@ def image_size_options(provider: str, base_url: str | None, model: str) -> dict[
         return {"ratios": list(wan26_sizes()), "resolutions": ["1K"] if model == "wan2.6-t2i" else ["2K"]}
     if host == "apihub.agnes-ai.com" and model in {"agnes-image-2.5-flash", "agnes-image-2.1-flash", "agnes-image-2.0-flash"}:
         return agnes_image_options()
+    if host in {"api-inference.modelscope.cn", "api-inference.modelscope.ai"}:
+        return {"ratios": list(_CATALOG["common_ratios"]), "resolutions": ["1K"]}
     if host == "generativelanguage.googleapis.com" and (options := gemini_image_options(model)):
         return options
     nano = is_nano_image_size_model(model)

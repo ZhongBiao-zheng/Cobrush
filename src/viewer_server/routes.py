@@ -2078,6 +2078,8 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
     tag_categories: dict[str, str] = {}
     mj_entries: set[str] = set()
     mj_protocol = None
+    from character_workflow.lib.callers.openai_compat import is_modelscope
+    modelscope_direct = is_modelscope(base_url)
     from character_workflow.lib.callers.dashscope import REGIONAL_HOSTS, SPEECH_MODELS
     from character_workflow.lib.image_size_catalog import dashscope_image_spec
     host = urlsplit(base_url).hostname
@@ -2199,6 +2201,8 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
             protocol = "minimax-t2a" if native == "audio" else f"minimax-{native}"
         elif native and agnes_direct:
             protocol = "openai-chat" if native == "text" else f"agnes-{native}"
+        elif modelscope_direct and modality in {"image", "video", "text"}:
+            protocol = "openai-chat" if modality == "text" else f"modelscope-{modality}"
         elif native:
             protocol = "gemini-omni" if native == "video" else "gemini-interactions"
         inputs = ["text", "image"] if native else _model_input_modalities(item)

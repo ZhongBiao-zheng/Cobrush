@@ -286,6 +286,8 @@ def estimate_cost_cny(
             seconds = 5 if duration is None else duration
             return None if rate is None or not 4 <= seconds <= 12 else _priced(
                 rate * seconds * count * p["GENERATION_USD_TO_CNY"])
+    if proto in {"modelscope-image", "modelscope-video"}:
+        return None
     if host == "generativelanguage.googleapis.com":
         if kind == "image" and proto == "gemini-interactions":
             rate = p["GEMINI_IMAGE_USD"].get(model_id, {}).get(resolution or "1K")
