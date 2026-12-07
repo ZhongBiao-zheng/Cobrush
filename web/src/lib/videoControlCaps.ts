@@ -434,6 +434,11 @@ export function videoControlCaps(
       vipResolutions: spec?.vip_resolutions };
   }
   // 显式协议优先：custom 模型 id 不含族关键词也能定族；id 仍用于族内分代（seedance 2.0 vs 1.5pro 等）。
+  if (p === 'runninghub-app' || p === 'runninghub-workflow') return {
+    ...STANDARD_CAPS, known: true, modes: ['omni'], maxCount: 1, maxFrames: 0, maxRefImages: 100,
+    durations: [], ratios: [], resolutions: [], supportsReferenceVideo: false, supportsReferenceAudio: false,
+    supportsAudio: false, supportsWatermark: false,
+  };
   if (p === 'gemini-omni') return { ...STANDARD_CAPS, known: true, modes: ['firstlast', 'omni'], maxFrames: 2,
     maxRefImages: 6, durations: durationRange(3, 15), ratios: ['16:9', '9:16'], resolutions: ['360p', '720p', '1080p', '4k'] };
   if (p === 'seedance') return seedanceCaps(id);

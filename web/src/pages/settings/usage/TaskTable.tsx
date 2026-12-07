@@ -1,3 +1,4 @@
+import { runningHubCharge } from '@/lib/runninghub';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Link, useLocation, useSearch } from 'wouter';
@@ -121,7 +122,7 @@ export function TaskTable(filters: Filters) {
       <td className={`${cell} whitespace-nowrap`}>{tag('kind', ['image_edit', 'layer_split'].includes(task.kind) ? 'image' : task.kind,
         kindLabels[['image_edit', 'layer_split'].includes(task.kind) ? 'image' : task.kind] ?? task.kind, <KindBadge kind={task.kind} />)}</td>
       <td className={`${cell} whitespace-nowrap text-right tabular-nums ${slow ? warning : 'text-muted-foreground'}`}>{duration(task.duration_s)}</td>
-      <td className={`${cell} whitespace-nowrap text-right tabular-nums ${task.cost_cny === null && !('jimeng_credits' in task) ? warning : ''}`}>{'jimeng_credits' in task
+      <td className={`${cell} whitespace-nowrap text-right tabular-nums ${task.cost_cny === null && !('jimeng_credits' in task) ? warning : ''}`}>{runningHubCharge(task.runninghub_money, task.runninghub_coins) || ('jimeng_credits' in task
         ? (task.jimeng_credits == null ? null : `${task.jimeng_credits} 积分`)
         : task.cost_cny === null
         ? (scope !== 'team' && !gatewayAlias && task.alias && task.model
@@ -129,7 +130,7 @@ export function TaskTable(filters: Filters) {
           ? <Hint label="去补单价"><Link href={`/settings/providers/${encodeURIComponent(task.alias)}?model=${encodeURIComponent(task.model)}`}
             onClick={event => event.stopPropagation()} className={`${warning} underline decoration-dotted underline-offset-4`}>未计价</Link></Hint>
           : '未计价')
-        : formatGenerationCost(task.cost_cny)}</td>
+        : formatGenerationCost(task.cost_cny))}</td>
       <td className={`${cell} whitespace-nowrap`}>{statusCell(task)}</td>
     </tr>;
   }

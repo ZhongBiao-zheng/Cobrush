@@ -80,6 +80,8 @@ def mine_records(
         records.append({
             # 没有价格的成功任务记 None（未计价），不能当成免费；失败且无实际账单按 0 计。
             "id": job.job_id, "cost_cny": cost if cost is not None or job.status != "failed" else 0,
+            **{name: value for name in ("runninghub_money", "runninghub_coins")
+               if (value := getattr(job.params, name)) is not None},
             **({"jimeng_credits": job.params.jimeng_credits if job.status in {"done", "partial"} else None}
                if job.provider == "jimeng_cli" else {}),
             "at": job.submitted_at, "alias": job.alias, "status": job.status.value,

@@ -1149,7 +1149,7 @@ function StudioFull() {
     // 控件隐藏的参数一律不写进 params（与视频侧同写法）：后端 openrouter_image 会把
     // params.resolution 原样当 API 参数发出去，在别的 key 上选过 4K 就会被带过来按 4K 计费。
     const jobParams: JobParams = {
-      ...(effectiveProvider === 'comfyui' ? { workflow_inputs: effectiveSizeParams.workflow_inputs } : {}),
+      ...(selectedModel?.workflow_inputs != null ? { workflow_inputs: effectiveSizeParams.workflow_inputs } : {}),
       ...(caps.ratios.length || caps.showCustomSize || caps.showAutoSize ? { size_mode: effectiveMode } : {}),
       ...(effectiveSize ? { size: effectiveSize } : {}),
       ...(effectiveRatio ? { ratio: effectiveRatio } : {}),
@@ -1285,6 +1285,7 @@ function StudioFull() {
     const upload = (list: File[]) => list.length > 0 ? Promise.all(list.map(uploadReferenceImage)) : Promise.resolve([]);
     const baseConfig: RoundConfig = {
       prompt, kind: 'video', alias: effectiveAlias, provider: effectiveProvider, model: effectiveModel,
+      ...(selectedModel?.workflow_inputs != null ? { workflowInputs: overrideConfig ? overrideConfig.workflowInputs : sizeParams.workflow_inputs } : {}),
       modelName: selectedModel?.name ?? overrideConfig?.modelName,
       ratio: overrideConfig?.ratio ?? videoRatio, n: clampImageCount(overrideConfig?.n ?? videoCount),
       duration: overrideConfig?.duration ?? duration,
@@ -1345,6 +1346,7 @@ function StudioFull() {
 
     // duration / ratio 仅在该族确有此参数时写入（happyhorse video-edit 随输入、i2v 比例随首帧）。
     const videoParams: JobParams = {
+      ...(selectedModel?.workflow_inputs != null ? { workflow_inputs: overrideConfig ? overrideConfig.workflowInputs : sizeParams.workflow_inputs } : {}),
       ...(baseConfig.videoSeed != null ? { seed: baseConfig.videoSeed } : {}),
       ...(effectiveCaps.durations.length > 0 ? { duration: effectiveDuration } : {}),
       ...(effectiveResolution ? { resolution: effectiveResolution } : {}),

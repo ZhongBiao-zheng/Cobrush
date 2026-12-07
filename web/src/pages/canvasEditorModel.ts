@@ -1341,7 +1341,7 @@ function canvasImageModelIsRoutable(key: KeyView, model: KeyView['models'][numbe
   if (!['openai', 'midjourney', 'seedream', 'tokendance', 'custom'].includes(key.provider)) {
     return false;
   }
-  return model.protocol == null || ['openai', 'ark', 'gemini-interactions'].includes(model.protocol);
+  return model.protocol == null || ['openai', 'ark', 'gemini-interactions', 'runninghub-workflow', 'runninghub-app'].includes(model.protocol);
 }
 
 function canvasVideoModelIsRoutable(key: KeyView, model: KeyView['models'][number]) {
@@ -1361,7 +1361,7 @@ function canvasVideoModelIsRoutable(key: KeyView, model: KeyView['models'][numbe
     if (isViduVideoModel(id) && isTuziBaseUrl(key.base_url)) return 'vidu';
     return null;
   })();
-  if (!['seedance', 'kling', 'klingai', 'evolink', 'dashscope', 'openrouter', 'vidu', 'gemini-omni'].includes(String(protocol))) return false;
+  if (!['seedance', 'kling', 'klingai', 'evolink', 'dashscope', 'openrouter', 'vidu', 'gemini-omni', 'runninghub-workflow', 'runninghub-app'].includes(String(protocol))) return false;
   // Canvas Runner 明确拒绝 HappyHorse video-edit：它只收公网 URL，画布内容是本地版本。
   return protocol !== 'dashscope' || !model.id.toLowerCase().includes('video-edit');
 }

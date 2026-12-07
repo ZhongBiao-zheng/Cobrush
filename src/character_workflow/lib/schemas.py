@@ -3223,6 +3223,8 @@ class UsageRanking(BaseModel):
 
 
 class UsageTask(BaseModel):
+    runninghub_money: float | None = Field(default=None, exclude_if=lambda v: v is None)
+    runninghub_coins: float | None = Field(default=None, exclude_if=lambda v: v is None)
     id: str
     jimeng_credits: int | None = None
     cost_cny: float | None  # None = 未计价

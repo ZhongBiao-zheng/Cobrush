@@ -1,3 +1,4 @@
+import { isRunningHubMedia, runningHubBilling } from '@/lib/runninghub';
 import type { KeyView } from '@/api/keys';
 import { MAX_REF_IMAGES } from '@/components/studio/VideoReferenceAssets';
 import type { AudioCaps } from '@/lib/audioCaps';
@@ -54,6 +55,7 @@ export function studioEstimateLabel(input: {
 }): string | null {
   const { key, modelId, imageCaps, videoCaps } = input;
   if (!key || !modelId) return null;
+  if (isRunningHubMedia(key.models.find(model => model.id === modelId)?.protocol)) return runningHubBilling;
   if (input.kind === 'audio') {
     const selectedModel = key.models.find(item => item.id === modelId);
     const channel = selectedModel ? routeChannel(key, selectedModel) : null;

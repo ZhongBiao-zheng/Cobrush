@@ -16,6 +16,7 @@ import { isHttpUrl, testProviderConnection } from '@/lib/providerConnectionTest'
 import { IssueText } from '../KeyForm';
 import { toIssue, type FormIssue } from '../keyFormNaming';
 import type { ProviderPreset } from '../providerPresets';
+import { RunningHubConnection } from './RunningHub';
 import { verifyAndCreate, VerifyError } from './addProvider';
 
 const fieldGrid = 'grid grid-cols-1 items-start gap-x-4 gap-y-3 sm:grid-cols-[72px_minmax(0,1fr)]';
@@ -89,6 +90,9 @@ export function AddProviderForm({ preset, taken, onBack, onCreated }: Props) {
     }
   };
 
+  if (preset.id === 'runninghub' || preset.id === 'runninghub-cn') {
+    return <RunningHubConnection domestic={preset.id === 'runninghub-cn'} onBack={onBack} onCreated={onCreated} />;
+  }
   const label = custom ? '其他中转' : preset.label;
   const urlField = <>
     <Label htmlFor="add-provider-url" className={fieldLabel}>请求地址</Label>

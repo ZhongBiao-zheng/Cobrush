@@ -20,6 +20,7 @@ import { shakeOnError } from '@/lib/motion';
 import { formatClock } from '@/lib/providerStatus';
 import { useModelPickerMetrics, type ModelPickerChoice } from '@/lib/useModelPickerMetrics';
 import { useVideoRates, videoRateLabel, videoRateRows, type VideoRate } from '@/lib/videoRates';
+import { RunningHubWorkflows } from './RunningHub';
 import { ComfyWorkflows } from '../ComfyWorkflows';
 import { PROVIDER_PRESETS, providerPresetId } from '../providerPresets';
 import { ModelEditDialog, type ModelEditTarget } from './ModelEditDialog';
@@ -49,6 +50,9 @@ interface Props {
 /** 详情页模型区（SPEC B3）。ComfyUI 是工作流；网关、订阅、即梦 CLI 只读列出。 */
 export function ProviderModels(props: Props) {
   const { provider } = props;
+  if (['https://www.runninghub.ai', 'https://www.runninghub.cn'].includes((provider.base_url ?? '').replace(/\/$/, ''))) {
+    return <RunningHubWorkflows provider={provider} onChange={props.onModelsChange} />;
+  }
   if (provider.provider === 'comfyui') {
     return <section aria-label="工作流" className="space-y-3"><ComfyWorkflows alias={provider.alias} /></section>;
   }
@@ -239,6 +243,7 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
   };
 
   const saveModel = (model: KeyModel, previousId: string | null) => {
+    if (provider.base_url === 'https://llm.runninghub.ai/v1') model = { ...model, modality: 'text', protocol: 'openai-chat' };
     setEditOpen(false);
     void saver.commit(list => previousId !== null && list.some(item => item.id === previousId)
       ? list.map(item => item.id === previousId ? model : item) : [...list, model]);
@@ -318,7 +323,8 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
 
   const hidden = hiddenCount(remote, cache?.preview.excluded ?? 0, showUnsupported);
   const syncHint = cache ? `上次同步 ${formatClock(cache.at)} · 已隐藏 ${hidden} 个不支持的模型` : undefined;
-  const addTarget = (): ModelEditTarget => ({ model: null, manual: true, typeLocked: false,
+  const addTarget = (): ModelEditTarget => provider.base_url === 'https://llm.runninghub.ai/v1'
+    ? { model: null, manual: true, typeLocked: true, defaultModality: 'text' } : ({ model: null, manual: true, typeLocked: false,
     defaultModality: MODALITY_TABS.has(current) ? current as ModelModality : 'image' });
   const setOpen = (key: string, open: boolean) => setExpanded(previous => {
     const next = new Set(previous);
