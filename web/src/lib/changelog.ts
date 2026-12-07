@@ -32,6 +32,10 @@ export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = {
 
 /** 新版在前，最新日志必须覆盖插件当前版本。 */
 export const CHANGELOG: ChangelogEntry[] = [
+  { version: '5.154.1', date: '2026-12-07', headline: 'Tuzi 上 Seedream 出图更不容易超时，令牌额度用完时提示更准确', changes: [
+    { kind: 'fix', text: 'Tuzi 上的 Seedream 带多张参考图时出图较慢，等待时间从 5 分钟延长到 10 分钟，减少扣了费却没收到图的情况。' },
+    { kind: 'fix', text: '供应商令牌自身的额度用完时，改为提示到供应商后台调高令牌额度，不再误报余额不足、引导去充值。' },
+  ] },
   { version: '5.154.0', date: '2026-12-07', headline: '新增在线资产库，画布 Agent 支持排队发消息、配方复用与权限审批', changes: [
     { kind: 'feat', text: '资产面板可展开宽屏资产库：新增在线资产库，按角色、服装、姿势、音色浏览，能试听、缓存并收藏到我的资产；个人资产支持 ZIP 导入。' },
     { kind: 'feat', text: '画布 Agent 回复中也能继续发消息，消息按顺序排队，排队中的消息可以取出修改或删除。' },
