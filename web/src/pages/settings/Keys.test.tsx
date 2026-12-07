@@ -254,7 +254,7 @@ describe('KeyForm', () => {
     expect(screen.queryByText('自定义供应商可以创建多个配置，请用不同配置名称区分额度、用途或上游。')).not.toBeInTheDocument();
   });
 
-  it('creates a Volcengine provider with image and conversation models', async () => {
+  it('creates a Volcengine provider with image, video, audio and conversation models', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce({
       ok: true,
       json: async () => ({ alias: 'seedream' }),
@@ -274,7 +274,7 @@ describe('KeyForm', () => {
       base_url: 'https://ark.cn-beijing.volces.com/api/v3',
       access_key: 'ark-test',
       homepage_url: 'https://www.volcengine.com',
-      modalities: ['image', 'audio', 'llm'],
+      modalities: ['image', 'video', 'audio', 'llm'],
       notes: '',
     });
     expect(body.models).toContainEqual({
@@ -412,6 +412,7 @@ describe('KeyForm', () => {
     render(<KeyForm onCreated={() => {}} onCancel={() => {}} />);
     await chooseOption(screen.getByLabelText('供应商选择'), /^Volcengine Ark ·/);
     fireEvent.change(screen.getByLabelText('密钥'), { target: { value: 'ark-test' } });
+    fireEvent.click(screen.getByRole('button', { name: '删除模型 4' }));
     fireEvent.click(screen.getByRole('button', { name: '删除模型 3' }));
     fireEvent.click(screen.getByRole('button', { name: '删除模型 2' }));
     fireEvent.change(screen.getByLabelText('模型名称 1'), { target: { value: '图片 5.0 Lite' } });

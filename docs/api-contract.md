@@ -1773,3 +1773,5 @@ Job Runner 在首次提交前持久化 `params.provider_task_ids[0]` 与 `params
 `minimax-image` 发送文生图至 `/v1/images/generations`，显式关闭提示词增强。编辑至多使用 16 张参考图，发送至 `/v1/images/edits`，每张对应一个 `images[].image_url`。MiniMax 编辑始终增强提示词，Studio 和画布在提交前提示。两种请求都显式指定图片数量、比例、面积、JPEG 输出和 URL 返回，同步读取超时记为提交未确认。
 
 `minimax-video` 创建 `/v2/video_generation` 任务，将订单号保存到 Job，重启后用原号查询。图生视频用帧的宽高比；普通参考图最多 9 张，可指定输出比例。标准版 H3 支持 768P / 2K，Highspeed、Lite 和 Max 支持 480P / 768P。Max 为 5–15 秒，其余为 4–15 秒。Speech 2.8 HD / Turbo 共用已有的 `minimax-t2a`。
+
+豆包语音直连 `openspeech.bytedance.com` 时，`ark-tts` 使用 V3 单向 SSE，鉴权为 `X-Api-Key` 加 `X-Api-Resource-Id`。默认资源 ID 为 `seed-tts-2.0`，手动配置 `seed-tts-1.0` 时按 1.0 音色合成。结束码 `20000000` 后才写出 MP3。过长文本和音色权限／并发错误会回写任务记录。火山方舟视频预置使用 `doubao-seedance-2-0-260128` 和 `seedance` 协议。

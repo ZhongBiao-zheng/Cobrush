@@ -98,6 +98,10 @@ export const AUDIO_CAPS: Readonly<Record<string, AudioCaps>> = Object.fromEntrie
   }]),
 );
 
+const arkTts2Direct: AudioCaps = { ...AUDIO_CAPS['ark-tts'], customVoice: false };
+const arkTts1Direct: AudioCaps = { ...arkTts2Direct, voices: raw['ark-tts'].v1_voices,
+  defaultVoice: raw['ark-tts'].v1_voices[0].id };
+
 /** 任何协议的内置音色：换协议时它们不能被当成「自定义音色 ID」带过去。 */
 const BUILTIN_VOICES = new Set(Object.values(AUDIO_CAPS).flatMap(caps => caps.voices.map(voice => voice.id)));
 const OPENAI_SPEECH_ALIASES = new Set(['openai', 'openai-speech', 'tts', 'speech']);
@@ -125,6 +129,9 @@ export function audioCapsOf(
   protocol: string | null | undefined,
 ): AudioCaps | null {
   const resolved = audioProtocolOf(modelId, provider, protocol);
+  if (resolved === 'ark-tts' && provider === 'custom') {
+    return modelId === 'seed-tts-1.0' ? arkTts1Direct : arkTts2Direct;
+  }
   return resolved ? AUDIO_CAPS[resolved] : null;
 }
 
