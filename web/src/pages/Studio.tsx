@@ -68,6 +68,7 @@ import {
 import { clampImageCount, configForJob, isOmniVideoConfig } from './studioJobConfig';
 import { routeStudioMediaAsset } from './studioAssetRouting';
 import { recipeToDraft } from './studioRecipe';
+import { runningHubCharge } from '@/lib/runninghub';
 import { costLabel, referenceImageLimit, studioEstimateLabel } from './studioEstimate';
 import { creationAssetInputUrl, markCreationAssetUsed } from '@/api/creationAssets';
 import { listCanvasProjects } from '@/api/canvas';
@@ -1273,7 +1274,7 @@ function StudioFull() {
     // 槽位按 caps.maxFrames 截断：t2v(0) 不传任何帧、i2v(1) 只收首帧——防换模型后残留旧槽文件。
     const firstFrame = effectiveCaps.maxFrames >= 1 ? videoFrames.first : null;
     const lastFrame = effectiveCaps.maxFrames >= 2 ? videoFrames.last : null;
-    const frameFiles = videoMode === 'firstlast'
+    const frameFiles = selectedModel?.workflow_inputs == null && videoMode === 'firstlast'
       ? [firstFrame, lastFrame].filter((f): f is File => f !== null)
       : null;
     // 超出上限的参考留在输入里（置灰），只发前 N 张。
@@ -2522,6 +2523,7 @@ function studioJobsToRounds(jobs: Job[], keys: KeyView[] = [], order: 'desc' | '
           shareable: job.namespace === 'studio',
           generationCost: frozenGenerationCost(job),
           jimengCredits: job.params?.jimeng_credits,
+          runningHubCharge: runningHubCharge(job.params?.runninghub_money, job.params?.runninghub_coins) || undefined,
           config: configForJob(job, keys),
         }];
       }

@@ -553,6 +553,8 @@ def clone_job_for_retry(job_id: str) -> Job:
         "audio_tracks": None,
         "billed_duration_ms": None,
         "actual_cost_cny": None,
+        "runninghub_money": None,
+        "runninghub_coins": None,
         "warnings": None,
         # “再次生成”是明确的新订单，不能复用上一单的终态/过期任务 ID。
         "provider_task_protocol": None,

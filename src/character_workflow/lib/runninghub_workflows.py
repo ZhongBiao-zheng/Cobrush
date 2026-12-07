@@ -25,6 +25,8 @@ def member(key):
 
 
 def check_response(body, accepted=()):
+    if not isinstance(body, dict):
+        raise ValueError("RunningHub 响应格式无效")
     code = str(body.get("code", ""))
     if code not in {"0", "200", *accepted}:
         raise ValueError(ERRORS.get(code, f"RunningHub 请求失败（{code or '缺少状态码'}）"))
@@ -54,6 +56,8 @@ def app_graph(sample):
     rows = sample.get("nodeInfoList") if isinstance(sample, dict) else sample
     if not isinstance(rows, list) or len(rows) > 100:
         raise ValueError("请粘贴应用详情页的 nodeInfoList 数组")
+    if not rows:
+        return {"app": {"class_type": "AppInput", "inputs": {}}}
     graph = {}
     for row in rows:
         if not isinstance(row, dict):

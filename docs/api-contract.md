@@ -1335,6 +1335,13 @@ Tuzi GPT Image 2.5 与 2.6 系列在 Studio 与 Canvas 提供五档质量：低/
   按 16:9、1 秒、1 条、无参考视频估价，从 480p、720p、768p、1080p、2k、4k 中依次列出任一声档有价的分辨率，缺价的声档返回 null。
   默认选 720p，否则选最低有价档；默认档只有有声价时取有声价，`per_second_sound` 为 true。没有同步价时，手设价只列 720p，`silent` 为手设价，`sound` 为 null，`per_second_sound` 为 false。
 - 展示热度顺序由前端 `modelCatalog.ts` 管理，仅影响菜单及切换供应商的默认模型，不改变 `/api/models/order` 的路由优先级。Studio 的 Image/Video 标签滚动到同一列表内对应分段；Canvas 按节点模态展示供应商与模型两个控件。
+## RunningHub 工作流与 AI 应用
+
+- 本机会话通过 `POST /api/runninghub/connections` 添加站点。请求包含 `site`（global、cn）和可选的 `member_key`、`enterprise_key`。国际站至少一把，国内站只接受会员 Key。两个账号在同一次持锁写入中分别保存为 custom 供应商。企业 Key 通过 `https://llm.runninghub.ai/v1` 调用 openai-chat，对话模型 ID 由用户填写。
+- `POST /api/runninghub/{alias}/inspect` 接受 `kind`（workflow、app）和 `id`。工作流读取官方 API 图，AI 应用另传 `sample`（nodeInfoList 数组或包含该数组的对象）。返回 graph、候选输入和建议输入。两种来源均使用 WorkflowInput 声明。
+- `POST /api/runninghub/{alias}/models` 保存 id、kind、name、modality、graph 和 inputs。只保存模型及选中的输入映射。同一站点内再次导入相同 ID 会更新其映射。模型 ID 为 `runninghub-wf-<id>` 或 `runninghub-app-<id>`，输出类型为 image 或 video，协议为 runninghub-workflow 或 runninghub-app。
+- 每次执行一个上游任务，参考图按声明顺序上传，所有同类型产物按真实格式落盘。Job 的 provider_task_protocol 和 provider_task_ids 支持续查。服务端回写可选 runninghub_money 和 runninghub_coins，分别保留查询结果的 consumeMoney 和 consumeCoins，亦可在用量明细查看。目前官方查询文档没有注明 consumeMoney 的币种。
+
 ## ComfyUI 本机工作流（A 批，2026-11-02）
 
 - Provider 新增 `comfyui`：不需要密钥，base_url 默认 `http://127.0.0.1:8188`，

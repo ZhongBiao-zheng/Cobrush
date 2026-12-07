@@ -51,6 +51,9 @@ POST /api/provider-icons
 POST /api/provider-icons/fetch
 GET /api/subscriptions/chatgpt
 POST /api/subscriptions/chatgpt/test
+POST /api/runninghub/connections
+POST /api/runninghub/{alias}/inspect
+POST /api/runninghub/{alias}/models
 POST /api/comfyui/connection
 GET /api/comfyui/{alias}/workflows
 POST /api/comfyui/{alias}/inspect
@@ -374,6 +377,7 @@ LOCAL_MANAGEMENT = frozenset({
     "/api/subscriptions/chatgpt/test",
     "/api/jimeng-cli/quotes", "/api/jimeng-cli/quotes/{quote_id}/refresh", "/api/jimeng-cli/quotes/{quote_id}",
     "/api/jimeng-cli/status", "/api/jimeng-cli/login", "/api/jimeng-cli/models",
+    "/api/runninghub/connections", "/api/runninghub/{alias}/inspect", "/api/runninghub/{alias}/models",
     "/api/comfyui/connection", "/api/comfyui/{alias}/workflows",
     "/api/comfyui/{alias}/inspect", "/api/comfyui/{alias}/workflows/{identifier}",
     "/api/keys/models-preview", "/api/models/order", "/api/models/mode", "/api/folder-picker", "/api/onboarding/status", "/api/onboarding/data-root",

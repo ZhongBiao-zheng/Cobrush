@@ -112,6 +112,11 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
             ratios = resolutions = None
             if kind == "image":
                 ratios, resolutions = _image_dimensions(key, model)
+            if configured.protocol in {"runninghub-workflow", "runninghub-app"}:
+                limits = {"image": sum(i.type == "image" for i in configured.workflow_inputs or []),
+                          "video": 0, "audio": 0}
+                count = {"min": 1, "max": 1}
+                duration = price = quality = ratios = resolutions = None
             if configured.protocol == "gemini-interactions":
                 quality = None
             if configured.protocol == "gemini-omni":

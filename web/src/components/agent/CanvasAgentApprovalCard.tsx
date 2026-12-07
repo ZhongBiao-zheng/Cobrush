@@ -6,6 +6,7 @@ import { Label } from '@/components/ui/label';
 import { SwapLabel } from '@/components/ui/swap-label';
 import { RevealImage } from '@/components/ui/reveal-image';
 import { Hint } from '@/components/ui/tooltip';
+import { isRunningHubModel, runningHubBilling } from '@/lib/runninghub';
 import { formatGenerationCost } from '@/lib/generationCost';
 import { shakeOnError } from '@/lib/motion';
 import { cn } from '@/lib/utils';
@@ -86,7 +87,7 @@ function GenerationDetail({ item, unit, links }: { item: CanvasAgentBatchItem; u
     event.stopPropagation();
   };
   const facts = [item.model ?? '读不到生成配置', `${item.count} ${unit}`,
-    item.credits != null ? `将消耗 ${item.credits} 积分` : item.estimate_cny === null ? '未计价' : `预计 ${formatGenerationCost(item.estimate_cny)}`];
+    isRunningHubModel(item.model) ? runningHubBilling : item.credits != null ? `将消耗 ${item.credits} 积分` : item.estimate_cny === null ? '未计价' : `预计 ${formatGenerationCost(item.estimate_cny)}`];
   return <span className="flex min-w-0 flex-1 flex-col gap-1 break-words text-muted-foreground">
     {links ? <span>
       <Hint label="在画布上定位"><Button variant="link" size="sm" className="h-auto p-0 align-baseline text-xs font-medium text-foreground"

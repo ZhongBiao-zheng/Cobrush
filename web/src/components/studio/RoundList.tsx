@@ -136,6 +136,7 @@ export type RoundState = (
       completedAt?: string | null;
       imagePaths: string[];
       generationCost?: number;
+      runningHubCharge?: string;
       jimengCredits?: number | null;
       /** job.namespace === 'studio'：只有 Studio 自家出图能分享到团队库。 */
       shareable?: boolean;
@@ -206,6 +207,7 @@ function buildLightboxMeta(item: {
   submittedAt: string;
   completedAt?: string | null;
   generationCost?: number;
+  runningHubCharge?: string;
   jimengCredits?: number | null;
 }): LightboxMediaMeta {
   const { config, jobId, submittedAt, completedAt, generationCost } = item;
@@ -232,7 +234,7 @@ function buildLightboxMeta(item: {
     dimensions: sizeText,
     quality: config.quality ? (QUALITY_LABELS[config.quality] ?? config.quality) : undefined,
     duration: elapsedSec != null && Number.isFinite(elapsedSec) ? `${elapsedSec}s` : undefined,
-    cost: item.jimengCredits != null ? `${item.jimengCredits} 积分` : generationCost != null ? formatGenerationCost(generationCost) : undefined,
+    cost: item.runningHubCharge ?? (item.jimengCredits != null ? `${item.jimengCredits} 积分` : generationCost != null ? formatGenerationCost(generationCost) : undefined),
     createdAt: submittedAt ? formatBeijingTime(submittedAt) : undefined,
     tags: tags.length > 0 ? tags : undefined,
     references: refs.length > 0 ? refs.map(path => ({ src: refImageSrc(path, jobId), alt: '参考图' })) : undefined,
@@ -429,6 +431,7 @@ export function RoundList({
         submittedAt: round.submittedAt,
         completedAt: round.completedAt,
         generationCost: round.generationCost,
+        runningHubCharge: round.runningHubCharge,
         jimengCredits: round.jimengCredits,
         name: pathFileName(path) || `${round.jobId}-${index + 1}.png`,
       }))
@@ -1574,9 +1577,9 @@ function DoneBatch({
   // 两行分层：出图参数（模型/尺寸/比例/清晰度/张数）是主元信息；耗时 + 生成时间是运行信息，
   // 降到更小更淡的次行，别和参数挤在一行。
   // 日期由分组标题承担，这里只留时分。
-  const costLabel = round.config.provider === 'jimeng_cli'
+  const costLabel = round.runningHubCharge ?? (round.config.provider === 'jimeng_cli'
     ? (round.jimengCredits == null ? null : `${round.jimengCredits} 积分`)
-    : round.generationCost != null ? formatGenerationCost(round.generationCost) : '未计价';
+    : round.generationCost != null ? formatGenerationCost(round.generationCost) : '未计价');
   const runMeta = [
     elapsedSec != null ? `${elapsedSec}s` : undefined,
     round.completedAt ? formatBeijingTime(round.completedAt).slice(11) : undefined,
