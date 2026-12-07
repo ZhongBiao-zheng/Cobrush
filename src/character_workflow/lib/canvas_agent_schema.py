@@ -159,7 +159,7 @@ class RequestHostInput(StrictInput):
 class CurrentRevisionRunInput(CanvasProjectInput):
     """Internal submission using the draft read under the project lock."""
     surface_node_id: NodeId
-    requested_count: int = Field(default=1, ge=1, le=4)
+    requested_count: int = Field(default=1, ge=1, le=6)
 
 
 class RunInput(CurrentRevisionRunInput):

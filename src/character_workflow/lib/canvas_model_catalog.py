@@ -2,7 +2,7 @@
 from character_workflow.lib import keys
 from character_workflow.lib.audio_caps import audio_caps
 from character_workflow.lib.generation_pricing import estimate_submission
-from character_workflow.lib.image_size_catalog import image_size_options, is_tuzi_gpt25
+from character_workflow.lib.image_size_catalog import dashscope_image_spec, image_size_options, is_tuzi_gpt25
 from character_workflow.lib.canvas_tool_common import CanvasToolError
 
 
@@ -112,6 +112,9 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
             ratios = resolutions = None
             if kind == "image":
                 ratios, resolutions = _image_dimensions(key, model)
+            if configured.protocol == "dashscope-image" and (spec := dashscope_image_spec(model.id)):
+                limits["image"] = spec["refs"]
+                count["max"] = spec["count"]
             if configured.protocol == "gemini-interactions":
                 quality = None
             if configured.protocol == "gemini-omni":

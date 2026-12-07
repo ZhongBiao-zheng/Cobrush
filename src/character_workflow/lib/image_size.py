@@ -15,7 +15,7 @@ from character_workflow.lib.callers.openai_image import (
 )
 from character_workflow.lib.keys import KeySpec, ModelSpec, size_channel
 from character_workflow.lib.image_size_catalog import (
-    image_size_options, is_nano_image_size_model,
+    image_size_options, is_nano_image_size_model, wan26_sizes,
 )
 
 
@@ -200,6 +200,8 @@ def _default_resolution(options: dict[str, list[str]]) -> str:
 
 def ratio_pixel_size(ratio: str, resolution: str, model: str) -> str:
     """比例 + 档位 → 像素，浏览器 studioSizeFor 的服务端版本。"""
+    if model == "wan2.6-t2i":
+        return wan26_sizes().get(ratio, wan26_sizes()["1:1"])
     if image_family(model) == "seedream":
         max_pixels = _max_pixels_for_seedream(model)
         min_pixels = _min_pixels_for_seedream(model)

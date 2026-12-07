@@ -636,7 +636,7 @@ class CanvasTextDefaultParams(BaseModel):
 
 class CanvasImageDefaultParams(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    n: int | None = Field(default=None, ge=1, le=4)
+    n: int | None = Field(default=None, ge=1, le=6)
     ratio: CanvasSafeOption | None = None
     resolution: CanvasSafeOption | None = None
     size: str | None = Field(default=None, max_length=40, pattern=r"^[A-Za-z0-9_.:+-]*$")
@@ -2354,7 +2354,7 @@ class CanvasRunCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     surface_node_id: str = Field(min_length=1, max_length=120)
     expected_revision: int = Field(ge=0)
-    requested_count: int = Field(default=1, ge=1, le=4)
+    requested_count: int = Field(default=1, ge=1, le=6)
 
 
 class CanvasReversePromptCreate(BaseModel):

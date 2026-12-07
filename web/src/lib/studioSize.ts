@@ -5,6 +5,7 @@
  * （provider=custom/tokendance）下就掉进通用算法，界面显示 2048×1152、后端按像素下限改写成
  * 2560×1440 —— 静默改写。改成按族之后界面显示的就是真正会出的尺寸。
  */
+import catalog from '../../../src/character_workflow/image_size_catalog.json';
 import { imageFamily, normalizedModelId } from '@/lib/modelFamily';
 
 export type Resolution = '512' | '1K' | '1.5K' | '2K' | '3K' | '4K';
@@ -128,6 +129,11 @@ export function computeStudioPixelSize(
   resolution: Resolution,
   modelId?: string | null,
 ): { w: number; h: number } {
+  if (modelId === 'wan2.6-t2i') {
+    const sizes: Record<string, string> = catalog.wan26_sizes;
+    const [w, h] = (sizes[ratio] ?? sizes['1:1']).split('x').map(Number);
+    return { w, h };
+  }
   if (imageFamily(modelId) === 'seedream') {
     // 4K 够不着的模型（5.0 pro / 5.5）：2K 档撑满模型上限。标准 2K 表只用掉 pro 4194304/4624220 的额度，
     // 照搬等于白丢约 10% 像素 —— 既然 4K 够不着，最高档就该给到模型的天花板。

@@ -482,3 +482,9 @@ caller `callers/ark_speech.py`。
 - TokenDance `:save` 后缀变体（seedance-2.0:save 等）含义全站无说明。
 - 产物 URL 全员短命：seedance video_url 24h（任务 ID 7 天）、happyhorse task_id/video_url 24h——出片后立即落盘。
 - seedance 参考视频仅公网直链：base64 被上游显式拒（`reference_video must be provided as a web url`，2026-06-12 经 TokenDance 网关实测）；本地参考视频由 `oss_upload.py` 中转阿里云 OSS（私有桶 + presigned 24h GET，配置在 keys.json `oss` 字段，同日真实上传冒烟通过）；参考音频 base64 内联可用（同日实测任务进 running），单段 ≤15MB（`_video_payload_url` / `_audio_payload_url`）。
+
+### 阿里云百炼（北京、新加坡）
+
+北京使用 `dashscope.aliyuncs.com`，新加坡使用 `dashscope-intl.aliyuncs.com`，两地密钥各自配置。图片支持 Qwen Image 3.0 / 2.0（含 Pro）、万相 2.7 Image（含 Pro）、万相 2.6 T2I 和 Z-Image Turbo。万相 2.6 T2I 和 Z-Image 仅接受文本；Z-Image 每次 1 张。其余本批模型至多 3 张参考图。Qwen 协议上限为 6 张，万相为 4 张。
+
+默认语音 Qwen Audio 3.1 TTS Flash 可选择系统音色。CosyVoice 3.5 Flash / Plus 须填写对应模型已经创建的音色 ID。合成输出 MP3，采样率为 24 kHz。

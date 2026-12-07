@@ -77,7 +77,7 @@ export function configForJob(job: Job, keys: KeyView[] = []): RoundConfig {
     size: typeof p.size === 'string' ? p.size : undefined,
     // 非法 size_mode 当缺省处理，交给 imageSizeMode 按 size 推断。
     sizeMode: imageSizeMode({ ...p, size_mode: enumValue(p.size_mode, IMAGE_SIZE_MODES) }),
-    n: typeof p.n === 'number' ? clampImageCount(p.n) : undefined,
+    n: typeof p.n === 'number' ? clampImageCount(p.n, job.kind === 'image' ? 6 : 4) : undefined,
     quality: (p.quality === 'low' || p.quality === 'medium'
       || p.quality === 'high' || p.quality === 'xhigh' || p.quality === 'max' || p.quality === 'auto')
       ? p.quality
@@ -151,10 +151,10 @@ export function configForJob(job: Job, keys: KeyView[] = []): RoundConfig {
   };
 }
 
-export function clampImageCount(value: unknown): number {
+export function clampImageCount(value: unknown, max = 4): number {
   const parsed = typeof value === 'number' ? value : parseInt(String(value ?? 1), 10);
   if (!Number.isFinite(parsed)) return 1;
-  return Math.min(4, Math.max(1, Math.floor(parsed)));
+  return Math.min(max, Math.max(1, Math.floor(parsed)));
 }
 
 function enumValue<T extends string>(value: unknown, allowed: readonly T[]): T | undefined {

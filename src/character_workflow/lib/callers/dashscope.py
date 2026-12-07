@@ -7,6 +7,11 @@ from .. import keys
 from .task_submission import SubmissionUnconfirmed, submit_task
 
 
+SPEECH_MODELS = {"qwen-audio-3.1-tts-flash", "qwen-audio-3.1-tts-plus",
+                 "cosyvoice-v3.5-flash", "cosyvoice-v3.5-plus"}
+REGIONAL_HOSTS = {"dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com"}
+
+
 def api_root(base_url: str) -> str:
     parts = urlsplit(base_url)
     if (parts.scheme not in {"https", "http"} or not parts.hostname or parts.username

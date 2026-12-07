@@ -34,6 +34,10 @@ def dashscope_image_spec(model: str) -> dict:
     return _CATALOG["dashscope"].get(model, {})
 
 
+def image_count_limit(model_id: str, protocol: str | None) -> int:
+    return dashscope_image_spec(model_id).get("count", 4) if protocol == "dashscope-image" else 4
+
+
 def wan26_sizes() -> dict[str, str]:
     return _CATALOG["wan26_sizes"]
 
@@ -59,6 +63,8 @@ def image_size_options(provider: str, base_url: str | None, model: str) -> dict[
 
     host = (urlsplit(base_url or "").hostname or "").lower()
     normalized = model.lower().rsplit("/", 1)[-1].replace("_", "-").replace(".", "-")
+    if host in {"dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com"} and dashscope_image_spec(model):
+        return {"ratios": list(wan26_sizes()), "resolutions": ["1K"] if model == "wan2.6-t2i" else ["2K"]}
     if host == "generativelanguage.googleapis.com" and (options := gemini_image_options(model)):
         return options
     nano = is_nano_image_size_model(model)

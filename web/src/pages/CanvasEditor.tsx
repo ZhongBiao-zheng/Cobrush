@@ -97,7 +97,7 @@ import { getCanvasUiPreferences, saveCanvasUiPreferences } from '@/api/canvasUi'
 import { generationKeys, listKeys, modelModality, type KeyView } from '@/api/keys';
 import { loadTokenDancePrices } from '@/api/usage';
 import { listModelRoutes, type ModelRoute } from '@/api/models';
-import { providerForAlias, resolveChannel, withAutoProvider } from '@/lib/modelRoutes';
+import { providerForAlias, resolveChannel, selectionImageCaps, withAutoProvider } from '@/lib/modelRoutes';
 import { useCanvasGroupRuns } from '@/hooks/useCanvasGroupRuns';
 import { useCanvasJobSync } from '@/hooks/useCanvasJobSync';
 import { canvasEdgeTypes, fadeOutCanvasEdge } from '@/components/canvas/CanvasConnectionEdge';
@@ -4065,8 +4065,10 @@ function CanvasEditorInner({
       const draft = node ? generationDraftForNode(node) : null;
       if (!current || !node || !draft) throw new Error('当前节点没有可提交的生成设置');
       // 音乐一次可出两首（服务端按模型上限校验）；语音的参数里没有 n，仍是一条。
+      const selected = resolveChannel(keys, providerForAlias(providers, draft.alias), draft.model);
+      const imageMax = draft.mode === 'image' ? selectionImageCaps(selected.key, selected.modelId).maxCount : undefined;
       const requestedCount = draft.mode === 'text' || draft.mode === 'image'
-        ? Math.max(1, Math.min(4, Number(draft.params.n ?? 1)))
+        ? Math.max(1, Math.min(imageMax ?? 4, Number(draft.params.n ?? 1)))
         : draft.mode === 'audio'
           ? Math.max(1, Math.min(2, Number(draft.params.n ?? 1)))
           : 1;
@@ -4076,7 +4078,6 @@ function CanvasEditorInner({
       const revision = serverRevision.current;
       const submit = (quote?: string) => submitCanvasRun(projectId, nodeId, revision, requestedCount,
         ...(quote ? [quote] : []));
-      const selected = resolveChannel(keys, providerForAlias(providers, draft.alias), draft.model);
       const run = selected.key?.provider === 'jimeng_cli' ? await approveCredits([{
         project_id: projectId, surface_node_id: nodeId, expected_revision: revision, requested_count: requestedCount,
       }], ([id]) => stillWanted() ? submit(id) : Promise.resolve(null)) : await submit();

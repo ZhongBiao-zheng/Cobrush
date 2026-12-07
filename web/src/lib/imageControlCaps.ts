@@ -23,7 +23,7 @@ import {
   type ImageFamily,
 } from '@/lib/modelFamily';
 import { availableResolutions, type Resolution } from '@/lib/studioSize';
-import { imageSizeOptions, isNanoImageSizeModel } from './imageSizeCatalog';
+import { dashscopeImageSpec, imageSizeOptions, isNanoImageSizeModel } from './imageSizeCatalog';
 
 export type Quality = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'auto';
 export type Complexity = 'low' | 'medium' | 'high';
@@ -146,6 +146,12 @@ export function imageControlCaps(
   const normalized = normalizedModelId(modelId);
   let host = '';
   try { host = new URL(baseUrl ?? '').hostname.toLowerCase(); } catch { /* Unconfigured key. */ }
+  const dashscope = dashscopeImageSpec(modelId);
+  if (dashscope && ['dashscope.aliyuncs.com', 'dashscope-intl.aliyuncs.com'].includes(host)) return {
+    ...base, family, ratios: sizeOptions.ratios, resolutions: sizeOptions.resolutions, showResolution: false,
+    maxCount: dashscope.count, maxRefImages: dashscope.refs, showAutoSize: false,
+    qualities: null, complexities: null, gifOutput: false, transparentBackground: false,
+  };
   if (host === 'generativelanguage.googleapis.com' && isGeminiNativeImage(modelId)) return {
     ...base, family, ratios: sizeOptions.ratios, resolutions: sizeOptions.resolutions,
     showResolution: true, showAutoSize: false, sizeKind: 'ratio', maxRefImages: maxReferenceImages(modelId),

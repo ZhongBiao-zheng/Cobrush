@@ -1863,7 +1863,7 @@ function slotRowClass(collapsed: boolean, flash: boolean) {
 function CountOptions({ value, onSelect, max = 4 }: { value: number; max?: number; onSelect: (n: number) => void }) {
   return (
     <Segmented aria-label="数量" className="h-9 auto-cols-[36px] grid-flow-col">
-      {[1, 2, 3, 4].filter(item => item <= max).map((item) => (
+      {Array.from({ length: max }, (_, i) => i + 1).map((item) => (
         <SegmentedItem key={item} value={String(item)} selected={value === item} onSelect={() => onSelect(item)}
           className="font-medium tabular-nums">
           {item}

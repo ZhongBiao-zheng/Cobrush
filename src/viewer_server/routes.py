@@ -2078,7 +2078,11 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
     tag_categories: dict[str, str] = {}
     mj_entries: set[str] = set()
     mj_protocol = None
-    google_direct = urlsplit(base_url).hostname == "generativelanguage.googleapis.com"
+    from character_workflow.lib.callers.dashscope import REGIONAL_HOSTS, SPEECH_MODELS
+    from character_workflow.lib.image_size_catalog import dashscope_image_spec
+    host = urlsplit(base_url).hostname
+    google_direct = host == "generativelanguage.googleapis.com"
+    dashscope_direct = host in REGIONAL_HOSTS
     if anthropic_listing:
         # Anthropic 默认一页 20 条；带着密钥的请求不跟随重定向，不把密钥带到别的主机。
         rows = _fetch_model_rows(f"{anthropic.models_url(base_url)}?limit=1000",
@@ -2138,6 +2142,10 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
             continue
         native = _gemini_media_modality(mid) if google_direct else None
         category = ("video" if evolink_video else "image") if evolink else native or _classify_model(item)
+        ds_image = dashscope_image_spec(mid) if dashscope_direct else None
+        ds_audio = dashscope_direct and mid in SPEECH_MODELS
+        if ds_image or ds_audio:
+            category = "image" if ds_image else "audio"
         if category == "unknown":
             category = tag_categories.get(mid, category)
         # 明确不能生成内容的模型不入列表；include_all 是逃生舱：
@@ -2166,6 +2174,10 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
             protocol = _declared_unknown_protocol(item)
         if native:
             protocol = "gemini-omni" if native == "video" else "gemini-interactions"
+        inputs = ["text", "image"] if native else _model_input_modalities(item)
+        if ds_image or ds_audio:
+            protocol = "dashscope-image" if ds_image else "dashscope-tts"
+            inputs = ["text", "image"] if ds_image and ds_image["refs"] else ["text"]
         if protocol == keys.RETIRED_PROTOCOL:
             excluded += 1
             continue
@@ -2176,7 +2188,7 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
             # unknown 与 excluded 都要能被前端区分：前者是「需要你确认」，不是「其他垃圾」。
             "category": category,
             "protocol": protocol,
-            "input_modalities": ["text", "image"] if native else _model_input_modalities(item),
+            "input_modalities": inputs,
         })
     result = {"models": models, "total": total, "excluded": excluded}
     if detected is not None:
@@ -2647,8 +2659,10 @@ def _prepare_user_job(
         except ValueError as error:
             raise HTTPException(status_code=422, detail=str(error)) from error
         image_count = params.n if params.n is not None else 1
-        if image_count < 1 or image_count > 4:
-            raise HTTPException(status_code=422, detail="params.n must be between 1 and 4")
+        from character_workflow.lib.image_size_catalog import image_count_limit
+        maximum = image_count_limit(model_id, model_spec.protocol if model_spec else None)
+        if image_count < 1 or image_count > maximum:
+            raise HTTPException(status_code=422, detail=f"params.n must be between 1 and {maximum}")
         params.n = image_count
 
     from character_workflow.lib.library_subjects import expand
