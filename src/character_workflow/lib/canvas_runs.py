@@ -3964,7 +3964,7 @@ def reconcile_canvas_jobs(
     两遍：这里一遍，路由拼列表时又一遍。
     """
     from character_workflow.lib.canvas_image_edits import has_resumable_mj_task
-    from character_workflow.lib.jobs import has_resumable_gateway_task, has_resumable_music_task
+    from character_workflow.lib.jobs import has_resumable_gateway_task, has_resumable_music_task, has_resumable_xai_video
     reconciled: list[str] = []
     for job in (list_jobs() if jobs is None else jobs):
         if job.namespace != "canvas" or not job.canvas_project_id:
@@ -3994,7 +3994,7 @@ def reconcile_canvas_jobs(
                 _fail_pending_canvas_candidates(job.canvas_project_id, job.job_id,
                                                 "共享画布连接已中断，请回到画布重新生成")
             elif (has_resumable_comfyui_task(job) or has_resumable_jimeng_task(job) or has_resumable_mj_task(job) or has_resumable_gateway_task(job)
-                  or has_resumable_music_task(job)):
+                  or has_resumable_music_task(job) or has_resumable_xai_video(job)):
                 # Only resume a known order. The caller reuses its durable task ID.
                 reconciled.append(job.job_id)
                 continue

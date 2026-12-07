@@ -74,3 +74,86 @@ def test_xai_timeout_never_reposts(monkeypatch, tmp_path):
         with pytest.raises(SubmissionUnconfirmed):
             dispatch(alias="grok", model=IMAGE, prompt="draw", output_dir=tmp_path)
     assert len(calls) == 1
+
+
+VIDEO = "grok-imagine-video-1.5"
+
+
+def test_video_order_survives_restart(tmp_path, monkeypatch):
+    from character_workflow.lib import jobs, job_runner
+    from character_workflow.lib.callers import xai_media
+    from character_workflow.lib.schemas import JobKind, JobStatus
+    from tests.fake_http_vendor import MP4
+
+    class Interrupted(BaseException):
+        pass
+
+    def stop_before_poll(**kwargs):
+        raise Interrupted()
+
+    with FakeVendor() as api:
+        configure(api, VIDEO, "xai-video", "video")
+        api.on("POST", "/v1/videos/generations", {"request_id": "order-1"})
+        api.on("GET", "/v1/videos/order-1", (503, {}), {"status": "pending"},
+               {"status": "done", "video": {"url": api.url + "/movie"}})
+        api.on("GET", "/movie", MP4)
+        job = jobs.write_job(job_id="xai-1", character_id="grok", prompt="sea", model=VIDEO,
+                             alias="grok", params={}, kind=JobKind.VIDEO, status=JobStatus.PENDING)
+        poll = xai_media.poll_responses
+        monkeypatch.setattr(xai_media, "poll_responses", stop_before_poll)
+        with pytest.raises(Interrupted):
+            job_runner.run_job(job.job_id)
+        saved = jobs.read_job(job.job_id)
+        assert saved.params.provider_task_ids == ["order-1"]
+        assert saved.params.provider_task_protocol == "xai-video"
+        assert jobs.is_resumable_studio_job(saved)
+        def fast_poll(**kw):
+            return poll(**{**kw, "poll_interval": 0})
+        monkeypatch.setattr(xai_media, "poll_responses", fast_poll)
+        get = requests.get
+        def interrupted_get(url, **kw):
+            if not getattr(interrupted_get, "retried", False):
+                interrupted_get.retried = True
+                raise requests.ConnectionError("interrupted")
+            return get(url, **kw)
+        monkeypatch.setattr(requests, "get", interrupted_get)
+        done = job_runner.run_job(job.job_id)
+        assert done.status == JobStatus.DONE and Path(done.output_paths[0]).read_bytes() == MP4
+        [post] = api.calls("POST")
+        assert post.json() == {"model": VIDEO, "prompt": "sea", "duration": 8, "aspect_ratio": "16:9",
+                               "resolution": "480p", "generate_audio": True}
+        assert len(api.calls("GET", "/v1/videos/order-1")) == 3
+
+
+def test_video_firstlast_and_failed_response(tmp_path):
+    from character_workflow.lib.callers import dispatch_video
+    with FakeVendor() as api:
+        configure(api, VIDEO, "xai-video", "video")
+        api.on("POST", "/v1/videos/generations", {"request_id": "order-2"})
+        api.on("GET", "/v1/videos/order-2", {"status": "failed", "error": {"message": "test rejection"}})
+        refs = []
+        for color in ("red", "blue"):
+            path = tmp_path / f"{color}.png"
+            path.write_bytes(png_bytes(color))
+            refs.append(str(path))
+        with pytest.raises(ValueError, match="order-2.*test rejection"):
+            dispatch_video(prompt="sea", model=VIDEO, alias="grok", output_dir=tmp_path, poll_interval=0,
+                           params={"frame_mode": "firstlast", "reference_images": refs, "duration": 15,
+                                   "resolution": "1080p", "generate_audio": False})
+        post = api.calls("POST")[0].json()
+        assert post == {"model": VIDEO, "prompt": "sea", "duration": 15, "resolution": "1080p",
+                        "generate_audio": False, **{field: {"url": "data:image/png;base64," +
+                        base64.b64encode(Path(path).read_bytes()).decode()} for field, path in
+                        zip(("image", "last_frame"), refs, strict=True)}}
+
+
+@pytest.mark.parametrize("params", [{"resolution": "1080p"}, {"duration": 0}, {"duration": 16},
+                                    {"frame_mode": "last", "reference_images": ["a"]}])
+def test_classic_video_invalid_options_never_submit(tmp_path, params):
+    from character_workflow.lib.callers import dispatch_video
+    model = "grok-imagine-video"
+    with FakeVendor() as api:
+        configure(api, model, "xai-video", "video")
+        with pytest.raises(ValueError, match="xAI"):
+            dispatch_video(prompt="sea", model=model, alias="grok", output_dir=tmp_path, params=params)
+        assert not api.received
