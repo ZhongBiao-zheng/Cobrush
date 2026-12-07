@@ -35,9 +35,6 @@ export function ComfyWorkflows({ alias }: { alias: string }) {
     try { await task(); } catch (e) { setError(errorText(e)); }
     finally { setBusy(false); }
   };
-  const patch = (index: number, update: Partial<WorkflowInput>) => setDraft(current => current && ({
-    ...current, inputs: current.inputs.map((item, i) => i === index ? { ...item, ...update } : item),
-  }));
   const uploadFile = async (file: File) => {
     if (file.size > 5 * 1024 * 1024) throw new Error('工作流文件不能超过 5 MB');
     const graph = JSON.parse(await file.text());
@@ -82,11 +79,36 @@ export function ComfyWorkflows({ alias }: { alias: string }) {
             {!!inspection?.unmapped.length && <Label className="flex items-center gap-2 text-sm">
               <Checkbox checked={accepted} onCheckedChange={value => setAccepted(value === true)} />移除无法匹配的输入：{inspection.unmapped.join('、')}
             </Label>}
-            <div className="space-y-3">{draft.inputs.map((item, index) => <div key={item.id} className="space-y-2 rounded-lg border border-border p-3">
+            <WorkflowMappings inputs={draft.inputs} graph={draft.api_workflow} inspection={inspection}
+              onChange={inputs => setDraft({ ...draft, inputs })} />
+          </div>
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+          <div className="flex justify-end gap-2 border-t border-border pt-3">
+            <Button variant="ghost" disabled={busy} onClick={() => setDraft(null)}>取消</Button>
+            <Button disabled={busy || !draft.name.trim() || Boolean(inspection?.unmapped.length && !accepted)} onClick={() => void act(async () => {
+              await saveWorkflow(alias, draft); setDraft(null); await reload(); window.dispatchEvent(new Event(KEYS_CHANGED_EVENT));
+            })}><SwapLabel active={busy} on="保存中…" off="保存工作流" /></Button>
+          </div>
+        </>}
+      </DialogContent>
+    </Dialog>
+  </div>;
+}
+
+export function WorkflowMappings({ inputs, graph, inspection, onChange }: {
+  inputs: WorkflowInput[];
+  graph: ComfyWorkflow['api_workflow'];
+  inspection: WorkflowInspection | null;
+  onChange: (inputs: WorkflowInput[]) => void;
+}) {
+  const patch = (index: number, update: Partial<WorkflowInput>) =>
+    onChange(inputs.map((item, i) => i === index ? { ...item, ...update } : item));
+  return <>
+            <div className="space-y-3">{inputs.map((item, index) => <div key={item.id} className="space-y-2 rounded-lg border border-border p-3">
               <div className="flex items-center gap-3">
                 <div className="mr-auto flex min-w-0 items-center gap-2 text-xs"><span className="truncate">{item.label}</span>{item.label !== LABELS[TYPES.indexOf(item.type)] && <span className="shrink-0 text-muted-foreground">{LABELS[TYPES.indexOf(item.type)]}</span>}</div>
                 <Label className="flex items-center gap-2 text-xs"><Checkbox checked={item.required} onCheckedChange={value => patch(index, { required: value === true })} />必填</Label>
-                <Button variant="ghost" size="sm" onClick={() => setDraft({ ...draft, inputs: draft.inputs.filter((_, i) => i !== index) })}>删除输入</Button>
+                <Button variant="ghost" size="sm" onClick={() => onChange(inputs.filter((_, i) => i !== index))}>删除输入</Button>
               </div>
               <div className="grid grid-cols-2 items-end gap-3 sm:grid-cols-4">
                 <Label className="space-y-1 text-xs">类型<Select value={item.type} onValueChange={type => patch(index, { type: type as WorkflowInput['type'], default: null })}>
@@ -94,7 +116,7 @@ export function ComfyWorkflows({ alias }: { alias: string }) {
                 </Select></Label>
                 <Label className="space-y-1 text-xs">显示名<Input value={item.label} onChange={e => patch(index, { label: e.target.value })} /></Label>
                 <Label className="space-y-1 text-xs"><span className="flex min-w-0 items-center gap-2">节点 ID<Hint label={item.class_type}><span className="truncate font-mono text-muted-foreground">{item.class_type}</span></Hint></span><Input value={item.node_id} onChange={e => {
-                  const node = draft.api_workflow[e.target.value]; patch(index, { node_id: e.target.value, class_type: node?.class_type ?? '' });
+                  const node = graph[e.target.value]; patch(index, { node_id: e.target.value, class_type: node?.class_type ?? '' });
                 }} /></Label>
                 <Label className="space-y-1 text-xs">字段<Input value={item.field} onChange={e => patch(index, { field: e.target.value })} /></Label>
               </div>
@@ -111,20 +133,9 @@ export function ComfyWorkflows({ alias }: { alias: string }) {
             </div>)}</div>
             <Select value="" onValueChange={id => {
               const item = inspection?.candidates.find(candidate => candidate.id === id);
-              if (item) setDraft({ ...draft, inputs: [...draft.inputs, item] });
+              if (item) onChange([...inputs, item]);
             }}><SelectTrigger aria-label="添加工作流输入"><SelectValue placeholder="添加输入…" /></SelectTrigger>
-              <SelectContent>{inspection?.candidates.filter(candidate => !draft.inputs.some(item => item.node_id === candidate.node_id && item.field === candidate.field)).map(item => <SelectItem key={item.id} value={item.id}>#{item.node_id} {item.class_type} · {item.field}</SelectItem>)}</SelectContent>
+              <SelectContent>{inspection?.candidates.filter(candidate => !inputs.some(item => item.node_id === candidate.node_id && item.field === candidate.field)).map(item => <SelectItem key={item.id} value={item.id}>#{item.node_id} {item.class_type} · {item.field}</SelectItem>)}</SelectContent>
             </Select>
-          </div>
-          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-          <div className="flex justify-end gap-2 border-t border-border pt-3">
-            <Button variant="ghost" disabled={busy} onClick={() => setDraft(null)}>取消</Button>
-            <Button disabled={busy || !draft.name.trim() || Boolean(inspection?.unmapped.length && !accepted)} onClick={() => void act(async () => {
-              await saveWorkflow(alias, draft); setDraft(null); await reload(); window.dispatchEvent(new Event(KEYS_CHANGED_EVENT));
-            })}><SwapLabel active={busy} on="保存中…" off="保存工作流" /></Button>
-          </div>
-        </>}
-      </DialogContent>
-    </Dialog>
-  </div>;
+  </>;
 }

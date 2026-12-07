@@ -456,6 +456,11 @@ export function videoControlCaps(
     maxFrames: id.includes('t2v') ? 0 : 1, maxRefImages: 1,
     durations: id.includes('minimax') ? [3, 5, 10] : id.includes('ltx-2.3') ? [1, 2, 3, 4, 5, 10] : durationRange(1, 5),
     ratios: [], resolutions: ['768x1280', '1280x768'] };
+  if (p === 'runninghub-app' || p === 'runninghub-workflow') return {
+    ...STANDARD_CAPS, known: true, modes: ['omni'], maxCount: 1, maxFrames: 0, maxRefImages: 100,
+    durations: [], ratios: [], resolutions: [], supportsReferenceVideo: false, supportsReferenceAudio: false,
+    supportsAudio: false, supportsWatermark: false,
+  };
   if (p === 'gemini-omni') return { ...STANDARD_CAPS, known: true, modes: ['firstlast', 'omni'], maxFrames: 2,
     maxRefImages: 6, durations: durationRange(3, 15), ratios: ['16:9', '9:16'], resolutions: ['360p', '720p', '1080p', '4k'] };
   if (p === 'seedance') return seedanceCaps(id);

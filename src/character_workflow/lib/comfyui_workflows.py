@@ -67,7 +67,7 @@ def list_workflows(alias: str) -> list[Workflow]:
         return [_read(alias, model.id) for model in provider(alias).models]
 
 
-def validate_api(workflow: dict) -> None:
+def validate_graph(workflow: dict) -> None:
     if isinstance(workflow.get("nodes"), list) or isinstance(workflow.get("links"), list):
         raise ValueError("请在 ComfyUI 用 Export (API) 导出")
     if not workflow or len(workflow) > 2000 or any(
@@ -75,6 +75,10 @@ def validate_api(workflow: dict) -> None:
         or not isinstance(node.get("inputs"), dict) for node in workflow.values()
     ):
         raise ValueError("不是有效的 ComfyUI API 工作流")
+
+
+def validate_api(workflow: dict) -> None:
+    validate_graph(workflow)
     classes = [node["class_type"] for node in workflow.values()]
     if any(re.search(r"(save.*(video|audio)|video.*combine|videocombine|saveanimated)",
                      name, re.I) for name in classes):
@@ -87,6 +91,10 @@ def validate_api(workflow: dict) -> None:
 
 def validate_mappings(workflow: dict, inputs: list[WorkflowInput]) -> None:
     validate_api(workflow)
+    validate_input_mappings(workflow, inputs)
+
+
+def validate_input_mappings(workflow: dict, inputs: list[WorkflowInput]) -> None:
     seen_ids, seen_fields = set(), set()
     for item in inputs:
         node = workflow.get(item.node_id)
@@ -176,7 +184,22 @@ def _candidate(node_id: str, node: dict, field: str, value: Any):
 def inspect_workflow(alias: str, workflow: dict, previous_id: str | None = None) -> dict:
     validate_api(workflow)
     key = provider(alias)
-    candidates, suggested, warnings = [], [], []
+    warnings = []
+    info = {}
+    with ComfyUIClient(key.base_url) as client:
+        try:
+            for kind in dict.fromkeys(node["class_type"] for node in workflow.values()):
+                info.update(client.get("/object_info/" + quote(kind, safe="")))
+        except (ComfyUIUnavailableError, ValueError, OSError, requests.RequestException):
+            warnings.append("ComfyUI 未连接，未检查主机节点和模型文件")
+    previous = read_workflow(alias, previous_id).inputs if previous_id else None
+    return inspect_candidates(workflow, info, warnings, previous)
+
+
+def inspect_candidates(workflow: dict, info: dict, warnings: list[str],
+                       previous: list[WorkflowInput] | None = None) -> dict:
+    validate_graph(workflow)
+    candidates, suggested = [], []
     prompt_seen = False
     tagged = any(str(node.get("_meta", {}).get("title", "")).startswith("in:")
                  for node in workflow.values())
@@ -185,13 +208,6 @@ def inspect_workflow(alias: str, workflow: dict, previous_id: str | None = None)
     defaults = {"CLIPTextEncode": "text", "LoadImage": "image", "LoadImageMask": "image",
                 "KSampler": "seed", "KSamplerAdvanced": "noise_seed",
                 "LoraLoader": "strength_model"}
-    info = {}
-    with ComfyUIClient(key.base_url) as client:
-        try:
-            for kind in dict.fromkeys(node["class_type"] for node in workflow.values()):
-                info.update(client.get("/object_info/" + quote(kind, safe="")))
-        except (ComfyUIUnavailableError, ValueError, OSError, requests.RequestException):
-            warnings.append("ComfyUI 未连接，未检查主机节点和模型文件")
     for node_id, node in workflow.items():
         title = str(node.get("_meta", {}).get("title", ""))
         available = [(field, value) for field, value in node["inputs"].items()
@@ -239,10 +255,9 @@ def inspect_workflow(alias: str, workflow: dict, previous_id: str | None = None)
             if selected:
                 suggested.append(item)
     lost = []
-    if previous_id:
-        old = read_workflow(alias, previous_id)
+    if previous is not None:
         migrated = []
-        for item in old.inputs:
+        for item in previous:
             matches = [candidate for candidate in candidates if
                        (candidate.label, candidate.class_type, candidate.field)
                        == (item.label, item.class_type, item.field)]

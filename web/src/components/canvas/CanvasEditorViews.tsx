@@ -1,3 +1,5 @@
+import { isRunningHubMedia, runningHubBilling } from '@/lib/runninghub';
+import { WorkflowParameters } from '@/components/studio/WorkflowParameters';
 import { Popover, PopoverAnchor } from '@/components/ui/popover';
 import { CanvasSplitGridPopover } from './CanvasSplitGridPopover';
 import { AnnotationFullscreen } from './annotation/AnnotationFullscreen';
@@ -3021,7 +3023,10 @@ export function CanvasGenerationComposer({
             })}
           />
         )}
-          {draft.mode === 'video' && videoCaps && (
+          {draft.mode === 'video' && selectedModel?.workflow_inputs != null &&
+            <WorkflowParameters inputs={selectedModel.workflow_inputs} params={draft.params} onPatch={patch =>
+              updateDraftWithHistory(current => ({ ...current, params: { ...current.params, ...patch } }))} />}
+          {draft.mode === 'video' && videoCaps && selectedModel?.workflow_inputs == null && (
           <VideoControls
             extraControls={loraEditor}
             seed={draft.params.seed}
@@ -3122,6 +3127,8 @@ export function CanvasGenerationComposer({
           </Hint>
         ) : !running && channelProtocol?.startsWith('modelscope-') ? (
           <span className="shrink-0 text-xs text-muted-foreground">免费额度</span>
+        ) : !running && isRunningHubMedia(selectedModel?.protocol) ? (
+          <span className="text-xs text-muted-foreground">{runningHubBilling}</span>
         ) : !running && estimate != null ? (
           <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{estimate === 0 && draft.model?.startsWith('agnes-') ? '免费' : `约 ${formatGenerationCost(estimate)}`}</span>
         ) : !running && audioUnitPrice && (

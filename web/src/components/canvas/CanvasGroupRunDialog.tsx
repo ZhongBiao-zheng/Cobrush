@@ -2,6 +2,7 @@ import { Button } from '@/components/ui/button';
 import { SwapLabel } from '@/components/ui/swap-label';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import type { GroupPlan } from '@/api/canvasGroupRuns';
+import { isRunningHubModel, runningHubBilling } from '@/lib/runninghub';
 import { formatGenerationCost } from '@/lib/generationCost';
 
 /** 受控 open：调用方关闭时传 false、plan 沿用最后一份，退场动画带着原内容播完。 */
@@ -20,7 +21,7 @@ export function CanvasGroupRunDialog({ open = true, plan, busy, onClose, onStart
             <span className="tabular-nums text-muted-foreground">{index + 1}</span>
             <span className="break-words">{step.name}</span>
             <span className="break-all text-xs text-muted-foreground">{step.model}</span>
-            <span className={`text-right tabular-nums ${step.estimate_cny === null ? 'text-muted-foreground' : ''}`}>{step.jimeng_cli ? '即梦积分' : step.estimate_cny === null ? '未计价' : formatGenerationCost(step.estimate_cny)}</span>
+            <span className={`text-right tabular-nums ${step.estimate_cny === null ? 'text-muted-foreground' : ''}`}>{isRunningHubModel(step.model) ? runningHubBilling : step.jimeng_cli ? '即梦积分' : step.estimate_cny === null ? '未计价' : formatGenerationCost(step.estimate_cny)}</span>
           </div>)}
         </div>
         {plan.blocked.map(row => <Button key={row.node_id} variant="ghost" size="sm"

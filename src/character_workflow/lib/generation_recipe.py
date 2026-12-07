@@ -49,7 +49,7 @@ RECIPE_PARAM_EXCLUDE = frozenset({
     "reference_images", "reference_videos", "reference_audios", "mask_image", "markup_image",
     "mj_sref", "mj_cref", "mj_oref", "archived_from_path",
     # 费用
-    "estimated_cost_cny", "actual_cost_cny",
+    "estimated_cost_cny", "actual_cost_cny", "runninghub_money", "runninghub_coins",
     # 运行后回写
     "audio_tracks", "output_roles", "billed_duration_ms",
     "warnings", "requested_size", "actual_size", "provider_task_protocol",

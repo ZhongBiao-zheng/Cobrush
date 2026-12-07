@@ -371,7 +371,7 @@ export function StudioCompact() {
     const jobParams: JobParams = {
       ...(channel.key?.models.find(m => m.id === channel.modelId)?.protocol === "modelscope-image"
         ? { loras: overrideConfig ? overrideConfig.loras : loras } : {}),
-      ...(effectiveProvider === 'comfyui' ? { workflow_inputs: effectiveSizeParams.workflow_inputs } : {}),
+      ...(selectedKey?.models.find(item => item.id === effectiveModel)?.workflow_inputs != null ? { workflow_inputs: effectiveSizeParams.workflow_inputs } : {}),
       ...(caps.ratios.length || caps.showCustomSize || caps.showAutoSize ? { size_mode: effectiveMode } : {}),
       ...(effectiveSize ? { size: effectiveSize } : {}),
       ...(effectiveRatio ? { ratio: effectiveRatio } : {}),
@@ -450,7 +450,7 @@ export function StudioCompact() {
     let audPaths: string[];
     const firstFrame = effectiveCaps.maxFrames >= 1 ? videoFrames.first : null;
     const lastFrame = effectiveCaps.maxFrames >= 2 ? videoFrames.last : null;
-    const frameFiles = videoMode === 'firstlast'
+    const frameFiles = selectedModel?.workflow_inputs == null && videoMode === 'firstlast'
       ? [firstFrame, lastFrame].filter((f): f is File => f !== null)
       : null;
     try {
@@ -493,6 +493,7 @@ export function StudioCompact() {
     const videoParams: JobParams = {
       ...(channel.key?.models.find(m => m.id === channel.modelId)?.protocol === "modelscope-video"
         ? { loras: overrideConfig ? overrideConfig.loras : loras } : {}),
+      ...(selectedModel?.workflow_inputs != null ? { workflow_inputs: overrideConfig ? overrideConfig.workflowInputs : sizeParams.workflow_inputs } : {}),
       ...(effectiveCaps.durations.length > 0 ? { duration: effectiveDuration } : {}),
       ...(effectiveResolution ? { resolution: effectiveResolution } : {}),
       ...(effectiveCaps.ratios.length > 0 ? { ratio: effectiveRatio } : {}),

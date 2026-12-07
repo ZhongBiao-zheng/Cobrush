@@ -1698,7 +1698,8 @@ export function PromptInput({
           {workflowInputs != null && <WorkflowParameters inputs={workflowInputs} params={{ ...sizeParams, n: count }} menuDirection={menuDirection} onPatch={patch => { onSizeParamsChange?.(patch); if (patch.n != null) onCountChange?.(patch.n); }} />}
             </>
           )}
-          {isVideo && videoCaps && (
+          {isVideo && workflowInputs != null && <WorkflowParameters inputs={workflowInputs} params={sizeParams} menuDirection={menuDirection} onPatch={patch => onSizeParamsChange?.(patch)} />}
+          {isVideo && videoCaps && workflowInputs == null && (
             <>
               <VideoControls
                 extraControls={loraEditor}

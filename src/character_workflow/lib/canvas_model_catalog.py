@@ -142,6 +142,11 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
                 duration = {"min": 4, "max": 12}
                 ratios = list(VIDEO_RATIOS)
                 resolutions = ["720P", "1080P", "1K", "2K"] if model.id == "agnes-video-2.5" else ["720P"]
+            if configured.protocol in {"runninghub-workflow", "runninghub-app"}:
+                limits = {"image": sum(i.type == "image" for i in configured.workflow_inputs or []),
+                          "video": 0, "audio": 0}
+                count = {"min": 1, "max": 1}
+                duration = price = quality = ratios = resolutions = None
             if configured.protocol == "gemini-interactions":
                 quality = None
             if configured.protocol == "modelscope-image" and "image" not in configured.input_modalities and not any(

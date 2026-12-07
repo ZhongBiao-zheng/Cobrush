@@ -68,6 +68,7 @@ import {
 import { clampImageCount, configForJob, isOmniVideoConfig } from './studioJobConfig';
 import { routeStudioMediaAsset } from './studioAssetRouting';
 import { recipeToDraft } from './studioRecipe';
+import { runningHubCharge } from '@/lib/runninghub';
 import { costLabel, referenceImageLimit, studioEstimateLabel } from './studioEstimate';
 import { creationAssetInputUrl, markCreationAssetUsed } from '@/api/creationAssets';
 import { listCanvasProjects } from '@/api/canvas';
@@ -1154,7 +1155,7 @@ function StudioFull() {
     const jobParams: JobParams = {
       ...(channel.key?.models.find(m => m.id === channel.modelId)?.protocol === "modelscope-image"
         ? { loras: overrideConfig ? overrideConfig.loras : loras } : {}),
-      ...(effectiveProvider === 'comfyui' ? { workflow_inputs: effectiveSizeParams.workflow_inputs } : {}),
+      ...(selectedModel?.workflow_inputs != null ? { workflow_inputs: effectiveSizeParams.workflow_inputs } : {}),
       ...(caps.ratios.length || caps.showCustomSize || caps.showAutoSize ? { size_mode: effectiveMode } : {}),
       ...(effectiveSize ? { size: effectiveSize } : {}),
       ...(effectiveRatio ? { ratio: effectiveRatio } : {}),
@@ -1288,7 +1289,7 @@ function StudioFull() {
     // 槽位按 caps.maxFrames 截断：t2v(0) 不传任何帧、i2v(1) 只收首帧——防换模型后残留旧槽文件。
     const firstFrame = effectiveCaps.maxFrames >= 1 ? videoFrames.first : null;
     const lastFrame = effectiveCaps.maxFrames >= 2 ? videoFrames.last : null;
-    const frameFiles = videoMode === 'firstlast'
+    const frameFiles = selectedModel?.workflow_inputs == null && videoMode === 'firstlast'
       ? [firstFrame, lastFrame].filter((f): f is File => f !== null)
       : null;
     // 超出上限的参考留在输入里（置灰），只发前 N 张。
@@ -1300,6 +1301,7 @@ function StudioFull() {
     const upload = (list: File[]) => list.length > 0 ? Promise.all(list.map(uploadReferenceImage)) : Promise.resolve([]);
     const baseConfig: RoundConfig = {
       prompt, kind: 'video', alias: effectiveAlias, provider: effectiveProvider, model: effectiveModel,
+      ...(selectedModel?.workflow_inputs != null ? { workflowInputs: overrideConfig ? overrideConfig.workflowInputs : sizeParams.workflow_inputs } : {}),
       modelName: selectedModel?.name ?? overrideConfig?.modelName,
       ...(selectedModel?.protocol === "modelscope-video" ? { loras: overrideConfig ? overrideConfig.loras : loras } : {}),
       ratio: overrideConfig?.ratio ?? videoRatio, n: clampImageCount(overrideConfig?.n ?? videoCount),
@@ -1363,6 +1365,7 @@ function StudioFull() {
     const videoParams: JobParams = {
       ...(channel.key?.models.find(m => m.id === channel.modelId)?.protocol === "modelscope-video"
         ? { loras: overrideConfig ? overrideConfig.loras : loras } : {}),
+      ...(selectedModel?.workflow_inputs != null ? { workflow_inputs: overrideConfig ? overrideConfig.workflowInputs : sizeParams.workflow_inputs } : {}),
       ...(baseConfig.videoSeed != null ? { seed: baseConfig.videoSeed } : {}),
       ...(effectiveCaps.durations.length > 0 ? { duration: effectiveDuration } : {}),
       ...(effectiveResolution ? { resolution: effectiveResolution } : {}),
@@ -2541,6 +2544,7 @@ function studioJobsToRounds(jobs: Job[], keys: KeyView[] = [], order: 'desc' | '
           shareable: job.namespace === 'studio',
           generationCost: frozenGenerationCost(job),
           jimengCredits: job.params?.jimeng_credits,
+          runningHubCharge: runningHubCharge(job.params?.runninghub_money, job.params?.runninghub_coins) || undefined,
           config: configForJob(job, keys),
         }];
       }

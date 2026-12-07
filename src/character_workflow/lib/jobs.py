@@ -553,6 +553,8 @@ def clone_job_for_retry(job_id: str) -> Job:
         "audio_tracks": None,
         "billed_duration_ms": None,
         "actual_cost_cny": None,
+        "runninghub_money": None,
+        "runninghub_coins": None,
         "warnings": None,
         # “再次生成”是明确的新订单，不能复用上一单的终态/过期任务 ID。
         "provider_task_protocol": None,
@@ -710,6 +712,11 @@ def has_resumable_music_task(job: Job) -> bool:
     return bool(job.params.provider_task_protocol == "yinchao" and job.params.provider_task_ids)
 
 
+def has_resumable_runninghub_task(job: Job) -> bool:
+    return bool(job.params.provider_task_ids and job.params.provider_task_protocol in
+                {"runninghub-workflow", "runninghub-app"} and job.kind in {"image", "video"})
+
+
 def has_resumable_comfyui_task(job: Job) -> bool:
     state = job.params.comfyui_resume or {}
     return (job.provider == "comfyui" and bool(job.params.provider_task_ids)
@@ -722,7 +729,7 @@ def has_resumable_jimeng_task(job: Job) -> bool:
 
 
 def is_resumable_studio_job(job: Job) -> bool:
-    if has_resumable_comfyui_task(job) or has_resumable_jimeng_task(job) or has_resumable_xai_video(job) or has_resumable_minimax_video(job) or has_resumable_agnes_video(job) or has_resumable_modelscope_task(job):
+    if has_resumable_comfyui_task(job) or has_resumable_jimeng_task(job) or has_resumable_xai_video(job) or has_resumable_minimax_video(job) or has_resumable_agnes_video(job) or has_resumable_modelscope_task(job) or has_resumable_runninghub_task(job):
         return job.namespace == "studio" and job.status == JobStatus.PENDING
     if job.provider == "evolink":
         from .canvas_image_edits import has_resumable_mj_task

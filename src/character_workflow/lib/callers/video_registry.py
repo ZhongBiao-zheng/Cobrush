@@ -88,11 +88,18 @@ def _modelscope_render(**kwargs):
     return render_video(**kwargs)
 
 
+def _runninghub_render(**kwargs):
+    from .runninghub import render_video
+    return render_video(**kwargs)
+
+
 VIDEO_ADAPTERS: dict[str, VideoAdapter] = {
     "xai-video": VideoAdapter("xai-video", "xAI 视频", _xai_render),
     "minimax-video": VideoAdapter("minimax-video", "MiniMax H3 视频", _minimax_render),
     "agnes-video": VideoAdapter("agnes-video", "Agnes 视频", _agnes_render),
     "modelscope-video": VideoAdapter("modelscope-video", "ModelScope 视频", _modelscope_render),
+    "runninghub-workflow": VideoAdapter("runninghub-workflow", "RunningHub 工作流", _runninghub_render),
+    "runninghub-app": VideoAdapter("runninghub-app", "RunningHub AI 应用", _runninghub_render),
     "gemini-omni": VideoAdapter("gemini-omni", "Gemini Omni", _gemini_render),
     "jimeng_cli": VideoAdapter("jimeng_cli", "即梦 CLI", _jimeng_render),
     "seedance": VideoAdapter("seedance", "Seedance(火山 / Ark)", _seedance_render),
