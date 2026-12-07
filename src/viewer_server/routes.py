@@ -1922,7 +1922,14 @@ def _detect_listing(base_url: str, access_key: str, provider: str) -> tuple[list
     return _model_rows(body), family, detect.from_address(base_url) or detect.family_protocol(family)
 
 
-def _gemini_model_rows(rows: list) -> list[dict]:
+def _gemini_media_modality(model_id: str) -> str | None:
+    from character_workflow.lib.image_size_catalog import gemini_image_options
+    if gemini_image_options(model_id):
+        return "image"
+    return "video" if model_id == "gemini-omni-1.2-flash" else None
+
+
+def _gemini_model_rows(rows: list, *, native_media: bool = False) -> list[dict]:
     """Gemini 列表 `models[]{name, displayName, supportedGenerationMethods}` → 与 OpenAI 列表同形的条目。
 
     官方的 `name` 带 `models/` 前缀，New API 模拟的不带；New API 的 `supportedGenerationMethods` 是空数组，
@@ -1931,10 +1938,10 @@ def _gemini_model_rows(rows: list) -> list[dict]:
     for item in rows:
         if not isinstance(item, dict) or not item.get("name"):
             continue
-        methods = item.get("supportedGenerationMethods") or []
-        if methods and "generateContent" not in methods:
-            continue
         model_id = str(item["name"]).removeprefix("models/")
+        methods = item.get("supportedGenerationMethods") or []
+        if methods and "generateContent" not in methods and not (native_media and _gemini_media_modality(model_id)):
+            continue
         out.append({"id": model_id, "name": str(item.get("displayName") or model_id)})
     return out
 
@@ -2071,6 +2078,7 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
     tag_categories: dict[str, str] = {}
     mj_entries: set[str] = set()
     mj_protocol = None
+    google_direct = urlsplit(base_url).hostname == "generativelanguage.googleapis.com"
     if anthropic_listing:
         # Anthropic 默认一页 20 条；带着密钥的请求不跟随重定向，不把密钥带到别的主机。
         rows = _fetch_model_rows(f"{anthropic.models_url(base_url)}?limit=1000",
@@ -2079,7 +2087,7 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
         # Gemini 一页最多 1000 条（官方默认 50）；同样不跟随重定向。
         rows = _gemini_model_rows(_fetch_model_rows(
             f"{gemini.models_url(base_url)}?pageSize=1000", gemini.headers(access_key),
-            follow_redirects=False, rows_key="models"))
+            follow_redirects=False, rows_key="models"), native_media=google_direct)
     elif auto:
         rows, family, default = _detect_listing(base_url, access_key, preview_provider)
         anthropic_listing = family == "anthropic"
@@ -2128,7 +2136,8 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
         if evolink and mid != "mj-v8.2" and not evolink_video:
             excluded += 1
             continue
-        category = ("video" if evolink_video else "image") if evolink else _classify_model(item)
+        native = _gemini_media_modality(mid) if google_direct else None
+        category = ("video" if evolink_video else "image") if evolink else native or _classify_model(item)
         if category == "unknown":
             category = tag_categories.get(mid, category)
         # 明确不能生成内容的模型不入列表；include_all 是逃生舱：
@@ -2155,6 +2164,8 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
             protocol = _audio_protocol(item) or _ark_audio_protocol(base_url, mid)
         else:
             protocol = _declared_unknown_protocol(item)
+        if native:
+            protocol = "gemini-omni" if native == "video" else "gemini-interactions"
         if protocol == keys.RETIRED_PROTOCOL:
             excluded += 1
             continue
@@ -2165,7 +2176,7 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
             # unknown 与 excluded 都要能被前端区分：前者是「需要你确认」，不是「其他垃圾」。
             "category": category,
             "protocol": protocol,
-            "input_modalities": _model_input_modalities(item),
+            "input_modalities": ["text", "image"] if native else _model_input_modalities(item),
         })
     result = {"models": models, "total": total, "excluded": excluded}
     if detected is not None:

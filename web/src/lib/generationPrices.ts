@@ -7,6 +7,9 @@
  */
 import prices from '@pricing';
 
+export const GEMINI_IMAGE_USD: Record<string, Record<string, number>> = prices.GEMINI_IMAGE_USD;
+export const GEMINI_OMNI_1_2_USD_PER_SECOND: Record<string, number> = prices.GEMINI_OMNI_1_2_USD_PER_SECOND;
+
 // EvoLink MJ V8.2：美元 / 请求，2026-10-15 官方模型页核实；每次最多四张，不按 n 倍乘。
 // 人民币展示使用共享价表的估算汇率。
 export const EVOLINK_MIDJOURNEY_USD_PER_REQUEST = prices.EVOLINK_MIDJOURNEY_USD_PER_REQUEST;

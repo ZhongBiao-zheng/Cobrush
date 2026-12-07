@@ -10,6 +10,7 @@
  * - midjourney：垫图走 base64Array，上游未给明确上限，取保守 4。
  * - standard（未知族）：保守上限 4。
  */
+import catalog from '../../../src/character_workflow/image_size_catalog.json';
 import { imageFamily } from '@/lib/modelFamily';
 
 const FAMILY_LIMITS = {
@@ -21,5 +22,7 @@ const FAMILY_LIMITS = {
 } as const;
 
 export function maxReferenceImages(modelId?: string | null): number {
+  const limit = (catalog.gemini_reference_limits as Record<string, number>)[modelId ?? ''];
+  if (typeof limit === 'number') return limit;
   return FAMILY_LIMITS[imageFamily(modelId)];
 }

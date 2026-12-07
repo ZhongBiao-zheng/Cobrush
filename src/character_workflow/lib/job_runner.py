@@ -1026,24 +1026,31 @@ def _run_once(
                         raise ComfyUIUnavailableError(execution_started=True)
                     render = comfyui.render
                     workflow_kwargs["resume_prompt_ids"] = job.params.provider_task_ids
-            paths = render(
-                job_id=job.job_id,
-                prompt=_with_reference_numbering(job.prompt, params),
-                model=job.model,
-                alias=job.alias,
-                output_dir=Path(tmp),
-                n=params.get("n") or 1,
-                size=params.get("size"),
-                params=params,
-                # 异步图片协议（MJ / Tuzi）在 submit 与下载时回写真实卡点；同步 caller
-                # 收下即忽略（都吃 **kwargs）。
-                on_phase=on_phase,
-                on_params_changed=on_params_changed,
-                on_cost_usd=_actual_cost_recorder(job.job_id, params),
-                should_cancel=should_cancel,
-                **workflow_kwargs, **_gateway_kwargs(job),
-                **({"gateway_should_stop": studio_stop} if studio_stop and job.provider == "atelier" else {}),
-            )
+            from character_workflow.lib.callers.image_registry import PartialImageBatch
+            partial_batch = False
+            try:
+                paths = render(
+                    job_id=job.job_id,
+                    prompt=_with_reference_numbering(job.prompt, params),
+                    model=job.model,
+                    alias=job.alias,
+                    output_dir=Path(tmp),
+                    n=params.get("n") or 1,
+                    size=params.get("size"),
+                    params=params,
+                    # 异步图片协议（MJ / Tuzi）在 submit 与下载时回写真实卡点；同步 caller
+                    # 收下即忽略（都吃 **kwargs）。
+                    on_phase=on_phase,
+                    on_params_changed=on_params_changed,
+                    on_cost_usd=_actual_cost_recorder(job.job_id, params),
+                    should_cancel=should_cancel,
+                    **workflow_kwargs, **_gateway_kwargs(job),
+                    **({"gateway_should_stop": studio_stop} if studio_stop and job.provider == "atelier" else {}),
+                )
+            except PartialImageBatch as exc:
+                paths = exc.paths
+                partial_batch = True
+                params["warnings"] = [*(params.get("warnings") or []), str(exc)]
             resumed_ids = workflow_kwargs.get("resume_prompt_ids")
             partial_workflow = bool(resumed_ids and len(resumed_ids) < (job.params.n or 1))
             if partial_workflow:
@@ -1087,7 +1094,7 @@ def _run_once(
             if defer_terminal:
                 persisted_paths = list(dict.fromkeys([*job.output_paths, *output_paths]))
             _mark_member_healthy(job)
-            terminal = JobStatus.PARTIAL if partial_workflow else JobStatus.DONE
+            terminal = JobStatus.PARTIAL if partial_workflow or partial_batch else JobStatus.DONE
             return update_job_status(
                 job.job_id,
                 status=JobStatus.PENDING if defer_terminal else terminal,

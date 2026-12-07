@@ -1,4 +1,6 @@
 [
+  {"request":{"kind":"image","model_id":"gemini-3.1-flash-image","protocol":"gemini-interactions","resolution":"512","duration":10,"n":2,"provider":"custom","base_url":"https://generativelanguage.googleapis.com/v1beta/openai"},"expected":0.63},
+  {"request":{"kind":"video","model_id":"gemini-omni-1.2-flash","protocol":"gemini-omni","resolution":"1080p","duration":10,"n":2,"provider":"custom","base_url":"https://generativelanguage.googleapis.com/v1beta/openai"},"expected":14.56},
   {
     "request": {
       "kind": "image",

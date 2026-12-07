@@ -173,11 +173,14 @@ describe('六家对话模型预置', () => {
   ])('按域名识别 %s → %s，预置地址也落在这个域名上', (url, id) => {
     expect(providerPresetId({ provider: 'custom', base_url: url })).toBe(id);
     expect(providerPresetId({ provider: 'custom', base_url: byId(id).defaultBaseUrl })).toBe(id);
-    expect(byId(id)).toMatchObject({ value: 'custom', modalities: ['llm'] });
+    expect(byId(id)).toMatchObject({ value: 'custom', modalities: id === 'gemini' ? ['llm', 'image', 'video'] : ['llm'] });
   });
 
-  it('能拉模型列表的五家不带默认模型；通义只带 qwen-plus', () => {
-    for (const id of ['gemini', 'deepseek', 'kimi', 'zhipu', 'siliconflow']) expect(byId(id).defaultModels).toEqual([]);
+  it('对话预置保留原默认模型，Gemini 带官方媒体模型', () => {
+    expect(byId('gemini').defaultModels.map(model => [model.id, model.protocol])).toEqual([
+      ['gemini-3.1-flash-image', 'gemini-interactions'], ['gemini-3-pro-image', 'gemini-interactions'],
+      ['gemini-nano-banana-2.1', 'gemini-interactions'], ['gemini-omni-1.2-flash', 'gemini-omni']]);
+    for (const id of ['deepseek', 'kimi', 'zhipu', 'siliconflow']) expect(byId(id).defaultModels).toEqual([]);
     expect(byId('qwen').defaultModels.map(model => [model.id, model.modality, model.protocol])).toEqual([
       ['qwen-plus', 'text', 'openai-chat']]);
   });

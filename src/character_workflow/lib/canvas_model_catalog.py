@@ -112,6 +112,12 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
             ratios = resolutions = None
             if kind == "image":
                 ratios, resolutions = _image_dimensions(key, model)
+            if configured.protocol == "gemini-interactions":
+                quality = None
+            if configured.protocol == "gemini-omni":
+                limits.update(image=6)
+                duration = {"min": 3, "max": 15}
+                ratios, resolutions = ["16:9", "9:16"], ["360p", "720p", "1080p", "4k"]
             if key.provider == "jimeng_cli":
                 from .jimeng_model_caps import caps_for
                 caps = caps_for(key.alias, model.id, kind)

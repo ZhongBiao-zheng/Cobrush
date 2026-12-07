@@ -11,6 +11,8 @@
     "改任一端的实现前先改这张表，两端测试会同时把你挡住。"
   ],
   "cases": [
+    {"why": "Gemini 官方图片模型", "model": "gemini-3.1-flash-image", "provider": "custom",
+     "family": "nano-banana", "max_reference_images": 14, "supports_quality": true, "min_pixels": null, "max_pixels": null},
     {
       "why": "OpenAI 直连的 gpt-image",
       "model": "gpt-image-2", "provider": "openai",

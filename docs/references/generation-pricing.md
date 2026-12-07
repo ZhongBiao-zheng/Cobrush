@@ -1,5 +1,7 @@
 # 生成价格清单维护
 
+Google 官方 Interactions 按标准档输出估价，图片按型号、分辨率与张数，Omni 1.2 按分辨率与输出秒数。估价使用共享美元汇率，不含输入、思考或工具调用费用。[Google 官方价目表](https://aistudio.google.com/docs/pricing)
+
 ## 火山方舟 Seed Audio 1.5（2026-12-04，待计费实测）
 
 来源：[方舟模型价格 · 音频生成模型](https://ark.volcengine.com/region:cn-beijing/docs/model-pricing.md)。`doubao-seed-audio-1-5`（含六位日期后缀）在官方入口按分钟计费：无视频生成 ¥1.00、有视频参考生成 ¥6.00、视频翻配 ¥4.00、音频分轨 ¥0.35。实付按 `单价 × usage.duration_ms / 60000`；分轨返回的是所有音轨合计毫秒数，不再乘音轨数。倍速不影响计费时长。提交前没有总价；不把菜单的每分钟单价当作任务总价，不套用于第三方主机。

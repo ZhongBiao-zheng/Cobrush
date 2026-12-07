@@ -20,6 +20,10 @@ export function imageSizeOptions(model?: string | null, provider?: string | null
   }
   let host = '';
   try { host = new URL(baseUrl ?? '').hostname.toLowerCase(); } catch { /* Unconfigured channel. */ }
+  if (host === 'generativelanguage.googleapis.com') {
+    const native = (catalog.gemini_native as Record<string, ImageSizeOptions>)[model ?? ''];
+    if (native) return native;
+  }
   const hk = host === 'openai-hk.com' || host.endsWith('.openai-hk.com');
   return { ratios: hk && isNanoImageSizeModel(model) ? catalog.hk_nano_ratios : catalog.common_ratios, resolutions: [] };
 }

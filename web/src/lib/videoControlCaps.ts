@@ -61,6 +61,11 @@ export interface VideoControlCaps {
 // 全能参考 2.0 系=图≤9+视频≤3+音频≤3、2.5=图≤30+视频≤10+音频≤10；音画同生仅 2.x/1.5pro。
 const SEEDANCE_RATIOS = ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9', 'adaptive'];
 
+export function videoFrameDurationError(protocol: string | null | undefined, bothFrames: boolean, duration: number) {
+  return protocol === 'gemini-omni' && bothFrames && duration > 10
+    ? 'Omni 首尾帧视频时长应为 3 至 10 秒' : null;
+}
+
 function durationRange(min: number, max: number): number[] {
   return Array.from({ length: max - min + 1 }, (_, i) => min + i);
 }
@@ -429,6 +434,8 @@ export function videoControlCaps(
       vipResolutions: spec?.vip_resolutions };
   }
   // 显式协议优先：custom 模型 id 不含族关键词也能定族；id 仍用于族内分代（seedance 2.0 vs 1.5pro 等）。
+  if (p === 'gemini-omni') return { ...STANDARD_CAPS, known: true, modes: ['firstlast', 'omni'], maxFrames: 2,
+    maxRefImages: 6, durations: durationRange(3, 15), ratios: ['16:9', '9:16'], resolutions: ['360p', '720p', '1080p', '4k'] };
   if (p === 'seedance') return seedanceCaps(id);
   if (p === 'dashscope') return happyhorseCaps(id);
   if (p === 'kling') return klingCaps(id);

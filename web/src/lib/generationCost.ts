@@ -8,6 +8,8 @@ import {
   ARK_SEEDREAM_YUAN_PER_IMAGE,
   EVOLINK_MIDJOURNEY_USD_PER_REQUEST,
   GENERATION_USD_TO_CNY,
+  GEMINI_IMAGE_USD,
+  GEMINI_OMNI_1_2_USD_PER_SECOND,
   HAPPYHORSE_1_0_YUAN_PER_SECOND,
   HAPPYHORSE_1_1_YUAN_PER_SECOND,
   JIMENG_SMART_UPSCALE_YUAN_PER_IMAGE,
@@ -297,6 +299,18 @@ function estimateDashScopeVideo(request: GenerationCostRequest): number | null {
 export function estimateGenerationCost(request: GenerationCostRequest): number | null {
   if (!request.model?.id || !request.provider || request.provider.provider === 'jimeng_cli') return null;
 
+  if (hostname(request.provider.baseUrl) === 'generativelanguage.googleapis.com') {
+    const { id, protocol } = request.model;
+    if (request.kind === 'image' && protocol === 'gemini-interactions') {
+      const rate = GEMINI_IMAGE_USD[id]?.[request.resolution ?? '1K'];
+      return rate == null ? null : priced(rate * GENERATION_USD_TO_CNY * safeCount(request.count));
+    }
+    if (request.kind === 'video' && protocol === 'gemini-omni' && id === 'gemini-omni-1.2-flash') {
+      const rate = GEMINI_OMNI_1_2_USD_PER_SECOND[(request.resolution ?? '720p').toLowerCase()];
+      const seconds = request.duration ?? 10;
+      return rate == null || seconds <= 0 ? null : priced(rate * seconds * GENERATION_USD_TO_CNY * safeCount(request.count));
+    }
+  }
   if (request.kind === 'audio') {
     return normalize(request.provider.provider) === 'tokendance' ? estimateTokenDanceSpeech(request) : null;
   }

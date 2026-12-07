@@ -30,6 +30,14 @@ def is_tuzi_gpt25(base_url: str | None, model: str) -> bool:
     )
 
 
+def gemini_reference_limit(model: str) -> int | None:
+    return _CATALOG["gemini_reference_limits"].get(model)
+
+
+def gemini_image_options(model: str) -> dict[str, list[str]]:
+    return _CATALOG["gemini_native"].get(model, {})
+
+
 def image_size_options(provider: str, base_url: str | None, model: str) -> dict[str, list[str]]:
     # Subscription sizes are unverified. ComfyUI dimensions come from workflow inputs.
     if provider in {"chatgpt", "comfyui"}:
@@ -43,6 +51,8 @@ def image_size_options(provider: str, base_url: str | None, model: str) -> dict[
 
     host = (urlsplit(base_url or "").hostname or "").lower()
     normalized = model.lower().rsplit("/", 1)[-1].replace("_", "-").replace(".", "-")
+    if host == "generativelanguage.googleapis.com" and (options := gemini_image_options(model)):
+        return options
     nano = is_nano_image_size_model(model)
     ratios = _CATALOG["common_ratios"]
     if nano and (host == "openai-hk.com" or host.endswith(".openai-hk.com")):
