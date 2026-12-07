@@ -24,7 +24,7 @@ from character_workflow.lib.atomic_io import atomic_write_json
 SYNC_INTERVAL_SECONDS = 6 * 3600
 _PATH = "src/character_workflow/data/announcements.json"
 REMOTE_URLS = (
-    f"https://cnb.cool/ZhongBiao-zheng/game-atelier/-/git/raw/main/{_PATH}",
+    f"https://cnb.cool/ZhongBiao-zheng/Cobrush/-/git/raw/main/{_PATH}",
     f"https://raw.githubusercontent.com/ZhongBiao-zheng/Cobrush/main/{_PATH}",
 )
 _TIMEOUT = 15

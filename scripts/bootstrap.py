@@ -338,7 +338,7 @@ def _venv_is_current(data_root: Path) -> bool:
 
 # ---------- 版本更新检查 ----------
 # CNB 的 tag 只由通过发布门禁的镜像作业推送；GitHub 只读正式 Release。
-CNB_URL = "https://cnb.cool/ZhongBiao-zheng/game-atelier.git"
+CNB_URL = "https://cnb.cool/ZhongBiao-zheng/Cobrush.git"
 GITHUB_URL = "https://github.com/ZhongBiao-zheng/Cobrush.git"
 LATEST_RELEASE_URL = "https://api.github.com/repos/ZhongBiao-zheng/Cobrush/releases/latest"
 UPDATE_CACHE_CHANNEL = "tag-releases-v1"

@@ -403,7 +403,7 @@ jobs:
         run: |
           version="${RELEASE_TAG#v}"
           missing=0
-          for base in https://cnb.cool/ZhongBiao-zheng/game-atelier/-/releases https://github.com/ZhongBiao-zheng/Cobrush/releases; do
+          for base in https://cnb.cool/ZhongBiao-zheng/Cobrush/-/releases https://github.com/ZhongBiao-zheng/Cobrush/releases; do
             for asset in "GameAtelier-$version-windows-x64.zip" "GameAtelier-$version-macos-arm64.tar.gz" "GameAtelier-$version-linux-x64.tar.gz" \
                 "GameAtelier-$version-windows-x64-app.zip" "GameAtelier-$version-macos-arm64-app.tar.gz" "GameAtelier-$version-linux-x64-app.tar.gz"; do
               for file in "$asset" "$asset.sha256"; do

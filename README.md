@@ -21,7 +21,7 @@ Cobrush 装在你自己的电脑上：在画布里摆素材、连节点，调用
 ### 方式二：源码版（要看 / 改代码）
 
 ```bash
-git clone https://cnb.cool/ZhongBiao-zheng/game-atelier.git   # 国内镜像，与 GitHub main 同步
+git clone https://cnb.cool/ZhongBiao-zheng/Cobrush.git   # 国内镜像，与 GitHub main 同步
 ```
 
 双击对应系统的一键启动器：`Mac一键启动.command`、`Windows一键启动.bat` 或 `Linux一键启动.desktop`。启动器会准备运行环境并检查更新。

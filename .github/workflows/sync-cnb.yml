@@ -37,7 +37,7 @@ jobs:
         env:
           CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
         run: |
-          git push --force "https://cnb:${CNB_TOKEN}@cnb.cool/ZhongBiao-zheng/game-atelier.git" HEAD:refs/heads/main
+          git push --force "https://cnb:${CNB_TOKEN}@cnb.cool/ZhongBiao-zheng/Cobrush.git" HEAD:refs/heads/main
 
   release:
     if: inputs.release_tag != ''
@@ -55,12 +55,12 @@ jobs:
           gh release download "$RELEASE_TAG" --dir bundles
           # 说明与 GitHub Release 一致（走快速通道时在最前面指向带安装包的版本，ADR-0047）。
           gh release view "$RELEASE_TAG" --json body --jq .body > release-notes.md
-          git push "https://cnb:${CNB_TOKEN}@cnb.cool/ZhongBiao-zheng/game-atelier.git" "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+          git push "https://cnb:${CNB_TOKEN}@cnb.cool/ZhongBiao-zheng/Cobrush.git" "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
           python - <<'PY'
           import json, os, urllib.request, urllib.error
           from urllib.parse import quote
           from pathlib import Path
-          base = 'https://api.cnb.cool/ZhongBiao-zheng/game-atelier/-/releases'
+          base = 'https://api.cnb.cool/ZhongBiao-zheng/Cobrush/-/releases'
           # CNB OpenAPI 要求该 Accept，缺了返回 406。
           headers = {'Authorization': 'Bearer ' + os.environ['CNB_TOKEN'], 'Content-Type': 'application/json',
                      'Accept': 'application/vnd.cnb.api+json'}
@@ -73,7 +73,7 @@ jobs:
               # 说明里指向 GitHub Release 页的链接换成 CNB 的同一页，国内用户不用跳 GitHub。
               notes = Path('release-notes.md').read_text().replace(
                   'https://github.com/ZhongBiao-zheng/Cobrush/releases/',
-                  'https://cnb.cool/ZhongBiao-zheng/game-atelier/-/releases/')
+                  'https://cnb.cool/ZhongBiao-zheng/Cobrush/-/releases/')
               body = json.dumps({'tag_name': tag, 'name': 'Cobrush ' + tag,
                                  'body': notes, 'make_latest': 'true'}).encode()
               urllib.request.urlopen(urllib.request.Request(base, data=body, headers=headers), timeout=30).close()
@@ -84,7 +84,7 @@ jobs:
           PLUGIN_TAG: ${{ inputs.release_tag }}
           CNB_API_ENDPOINT: https://api.cnb.cool
           CNB_WEB_ENDPOINT: https://cnb.cool
-          CNB_REPO_SLUG: ZhongBiao-zheng/game-atelier
+          CNB_REPO_SLUG: ZhongBiao-zheng/Cobrush
           CNB_IS_TAG: 'true'
           PLUGIN_ATTACHMENTS: './bundles/*'
         run: |

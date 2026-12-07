@@ -45,7 +45,7 @@ fi
 export GIT_TERMINAL_PROMPT=0
 echo "[更新] 正在检查远程版本..."
 # 先拉国内镜像（只有 main，写进 origin/main），失败再走 GitHub。
-git fetch --quiet https://cnb.cool/ZhongBiao-zheng/game-atelier.git main:refs/remotes/origin/main 2>/dev/null ||
+git fetch --quiet https://cnb.cool/ZhongBiao-zheng/Cobrush.git main:refs/remotes/origin/main 2>/dev/null ||
   git fetch --quiet || fail "无法连接远程仓库，请检查网络或仓库访问权限。"
 
 branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?')"

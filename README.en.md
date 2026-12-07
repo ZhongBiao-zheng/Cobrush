@@ -26,7 +26,7 @@ No Git, uv, Python or Node needed. Later versions update inside the app. Folder 
 ```bash
 git clone https://github.com/ZhongBiao-zheng/Cobrush.git
 # Mirror in mainland China, synced with GitHub main:
-# git clone https://cnb.cool/ZhongBiao-zheng/game-atelier.git
+# git clone https://cnb.cool/ZhongBiao-zheng/Cobrush.git
 ```
 
 Double-click the launcher for your system: `Mac一键启动.command`, `Windows一键启动.bat` or `Linux一键启动.desktop`. The launcher prepares the runtime and checks for updates.

@@ -129,7 +129,7 @@ def _latest_from(opener, url: str, feed: str | None) -> str:
         location = urllib.parse.urljoin(request.full_url, error.headers.get("Location", ""))
         parsed = urllib.parse.urlsplit(location)
         if not feed and (parsed.scheme != "https" or parsed.netloc != "cnb.cool"
-                         or not parsed.path.startswith("/ZhongBiao-zheng/game-atelier/-/releases/tag/")):
+                         or not parsed.path.startswith("/ZhongBiao-zheng/Cobrush/-/releases/tag/")):
             raise ValueError("CNB 版本跳转地址无效。") from None
         return _tag_from_url(location)
 
