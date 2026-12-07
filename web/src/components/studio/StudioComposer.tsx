@@ -1,19 +1,42 @@
 import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react';
 import { useLocation, useSearch } from 'wouter';
+import { AgentMessageQueueBar } from '@/components/agent/AgentMessageQueueBar';
 import { CanvasAgentModeMenu } from '@/components/agent/CanvasAgentModeMenu';
 import { CanvasAgentModelPicker } from '@/components/agent/CanvasAgentModelPicker';
 import { CanvasAgentPermissionMenu } from '@/components/agent/CanvasAgentPermissionMenu';
 import { CanvasAgentPreferencePicker } from '@/components/agent/CanvasAgentPreferencePicker';
 import { CanvasAgentSkillPicker } from '@/components/agent/CanvasAgentSkillPicker';
+import { useAgentMessageQueue } from '@/components/agent/useAgentMessageQueue';
 import { useWorkspaceAgent } from '@/components/agent/useWorkspaceAgent';
 import { readStudioView, updateStudioView, type StudioInputMode } from '@/pages/studioDraft';
 import { studioControlClass } from './ControlButton';
 import { PromptInput } from './PromptInput';
 import { Collapse } from '@/components/ui/collapse';
 import { Button } from '@/components/ui/button';
-import { ErrorIcon } from '@/components/ui/icons';
+import { CloseIcon, ErrorIcon, ToolIcon } from '@/components/ui/icons';
+import { Hint } from '@/components/ui/tooltip';
 import { canvasAgentSetupNotice } from '@/components/agent/canvasAgentSetupNotice';
 import { shakeOnError, useAnimateOnChange } from '@/lib/motion';
+
+interface StudioUnpackedRecipe {
+  id: string;
+  fileKey: string;
+  attachmentId: string;
+  title: string;
+  summary: string;
+  rawText: string;
+}
+
+interface QueuedStudioTurn {
+  prompt: string;
+  files: File[];
+  skill: string | null;
+  recipes: StudioUnpackedRecipe[];
+}
+
+function fileSignature(file: File): string {
+  return `${file.name}:${file.size}:${file.lastModified}`;
+}
 
 /** Agent 模式一次最多带的参考图（与输入框的上限一致）。 */
 const AGENT_MAX_REFS = 16;
@@ -50,6 +73,12 @@ export function useStudioComposer(home = false) {
       setText: (value: string) => void;
       setFiles: (files: File[]) => void;
     },
+    extras?: {
+      preuploadedByFileKey?: ReadonlyMap<string, string>;
+      recipeContexts?: string[];
+      onClearRecipes?: () => void;
+      onRestoreRecipes?: () => void;
+    },
   ) {
     if (sending.current) return;
     sending.current = true;
@@ -60,14 +89,27 @@ export function useStudioComposer(home = false) {
       input.setText('');
       input.setFiles([]);
       setSkill(null);
+      extras?.onClearRecipes?.();
       // 记录区是 col-reverse，scrollTop 0 就是底部；回到底部不要滚动过程（飙哥指定）。
       document.querySelector<HTMLElement>('[data-studio-history-scroll]')?.scrollTo?.({ top: 0, behavior: 'auto' });
-      const sent = await agent.sendStudio(prompt, sentFiles.slice(0, AGENT_MAX_REFS), [], sentSkill, messageId.current);
+      const capped = sentFiles.slice(0, AGENT_MAX_REFS);
+      const preuploadedAttachmentIds: string[] = [];
+      const filesToUpload: File[] = [];
+      for (const file of capped) {
+        const existingId = extras?.preuploadedByFileKey?.get(fileSignature(file));
+        if (existingId) preuploadedAttachmentIds.push(existingId);
+        else filesToUpload.push(file);
+      }
+      const sent = await agent.sendStudio(prompt, filesToUpload, [], sentSkill, messageId.current, {
+        preuploadedAttachmentIds,
+        recipeContexts: extras?.recipeContexts,
+      });
       if (!sent) {
         const current = input.read();
         if (!current.text) input.setText(sentText);
         if (current.files.length === 0) input.setFiles(sentFiles);
         setSkill(currentSkill => currentSkill ?? sentSkill);
+        extras?.onRestoreRecipes?.();
         return;
       }
       messageId.current = null;
@@ -153,15 +195,130 @@ export function StudioComposer({ state, onOpenProviders, ...props }: {
   const latestInput = useRef({ text, files });
   latestInput.current = { text, files };
 
+  // 创作台 Agent 拖入含生成元数据的图片：自动拆包成独立配方标签（可单独点 × 移除）。
+  const [unpackedRecipes, setUnpackedRecipes] = useState<StudioUnpackedRecipe[]>([]);
+  const preuploadedMapRef = useRef<Map<string, string>>(new Map());
+  const inspectedFilesRef = useRef<Set<string>>(new Set());
+  const uploadAttachment = agent.uploadAttachment;
+
+  useEffect(() => {
+    if (!agentMode || files.length === 0) return;
+    let canceled = false;
+    for (const file of files.slice(0, AGENT_MAX_REFS)) {
+      const sig = fileSignature(file);
+      if (inspectedFilesRef.current.has(sig)) continue;
+      if (!file.type.startsWith('image/') && !/\.(png|jpe?g|webp|gif)$/i.test(file.name)) continue;
+      inspectedFilesRef.current.add(sig);
+      void uploadAttachment(file)
+        .then(({ upload }) => {
+          if (canceled) return;
+          preuploadedMapRef.current.set(sig, upload.attachment_id);
+          if (upload.metadata?.raw_text) {
+            const meta = upload.metadata;
+            setUnpackedRecipes(current => current.some(item => item.fileKey === sig)
+              ? current
+              : [...current, {
+                id: `studio-recipe:${upload.attachment_id}`,
+                fileKey: sig,
+                attachmentId: upload.attachment_id,
+                title: meta.title || '生成配方',
+                summary: meta.summary,
+                rawText: meta.raw_text,
+              }]);
+          }
+        })
+        .catch(() => {
+          // 预解析失败不阻塞常规发送：发送时会照常走上传路径。
+          inspectedFilesRef.current.delete(sig);
+        });
+    }
+    return () => { canceled = true; };
+  }, [agentMode, files, uploadAttachment]);
+
+  const queue = useAgentMessageQueue<QueuedStudioTurn>(agent.session?.session_id ?? 'studio-draft');
+  const status = agent.session?.status ?? 'idle';
+  const awaiting = status === 'awaiting_approval';
+  const queueMode = agentMode && running && !detachable;
+
+  const dispatchStudioTurn = useCallback(async (turn: QueuedStudioTurn) => {
+    const preuploadedAttachmentIds: string[] = [];
+    const filesToUpload: File[] = [];
+    for (const file of turn.files.slice(0, AGENT_MAX_REFS)) {
+      const existingId = preuploadedMapRef.current.get(fileSignature(file));
+      if (existingId) preuploadedAttachmentIds.push(existingId);
+      else filesToUpload.push(file);
+    }
+    return agent.sendStudio(turn.prompt, filesToUpload, [], turn.skill, crypto.randomUUID(), {
+      preuploadedAttachmentIds,
+      recipeContexts: turn.recipes.map(item => item.rawText),
+    });
+  }, [agent]);
+
+  const consumingQueue = useRef(false);
+  useEffect(() => {
+    if (!agentMode || status !== 'idle' || agent.pending || agent.waitingForSession || !ready) return;
+    if (queue.editing || queue.items.length === 0 || consumingQueue.current) return;
+    const next = queue.shift();
+    if (!next) return;
+    consumingQueue.current = true;
+    void dispatchStudioTurn(next.payload)
+      .then(sent => {
+        if (!sent) queue.restoreFront(next);
+      })
+      .finally(() => {
+        consumingQueue.current = false;
+      });
+  }, [agentMode, status, agent.pending, agent.waitingForSession, ready, queue, dispatchStudioTurn]);
+
+  const handlePullQueuedToEdit = (id: string) => {
+    const pulled = queue.pullToEdit(id);
+    if (!pulled) return;
+    setText(pulled.payload.prompt);
+    setFiles(pulled.payload.files);
+    setSkill(pulled.payload.skill);
+    setUnpackedRecipes(pulled.payload.recipes);
+    window.requestAnimationFrame(() => state.editor.current?.focus());
+  };
+
+  const handleCancelQueueEdit = () => {
+    queue.cancelEdit();
+    setText('');
+    setFiles([]);
+    setSkill(null);
+    setUnpackedRecipes([]);
+  };
+
   const agentProps = state.mode === 'agent' ? {
-    onSubmit: (prompt: string) => state.send(prompt, {
-      read: () => latestInput.current,
-      setText,
-      setFiles,
-    }),
+    onSubmit: (prompt: string) => {
+      if (queueMode) {
+        const snapshot = latestInput.current;
+        queue.enqueue(
+          { prompt, files: [...snapshot.files], skill, recipes: [...unpackedRecipes] },
+          prompt,
+        );
+        setText('');
+        setFiles([]);
+        setSkill(null);
+        setUnpackedRecipes([]);
+        return;
+      }
+      queue.clearEdit();
+      const savedRecipes = [...unpackedRecipes];
+      return state.send(prompt, {
+        read: () => latestInput.current,
+        setText,
+        setFiles,
+      }, {
+        preuploadedByFileKey: preuploadedMapRef.current,
+        recipeContexts: savedRecipes.map(item => item.rawText),
+        onClearRecipes: () => setUnpackedRecipes([]),
+        onRestoreRecipes: () => setUnpackedRecipes(current => current.length ? current : savedRecipes),
+      });
+    },
     onSavePromptAsset: undefined, estimateLabel: null,
-    disabled: props.disabled || !ready || (busy && !detachable) || agent.waitingForSession,
-    onStop: running && !(detachable && text.trim()) ? agent.stop : undefined, agentControls: controls,
+    disabled: props.disabled || !ready || awaiting || agent.pending || agent.waitingForSession,
+    onStop: running && !text.trim() ? agent.stop : undefined,
+    agentControls: controls,
     // 设置写入失败抖的是设置控件，不抖发送按钮。
     submitErrorKey: agent.error !== agent.settingsError ? agent.error : null,
   } : {};
@@ -186,6 +343,46 @@ export function StudioComposer({ state, onOpenProviders, ...props }: {
         >{notice.action === 'settings' ? '去设置' : '改为自动'}</Button>
       </p>}
     </Collapse>
+    {agentMode && (
+      <AgentMessageQueueBar
+        items={queue.items}
+        editing={queue.editing}
+        pausedNotice={status === 'failed' || status === 'interrupted' ? '上一轮已中断，排队暂停' : null}
+        onPullToEdit={handlePullQueuedToEdit}
+        onCancelEdit={handleCancelQueueEdit}
+        onRemove={queue.remove}
+        onResumeNext={() => {
+          const next = queue.shift();
+          if (next) void dispatchStudioTurn(next.payload).then(sent => { if (!sent) queue.restoreFront(next); });
+        }}
+        className="mx-0 mb-2"
+      />
+    )}
+    {agentMode && unpackedRecipes.length > 0 && (
+      <div className="mb-2 flex flex-wrap gap-1.5">
+        {unpackedRecipes.map(recipe => (
+          <Hint key={recipe.id} label={recipe.summary || recipe.rawText.slice(0, 160)}>
+            <span
+              data-testid="studio-tray-recipe-chip"
+              className="flex max-w-60 items-center gap-1 rounded-full border border-primary/40 bg-card py-0.5 pl-2.5 pr-1 text-xs text-primary"
+            >
+              <ToolIcon size="sm" className="shrink-0" />
+              <span className="truncate">{recipe.title}</span>
+              <Button
+                variant="ghost"
+                size="icon"
+                type="button"
+                aria-label={`移除配方 ${recipe.title}`}
+                onClick={() => setUnpackedRecipes(current => current.filter(item => item.id !== recipe.id))}
+                className="size-4 rounded-full p-0 text-primary hover:text-foreground"
+              >
+                <CloseIcon size="sm" />
+              </Button>
+            </span>
+          </Hint>
+        ))}
+      </div>
+    )}
     <PromptInput
       {...props}
       value={text}

@@ -14,7 +14,7 @@ import { restoreTrash } from '@/api/trash';
 import { agentSessionPath } from '@/api/canvas';
 import { notify, clipName, UNDO_DURATION_MS } from '@/lib/notify';
 import { errorText } from '@/lib/errorText';
-import { presentJobError, type JobErrorAction } from '@/lib/errorPresentation';
+import { buildAgentErrorHandoff, presentJobError, type JobErrorAction } from '@/lib/errorPresentation';
 import { maxReferenceImages } from '@/lib/referenceLimits';
 import { modelDisplayName } from '@/lib/modelCatalog';
 import { ApiError, apiError } from '@/api/http';
@@ -1677,6 +1677,14 @@ function StudioFull() {
           onDeleteBatch={jobId => trashRound(jobId)}
           onDeleteResult={(jobId, path) => trashRound(jobId, path)}
           onFailureAction={handleFailureAction}
+          onAskAgent={round => {
+            const job = round.jobId ? latestJobs.current.find(item => item.job_id === round.jobId) : undefined;
+            const handoff = buildAgentErrorHandoff({ job, fallbackError: round.reason });
+            composer.switchMode('agent');
+            setPromptText(handoff);
+            setClickPinned(true);
+            window.requestAnimationFrame(() => composer.editor.current?.focus());
+          }}
           canvasTargets={roundCanvasOptions}
           onAddToCanvas={addResultToCanvas}
           onReuseReferences={embedded ? undefined : handleReuseReferences}

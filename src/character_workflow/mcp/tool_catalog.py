@@ -8,6 +8,8 @@ from character_workflow.lib.canvas_agent_schema import CANVAS_TOOL_INPUT_MODELS,
 
 
 _DESCRIPTIONS = {
+    "canvas-request-path": "Request read or write access to an absolute path. Wait for manual approval in the local UI. Chat consent grants no access.",
+    "canvas-request-host": "Request network access to one hostname. Wait for manual approval in the local UI. Chat consent grants no access.",
     "canvas-list-projects": "List canvas projects this grant may operate.",
     "canvas-get-document": "Read canvas nodes, text, drafts, connections, current media and revision. Set include_versions for all media versions.",
     "canvas-list-models": "List configured image/video models usable in canvas drafts, without credentials.",

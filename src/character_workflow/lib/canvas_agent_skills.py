@@ -81,10 +81,12 @@ class SkillInfo:
     diagnostics: list[str] = field(default_factory=list)
     overrides_builtin: bool = False
     text_bytes: int = 0
+    picker_hidden: bool = False
 
     def as_dict(self) -> dict:
         return {"name": self.name, "description": self.description, "has_scripts": self.has_scripts,
                 "builtin": self.builtin, "overrides_builtin": self.overrides_builtin,
+                "picker_hidden": self.picker_hidden,
                 "bytes": self.text_bytes, "diagnostics": self.diagnostics}
 
 
@@ -242,10 +244,13 @@ def _info(directory: Path) -> SkillInfo | None:
         issues.append(READ_ONLY_NOTICE)
     is_builtin = directory.parent == BUILTIN_ROOT
     overrides_builtin = (not is_builtin) and (BUILTIN_ROOT / directory.name / SKILL_FILE).is_file()
+    raw_meta = meta.get("metadata")
+    picker_hidden = is_builtin and isinstance(raw_meta, dict) and raw_meta.get("picker") == "hidden"
     text_bytes = len(description.encode("utf-8")) + len(body.encode("utf-8"))
     return SkillInfo(directory.name, description, scripts, is_builtin,
                      _version_record(directory, report)["digest"], imported_at, issues,
-                     overrides_builtin=overrides_builtin, text_bytes=text_bytes)
+                     overrides_builtin=overrides_builtin, text_bytes=text_bytes,
+                     picker_hidden=picker_hidden)
 
 
 def _registry_lock():

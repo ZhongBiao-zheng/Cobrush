@@ -19,6 +19,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
 from character_workflow.lib import data_root
+from character_workflow.lib.agent_permissions import export_security_events
 from viewer_server.connection_status import app_version
 
 router = APIRouter()
@@ -253,7 +254,7 @@ def export_diagnostics():
     os_name = platform.system()
     report = {"schema_version": 1, "exported_at": now.isoformat(), "app_version": app_version(),
               "os": os_name if os_name in {"Windows", "Darwin", "Linux"} else "Other",
-              "events": latest}
+              "events": latest, "security_events": export_security_events()}
     return JSONResponse(report, headers={
         "Content-Disposition": f'attachment; filename="atelier-diagnostics-{now:%Y%m%d}.json"',
         "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",

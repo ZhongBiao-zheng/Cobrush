@@ -53,7 +53,7 @@ Namespace = Literal["studio", "canvas", "assist"]
 JobErrorCode = Literal[
     "insufficient_balance", "invalid_key", "model_unavailable", "content_rejected",
     "timeout", "submission_unconfirmed", "network", "bad_endpoint", "service_unavailable",
-    "unknown",
+    "rate_limited", "unknown",
 ]
 ProviderTaskId = Annotated[
     str,
@@ -2183,6 +2183,9 @@ class CanvasAgentTurnCreate(BaseModel):
     text: str = Field(min_length=1, max_length=40_000)
     # 用户从画布带进对话的节点；图片节点会把当前版本作为图片发给模型。
     node_ids: list[str] = Field(default_factory=list, max_length=16)
+    referenced_project_ids: list[str] = Field(default_factory=list, max_length=4)
+    attachment_ids: list[str] = Field(default_factory=list, max_length=16)
+    recipe_contexts: list[str] = Field(default_factory=list, max_length=8)
     # 用户在输入框点选的 Skill：本轮把它的说明附在消息里。
     skill: str | None = Field(default=None, min_length=1, max_length=64)
 

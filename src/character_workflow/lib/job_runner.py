@@ -264,6 +264,8 @@ def _fail(job_id: str, err: BaseException, status: JobStatus = JobStatus.FAILED)
 _HTTP_STATUS = re.compile(r"(?:\bapi|\bHTTP|\bhttp)[ _]?(\d{3})\b")
 _BALANCE_WORDS = ("quota", "insufficient", "accountoverdue", "account is overdue", "balance",
                   "余额", "额度", "欠费", "payment required")
+_RATE_LIMIT = re.compile(r"(?<![a-z0-9])429(?![a-z0-9])|rate[ _-]?limit|too many requests|"
+                         r"限流|请求过于频繁", re.IGNORECASE)
 _CONTENT_WORDS = ("no_image", "no downloadable image", "content policy", "content_policy",
                   "moderation", "safety", "sensitive", "inappropriate", "violat", "审核", "违规",
                   "敏感", "banned prompt detected")
@@ -298,14 +300,21 @@ def _error_code(err: BaseException) -> JobErrorCode:
     from character_workflow.lib.callers.task_submission import SubmissionUnconfirmed
 
     from .jimeng_cli_contract import CliError
-    if isinstance(err, CliError):
-        return {20004: "content_rejected", 20005: "insufficient_balance",
-                5000: "insufficient_balance"}.get(err.code, "unknown")
+    if isinstance(err, CliError) and err.code in {20004, 20005, 5000}:
+        return "content_rejected" if err.code == 20004 else "insufficient_balance"
     chain = _exception_chain(err)
     if any(isinstance(item, NoSuchKeyError) for item in chain):
         return "invalid_key"
     if any(isinstance(item, SubmissionUnconfirmed) for item in chain):
         return "submission_unconfirmed"
+    if any(getattr(getattr(item, "response", None), "status_code", None) == 429
+           or getattr(item, "status_code", None) == 429
+           or (isinstance(item, CliError) and item.code == 429)
+           or _RATE_LIMIT.search(str(item))
+           for item in chain):
+        return "rate_limited"
+    if isinstance(err, CliError):
+        return "unknown"
     low = str(err).lower()
     if any(isinstance(item, requests.exceptions.SSLError) for item in chain):
         return "bad_endpoint"

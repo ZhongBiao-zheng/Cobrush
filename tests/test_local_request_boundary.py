@@ -81,9 +81,10 @@ def test_public_status_advertises_protocol_without_granting_a_session(client):
         assert "access-control-allow-origin" not in response.headers
 
 
-def test_links_can_open_the_local_page_but_cannot_navigate_to_private_data(client):
-    headers = {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
+def test_direct_navigation_can_open_the_local_page_but_cannot_navigate_to_private_data(client):
+    headers = {"Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
     assert client.get("/studio", headers=headers).status_code == 200
+    assert client.get("/studio", headers={**headers, "Sec-Fetch-Site": "cross-site"}).status_code == 403
     for path in ("/api", "/api/config", "/api/raw", "/events", "/docs", "/openapi.json"):
         assert client.get(path, headers=headers).status_code == 403
     assert client.post("/api/projects", headers=headers, json={}).status_code == 403
@@ -108,7 +109,8 @@ def test_forwarded_headers_cannot_replace_socket_identity(client):
         "Host": "evil.test", "X-Forwarded-Host": "127.0.0.1:5174",
         "Forwarded": 'host="127.0.0.1:5174";proto=http',
     })
-    assert response.status_code == 421
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "PROXY_HEADER_DENIED"
 
 
 @pytest.mark.parametrize("name,value", [
@@ -229,6 +231,7 @@ def test_localhost_document_navigation_redirects_to_loopback_address(client):
     # 手输 / 收藏 http://localhost:<port> 的用户应被送到 127.0.0.1，而不是看到 JSON 错误页。
     response = client.get("/canvas/abc?x=1", headers={
         "Host": "localhost:5174", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Site": "none",
     }, follow_redirects=False)
     assert response.status_code == 307
     assert response.headers["location"] == "http://127.0.0.1:5174/canvas/abc?x=1"

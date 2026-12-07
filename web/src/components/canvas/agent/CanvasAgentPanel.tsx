@@ -1,5 +1,7 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { RevealImage } from '@/components/ui/reveal-image';
+import { AgentMessageQueueBar } from '@/components/agent/AgentMessageQueueBar';
+import { AgentPermissionApprovalBar } from '@/components/agent/AgentPermissionApprovalBar';
 import { AgentProcessToggle } from '@/components/agent/AgentProcessToggle';
 import { AgentReplyActions, AgentStatusSwap, AgentWorkingLabel, agentWorkingPhase, elapsedBetween } from '@/components/agent/AgentTurnStatus';
 import { agentToolStatusLabel, useAgentToolLabels } from '@/components/agent/AgentMarkdown';
@@ -7,7 +9,7 @@ import { AgentReplyBody, useAgentStreamHandoff, type AgentReplyPhase } from '@/c
 import { AgentSuggestions, parseAgentReply } from '@/components/agent/AgentSuggestions';
 import { AgentChoices } from '@/components/agent/AgentTurnOutcome';
 import { ArrowUpIcon, AttachIcon, CheckIcon, ChevronDownIcon, CloseIcon, ErrorIcon, ImageFileIcon, NewChatIcon, SkillIcon, StopIcon, TextFileIcon, ThinkingIcon, ToolIcon, VideoFileIcon } from '@/components/ui/icons';
-import { canvasMediaUrl, getCanvasAgentBatchItems } from '@/api/canvas';
+import { canvasAgentAttachmentUrl, canvasMediaUrl, getCanvasAgentBatchItems } from '@/api/canvas';
 import { restoreTrash } from '@/api/trash';
 import { Button } from '@/components/ui/button';
 import { Toggle } from '@/components/ui/toggle';
@@ -25,10 +27,17 @@ import { agentTurnCostBadge, agentUsageLabel } from '@/components/agent/canvasAg
 import { CanvasAgentModelPicker } from '@/components/agent/CanvasAgentModelPicker';
 import { CanvasAgentPreferencePicker } from '@/components/agent/CanvasAgentPreferencePicker';
 import { CanvasAgentReferenceThumb } from './CanvasAgentReferenceThumb';
+import {
+  activeMentionQuery,
+  CanvasAgentMentionMenu,
+  useMentionItems,
+  type CanvasMentionItem,
+} from './CanvasAgentMentionMenu';
 import { buildCanvasAgentTimeline, isOutgoingMessage } from '@/components/agent/canvasAgentTimeline';
 import { canvasAgentSetupNotice } from '@/components/agent/canvasAgentSetupNotice';
 import { AGENT_PANEL_MAX_WIDTH, AGENT_PANEL_MIN_WIDTH, agentPanelWidthStyle, useAgentPanelWidth } from './useAgentPanelWidth';
 import { CanvasAgentSkillPicker } from '@/components/agent/CanvasAgentSkillPicker';
+import { useAgentMessageQueue } from '@/components/agent/useAgentMessageQueue';
 import { useCanvasAgent } from '@/components/agent/useWorkspaceAgent';
 import { Collapse } from '@/components/ui/collapse';
 import { SwapIcon } from '@/components/ui/swap-icon';
@@ -278,12 +287,65 @@ function buildTurnFooters(messages: CanvasAgentMessage[], inProgress: boolean) {
   return footers;
 }
 
-export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, onOpenKeySettings, onLocateNode, className }: {
+interface TrayImageItem {
+  id: string;
+  sessionId: string;
+  title: string;
+  url: string;
+}
+
+interface TrayRecipeItem {
+  id: string;
+  sourceAttachmentId: string;
+  title: string;
+  summary: string;
+  rawText: string;
+}
+
+interface ReferencedCanvasItem {
+  project_id: string;
+  title: string;
+}
+
+interface QueuedCanvasTurn {
+  text: string;
+  nodeIds: string[];
+  pinnedNodes: CanvasAgentNodeRef[];
+  referencedCanvases: ReferencedCanvasItem[];
+  trayImages: TrayImageItem[];
+  trayRecipes: TrayRecipeItem[];
+  skill: string | null;
+}
+
+export interface CanvasAgentHandoffRequest {
+  id: string;
+  text: string;
+  nodeIds?: string[];
+}
+
+export function CanvasAgentPanel({
+  projectId,
+  selectedNodes,
+  allNodes,
+  otherCanvases = [],
+  handoffRequest = null,
+  onClose,
+  onUpload,
+  onOpenKeySettings,
+  onLocateNode,
+  className,
+}: {
   projectId: string;
   /** 确认卡、停止结论行里的节点：定位（fitView）到画布上的节点。画布编辑器提供；不给就只显示文字。 */
   onLocateNode?: (nodeId: string) => void;
   /** 画布当前选中的节点：自动带进下一条消息，可逐个移除。 */
   selectedNodes: CanvasAgentNodeRef[];
+  /** 当前画布的全部节点：供 `@` 精准引用菜单检索。 */
+  allNodes?: CanvasAgentNodeRef[];
+  /** 其他已保存画布项目：供 `@` 菜单只读引用对照，不切换当前画布。 */
+  otherCanvases?: readonly ReferencedCanvasItem[];
+  /** 「让 Agent 排查」触发的结构化错误上下文。 */
+  handoffRequest?: CanvasAgentHandoffRequest | null;
   onClose: () => void;
   onUpload: () => void;
   /** 缺模型时「去设置」：跳到设置页的 Key 区块。 */
@@ -294,12 +356,20 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
   const agent = useCanvasAgent(projectId, true);
   const { session, streaming, tool, pending, loading, outgoing, waitingForSession } = agent;
   const [text, setText] = useState('');
+  const [caret, setCaret] = useState(0);
   const ime = useImeGuard();
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
+  const [pinnedNodes, setPinnedNodes] = useState<CanvasAgentNodeRef[]>([]);
+  const [referencedCanvases, setReferencedCanvases] = useState<ReferencedCanvasItem[]>([]);
+  const [trayImages, setTrayImages] = useState<TrayImageItem[]>([]);
+  const [trayRecipes, setTrayRecipes] = useState<TrayRecipeItem[]>([]);
+  const [uploadingTray, setUploadingTray] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
   const [skill, setSkill] = useState<string | null>(null);
   const { width: panelWidth, startResize, resizeByKey, panelRef } = useAgentPanelWidth();
   const listRef = useRef<HTMLDivElement>(null);
   const sendRef = useRef<HTMLButtonElement>(null);
+  const lastHandoffId = useRef<string | null>(null);
   // 确认卡的结论行：挂在按下时的最后一条消息之后；只在本次打开期间、同一会话里显示。
   const [decision, setDecision] = useState<{ sessionId: string; after: string | null; text: string } | null>(null);
   const status = session?.status ?? 'idle';
@@ -307,7 +377,17 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
   // 这一轮只在等出图：可以接着发下一条，上一轮转后台；没输入时按钮仍是停止。
   const detachable = running && session?.detachable === true;
   const awaiting = status === 'awaiting_approval';
-  const attached = selectedNodes.filter(node => !dismissed.has(node.id));
+  const attached = useMemo(() => {
+    const map = new Map<string, CanvasAgentNodeRef>();
+    for (const node of selectedNodes) {
+      if (!dismissed.has(node.id)) map.set(node.id, node);
+    }
+    for (const node of pinnedNodes) {
+      map.set(node.id, node);
+    }
+    return [...map.values()];
+  }, [selectedNodes, dismissed, pinnedNodes]);
+  const nodeCatalog = allNodes ?? selectedNodes;
   const messages = session?.messages ?? [];
   // 没有会话时显示本地草稿设置（发第一条消息时写进新会话）。
   const settings = session ?? agent.draft;
@@ -438,28 +518,241 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
 
   // 列表读到之后，只有列表里的模型能发（Key 里停用的文本模型不再可用）。
   const modelReady = !agent.models || Boolean(selectedModel);
-  const canSend = text.trim().length > 0 && (!running || detachable) && !awaiting && !pending && !waitingForSession && modelReady;
-  // 发送与停止共用一颗按钮：等出图时有输入就是发送。
-  const stopMode = running && !(detachable && text.trim().length > 0);
+  const queue = useAgentMessageQueue<QueuedCanvasTurn>(`${projectId}:${sessionKey}`);
+  const queueMode = running && !detachable;
+  const canSubmitOrQueue = text.trim().length > 0 && !awaiting && !pending && !waitingForSession && modelReady;
+  const canSend = canSubmitOrQueue && (!running || detachable);
+  // 发送与停止共用一颗按钮：运行中且没输入时是停止；运行中输入了文字则允许排队发送（旁侧仍保留停止按钮）。
+  const stopMode = running && text.trim().length === 0;
 
-  /** 发出去立刻清空输入、回到底部，消息先以「发送中」出现；失败时把文字、技能、带入的节点填回去
-   *  （期间又打了字就不覆盖）。 */
+  // 「让 Agent 排查」回填：填入结构化错误上下文并附带对应节点。
+  useEffect(() => {
+    if (!handoffRequest || handoffRequest.id === lastHandoffId.current) return;
+    lastHandoffId.current = handoffRequest.id;
+    setText(handoffRequest.text);
+    setCaret(handoffRequest.text.length);
+    if (handoffRequest.nodeIds?.length) {
+      const byId = new Map(nodeCatalog.map(node => [node.id, node]));
+      const resolved = handoffRequest.nodeIds
+        .map(id => byId.get(id))
+        .filter((node): node is CanvasAgentNodeRef => Boolean(node));
+      if (resolved.length) {
+        setPinnedNodes(current => {
+          const next = new Map(current.map(item => [item.id, item]));
+          for (const node of resolved) next.set(node.id, node);
+          return [...next.values()];
+        });
+      }
+    }
+    window.requestAnimationFrame(() => textareaRef.current?.focus());
+  }, [handoffRequest, nodeCatalog]);
+
+  const mention = useMemo(() => activeMentionQuery(text, caret), [text, caret]);
+  const mentionNodes = useMemo(
+    () => nodeCatalog.map(node => ({
+      kind: 'node' as const,
+      id: node.id,
+      title: node.title,
+      nodeType: node.type,
+      selected: attached.some(item => item.id === node.id),
+    })),
+    [nodeCatalog, attached],
+  );
+  const mentionCanvases = useMemo(
+    () => otherCanvases
+      .filter(item => item.project_id !== projectId)
+      .map(item => ({
+        kind: 'canvas' as const,
+        id: item.project_id,
+        title: item.title,
+        selected: referencedCanvases.some(ref => ref.project_id === item.project_id),
+      })),
+    [otherCanvases, projectId, referencedCanvases],
+  );
+  const mentionTrayFiles = useMemo(
+    () => trayImages.map(item => ({ kind: 'tray' as const, id: item.id, title: item.title })),
+    [trayImages],
+  );
+  const { flat: mentionFlat, activeIndex: mentionIndex, setActiveIndex: setMentionIndex } = useMentionItems(
+    mention?.query ?? '',
+    mentionNodes,
+    mentionCanvases,
+    mentionTrayFiles,
+  );
+
+  function selectMention(item: CanvasMentionItem) {
+    if (!mention) return;
+    let token = '';
+    if (item.kind === 'node') {
+      const found = nodeCatalog.find(node => node.id === item.id);
+      if (found) {
+        setDismissed(current => {
+          const next = new Set(current);
+          next.delete(found.id);
+          return next;
+        });
+        setPinnedNodes(current => current.some(n => n.id === found.id) ? current : [...current, found]);
+      }
+      token = `@${item.title} `;
+    } else if (item.kind === 'canvas') {
+      setReferencedCanvases(current => current.some(c => c.project_id === item.id) || current.length >= 4
+        ? current
+        : [...current, { project_id: item.id, title: item.title }]);
+      token = `@画布「${item.title}」 `;
+    } else {
+      token = `@${item.title} `;
+    }
+    const nextText = `${text.slice(0, mention.start)}${token}${text.slice(caret)}`;
+    const nextCaret = mention.start + token.length;
+    setText(nextText);
+    setCaret(nextCaret);
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCaret, nextCaret);
+      }
+    });
+  }
+
+  async function ingestComposerFiles(files: readonly File[]) {
+    const images = files.filter(file => file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(file.name));
+    if (images.length === 0) return;
+    setUploadingTray(true);
+    try {
+      for (const file of images.slice(0, Math.max(0, 16 - trayImages.length))) {
+        const { sessionId: sid, upload } = await agent.uploadAttachment(file);
+        const imageItem: TrayImageItem = {
+          id: upload.attachment_id,
+          sessionId: sid,
+          title: upload.title,
+          url: canvasAgentAttachmentUrl(projectId, sid, upload.attachment_id),
+        };
+        setTrayImages(current => [...current, imageItem]);
+        if (upload.metadata?.raw_text) {
+          const meta = upload.metadata;
+          setTrayRecipes(current => [
+            ...current,
+            {
+              id: `recipe:${upload.attachment_id}`,
+              sourceAttachmentId: upload.attachment_id,
+              title: meta.title || '生成配方',
+              summary: meta.summary,
+              rawText: meta.raw_text,
+            },
+          ]);
+        }
+      }
+    } catch (err) {
+      notify.error(errorText(err, '上传参考图失败'));
+    } finally {
+      setUploadingTray(false);
+    }
+  }
+
+  function handleComposerDrop(event: DragEvent<HTMLDivElement>) {
+    if (!event.dataTransfer?.files?.length) return;
+    event.preventDefault();
+    setDragActive(false);
+    void ingestComposerFiles(Array.from(event.dataTransfer.files));
+  }
+
+  function handleComposerPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const files = Array.from(event.clipboardData?.files ?? []);
+    if (files.some(file => file.type.startsWith('image/'))) {
+      event.preventDefault();
+      void ingestComposerFiles(files);
+    }
+  }
+
+  const dispatchTurn = useCallback(async (turn: QueuedCanvasTurn) => {
+    stickToBottom.current = true;
+    return agent.send(turn.text, turn.nodeIds, turn.skill, {
+      referencedProjectIds: turn.referencedCanvases.map(item => item.project_id),
+      attachmentIds: turn.trayImages.map(item => item.id),
+      recipeContexts: turn.trayRecipes.map(item => item.rawText),
+    });
+  }, [agent]);
+
+  // 上一轮回到 idle 后自动按序消费排队消息（存在正在编辑中的条目时不抢发）。
+  const consumingQueue = useRef(false);
+  useEffect(() => {
+    if (status !== 'idle' || pending || waitingForSession || !modelReady) return;
+    if (queue.editing || queue.items.length === 0 || consumingQueue.current) return;
+    const next = queue.shift();
+    if (!next) return;
+    consumingQueue.current = true;
+    void dispatchTurn(next.payload)
+      .then(sent => {
+        if (!sent) queue.restoreFront(next);
+      })
+      .finally(() => {
+        consumingQueue.current = false;
+      });
+  }, [status, pending, waitingForSession, modelReady, queue, dispatchTurn]);
+
+  /** 发出去立刻清空输入、回到底部，消息先以「发送中」出现；运行中则排入可折叠队列。 */
   async function submit() {
-    if (!canSend) return;
-    const message = text.trim();
-    const sentSkill = skill;
+    if (!canSubmitOrQueue) return;
+    const payload: QueuedCanvasTurn = {
+      text: text.trim(),
+      nodeIds: attached.map(node => node.id),
+      pinnedNodes: [...pinnedNodes],
+      referencedCanvases: [...referencedCanvases],
+      trayImages: [...trayImages],
+      trayRecipes: [...trayRecipes],
+      skill,
+    };
     const sentDismissed = dismissed;
     setText('');
+    setCaret(0);
     setSkill(null);
+    setPinnedNodes([]);
+    setReferencedCanvases([]);
+    setTrayImages([]);
+    setTrayRecipes([]);
     // 发出去的节点不再自动带进下一条；重新选中才会再带。
     setDismissed(new Set(selectedNodes.map(node => node.id)));
-    stickToBottom.current = true;
-    const sent = await agent.send(message, attached.map(node => node.id), sentSkill);
+
+    if (queueMode) {
+      queue.enqueue(payload, payload.text);
+      return;
+    }
+    queue.clearEdit();
+    const sent = await dispatchTurn(payload);
     if (sent) return;
     shakeOnError(sendRef.current);
-    setText(current => current || message);
-    setSkill(current => current ?? sentSkill);
+    setText(current => current || payload.text);
+    setSkill(current => current ?? payload.skill);
+    setPinnedNodes(current => current.length ? current : payload.pinnedNodes);
+    setReferencedCanvases(current => current.length ? current : payload.referencedCanvases);
+    setTrayImages(current => current.length ? current : payload.trayImages);
+    setTrayRecipes(current => current.length ? current : payload.trayRecipes);
     setDismissed(sentDismissed);
+  }
+
+  function handlePullQueuedToEdit(id: string) {
+    const pulled = queue.pullToEdit(id);
+    if (!pulled) return;
+    setText(pulled.payload.text);
+    setCaret(pulled.payload.text.length);
+    setSkill(pulled.payload.skill);
+    setPinnedNodes(pulled.payload.pinnedNodes);
+    setReferencedCanvases(pulled.payload.referencedCanvases);
+    setTrayImages(pulled.payload.trayImages);
+    setTrayRecipes(pulled.payload.trayRecipes);
+    window.requestAnimationFrame(() => textareaRef.current?.focus());
+  }
+
+  function handleCancelQueueEdit() {
+    queue.cancelEdit();
+    setText('');
+    setCaret(0);
+    setSkill(null);
+    setPinnedNodes([]);
+    setReferencedCanvases([]);
+    setTrayImages([]);
+    setTrayRecipes([]);
   }
 
   /** 主体选项：直接作为下一条消息发出，不动输入框里正在写的草稿。 */
@@ -472,7 +765,35 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key !== 'Enter' || event.shiftKey || ime.isComposing(event)) return;
+    if (ime.isComposing(event)) return;
+    if (mention) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setMentionIndex(i => (mentionFlat.length ? (i + 1) % mentionFlat.length : 0));
+        return;
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        setMentionIndex(i => (mentionFlat.length ? (i - 1 + mentionFlat.length) % mentionFlat.length : 0));
+        return;
+      }
+      if ((event.key === 'Enter' || event.key === 'Tab') && mentionFlat.length > 0) {
+        event.preventDefault();
+        selectMention(mentionFlat[mentionIndex] ?? mentionFlat[0]);
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setCaret(0);
+        return;
+      }
+    }
+    if (event.key === 'Escape' && queue.editing) {
+      event.preventDefault();
+      handleCancelQueueEdit();
+      return;
+    }
+    if (event.key !== 'Enter' || event.shiftKey) return;
     event.preventDefault();
     void submit();
   }
@@ -647,8 +968,50 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
         </p>}
       </BottomNotice>
 
-      <div className="m-2 mt-0 rounded-xl border border-border bg-background/60 focus-within:border-primary/60">
-        {(attached.length > 0 || skill) && (
+      <AgentPermissionApprovalBar
+        active={running}
+        refreshTrigger={`${session?.session_id ?? ''}:${messages.length}:${status}`}
+      />
+
+      <AgentMessageQueueBar
+        items={queue.items}
+        editing={queue.editing}
+        pausedNotice={status === 'failed' || status === 'interrupted' ? '上一轮已中断，排队暂停' : null}
+        onPullToEdit={handlePullQueuedToEdit}
+        onCancelEdit={handleCancelQueueEdit}
+        onRemove={queue.remove}
+        onResumeNext={() => {
+          const next = queue.shift();
+          if (next) void dispatchTurn(next.payload).then(sent => { if (!sent) queue.restoreFront(next); });
+        }}
+      />
+
+      <CanvasAgentMentionMenu
+        open={Boolean(mention)}
+        query={mention?.query ?? ''}
+        nodes={mentionNodes}
+        otherCanvases={mentionCanvases}
+        trayFiles={mentionTrayFiles}
+        activeIndex={mentionIndex}
+        onHover={setMentionIndex}
+        onSelect={selectMention}
+      />
+
+      <div
+        onDragOver={event => {
+          if (event.dataTransfer?.types?.includes('Files')) {
+            event.preventDefault();
+            setDragActive(true);
+          }
+        }}
+        onDragLeave={() => setDragActive(false)}
+        onDrop={handleComposerDrop}
+        className={cn(
+          'm-2 mt-0 rounded-xl border border-border bg-background/60 focus-within:border-primary/60',
+          dragActive && 'border-primary bg-primary/5',
+        )}
+      >
+        {(attached.length > 0 || referencedCanvases.length > 0 || trayImages.length > 0 || trayRecipes.length > 0 || skill || uploadingTray) && (
           <div className="flex flex-wrap gap-1 px-2 pt-2">
             {skill && (
               <span className="flex max-w-[12rem] items-center gap-1 rounded-full border border-primary/50 py-0.5 pl-2 pr-1 text-xs text-primary">
@@ -664,25 +1027,103 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
                 nodeId={node.id}
                 versionId={node.versionId}
                 title={node.title}
-                onRemove={() => setDismissed(current => new Set(current).add(node.id))}
+                onRemove={() => {
+                  setDismissed(current => new Set(current).add(node.id));
+                  setPinnedNodes(current => current.filter(item => item.id !== node.id));
+                }}
               />
             ) : (
               <span key={node.id} className="flex max-w-[10rem] items-center gap-1 rounded-full border border-border py-0.5 pl-2 pr-1 text-xs text-muted-foreground">
                 <NodeIcon type={node.type} />
                 <span className="truncate">{node.title}</span>
-                <Button variant="bare" type="button" aria-label={`不带入 ${node.title}`} onClick={() => setDismissed(current => new Set(current).add(node.id))} className="rounded-full p-0.5 transition-colors hover:bg-secondary hover:text-foreground"><CloseIcon size="sm" /></Button>
+                <Button variant="bare" type="button" aria-label={`不带入 ${node.title}`} onClick={() => {
+                  setDismissed(current => new Set(current).add(node.id));
+                  setPinnedNodes(current => current.filter(item => item.id !== node.id));
+                }} className="rounded-full p-0.5 transition-colors hover:bg-secondary hover:text-foreground"><CloseIcon size="sm" /></Button>
               </span>
             ))}
+            {referencedCanvases.map(item => (
+              <span
+                key={item.project_id}
+                data-testid="agent-ref-canvas-chip"
+                className="flex max-w-[12rem] items-center gap-1 rounded-full border border-primary/40 bg-popover py-0.5 pl-2 pr-1 text-xs text-foreground"
+              >
+                <TextFileIcon size="sm" className="shrink-0 text-primary" />
+                <span className="truncate">{item.title}</span>
+                <span className="shrink-0 text-xs text-muted-foreground">只读</span>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  type="button"
+                  aria-label={`移除参考画布 ${item.title}`}
+                  onClick={() => setReferencedCanvases(current => current.filter(ref => ref.project_id !== item.project_id))}
+                  className="size-4 rounded-full p-0 text-muted-foreground hover:text-foreground"
+                >
+                  <CloseIcon size="sm" />
+                </Button>
+              </span>
+            ))}
+            {trayImages.map(item => (
+              <span
+                key={item.id}
+                data-testid="agent-tray-image-chip"
+                className="flex max-w-[11rem] items-center gap-1.5 rounded-full border border-border bg-popover py-0.5 pl-1 pr-1 text-xs text-foreground"
+              >
+                <img src={item.url} alt={item.title} className="size-5 shrink-0 rounded-full object-cover" />
+                <span className="truncate">{item.title}</span>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  type="button"
+                  aria-label={`移除托盘图片 ${item.title}`}
+                  onClick={() => setTrayImages(current => current.filter(entry => entry.id !== item.id))}
+                  className="size-4 rounded-full p-0 text-muted-foreground hover:text-foreground"
+                >
+                  <CloseIcon size="sm" />
+                </Button>
+              </span>
+            ))}
+            {trayRecipes.map(item => (
+              <Hint key={item.id} label={item.summary || item.rawText.slice(0, 160)}>
+                <span
+                  data-testid="agent-tray-recipe-chip"
+                  className="flex max-w-[12rem] items-center gap-1 rounded-full border border-primary/40 bg-popover py-0.5 pl-2 pr-1 text-xs text-primary"
+                >
+                  <ToolIcon size="sm" className="shrink-0" />
+                  <span className="truncate">{item.title}</span>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    type="button"
+                    aria-label={`移除配方 ${item.title}`}
+                    onClick={() => setTrayRecipes(current => current.filter(entry => entry.id !== item.id))}
+                    className="size-4 rounded-full p-0 text-primary hover:text-foreground"
+                  >
+                    <CloseIcon size="sm" />
+                  </Button>
+                </span>
+              </Hint>
+            ))}
+            {uploadingTray && (
+              <span className="rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground">
+                解析图片中…
+              </span>
+            )}
           </div>
         )}
         <Textarea variant="bare"
           ref={textareaRef}
           value={text}
-          onChange={event => setText(event.target.value)}
+          onChange={event => {
+            setText(event.target.value);
+            setCaret(event.target.selectionStart ?? event.target.value.length);
+          }}
+          onSelect={event => setCaret(event.currentTarget.selectionStart ?? text.length)}
           onKeyDown={onKeyDown}
+          onPaste={handleComposerPaste}
           {...ime.compositionProps}
           rows={3}
-          placeholder={awaiting ? AWAITING_HINT : '描述你想在画布上做什么'}
+          placeholder={awaiting ? AWAITING_HINT : queueMode ? '继续输入以加入排队，输入 @ 引用上下文' : '描述你想在画布上做什么（输入 @ 引用节点/画布，拖图自动拆配方）'}
           aria-label="给 Agent 的消息"
           className="block max-h-48 min-h-[4.5rem] w-full resize-none bg-transparent px-3 py-2 text-sm outline-none placeholder:text-muted-foreground"
         />
@@ -726,12 +1167,26 @@ export function CanvasAgentPanel({ projectId, selectedNodes, onClose, onUpload, 
             onConfirmAboveChange={value => void agent.updateConfirmAbove(value)}
           />
           <span className="min-w-1 flex-1" />
+          {running && !stopMode && (
+            <Hint label="停止当前回复">
+              <Button
+                variant="ghost"
+                size="icon"
+                type="button"
+                aria-label="停止当前回复"
+                onClick={() => void agent.stop()}
+                className="size-8 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+              >
+                <StopIcon size="sm" className="fill-current" />
+              </Button>
+            </Hint>
+          )}
           {/* 发送与停止是同一个按钮壳，图标与底色换态，不整颗换掉。 */}
-          <Hint label={stopMode ? '停止' : awaiting ? AWAITING_HINT : '发送'}><Button variant="bare"
+          <Hint label={stopMode ? '停止' : queueMode ? (queue.editing ? '保存排队修改' : '加入排队') : awaiting ? AWAITING_HINT : '发送'}><Button variant="bare"
             ref={sendRef}
             type="button"
-            aria-label={stopMode ? '停止' : '发送'}
-            disabled={!stopMode && !canSend}
+            aria-label={stopMode ? '停止' : queueMode ? '加入排队' : '发送'}
+            disabled={!stopMode && !(queueMode ? canSubmitOrQueue : canSend)}
             onClick={() => void (stopMode ? agent.stop() : submit())}
             className={cn(
               'grid size-8 shrink-0 place-items-center rounded-full transition-[background-color,color,opacity] disabled:opacity-40',

@@ -203,6 +203,7 @@ export interface CanvasGenerationPanelContextValue {
 
 export interface CanvasNodeContextValue {
   saveGroupTemplate?: (group: { id: string; title: string }) => void;
+  captureGroupRecipe?: (group: { id: string; title: string }) => void;
   groupRuns?: ReadonlyMap<string, GroupRun>;
   groupSteps?: ReadonlyMap<string, GroupRun['steps'][number]>;
   refreshGroupRuns?: () => Promise<void>;
@@ -269,6 +270,7 @@ export interface CanvasNodeContextValue {
   queuedNodeIds?: ReadonlySet<string>;
   /** 节点失败态上的修复动作（按 error_code：更新密钥、更换模型、重试…）。 */
   runFailureAction?: (job: Job, action: JobErrorAction) => void;
+  askAgentForNodeError?: (nodeId: string, job: Job) => void;
   /** 本机能不能抠图（进画布时预取）；false 时工具条和配置候选里都不出现抠图。 */
   mattingAvailable?: boolean;
   /** 删除节点（走撤销栈并给撤销 toast），节点「更多」与右键菜单用。 */
@@ -1061,6 +1063,7 @@ export function CanvasNodeCard({ data, selected, dragging = false }: NodeProps<C
         holdUntilReady={content?.kind === 'image' && revealedVersionId !== content.version_id}
         onFailureAction={groupStep?.job_id === nodeJob?.job_id && nodeJob?.canvas_run?.snapshot?.normalized_params?.group_run
           && nodeRunState.failureAction?.kind === 'retry' ? undefined : context.runFailureAction}
+        onAskAgent={context.askAgentForNodeError ? job => context.askAgentForNodeError?.(node.id, job) : undefined}
       />
       {node.type === 'compare' && CANVAS_COMPARE_SLOTS.map(slot => (
         <Handle key={slot} id={slot} type="target" position={Position.Left} className="canvas-node-handle"

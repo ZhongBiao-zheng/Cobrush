@@ -17,7 +17,9 @@ from pydantic import ValidationError
 
 from character_workflow.lib import data_root
 from character_workflow.lib.agent_skill_catalog import SkillCatalog
-from character_workflow.lib.atomic_io import atomic_write_json, read_text_with_retry
+from character_workflow.lib.atomic_io import (
+    atomic_write_bytes, atomic_write_json, read_text_with_retry,
+)
 from character_workflow.lib.canvas_projects import (
     canvas_project_dir,
 )
@@ -81,6 +83,24 @@ def canvas_agent_submissions_dir(project_id: str, session_id: str) -> Path:
     """会话里生成类调用的回执（canvas_agent_runtime.run_canvas_call）；删会话时一起删。"""
     _validate_session_id(session_id)
     return canvas_project_dir(project_id) / "agent" / "submissions" / session_id
+
+
+def canvas_agent_uploads_dir(project_id: str, session_id: str) -> Path:
+    return canvas_project_dir(project_id) / "agent" / "uploads" / _validate_session_id(session_id)
+
+
+def canvas_agent_upload_path(project_id: str, session_id: str, attachment_id: str) -> Path:
+    if not re.fullmatch(r"[0-9a-f]{32}\.[a-z0-9]+", attachment_id):
+        raise KeyError(attachment_id)
+    return canvas_agent_uploads_dir(project_id, session_id) / attachment_id
+
+
+def save_canvas_agent_upload(project_id: str, session_id: str, aid: str, body: bytes) -> None:
+    # Hold the same project lock as delete so a late upload cannot recreate a trashed sidecar.
+    with file_lock(canvas_agent_sessions_lock_path(project_id)):
+        if not _session_path(project_id, session_id).is_file():
+            raise KeyError(session_id)
+        atomic_write_bytes(canvas_agent_upload_path(project_id, session_id, aid), body)
 
 
 def _session_path(project_id: str, session_id: str) -> Path:
@@ -326,6 +346,7 @@ def delete_canvas_agent_session(
                 raise RuntimeError(f"revision_conflict:{current.revision}")
             sidecars = [path for path in (output_path(_session_path(project_id, session_id)),
                                           canvas_agent_plan_path(project_id, session_id),
+                                          canvas_agent_uploads_dir(project_id, session_id),
                                           _catalog_path(project_id, session_id),
                                           context_budget_path(project_id, session_id),
                                           canvas_agent_submissions_dir(project_id, session_id))

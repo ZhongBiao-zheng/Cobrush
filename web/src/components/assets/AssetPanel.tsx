@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Button } from '@/components/ui/button';
-import { CloseIcon } from '@/components/ui/icons';
+import { CloseIcon, ExpandIcon } from '@/components/ui/icons';
+import { Hint } from '@/components/ui/tooltip';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { MOTION_DURATION, MOTION_EASE } from '@/lib/motion';
 import { loadUiPrefs, saveUiPref } from '@/lib/uiPrefs';
@@ -15,12 +16,18 @@ import { LibraryPanel } from './LibraryPanel';
 import { OPEN_FOLDER } from '@/api/library';
 import { HistoryPanel } from './HistoryPanel';
 import { TemplatesPanel } from './TemplatesPanel';
+import { AssetLibraryDialog, type AssetLibraryTab } from './AssetLibraryDialog';
 
 type Tab = 'history' | 'library' | 'templates';
 /** 本次运行里上次选中的页签：再打开面板首帧就对，不先闪一下「历史」。偏好本身仍存在 ui-prefs。 */
 let lastTab: Tab | null = null;
 
-export function AssetPanel(props: CreationAssetPanelProps & { openTemplates?: boolean; onAddTemplate?: (id: string) => Promise<void> }) {
+export function AssetPanel(props: CreationAssetPanelProps & {
+  openTemplates?: boolean;
+  templatesRefreshKey?: number;
+  onAddTemplate?: (id: string) => Promise<void>;
+  onApplyRecipe?: (recipeId: string, paramValues: Record<string, string | number | boolean>) => Promise<void>;
+}) {
   const directed = Boolean(props.saveRequest || props.openLibrary);
   // 还没读到偏好时为 null：内容区先空着，读到后直接落到对的页签。
   const [tab, setTab] = useState<Tab | null>(directed ? 'library' : props.openTemplates ? 'templates' : lastTab);
@@ -29,6 +36,7 @@ export function AssetPanel(props: CreationAssetPanelProps & { openTemplates?: bo
   const shownOnce = useRef(tab !== null);
   useEffect(() => { if (tab) shownOnce.current = true; }, [tab]);
   const [target, setTarget] = useState<string | null>(null);
+  const [libraryModal, setLibraryModal] = useState<AssetLibraryTab | null>(null);
   const touchedTarget = useRef(false);
   function navigate(id: string | null) {
     touchedTarget.current = true;
@@ -77,7 +85,12 @@ export function AssetPanel(props: CreationAssetPanelProps & { openTemplates?: bo
     <Tabs value={tab ?? ''} onValueChange={choose} className="shrink-0">
       <div className="flex items-center justify-between border-b border-border px-3 py-2">
         <TabsList aria-label="资产"><TabsTrigger value="history">历史</TabsTrigger><TabsTrigger value="library">素材库</TabsTrigger><TabsTrigger value="templates">模板</TabsTrigger></TabsList>
-        <Button variant="ghost" size="icon" aria-label="关闭创作资产" onClick={props.onClose}><CloseIcon /></Button>
+        <div className="flex items-center gap-0.5">
+          <Hint label="展开资产库">
+            <Button variant="ghost" size="icon" aria-label="展开资产库" onClick={() => setLibraryModal('online')}><ExpandIcon /></Button>
+          </Hint>
+          <Button variant="ghost" size="icon" aria-label="关闭创作资产" onClick={props.onClose}><CloseIcon /></Button>
+        </div>
       </div>
     </Tabs>
     <div className="relative min-h-0 flex-1">
@@ -85,7 +98,7 @@ export function AssetPanel(props: CreationAssetPanelProps & { openTemplates?: bo
         {tab && <motion.div key={tab} className="absolute inset-0 flex min-h-0 flex-col bg-panel"
           initial={shownOnce.current ? { opacity: 0 } : false} animate={{ opacity: 1, pointerEvents: 'auto' }} exit={{ opacity: 0, pointerEvents: 'none' }}
           transition={{ duration: MOTION_DURATION.base, ease: MOTION_EASE.subtle }}>
-          {tab === 'history' ? <HistoryPanel onCanvas={props.projectId ? items => props.onHistoryReference(items, true) : undefined} onReference={props.onHistoryReference} /> : tab === 'templates' ? <TemplatesPanel onAdd={props.onAddTemplate} /> : <LibraryPanel onSubject={props.onSubject} onCanvas={props.projectId ? items => props.onHistoryReference(items, true) : undefined} target={target} onTarget={navigate} onReference={props.onHistoryReference} />}
+          {tab === 'history' ? <HistoryPanel onCanvas={props.projectId ? items => props.onHistoryReference(items, true) : undefined} onReference={props.onHistoryReference} /> : tab === 'templates' ? <TemplatesPanel refreshKey={props.templatesRefreshKey} onAdd={props.onAddTemplate} onApplyRecipe={props.onApplyRecipe} /> : <LibraryPanel onOpenDialog={setLibraryModal} onSubject={props.onSubject} onCanvas={props.projectId ? items => props.onHistoryReference(items, true) : undefined} target={target} onTarget={navigate} onReference={props.onHistoryReference} />}
         </motion.div>}
       </AnimatePresence>
     </div>
@@ -94,5 +107,13 @@ export function AssetPanel(props: CreationAssetPanelProps & { openTemplates?: bo
         await saveToLibrary(folder.id, saveRequest);
         notify.info('已加入 ' + folder.name, { action: { label: '打开', onClick: () => navigate(folder.id) } });
       }} />}
+    <AssetLibraryDialog
+      open={Boolean(libraryModal)}
+      initialTab={libraryModal ?? 'online'}
+      onClose={() => setLibraryModal(null)}
+      onReference={props.onHistoryReference}
+      onCanvas={props.projectId ? items => props.onHistoryReference(items, true) : undefined}
+      onSubject={props.onSubject}
+    />
   </aside>;
 }

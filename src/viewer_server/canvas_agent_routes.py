@@ -13,6 +13,7 @@ from character_workflow.lib import canvas_agent_tools as tools
 from character_workflow.lib.canvas_agent_schema import (
     ApplyChangesInput, CanvasListModelsInput, CanvasListProjectsInput, CanvasGetDocumentInput,
     RunBatchInput, CanvasSearchLibraryInput, CanvasSearchTeamInput, CanvasReadSpecInput,
+    RequestHostInput, RequestPathInput,
     CanvasReadVideoFramesInput, CanvasReadMediaInput, GetRunInput, ImportMediaInput, RunInput,
 )
 
@@ -91,6 +92,16 @@ def apply_changes(request: Request, payload: ApplyChangesInput):
 @router.post("/import-media")
 def import_media(request: Request, payload: ImportMediaInput):
     return tools.import_media(principal(request), payload)
+
+
+@router.post("/request-path")
+def request_path(request: Request, payload: RequestPathInput):
+    return tools.request_path(principal(request), payload)
+
+
+@router.post("/request-host")
+def request_host(request: Request, payload: RequestHostInput):
+    return tools.request_host(principal(request), payload)
 
 
 @router.post("/run")

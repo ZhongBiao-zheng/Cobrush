@@ -14,6 +14,10 @@ POST /api/update/check
 POST /api/update/apply
 POST /api/update/cancel
 GET /api/diagnostics/export
+GET /api/agent-permissions
+POST /api/agent-permissions/pending/{request_id}/approve
+POST /api/agent-permissions/pending/{request_id}/deny
+DELETE /api/agent-permissions/grants/{grant_id}
 GET /api/jobs
 GET /api/jobs/{job_id}
 GET /api/config
@@ -151,6 +155,14 @@ GET /api/library
 GET /api/library/handle
 GET /api/library/{key}/content
 POST /api/library/download
+POST /api/library/import-zip
+GET /api/online-library/status
+POST /api/online-library/sync
+GET /api/online-library/items
+GET /api/online-library/items/{item_id:path}/thumb
+GET /api/online-library/items/{item_id:path}/content
+POST /api/online-library/items/download
+POST /api/online-library/items/save
 POST /api/library/folders
 POST /api/library/subjects
 POST /api/library/subject-preview
@@ -167,6 +179,11 @@ PATCH /api/library/templates/{template_id}
 POST /api/library/templates/{template_id}/duplicate
 DELETE /api/library/templates/{template_id}
 GET /api/library/templates/{template_id}/cover
+GET /api/library/recipes
+POST /api/library/recipes/capture
+GET /api/library/recipes/{recipe_id}
+PATCH /api/library/recipes/{recipe_id}
+DELETE /api/library/recipes/{recipe_id}
 GET /api/history
 GET /api/history/{job_id}/{output_index}/thumb
 POST /api/history/download
@@ -202,6 +219,8 @@ GET /api/canvas/projects/{project_id}/agent/sessions/{session_id}
 DELETE /api/canvas/projects/{project_id}/agent/sessions/{session_id}
 PATCH /api/canvas/projects/{project_id}/agent/sessions/{session_id}
 POST /api/canvas/projects/{project_id}/agent/sessions/{session_id}/messages
+POST /api/canvas/projects/{project_id}/agent/sessions/{session_id}/attachments
+GET /api/canvas/projects/{project_id}/agent/sessions/{session_id}/attachments/{attachment_id}
 POST /api/canvas/projects/{project_id}/agent/sessions/{session_id}/approvals
 GET /api/canvas/projects/{project_id}/agent/sessions/{session_id}/approvals/{call_id}/items
 POST /api/canvas/projects/{project_id}/agent/sessions/{session_id}/cancel
@@ -265,6 +284,7 @@ PUT /api/team-libraries/{library_id}/specs/team
 PUT /api/team-libraries/{library_id}/specs/categories/{name:path}
 POST /api/canvas/projects/{project_id}/paste
 POST /api/canvas/projects/{project_id}/templates/{template_id}/paste
+POST /api/canvas/projects/{project_id}/recipes/{recipe_id}/apply
 POST /api/canvas/projects/{project_id}/uploads
 POST /api/canvas/projects/{project_id}/nodes/{node_id}/replace
 POST /api/canvas/projects/{project_id}/media-operations
@@ -320,6 +340,10 @@ GET /openapi.json
 """.strip().splitlines()
 
 LOCAL_MANAGEMENT = frozenset({
+    "/api/agent-permissions",
+    "/api/agent-permissions/pending/{request_id}/approve",
+    "/api/agent-permissions/pending/{request_id}/deny",
+    "/api/agent-permissions/grants/{grant_id}",
     "/api/diagnostics/export",
     "/api/gateway-shares", "/api/gateway-shares/{library_id}",
     "/api/gateway/keys/{key_id}/reset", "/api/gateway/providers/{alias}/admin/keys/{key_id}/reset",
@@ -386,6 +410,8 @@ _READ_POSTS = frozenset({
     ("POST", "/api/canvas/projects/{project_id}/media/archive"),
 })
 MEDIA_ROUTES = frozenset({
+    "/api/online-library/items/{item_id:path}/thumb",
+    "/api/online-library/items/{item_id:path}/content",
     "/api/library/{key}/content",
     "/api/library/templates/{template_id}/cover",
     "/api/history/{job_id}/{output_index}/thumb",

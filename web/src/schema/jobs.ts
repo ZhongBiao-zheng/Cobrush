@@ -9,6 +9,7 @@ export type JobErrorCode =
   /** 提交可能已到上游、结局不明（可能已计费），不是普通超时。 */
   | 'submission_unconfirmed'
   | 'network'
+  | 'rate_limited'
   | 'bad_endpoint'
   | 'service_unavailable'
   | 'unknown';

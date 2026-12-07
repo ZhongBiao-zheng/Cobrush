@@ -289,6 +289,20 @@ def test_always_on_instructions_and_builtin_skills_stay_within_ci_budget():
         desc = str(meta.get("description") or "").strip()
         assert 0 < len(desc) <= canvas_agent_skills.MAX_DESCRIPTION_CHARS
         assert len(body.encode("utf-8")) <= 24_000, f"{directory.name} 正文超出预算"
+        assert not canvas_agent_skills.REQUIRES_TOOL.search(body), f"{directory.name} 误触发只读工具告警"
+
+    from character_workflow.lib.agent_skill_catalog import PROMPT_LIMIT, SkillCatalog
+
+    infos = [canvas_agent_skills._info(directory) for directory in builtins]
+    assert all(info is not None for info in infos)
+    catalog_text, omitted = SkillCatalog.capture(infos).directory()
+    assert omitted == 0, f"内置 Skill 目录出现省略：{omitted}"
+    assert len(catalog_text) <= 3000 < PROMPT_LIMIT, f"内置 Skill 目录超出预算：{len(catalog_text)}"
+    hidden = {info.name for info in infos if info.picker_hidden}
+    visible = {info.name for info in infos if not info.picker_hidden}
+    assert "prompt-method" in hidden and all(name.startswith("model-") or name == "prompt-method" for name in hidden)
+    assert {"usecase-storyboard-film", "usecase-video-narrative", "usecase-ecommerce-product",
+            "usecase-social-infographic", "usecase-brand-logo"} <= visible
 
 
 def test_system_prompt_prefix_is_independent_of_available_models(isolated_data_root):

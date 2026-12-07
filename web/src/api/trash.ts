@@ -1,7 +1,7 @@
 import { requestJson } from '@/api/http';
 
 /** 回收站条目类型 — 与 lib/trash.py `TrashKind` 同步。 */
-export type TrashKind = 'project' | 'conversation' | 'round' | 'library' | 'template';
+export type TrashKind = 'project' | 'conversation' | 'round' | 'library' | 'template' | 'recipe';
 
 export interface TrashEntry {
   trash_id: string;
@@ -20,6 +20,7 @@ export const TRASH_KIND_LABEL: Record<TrashKind, string> = {
   conversation: '对话',
   round: '生成结果',
   template: '模板',
+  recipe: '配方',
 };
 
 export async function listTrash(): Promise<TrashEntry[]> {

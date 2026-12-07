@@ -3,6 +3,7 @@ import {
   cancelCanvasAgentTurn,
   deleteCanvasAgentSession,
   sendStudioAgentMessage,
+  uploadCanvasAgentAttachment,
   uploadStudioAgentAttachment,
   createCanvasAgentSession,
   decideCanvasAgentApprovals,
@@ -624,7 +625,12 @@ export function useWorkspaceAgent(projectId: string | null, open: boolean, home 
     });
   }, [projectId, run, session]);
 
-  const send = useCallback((text: string, nodeIds: string[], skill: string | null) => waitingForSession
+  const send = useCallback((
+    text: string,
+    nodeIds: string[],
+    skill: string | null,
+    extras?: { referencedProjectIds?: string[]; attachmentIds?: string[]; recipeContexts?: string[] },
+  ) => waitingForSession
     ? rejectWaiting()
     : sendOptimistic(text, skill, null, async claim => {
     const target = session ?? await createSession();
@@ -632,25 +638,53 @@ export function useWorkspaceAgent(projectId: string | null, open: boolean, home 
     setStreaming('');
     if (projectId === null) throw new Error('需要画布项目');
     const updated = await sendCanvasAgentMessage(projectId, target.session_id, {
-      text, node_ids: nodeIds, ...(skill ? { skill } : {}),
+      text,
+      node_ids: nodeIds,
+      ...(skill ? { skill } : {}),
+      ...(extras?.referencedProjectIds?.length ? { referenced_project_ids: extras.referencedProjectIds } : {}),
+      ...(extras?.attachmentIds?.length ? { attachment_ids: extras.attachmentIds } : {}),
+      ...(extras?.recipeContexts?.length ? { recipe_contexts: extras.recipeContexts } : {}),
     });
     acceptSession(updated);
     void refreshList().catch(() => undefined);
     return updated;
   }), [acceptSession, createSession, projectId, refreshList, rejectWaiting, sendOptimistic, session, waitingForSession]);
 
-  const sendStudio = (text: string, files: File[], assets: string[], skill: string | null, clientId: string) => waitingForSession
+  const uploadAttachment = useCallback(async (file: File) => {
+    const target = session ?? await createSession();
+    const upload = projectId === null
+      ? await uploadStudioAgentAttachment(target.session_id, file)
+      : await uploadCanvasAgentAttachment(projectId, target.session_id, file);
+    return { sessionId: target.session_id, upload };
+  }, [createSession, projectId, session]);
+
+  const sendStudio = (
+    text: string,
+    files: File[],
+    assets: string[],
+    skill: string | null,
+    clientId: string,
+    extras?: { preuploadedAttachmentIds?: string[]; recipeContexts?: string[]; referencedProjectIds?: string[] },
+  ) => waitingForSession
     ? rejectWaiting()
     : sendOptimistic(text, skill, clientId, async claim => {
     const target = session ?? await createSession();
     claim(target);
-    const attachmentIds = await Promise.all(files.map(async file =>
+    const uploadedIds = await Promise.all(files.map(async file =>
       (await uploadStudioAgentAttachment(target.session_id, file)).attachment_id));
+    const attachmentIds = [...(extras?.preuploadedAttachmentIds ?? []), ...uploadedIds];
     setStreaming('');
     let updated: StudioAgentSession;
     try {
-      updated = await sendStudioAgentMessage(target.session_id, { text, skill, asset_ids: assets,
-        attachment_ids: attachmentIds, client_message_id: clientId });
+      updated = await sendStudioAgentMessage(target.session_id, {
+        text,
+        skill,
+        asset_ids: assets,
+        attachment_ids: attachmentIds,
+        client_message_id: clientId,
+        ...(extras?.referencedProjectIds?.length ? { referenced_project_ids: extras.referencedProjectIds } : {}),
+        ...(extras?.recipeContexts?.length ? { recipe_contexts: extras.recipeContexts } : {}),
+      });
     } catch (error) {
       // 连接断开时服务端可能已收件，以会话中的幂等标识确认结果。
       const saved = await getCanvasAgentSession(null, target.session_id).catch(() => null);
@@ -745,7 +779,7 @@ export function useWorkspaceAgent(projectId: string | null, open: boolean, home 
     // 切会话期间旧会话还在显示，创作台按它过滤记录，等新会话读到再一起换。
     selectedSessionId: (selecting ? session?.session_id : null) ?? sessionIdRef.current
       ?? (projectId === null && restoring ? readStudioView().activeSessionId : null),
-    onAgentEvent, onReconnect, createSession, reloadSkills, sendStudio, renameSession, removeSession, waitingForSession,
+    onAgentEvent, onReconnect, createSession, reloadSkills, uploadAttachment, sendStudio, renameSession, removeSession, waitingForSession,
     refreshSessions: refreshList,
     selectSession, newSession, updateSettings, send, decide, stop, updateConfirmAbove, clearError,
   };

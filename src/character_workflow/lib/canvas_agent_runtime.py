@@ -22,6 +22,8 @@ from pathlib import PurePosixPath
 from types import SimpleNamespace
 from typing import Any, Awaitable, Callable
 
+from character_workflow.lib.agent_thumbnails import image_preview
+from character_workflow.lib.image_metadata_unpack import redact_recipe_text
 from character_workflow.lib.agent_instructions import CORE
 from character_workflow.lib.agent_skill_catalog import SKILL_TOOLS, SkillCatalog
 from character_workflow.lib import agent_output, agent_waits
@@ -35,6 +37,7 @@ from character_workflow.lib.canvas_group_plan import agent_group_quote
 from character_workflow.lib.canvas_runs import STALE_AGENT_DRAFT, generation_draft_digest, prepare_canvas_generation, CanvasRunCommandError
 from character_workflow.lib import canvas_agent_skills as skills
 from character_workflow.lib import canvas_agent_tools as tools
+from character_workflow.lib import canvas_recipes
 from character_workflow.lib import canvas_agent_vision as vision
 from character_workflow.lib import keys, canvas_specs, team_library_specs
 from character_workflow.lib.net_env import SOCKS_PROXY_MESSAGE, UNSUPPORTED_SOCKS_PREFIXES
@@ -42,13 +45,13 @@ from character_workflow.lib.canvas_agent_models import agent_can_use, chat_base_
 from character_workflow.lib.canvas_agent_schema import (
     MAX_BATCH_GENERATIONS, ApplyChangesInput, CanvasChange, CanvasListModelsInput, CanvasGetDocumentInput,
     CanvasReadMediaInput, CanvasReadSpecInput, CanvasReadVideoFramesInput, CanvasSearchLibraryInput, CanvasSearchTeamInput,
-    CurrentRevisionRunInput, GetRunInput,
+    CurrentRevisionRunInput, GetRunInput, RequestHostInput, RequestPathInput,
 )
 from character_workflow.lib.canvas_agent_sessions import (
     canvas_agent_submissions_dir, context_budget_path, mutate_canvas_agent_session, read_canvas_agent_session,
-    skill_catalog as session_skill_catalog, with_appended_messages,
+    canvas_agent_upload_path, skill_catalog as session_skill_catalog, with_appended_messages,
 )
-from character_workflow.lib.canvas_projects import read_canvas_document
+from character_workflow.lib.canvas_projects import read_canvas_document, read_canvas_project
 from character_workflow.lib.schemas import (
     AgentChoices, CanvasAgentApproval, CanvasAgentMessageCreate, CanvasAgentReference, CanvasAgentSession, CanvasPoint,
     canvas_allowed_draft_params, redact_canvas_agent_private_text as redact,
@@ -64,11 +67,11 @@ TOOL_OUTPUT_LIMIT = 20_000
 DELTA_FLUSH_SECONDS = 0.15
 LOCAL = SimpleNamespace(kind="local", session_id="canvas-chat", grant_id=None)
 
-READ_TOOLS = frozenset({"get_canvas", "list_templates", "list_models", "get_run", "check_run", "read_media",
+READ_TOOLS = frozenset({"get_canvas", "list_templates", "list_recipes", "list_models", "get_run", "check_run", "read_media",
                         "read_video_frames",
                         "list_skills", "load_skill",
                         "read_skill_file", "wait_for_run", "wait_for_runs", "read_spec",
-                        "search_library", "update_plan",
+                        "search_library", "update_plan", "request_path", "request_host",
                         "search_team", "ask_user_choice"})
 
 INSTRUCTIONS = CORE + """
@@ -495,6 +498,10 @@ def execute_tool(project_id: str, tool: str, arguments: dict, scope: ModelScope 
     rejected: run_generations 里用户在确认卡上拒绝的项（下标）。"""
     if tool in SKILL_TOOLS:
         return (skill_catalog or SkillCatalog.capture()).execute(tool, arguments), []
+    if tool == "request_path":
+        return tools.request_path(LOCAL, RequestPathInput.model_validate(arguments)), []
+    if tool == "request_host":
+        return tools.request_host(LOCAL, RequestHostInput.model_validate(arguments)), []
     if tool == "search_library":
         return tools.search_library(LOCAL, CanvasSearchLibraryInput(project_id=project_id, **arguments)), []
     if tool == "search_team":
@@ -506,6 +513,26 @@ def execute_tool(project_id: str, tool: str, arguments: dict, scope: ModelScope 
     if tool == "get_canvas":
         return canvas_view(project_id, arguments.get("node_ids"), arguments.get("include_versions", False),
                            arguments.get("limit", 50), arguments.get("cursor", 0)), []
+    if tool == "list_recipes":
+        tools.authorize(LOCAL, project_id, "canvas_read")
+        fields = ("id", "name", "description", "node_count", "params")
+        return {"recipes": [{key: row[key] for key in fields} for row in canvas_recipes.list_recipes()]}, []
+    if tool == "apply_recipe":
+        args = canvas_recipes.ApplyRecipeArguments.model_validate(arguments)
+        ctx_rev, ctx_sid = _AGENT_EDIT_CONTEXT.get()
+        effective_rev = last_read_revision if last_read_revision is not None else ctx_rev
+        effective_sid = session_id or ctx_sid
+        actor_client_id = f"agent:{effective_sid}" if effective_sid else "agent"
+
+        def apply_saved_recipe(revision):
+            return canvas_recipes.apply_recipe(
+                project_id, **args.model_dump(), expected_revision=revision,
+                actor_client_id=actor_client_id, actor_name="Agent", base_revision=effective_rev,
+            )
+
+        result = _with_fresh_revision(project_id, apply_saved_recipe, actor_client_id=actor_client_id)
+        result.pop("document")
+        return result, result["node_ids"]
     if tool == "list_templates":
         tools.authorize(LOCAL, project_id, "canvas_read")
         return {"templates": [{"id": row["id"], "name": row["name"], "node_count": row["node_count"],
@@ -938,6 +965,10 @@ def tool_error_label(text: str) -> str:
 # ── 工具定义（给模型看的 schema）─────────────────────────────────────────────────
 
 TOOL_SPECS: dict[str, tuple[str, dict]] = {
+    "request_path": ("申请本机绝对路径的读写权限。聊天中的口头同意不构成授权，必须等待用户在前端审批卡片手动批准。",
+                     RequestPathInput.model_json_schema()),
+    "request_host": ("申请访问一个确切域名。聊天中的口头同意不构成授权，必须等待用户在前端审批卡片手动批准。",
+                     RequestHostInput.model_json_schema()),
     "ask_user_choice": ("发出主体选项并结束本轮。recommended 从 0 起。", agent_output.CHOICE_SCHEMA),
     "search_library": ("搜索本项目参考库中已定稿的图片，返回资产 ID、标题、类别和尺寸，并附编号联系表，用 read_media 细看单张。",
                        {"type": "object", "properties": {
@@ -970,6 +1001,8 @@ TOOL_SPECS: dict[str, tuple[str, dict]] = {
         "在当前画布上批量改动：add_text / add_media_node / add_asset_node / add_surface / set_text / set_draft / "
         "connect / disconnect / move / remove_node。整批原子提交。同一次调用 add_surface 指定 node_id，后续 set_draft / connect 引用这个 id，不能用标题。新节点 position 填 {x: 0, y: 0}，系统排位。尺寸选固定像素 size 或 ratio（可带 resolution），二选一。已有图直接连线，不复制。多个已有角色或元素都连上，总数不超过 reference_limits.image。库中参考逐个 add_asset_node（team:… 可直接用），复用已有节点和冻结版本，每张都要有可见节点和 input 连线。对比节点只接 before / after 两槽，默认依次填充，指定已占槽会替换。", {}),
     "list_templates": ("列出模板的编号、名称、归属、节点数与在线状态。", {"type": "object", "properties": {}}),
+    "list_recipes": ("列出本机画布配方及其参数。", {"type": "object", "properties": {}}),
+    "apply_recipe": ("按参数在画布上新建配方节点与连线。可指定中心坐标。", {}),
     "add_template": ("将模板作为新组加入当前画布，返回 group_id。可指定中心坐标，默认放在已有节点右侧。",
                      {"type": "object", "required": ["template_id"], "properties": {
                          "template_id": {"type": "string", "pattern": canvas_templates.TEMPLATE_ID},
@@ -1053,6 +1086,8 @@ def _inline_refs(schema: dict) -> dict:
 
 
 def _params_schema(name: str, base: dict) -> dict:
+    if name == "apply_recipe":
+        return _inline_refs(canvas_recipes.ApplyRecipeArguments.model_json_schema())
     if name != "apply_changes":
         return base
     from pydantic import TypeAdapter
@@ -1064,6 +1099,8 @@ def arguments_valid(project_id: str, tool: str, arguments: dict) -> bool:
     """写操作的参数先按真实入参模型校验：不合格的调用不打扰用户，直接把校验错误回给模型去改。"""
     from pydantic import ValidationError
     try:
+        if tool == "apply_recipe":
+            canvas_recipes.ApplyRecipeArguments.model_validate(arguments)
         if tool == "add_template":
             if not re.fullmatch(canvas_templates.TEMPLATE_ID, arguments.get("template_id", "")):
                 return False
@@ -1228,7 +1265,7 @@ def build_tools(skill_catalog=None) -> list:
                 turn.scope, frozenset(turn.created_node_ids), frozenset(), prices,
                 turn.turn, quote.get("digests", {}) if name in cost.GENERATION_TOOLS else None,
                 turn.spend, skill_catalog, turn.submissions, None, turn.last_read_revision)
-            if name in {"get_canvas", "apply_changes"}:
+            if name in {"get_canvas", "apply_changes", "apply_recipe"}:
                 try:
                     parsed = json.loads(text)
                     if isinstance(parsed, dict) and isinstance(parsed.get("revision"), int):
@@ -1370,6 +1407,56 @@ def user_item(project_id: str, text: str, node_ids: list[str]) -> tuple[dict, li
     return {"role": "user", "content": content}, references
 
 
+def composer_context_parts(
+    referenced_project_ids: list[str] | None, recipe_contexts: list[str] | None,
+    *, project_id: str | None = None,
+) -> list[dict]:
+    parts = []
+    for ref_pid in dict.fromkeys(referenced_project_ids or ()):
+        if ref_pid == project_id:
+            continue
+        if not re.fullmatch(r"canvas-[a-z0-9-]{8,64}", ref_pid):
+            raise CanvasToolError("INVALID_TARGET", "参考画布 ID 无效", 422)
+        try:
+            document = read_canvas_document(ref_pid)
+            title = redact_recipe_text(read_canvas_project(ref_pid).name)
+        except (KeyError, FileNotFoundError):
+            continue
+        lines = [f"[只读参考画布「{title}」({ref_pid})：仅用于参数与结构对照，禁止修改该画布]"]
+        for node in document.nodes[:20]:
+            row = {"id": node.id, "title": node.title, "type": node.type}
+            version = document.content_versions.get(getattr(node.data, "current_version_id", None))
+            if version and version.kind == "text":
+                row["text"] = redact_recipe_text(version.text)[:200]
+            if draft := getattr(node.data, "generation_draft", None):
+                row["draft"] = {
+                    "model": draft.model, "prompt": redact_recipe_text(draft.prompt)[:200],
+                    "params": canvas_allowed_draft_params(draft.mode, draft.params),
+                }
+            line = json.dumps(row, ensure_ascii=False, separators=(",", ":"))
+            lines.append(redact_recipe_text(line))
+        parts.append({"type": "input_text", "text": "\n".join(lines)[:3000]})
+    for recipe in recipe_contexts or ():
+        if recipe.strip():
+            snippet = redact_recipe_text(recipe.strip())[:4000]
+            parts.append({"type": "input_text", "text": f"[用户附带的图像生成配方]\n{snippet}"})
+    return parts
+
+
+def _attachment_part(project_id, session_id, aid):
+    try:
+        path = canvas_agent_upload_path(project_id, session_id, aid)
+        url, _, _ = image_preview(path)
+    except (KeyError, FileNotFoundError):
+        raise CanvasToolError("INVALID_TARGET", "附件不存在或不属于当前对话", 422) from None
+    except (OSError, ValueError):
+        raise CanvasToolError("INVALID_PARAMETERS", "无法读取附件预览", 422) from None
+    ref = vision.store_preview({"mime_type": "image/jpeg", "data_base64": url.partition(",")[2]})
+    if not ref:
+        raise CanvasToolError("INVALID_PARAMETERS", "无法保存附件预览", 422)
+    return {"type": "input_image", "detail": "auto", "image_url": agent_context.MEDIA_SCHEME + ref}
+
+
 def _output_text(item: dict) -> str:
     return "".join(part.get("text") or "" for part in item.get("content") or []
                    if isinstance(part, dict) and part.get("type") == "output_text")
@@ -1402,7 +1489,7 @@ def _arguments(raw: str | None) -> dict:
     return {}
 
 
-READ_LABELS = {"ask_user_choice": "询问创作主体", "list_skills": "查看技能目录", "list_templates": "查看模板", "get_canvas": "读取画布", "list_models": "查看可用模型", "get_run": "查询生成进度",
+READ_LABELS = {"list_recipes": "查看画布配方", "ask_user_choice": "询问创作主体", "list_skills": "查看技能目录", "list_templates": "查看模板", "get_canvas": "读取画布", "list_models": "查看可用模型", "get_run": "查询生成进度",
                "read_video_frames": "查看视频画面", "check_run": "核对生成结果",
                "read_media": "读取媒体信息", "wait_for_run": "等待生成结果",
                "wait_for_runs": "等待多个生成结果", "update_plan": "更新待办",
@@ -1574,6 +1661,12 @@ def _one_line(text: str, limit: int = 40) -> str:
 
 
 def summarize_call(tool: str, arguments: dict, titles: dict[str, str] | None = None) -> str:
+    if tool == "apply_recipe":
+        try:
+            name = canvas_recipes.get_recipe(arguments.get("recipe_id"))["name"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return "应用画布配方"
+        return f"应用配方「{_one_line(name, 80)}」"
     if tool == "load_skill":
         return "、".join(str(name) for name in arguments.get("names") or [])
     if tool == "read_skill_file":
@@ -2766,6 +2859,8 @@ def _execution_record(workspace, history, items, pending, context):
         result = _arguments(outputs.get(call["call_id"]))
         if name == "add_template" and result.get("group_id"):
             created.update(dict.fromkeys(result.get("node_ids") or [result["group_id"]]))
+        if name == "apply_recipe":
+            created.update(dict.fromkeys(result.get("node_ids", [])))
         if name == "apply_changes" and "node_ids" in result:
             created.update(dict.fromkeys(result["node_ids"]))
             modified.update(dict.fromkeys(result.get("disconnected_nodes", [])))
@@ -2917,12 +3012,18 @@ def finish_failed(workspace, turn_id, status, message, buffer=None, expect=TERMI
 # ── 会话入口（路由在线程里调用；之后由路由调度 run_turn）────────────────────────
 
 def begin_user_turn(project_id: str, session_id: str, text: str, node_ids: list[str],
-                    skill: str | None = None) -> CanvasAgentSession:
+                    skill: str | None = None, *, referenced_project_ids: list[str] | None = None,
+                    attachment_ids: list[str] | None = None,
+                    recipe_contexts: list[str] | None = None) -> CanvasAgentSession:
     """Append the user's message and mark the session running.
 
     用户在输入框点选了 Skill：把它的正文直接附在本条消息里，不靠模型自己判断要不要 load_skill。"""
     item, references = user_item(project_id, text, node_ids)
+    item["content"].extend(composer_context_parts(
+        referenced_project_ids, recipe_contexts, project_id=project_id))
     scope = ModelScope.of(read_canvas_agent_session(project_id, session_id))
+    for aid in attachment_ids or ():
+        item["content"].append(_attachment_part(project_id, session_id, aid))
     rows = {kind: scope.models(kind) for kind in scope.kinds()}
 
     def update(current: CanvasAgentSession, now: str) -> dict:

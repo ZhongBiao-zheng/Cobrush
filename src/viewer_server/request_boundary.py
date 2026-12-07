@@ -5,14 +5,16 @@ clients remain supported until the connection/session slice replaces that path.
 """
 from __future__ import annotations
 
+import asyncio
 import os
+import re
 import uuid
 from urllib.parse import urlsplit
 
 from starlette.responses import JSONResponse, RedirectResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-
+from character_workflow.lib.agent_permissions import record_security_event
 
 DEV_ORIGIN_ENV = "GAME_ATELIER_DEV_ORIGIN"
 
@@ -47,9 +49,11 @@ def _header(scope: Scope, name: bytes) -> str | None:
 def _authority(scope: Scope) -> str | None:
     # The socket's server address, not Host / Forwarded, is the trust anchor.
     server = scope.get("server")
-    if not server or server[0] != "127.0.0.1" or not 1 <= server[1] <= 65535:
+    if (not server or server[0] not in {"127.0.0.1", "::1"}
+            or not isinstance(server[1], int) or not 1 <= server[1] <= 65535):
         return None
-    return "127.0.0.1" if server[1] == 80 else f"127.0.0.1:{server[1]}"
+    host = "[::1]" if server[0] == "::1" else "127.0.0.1"
+    return host if server[1] == 80 else f"{host}:{server[1]}"
 
 
 def _public_navigation(scope: Scope, mode: str | None, dest: str | None) -> bool:
@@ -76,68 +80,49 @@ class LocalRequestBoundary:
         if scope["type"] == "lifespan":
             await self.app(scope, receive, send)
             return
-        if scope["type"] == "websocket":
-            # Origin and the actual loopback socket pin the transport before the route
-            # authenticates the local cookie and editor lease.
-            import re
-            try:
-                authority = _authority(scope)
-                allowed = {f"http://{authority}"}
-                if self.dev_origin:
-                    allowed.add(self.dev_origin)
-                valid = (authority and _header(scope, b"host") == authority
-                         and _header(scope, b"origin") in allowed
-                         and not _header(scope, b"authorization")
-                         and re.fullmatch(r"/api/collab/(?:shares|remote/[0-9a-f]{32}/projects)/canvas-[a-z0-9-]{8,64}/ws",
-                                          scope["path"]))
-            except ValueError:
-                valid = False
-            if valid:
-                await self.app(scope, receive, send)
-            else:
-                await send({"type": "websocket.close", "code": 1008})
+        names = {name.lower() for name, _ in scope.get("headers", [])}
+        if any(name.startswith(b"x-forwarded-") or name in {b"forwarded", b"x-real-ip"} for name in names):
+            await self._deny(scope, receive, send, "PROXY_HEADER_DENIED", "本机连接禁止代理转发")
+            return
+        server, client = scope.get("server"), scope.get("client")
+        if ((server and server[0] not in {"127.0.0.1", "::1"})
+                or (client and client[0] not in {"127.0.0.1", "::1", "::ffff:127.0.0.1", "testclient"})):
+            await self._deny(scope, receive, send, "NON_LOOPBACK_DENIED", "此连接需要本机环回地址")
             return
         try:
             authority = _authority(scope)
             host = _header(scope, b"host")
-            if authority is None or host != authority:
-                # Trigger: 用户手输 / 收藏了 http://localhost:<port>，顶层文档导航
-                # Why: 连接已经落在 127.0.0.1 的 socket 上，回跳只是换个拼法，不放行任何 API
-                # Outcome: 307 到 127.0.0.1 同路径；其余 Host 不匹配照旧 421
-                if (
-                    authority is not None and host == authority.replace("127.0.0.1", "localhost")
-                    and _public_navigation(scope, _header(scope, b"sec-fetch-mode"),
-                                           _header(scope, b"sec-fetch-dest"))
-                ):
-                    target = f"http://{authority}{scope.get('raw_path', b'/').decode('latin-1')}"
-                    if scope.get("query_string"):
-                        target += "?" + scope["query_string"].decode("latin-1")
-                    await RedirectResponse(target, status_code=307)(scope, receive, send)
-                    return
+            ws = scope["type"] == "websocket"
+            navigation = not ws and _public_navigation(
+                scope, _header(scope, b"sec-fetch-mode"), _header(scope, b"sec-fetch-dest"))
+            redirect = (authority and host != authority and navigation
+                        and host == authority.replace("127.0.0.1", "localhost"))
+            if authority is None or (host != authority and not redirect):
                 await self._deny(scope, receive, send, "HOST_DENIED", "本机服务地址不匹配", 421)
                 return
             origin = _header(scope, b"origin")
-            site = _header(scope, b"sec-fetch-site")
-            mode = _header(scope, b"sec-fetch-mode")
-            dest = _header(scope, b"sec-fetch-dest")
-            metadata_names = {
-                key.lower() for key, _ in scope.get("headers", [])
-                if key.lower().startswith(b"sec-fetch-")
-            }
-            for name in metadata_names:
-                _header(scope, name)
             allowed_origins = {f"http://{authority}"}
-            if self.dev_origin is not None:
+            if self.dev_origin:
                 allowed_origins.add(self.dev_origin)
-            if origin is not None and origin not in allowed_origins:
+            if (ws or origin is not None) and origin not in allowed_origins:
                 await self._deny(scope, receive, send, "ORIGIN_DENIED", "此来源尚未获准连接本机")
                 return
-            # Same-site is insufficient: another localhost port is a different application.
-            if (
-                metadata_names and site != "same-origin"
-                and not _public_navigation(scope, mode, dest)
-            ):
+            metadata = {name: _header(scope, name) for name in names if name.startswith(b"sec-fetch-")}
+            site = metadata.get(b"sec-fetch-site")
+            if metadata and site != "same-origin" and not (site == "none" and navigation):
                 await self._deny(scope, receive, send, "ORIGIN_DENIED", "请从本机页面访问工坊")
+                return
+            if redirect:
+                target = f"http://{authority}{scope.get('raw_path', b'/').decode('latin-1')}"
+                if scope.get("query_string"):
+                    target += "?" + scope["query_string"].decode("latin-1")
+                await RedirectResponse(target, status_code=307)(scope, receive, send)
+                return
+            if ws and (_header(scope, b"authorization") is not None or not re.fullmatch(
+                r"/api/collab/(?:shares|remote/[0-9a-f]{32}/projects)/canvas-[a-z0-9-]{8,64}/ws",
+                scope["path"],
+            )):
+                await self._deny(scope, receive, send, "ORIGIN_DENIED", "此连接不允许访问")
                 return
         except ValueError:
             await self._deny(scope, receive, send, "ORIGIN_DENIED", "请求来源信息无效")
@@ -148,6 +133,10 @@ class LocalRequestBoundary:
     async def _deny(
         scope: Scope, receive: Receive, send: Send, code: str, message: str, status: int = 403,
     ) -> None:
+        await asyncio.to_thread(record_security_event, "bridge_denied", scope["type"], code, "request_boundary.py")
+        if scope["type"] == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
+            return
         response = JSONResponse(
             {"error": {"code": code, "message": message, "request_id": uuid.uuid4().hex}},
             status_code=status,

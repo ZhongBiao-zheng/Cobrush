@@ -53,6 +53,17 @@ REFERENCE_FIELDS = {
 }
 
 
+class Message(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    client_message_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")
+    text: str = Field(default="", max_length=40_000)
+    skill: str | None = Field(default=None, max_length=64)
+    attachment_ids: list[str] = Field(default_factory=list, max_length=16)
+    asset_ids: list[str] = Field(default_factory=list, max_length=16)
+    referenced_project_ids: list[str] = Field(default_factory=list, max_length=4)
+    recipe_contexts: list[str] = Field(default_factory=list, max_length=8)
+
+
 class Reference(BaseModel):
     model_config = ConfigDict(extra="forbid")
     media_ref: str = Field(min_length=1, max_length=200)

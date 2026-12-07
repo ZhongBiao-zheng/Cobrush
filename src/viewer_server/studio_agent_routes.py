@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import logging
 import re
 import secrets
@@ -14,7 +13,6 @@ from weakref import WeakValueDictionary
 from fastapi import APIRouter, File, Header, HTTPException, Response, UploadFile
 from fastapi.concurrency import contextmanager_in_threadpool
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, Field
 
 from character_workflow.lib.agent_context import MEDIA_SCHEME
 from character_workflow.lib import (
@@ -29,6 +27,7 @@ from character_workflow.lib.atomic_io import atomic_write_bytes
 from character_workflow.lib.canvas_agent_sessions import with_appended_messages
 from character_workflow.lib.canvas_tool_common import CanvasToolError
 from character_workflow.lib.project_reference_assets import asset_media_content, get_creation_asset
+from character_workflow.lib.image_metadata_unpack import extract_image_metadata
 from character_workflow.lib.jobs import list_jobs
 from character_workflow.lib.schemas import (
     CanvasAgentApprovalsSubmit,
@@ -38,12 +37,14 @@ from character_workflow.lib.schemas import (
     StudioAgentTurn,
 )
 from character_workflow.lib.studio_agent import (
+    Message,
     StudioWorkspace,
     estimate_rows,
     items_for,
     media_path,
     studio_models,
 )
+from viewer_server.canvas_chat_routes import verify_attachment
 from viewer_server.routes import _canvas_if_match, _read_media_upload, _start_studio_job_task
 from viewer_server.sse import hub
 
@@ -58,15 +59,6 @@ logger = logging.getLogger(__name__)
 
 def guard(sid):
     return _locks.setdefault(sid, asyncio.Lock())
-
-
-class Message(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    client_message_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")
-    text: str = Field(default="", max_length=40_000)
-    skill: str | None = Field(default=None, max_length=64)
-    attachment_ids: list[str] = Field(default_factory=list, max_length=16)
-    asset_ids: list[str] = Field(default_factory=list, max_length=16)
 
 
 def workspace(sid):
@@ -93,10 +85,13 @@ def begin(sid, payload, *, validate_only=False):
             raise CanvasToolError("SESSION_BUSY", "上一轮还没结束", 409)
         if not session.model or not session.model_alias:
             raise CanvasToolError("INVALID_PARAMETERS", "请先选择对话模型", 422)
-        if not (payload.text.strip() or payload.attachment_ids or payload.asset_ids):
+        context = runtime.composer_context_parts(
+            payload.referenced_project_ids, payload.recipe_contexts)
+        if not (payload.text.strip() or payload.attachment_ids or payload.asset_ids or context):
             raise CanvasToolError("INVALID_PARAMETERS", "请输入想法或添加参考", 422)
         text = runtime.redact(payload.text)
         content = [{"type": "input_text", "text": text}] if text else []
+        content.extend(context)
         for index, aid in enumerate(payload.attachment_ids, 1):
             if aid not in session.uploads:
                 raise CanvasToolError("INVALID_TARGET", "附件不属于当前对话", 422)
@@ -361,15 +356,7 @@ async def upload(session_id: CanvasAgentSessionId, file: UploadFile = File(...))
     aid = secrets.token_hex(16) + ext
 
     def store(current, now):
-        from PIL import Image
-
-        try:
-            with Image.open(io.BytesIO(body)) as image:
-                if image.width * image.height > 40_000_000:
-                    raise ValueError("图片像素超限")
-                image.verify()
-        except (ValueError, OSError, Image.DecompressionBombError):
-            raise HTTPException(422, detail="图片无效或像素超限") from None
+        verify_attachment(body)
         directory = sessions.upload_dir(session_id)
         directory.mkdir(parents=True, exist_ok=True)
         atomic_write_bytes(directory / aid, body)
@@ -378,6 +365,7 @@ async def upload(session_id: CanvasAgentSessionId, file: UploadFile = File(...))
     await asyncio.to_thread(sessions.mutate, session_id, store)
     return {
         "attachment_id": aid,
+        "metadata": await asyncio.to_thread(extract_image_metadata, body),
         "kind": "image",
         "title": raw.replace("\\", "/").split("/")[-1][:120],
     }

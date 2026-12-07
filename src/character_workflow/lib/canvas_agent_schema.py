@@ -96,7 +96,7 @@ class SetDraftChange(StrictInput):
     node_id: NodeId
     mode: Literal["text", "image", "video", "audio"]
     prompt: Text
-    model: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    model: Annotated[str, StringConstraints(max_length=200)]
     alias: Annotated[str, StringConstraints(min_length=1, max_length=120)] | None = None
     input_policy: Literal["all_connected"] | None = None
     # 只接受标量；服务端再按 CANVAS_DRAFT_PARAM_FIELDS 过滤，路径类字段永远进不来。
@@ -143,6 +143,17 @@ class ImportMediaInput(CanvasProjectInput):
     path: Annotated[str, StringConstraints(min_length=1, max_length=4096)]
     title: Title | None = None
     position: CanvasPointInput | None = None
+
+
+class RequestPathInput(StrictInput):
+    path: str = Field(min_length=1, max_length=4096)
+    access: Literal["read", "write"] = "read"
+    reason: str = Field(default="", max_length=1000)
+
+
+class RequestHostInput(StrictInput):
+    host: str = Field(min_length=1, max_length=255)
+    reason: str = Field(default="", max_length=1000)
 
 
 class CurrentRevisionRunInput(CanvasProjectInput):
@@ -197,6 +208,8 @@ CANVAS_TOOL_INPUT_MODELS: dict[str, type[StrictInput]] = {
     "list-models": CanvasListModelsInput,
     "apply-changes": ApplyChangesInput,
     "import-media": ImportMediaInput,
+    "request-path": RequestPathInput,
+    "request-host": RequestHostInput,
     "run": RunInput,
     "run-batch": RunBatchInput,
     "get-run": GetRunInput,

@@ -239,7 +239,7 @@ def cmd_start(background: bool = False, *, open_browser: bool = True, skip_check
     if foreground is not None:
         app, port = foreground
         uvicorn.run(app, host="127.0.0.1", port=port, log_level="info", log_config=log_config(runtime),
-                    timeout_graceful_shutdown=3)
+                    proxy_headers=False, timeout_graceful_shutdown=3)
 
 
 def _start_locked(runtime: Path, *, background: bool, open_browser: bool = True) -> tuple[FastAPI, int] | None:

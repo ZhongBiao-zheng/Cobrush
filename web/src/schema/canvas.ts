@@ -563,11 +563,36 @@ export interface CanvasAgentSessionUpdate {
   preferred_models?: CanvasAgentModelRef[];
 }
 
+/** 上传带生成元数据的图片后，服务端自动拆包出的配方摘要与精简文本。 */
+export interface ImageUnpackedMetadata {
+  source: 'cobrush' | 'comfyui' | 'a1111';
+  title: string;
+  summary: string;
+  prompt?: string | null;
+  negative_prompt?: string | null;
+  model?: string | null;
+  params?: Record<string, string | number | boolean>;
+  raw_text: string;
+}
+
+export interface CanvasAgentAttachmentUpload {
+  attachment_id: string;
+  kind: 'image';
+  title: string;
+  metadata?: ImageUnpackedMetadata | null;
+}
+
 export interface CanvasAgentTurnCreate {
   text: string;
   node_ids?: string[];
   /** 用户在输入框点选的 Skill：本轮把它的说明附在消息里。 */
   skill?: string;
+  /** 通过 @ 引用的其他画布项目 ID（只读参考，不切换当前画布）。 */
+  referenced_project_ids?: string[];
+  /** 输入框托盘上传的会话级图片附件 ID。 */
+  attachment_ids?: string[];
+  /** 从图片元数据自动拆包出且未被用户移除的配方文本。 */
+  recipe_contexts?: string[];
 }
 
 export interface CanvasAgentSkill {
@@ -578,6 +603,8 @@ export interface CanvasAgentSkill {
   builtin: boolean;
   /** 个人副本同名覆盖了内置 Skill；删除后自动回退内置版本。 */
   overrides_builtin?: boolean;
+  /** 底层写法类内置 Skill：默认在「内置」列表折叠，按需展开查看或覆盖。 */
+  picker_hidden?: boolean;
   /** description + body 的 UTF-8 字节数。 */
   bytes?: number;
   /** 导入诊断：只读说明不执行脚本、frontmatter 宽松解析的原因等，只是提示。 */

@@ -202,8 +202,10 @@ import {
   restoreCanvasNodeFocus,
 } from '@/components/canvas/canvasNodePanelInteraction';
 import type { HistoryKind } from '@/api/history';
+import { applyRecipe } from '@/api/recipes';
 import { pasteTemplate, saveTemplate } from '@/api/templates';
 import { TemplateNameDialog } from '@/components/assets/TemplateNameDialog';
+import { CanvasRecipeCaptureDialog } from '@/components/canvas/CanvasRecipeCaptureDialog';
 import { saveUiPref } from '@/lib/uiPrefs';
 import { AssetPanel } from '@/components/assets/AssetPanel';
 import {
@@ -212,7 +214,7 @@ import {
 import { ProjectReferenceLibrary } from '@/components/assets/ProjectReferenceLibrary';
 import { MediaPreview } from '@/components/assets/ProjectReferenceMedia';
 import { ProjectSpecsDrawer } from '@/components/canvas/ProjectSpecsDrawer';
-import { CanvasAgentPanel } from '@/components/canvas/agent/CanvasAgentPanel';
+import { CanvasAgentPanel, type CanvasAgentHandoffRequest } from '@/components/canvas/agent/CanvasAgentPanel';
 import { insertCreationAssetIntoCanvas, listCreationAssets, saveMediaCreationAssetFromPath, updateCreationAssetCategory } from '@/api/creationAssets';
 import { adoptTeamAsset, listRelatedTeamAssets } from '@/api/teamLibraries';
 import { TEAM_ASSET_DRAG_TYPE, readTeamAssetDrag } from '@/schema/teamLibrary';
@@ -339,7 +341,7 @@ import { resolveRecipeModel } from './studioRecipe';
 import { useCanvasAgentIndicator } from '@/components/canvas/useCanvasAgentIndicator';
 import { CanvasTaskTray } from '@/components/canvas/CanvasTaskTray';
 import { errorText } from '@/lib/errorText';
-import { presentJobError, type JobErrorAction } from '@/lib/errorPresentation';
+import { buildAgentErrorHandoff, presentJobError, type JobErrorAction } from '@/lib/errorPresentation';
 import { CanvasContextMenu, type CanvasContextMenuItem } from '@/components/canvas/CanvasContextMenu';
 import {
   isFreshCanvasProject,
@@ -635,6 +637,7 @@ function CanvasEditorInner({
   // 打开资产库时 Agent 面板只是藏起来，不卸载（等待中的确认卡、流式回复都还在），关掉资产库就回来。
   const wideViewport = useWideCanvasViewport();
   const [agentOpen, setAgentOpen] = useState(false);
+  const [agentHandoff, setAgentHandoff] = useState<CanvasAgentHandoffRequest | null>(null);
   const agentHidden = agentOpen && Boolean(libraryMode) && !wideViewport;
   function toggleAgent() {
     setAddOpen(false);
@@ -734,6 +737,7 @@ function CanvasEditorInner({
   const [toolNoticeAction, setToolNoticeAction] = useState<CanvasNoticeAction | null>(null);
   const [shareRequest, setShareRequest] = useState<TeamShareDialogRequest | null>(null);
   const [templateGroup, setTemplateGroup] = useState<{ id: string; title: string } | null>(null);
+  const [recipeCaptureTarget, setRecipeCaptureTarget] = useState<{ nodeIds: string[]; initialName: string } | null>(null);
   const [libraryPanelKey, setLibraryPanelKey] = useState(0);
   const uploadRef = useRef<HTMLInputElement>(null);
   const replaceMediaRef = useRef<HTMLInputElement>(null);
@@ -2609,6 +2613,17 @@ function CanvasEditorInner({
     if (selected.length > 1) {
       items.push({ key: 'group', label: '分组', icon: <LayersIcon />, shortcut: `${CANVAS_MOD_KEY} G`, onSelect: () => groupSelectionRef.current() });
     }
+    if (selected.length > 0 && canWriteCanvas()) {
+      items.push({
+        key: 'capture-recipe',
+        label: '捕获为配方',
+        icon: <ParamsIcon />,
+        onSelect: () => setRecipeCaptureTarget({
+          nodeIds: selected.map(node => node.id),
+          initialName: single ? single.title : `${projectName} 配方`,
+        }),
+      });
+    }
     if (selected.length > 1) {
       const count = arrangeTargets(selectedNodeIds).length;
       items.push('separator', ...CANVAS_ARRANGE_ACTIONS.flatMap(({ command, label, Icon, shortcut }) => [
@@ -3079,6 +3094,24 @@ function CanvasEditorInner({
     setSelectedNodeIds(new Set([groupId]));
     if (placedGroup) await revealPlacedGroup(placedGroup);
     flashCanvasNodes([groupId]);
+  }
+
+  async function applyRecipeToCanvas(
+    recipeId: string,
+    paramValues: Record<string, string | number | boolean>,
+  ) {
+    const { flowBounds } = canvasPlacementBounds(true);
+    const center = { x: (flowBounds.left + flowBounds.right) / 2, y: (flowBounds.top + flowBounds.bottom) / 2 };
+    let createdIds: string[] = [];
+    const added = await applyServerInsertion(async revision => {
+      const result = await applyRecipe(projectId, recipeId, paramValues, { center, expectedRevision: revision });
+      createdIds = result.node_ids;
+      return result.document;
+    }, { placement: 'group' });
+    if (!added || createdIds.length === 0) return;
+    setSelectedNodeIds(new Set(createdIds));
+    flashCanvasNodes(createdIds);
+    notify.info(`已应用配方（${createdIds.length} 个节点）`);
   }
 
   /** 新组的左上角和组工具条不在可用区里时（可用区放不下，落到了外面），缩放不变，把视口平移过去：
@@ -6447,6 +6480,17 @@ function CanvasEditorInner({
   /** 节点失败态上的修复动作（规格 2.3，与创作台同一张表）：密钥 / 余额 / 地址去供应商设置（有充值地址的直接外链），
    *  服务无响应重新加载；重试只对普通生成直接再提交一次，反推、智能超清等预设任务与换模型、改提示词一样
    *  定位并选中发起生成的那个节点，交给用户在面板里改了再点生成。 */
+  const askAgentForNodeError = useCallback((nodeId: string, job?: Job) => {
+    const node = latestDocument.current?.nodes.find(item => item.id === nodeId);
+    const text = buildAgentErrorHandoff({
+      job,
+      nodeId,
+      nodeTitle: node?.title ?? null,
+    });
+    setAgentHandoff({ id: crypto.randomUUID(), text, nodeIds: [nodeId] });
+    setAgentOpen(true);
+  }, []);
+
   const runFailureAction = useCallback((job: Job, action: JobErrorAction) => {
     if (action.kind === 'topup' || action.kind === 'open_provider' || action.kind === 'edit_endpoint') {
       const href = presentJobError(job, keys.find(key => key.alias === job.alias)).action?.href;
@@ -6484,6 +6528,7 @@ function CanvasEditorInner({
 
   const contextValue = useMemo<CanvasNodeContextValue>(() => ({
     saveGroupTemplate: setTemplateGroup,
+    captureGroupRecipe: group => setRecipeCaptureTarget({ nodeIds: [group.id], initialName: group.title }),
     groupRuns, groupSteps, refreshGroupRuns,
     projectCategories, resolveFinalCategory, finalizationRevision, finalizeNode, saveCategories,
     editWithAnnotation,
@@ -6590,9 +6635,11 @@ function CanvasEditorInner({
     deleteNode,
     unlockNode,
     runFailureAction,
+    askAgentForNodeError,
   }), [
     groupRuns, groupSteps, refreshGroupRuns,
     runFailureAction,
+    askAgentForNodeError,
     projectCategories, resolveFinalCategory, finalizationRevision, finalizeNode, saveCategories,
     editWithAnnotation,
     annotationController,
@@ -6911,6 +6958,16 @@ function CanvasEditorInner({
         setPromptReplaceScope(selected.size ? new Set(selected) : null);
         setPromptReplaceOpen(true);
       } },
+    { id: 'capture-recipe', label: '捕获为配方', icon: ParamsIcon, aliases: ['recipe', 'capture recipe', 'workflow'],
+      available: () => canWriteCanvas() && latestSelectedNodeIds.current.size > 0,
+      run: () => {
+        const ids = Array.from(latestSelectedNodeIds.current);
+        const nodes = latestDocument.current?.nodes.filter(node => latestSelectedNodeIds.current.has(node.id)) ?? [];
+        setRecipeCaptureTarget({
+          nodeIds: ids,
+          initialName: nodes.length === 1 ? nodes[0].title : `${projectName} 配方`,
+        });
+      } },
     { id: 'shortcuts', label: '快捷键', icon: HelpIcon, aliases: ['shortcuts', 'keys', 'help'], run: () => setShortcutsOpen(true) },
   ];
 
@@ -6918,6 +6975,7 @@ function CanvasEditorInner({
   const taskTray = <CanvasTaskTray nodes={document.nodes} runningNodeIds={runningNodeIds} queuedNodeIds={queuedNodeIds}
       jobsByRunId={jobsByRunId} jobsByResultNodeId={jobsByResultNodeId} providers={providers}
       onJump={jumpToNode} onStop={runId => void cancelRun(runId)}
+      onAskAgent={askAgentForNodeError}
       onStopAll={() => {
         cancelQueuedSubmissions();
         for (const nodeId of runningNodeIds) {
@@ -6940,6 +6998,18 @@ function CanvasEditorInner({
           setAssetsRevision(value => value + 1);
           notify.info('已存为模板', { action: { label: '查看', onClick: viewTemplates } });
         }} />}
+      {recipeCaptureTarget && <CanvasRecipeCaptureDialog
+        projectId={projectId}
+        nodeIds={recipeCaptureTarget.nodeIds}
+        initialName={recipeCaptureTarget.initialName}
+        onBeforeCapture={async () => { await savePendingEdits(); }}
+        onClose={() => setRecipeCaptureTarget(null)}
+        onCaptured={recipe => {
+          setAssetsRevision(value => value + 1);
+          const strippedNote = recipe.stripped_count > 0 ? `（已剥离 ${recipe.stripped_count} 个辅助节点）` : '';
+          notify.info(`已捕获配方「${recipe.name}」${strippedNote}`, { action: { label: '查看', onClick: viewTemplates } });
+        }}
+      />}
       <section
         ref={editorRegionRef}
         tabIndex={-1}
@@ -7537,7 +7607,9 @@ function CanvasEditorInner({
           <AssetPanel
             key={libraryPanelKey}
             openTemplates={libraryMode === 'templates'}
+            templatesRefreshKey={assetsRevision}
             onAddTemplate={addTemplate}
+            onApplyRecipe={applyRecipeToCanvas}
             className={cn('canvas-library-panel', wideViewport && agentOpen && 'left-20! right-auto!')}
             projectId={projectId}
             openLibrary={libraryMode === 'team'}
@@ -7577,6 +7649,16 @@ function CanvasEditorInner({
                 id: node.id, title: node.title, type: node.type,
                 versionId: node.type === 'image' ? node.data.current_version_id : null,
               }))}
+            allNodes={document.nodes
+              .filter(node => node.type !== 'group')
+              .map(node => ({
+                id: node.id, title: node.title, type: node.type,
+                versionId: node.type === 'image' ? node.data.current_version_id : null,
+              }))}
+            otherCanvases={projects
+              .filter(item => item.project_id !== projectId)
+              .map(item => ({ project_id: item.project_id, title: item.name }))}
+            handoffRequest={agentHandoff}
             onClose={() => setAgentOpen(false)}
             onUpload={() => uploadRef.current?.click()}
             onOpenKeySettings={() => leaveCanvas(() => setLocation('/settings/providers'))}

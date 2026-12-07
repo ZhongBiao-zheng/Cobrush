@@ -9,7 +9,9 @@ import base64
 import hashlib
 import logging
 import mimetypes
+import os
 import re
+import stat
 import threading
 import uuid
 from contextvars import ContextVar
@@ -20,7 +22,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from character_workflow.lib import data_root, plugin_server
+from character_workflow.lib import agent_permissions, data_root, plugin_server
 from character_workflow.lib.canvas_locks import (
     _read_document_with_locks_unlocked, effective_locked_node_ids,
     read_document_with_locks,
@@ -33,6 +35,7 @@ from character_workflow.lib.canvas_projects import (
 from character_workflow.lib.canvas_agent_schema import (
     MAX_BATCH_GENERATIONS, RunBatchInput, ApplyChangesInput, CanvasListModelsInput, CanvasListProjectsInput, CanvasProjectInput,
     CanvasReadSpecInput, CanvasSearchLibraryInput, CanvasSearchTeamInput,
+    RequestPathInput, RequestHostInput,
     CanvasReadMediaInput, CanvasReadVideoFramesInput, CurrentRevisionRunInput, GetRunInput, ImportMediaInput, RunInput,
 )
 from character_workflow.lib.canvas_agent_vision import TERMINAL_STATUSES
@@ -474,19 +477,34 @@ def apply_changes(principal: Any, payload: ApplyChangesInput, *,
     return {"project_id": saved.project_id, "revision": saved.revision, **created}
 
 
+def request_path(principal: Any, payload: RequestPathInput) -> dict:
+    return agent_permissions.request_path(**payload.model_dump(), requested_by=actor_id(principal))
+
+
+def request_host(principal: Any, payload: RequestHostInput) -> dict:
+    return agent_permissions.request_host(**payload.model_dump(), requested_by=actor_id(principal))
+
+
 def import_media(principal: Any, payload: ImportMediaInput) -> dict:
     authorize(principal, payload.project_id, "canvas_edit")
-    source = Path(payload.path).expanduser()
+    try:
+        source = Path(payload.path).expanduser()
+    except RuntimeError:
+        raise CanvasToolError("REFERENCE_NOT_ALLOWED", "请提供本机绝对路径", 422) from None
     if not source.is_absolute():
         raise CanvasToolError("REFERENCE_NOT_ALLOWED", "请提供本机绝对路径", 422)
-    try:
-        real = source.resolve(strict=True)  # 跟到符号链接终点再判边界
-    except (FileNotFoundError, RuntimeError):
-        raise CanvasToolError("REFERENCE_NOT_ALLOWED", "文件不存在或不是普通文件", 404) from None
-    if not real.is_file():
-        raise CanvasToolError("REFERENCE_NOT_ALLOWED", "文件不存在或不是普通文件", 404)
+    if code := agent_permissions.blacklist_reason_for_path(source):
+        agent_permissions.record_security_event("access_denied", "check", code, "canvas_agent_tools.py")
+        raise CanvasToolError("REFERENCE_NOT_ALLOWED", "此位置禁止导入", 403)
+    real = source.resolve(strict=False)
     _check_import_boundary(real, payload.project_id)
     source = real
+    try:
+        info = source.lstat()
+    except OSError:
+        raise CanvasToolError("REFERENCE_NOT_ALLOWED", "文件不存在或不是普通文件", 404) from None
+    if not stat.S_ISREG(info.st_mode):
+        raise CanvasToolError("REFERENCE_NOT_ALLOWED", "文件不存在或不是普通文件", 404)
     ext = source.suffix.lower()
     if ext in IMAGE_UPLOAD_EXTS:
         kind = "image"
@@ -496,9 +514,20 @@ def import_media(principal: Any, payload: ImportMediaInput) -> dict:
         kind = "audio"
     else:
         raise CanvasToolError("REFERENCE_NOT_ALLOWED", f"不支持的文件类型 {ext or '(无后缀)'}", 422)
-    if source.stat().st_size > upload_max_bytes(ext):
-        raise CanvasToolError("CONTENT_TOO_LARGE", "文件超过画布导入大小上限", 413)
-    body = source.read_bytes()
+    limit = upload_max_bytes(ext)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        with os.fdopen(os.open(source, flags), "rb") as stream:
+            opened = os.fstat(stream.fileno())
+            if not os.path.samestat(info, opened) or source.resolve(strict=True) != source:
+                raise CanvasToolError("REFERENCE_NOT_ALLOWED", "文件位置已变化", 403)
+            if opened.st_size > limit:
+                raise CanvasToolError("CONTENT_TOO_LARGE", "文件超过画布导入大小上限", 413)
+            body = stream.read(opened.st_size + 1)
+    except (OSError, RuntimeError):
+        raise CanvasToolError("REFERENCE_NOT_ALLOWED", "文件不可读取", 403) from None
+    if len(body) != opened.st_size:
+        raise CanvasToolError("REFERENCE_NOT_ALLOWED", "文件内容已变化", 409)
     node_id = f"mcp-{uuid.uuid4().hex[:12]}"
     position = CanvasPoint(**(payload.position.model_dump() if payload.position else {"x": 0, "y": 0}))
     title = payload.title or source.stem[:120] or kind
@@ -519,13 +548,9 @@ def import_media(principal: Any, payload: ImportMediaInput) -> dict:
 
 
 def _check_import_boundary(real: Path, project_id: str) -> None:
-    """导入只允许用户家目录与工作区内的文件；工作区里别的画布目录不算。
-
-    这条工具是 project-scoped 授权，不能变成「持一个画布授权就能读走本机任意图片」；
-    工坊侧同类读取全部走 safe_path，画布侧要同一标准。符号链接按终点判。"""
-    roots = [Path.home().resolve(), data_root.resolve_data_root().resolve()]
-    if not any(real.is_relative_to(root) for root in roots):
-        raise CanvasToolError("REFERENCE_NOT_ALLOWED", "只能导入家目录或工作区内的文件", 403)
+    allowed, _ = agent_permissions.check_path_access(real)
+    if not allowed:
+        raise CanvasToolError("REFERENCE_NOT_ALLOWED", "请先在本机页面批准读取此位置", 403)
     canvases = data_root.canvases_dir().resolve()
     if real.is_relative_to(canvases) and real.relative_to(canvases).parts[:1] != (project_id,):
         raise CanvasToolError("REFERENCE_NOT_ALLOWED", "不能读取其他画布的文件", 403)

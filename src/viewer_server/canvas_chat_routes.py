@@ -6,12 +6,16 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
+import secrets
 import threading
 from datetime import datetime
+from pathlib import Path
 from weakref import WeakValueDictionary
 
-from fastapi import APIRouter, FastAPI, File, Form, Response, UploadFile
+from fastapi import APIRouter, FastAPI, File, Form, HTTPException, Response, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from character_workflow.lib import agent_usage, agent_waits
@@ -21,8 +25,10 @@ from character_workflow.lib import canvas_agent_skills as skills
 from character_workflow.lib.agent_skill_catalog import SkillCatalog
 from character_workflow.lib.canvas_agent_models import list_chat_models
 from character_workflow.lib.canvas_agent_sessions import (
-    mutate_canvas_agent_session, public_session, read_canvas_agent_session,
+    canvas_agent_upload_path, mutate_canvas_agent_session, public_session,
+    read_canvas_agent_session, save_canvas_agent_upload,
 )
+from character_workflow.lib.image_metadata_unpack import extract_image_metadata
 from character_workflow.lib.schemas import (
     CanvasAgentApprovalsSubmit, CanvasAgentBatchItems, CanvasAgentPlan, CanvasAgentSession,
     CanvasAgentSessionUpdate, CanvasAgentTurnCreate,
@@ -100,9 +106,9 @@ async def _previous_turn_done(project_id: str, session_id: str) -> bool:
     return task.done()
 
 
-async def _call(function, *args):
+async def _call(function, *args, **kwargs):
     try:
-        return await asyncio.to_thread(function, *args)
+        return await asyncio.to_thread(function, *args, **kwargs)
     except KeyError:
         raise CanvasToolError("INVALID_TARGET", "找不到这个画布项目或 Agent 会话", 404) from None
 
@@ -195,6 +201,48 @@ async def patch_session(project_id: str, session_id: str,
     return public_session(await _call(mutate_canvas_agent_session, project_id, session_id, update))
 
 
+_UPLOAD_FORMATS = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".gif": "GIF", ".webp": "WEBP"}
+
+
+def verify_attachment(body: bytes, formats=None) -> None:
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(body), formats=formats) as image:
+            if image.width * image.height > 40_000_000:
+                raise ValueError("图片像素超限")
+            image.verify()
+    except (OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError):
+        raise HTTPException(422, detail="图片无效或像素超限") from None
+
+
+@router.post(f"{SESSION}/attachments", status_code=201)
+async def upload_attachment(project_id: str, session_id: str, file: UploadFile = File(...)):
+    await _call(read_canvas_agent_session, project_id, session_id)
+    title = (file.filename or "").replace("\\", "/").split("/")[-1]
+    ext = Path(title).suffix.lower()
+    limit = 25 * 1024 * 1024
+    if ext not in _UPLOAD_FORMATS:
+        raise CanvasToolError("INVALID_PARAMETERS", "附件需要 PNG、JPEG、WebP 或 GIF 图片", 422)
+    body = await file.read(limit + 1)
+    if len(body) > limit:
+        raise CanvasToolError("INVALID_PARAMETERS", "附件需要 25 MiB 以内的图片", 422)
+    await _call(verify_attachment, body, (_UPLOAD_FORMATS[ext],))
+    aid = secrets.token_hex(16) + ext
+    await _call(save_canvas_agent_upload, project_id, session_id, aid, body)
+    return {"attachment_id": aid, "title": title[:120], "kind": "image",
+            "metadata": await _call(extract_image_metadata, body)}
+
+
+@router.get(f"{SESSION}/attachments/{{attachment_id}}")
+async def get_attachment(project_id: str, session_id: str, attachment_id: str):
+    await _call(read_canvas_agent_session, project_id, session_id)
+    path = await _call(canvas_agent_upload_path, project_id, session_id, attachment_id)
+    if not path.is_file():
+        raise CanvasToolError("INVALID_TARGET", "附件不存在", 404)
+    return FileResponse(path)
+
+
 @router.post(f"{SESSION}/messages", response_model=CanvasAgentSession, status_code=202)
 async def post_message(project_id: str, session_id: str,
                        payload: CanvasAgentTurnCreate) -> CanvasAgentSession:
@@ -208,7 +256,11 @@ async def post_message(project_id: str, session_id: str,
         if not await _previous_turn_done(*key):
             raise CanvasToolError("SESSION_BUSY", "上一轮还没结束", 409)
         await _call(recover_if_stale, await _call(read_canvas_agent_session, *key))
-        session = await _call(runtime.begin_user_turn, *key, payload.text, payload.node_ids, payload.skill)
+        session = await _call(
+            runtime.begin_user_turn, *key, payload.text, payload.node_ids, payload.skill,
+            referenced_project_ids=payload.referenced_project_ids,
+            attachment_ids=payload.attachment_ids, recipe_contexts=payload.recipe_contexts,
+        )
         _schedule(*key)
         return public_session(session)
 

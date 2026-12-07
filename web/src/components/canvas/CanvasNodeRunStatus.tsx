@@ -165,12 +165,15 @@ export function CanvasNodeRunOverlay({
   hasContent,
   holdUntilReady = false,
   onFailureAction,
+  onAskAgent,
 }: {
   state: CanvasNodeRunState;
   hasContent: boolean;
   holdUntilReady?: boolean;
   /** 失败态的修复动作（更新密钥、更换模型、重试…）；不传就只显示原因。 */
   onFailureAction?: (job: Job, action: JobErrorAction) => void;
+  /** 失败态一键转交画布 Agent 排查。 */
+  onAskAgent?: (job: Job) => void;
 }) {
   const active = state.status === 'loading' || state.status === 'error';
   const lastLoading = useRef<OverlayFrame | null>(null);
@@ -256,18 +259,35 @@ export function CanvasNodeRunOverlay({
           >
             {shown.state.detail || shown.state.label}
           </span></Hint>
-          {shown.state.status === 'error' && shown.state.failureAction && shown.state.job && onFailureAction && (
-            <Button
-              variant="secondary"
-              size="sm"
-              className="pointer-events-auto h-6 shrink-0 px-2 text-xs"
-              onClick={event => {
-                event.stopPropagation();
-                if (shown.state.job && shown.state.failureAction) onFailureAction(shown.state.job, shown.state.failureAction);
-              }}
-            >
-              {shown.state.failureAction.label}
-            </Button>
+          {shown.state.status === 'error' && shown.state.job && (onFailureAction || onAskAgent) && (
+            <div className="pointer-events-auto flex shrink-0 items-center gap-1">
+              {shown.state.failureAction && onFailureAction && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className="h-6 shrink-0 px-2 text-xs"
+                  onClick={event => {
+                    event.stopPropagation();
+                    if (shown.state.job && shown.state.failureAction) onFailureAction(shown.state.job, shown.state.failureAction);
+                  }}
+                >
+                  {shown.state.failureAction.label}
+                </Button>
+              )}
+              {onAskAgent && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 shrink-0 px-2 text-xs text-foreground hover:bg-secondary"
+                  onClick={event => {
+                    event.stopPropagation();
+                    if (shown.state.job) onAskAgent(shown.state.job);
+                  }}
+                >
+                  让 Agent 排查
+                </Button>
+              )}
+            </div>
           )}
         </motion.div>
       )}

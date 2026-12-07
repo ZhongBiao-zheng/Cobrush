@@ -223,7 +223,9 @@ def _refresh_agent_clients(app: FastAPI) -> None:
 
 @asynccontextmanager
 async def normal_lifespan(app: FastAPI):
+    from character_workflow.lib.agent_permissions import initialize_authority
     from character_workflow.lib.jimeng_quotes import clean
+    await asyncio.to_thread(initialize_authority)
     await asyncio.to_thread(clean)
     hub.set_loop(asyncio.get_running_loop())
     from character_workflow.lib import data_root
@@ -484,9 +486,16 @@ def build_app(dist_dir: Path | None = None, *, instance_id: str | None = None) -
     from viewer_server.history_routes import router as history_router
     app.include_router(history_router)
     from viewer_server.library_routes import router as library_router
+    from viewer_server.online_library_routes import router as online_library_router
+    # Register the fixed capture path before the library's POST /{key}/{action}.
+    from viewer_server.recipe_routes import capture_router as recipe_capture_router
+    app.include_router(recipe_capture_router)
     app.include_router(library_router)
+    app.include_router(online_library_router)
     from viewer_server.template_routes import router as template_router
     app.include_router(template_router)
+    from viewer_server.recipe_routes import router as recipe_router
+    app.include_router(recipe_router)
     app.include_router(router)
     from viewer_server.canvas_group_routes import router as group_router
     app.include_router(group_router)
@@ -501,6 +510,8 @@ def build_app(dist_dir: Path | None = None, *, instance_id: str | None = None) -
     app.include_router(shell_router)
     from viewer_server.diagnostics import router as diagnostics_router
     app.include_router(diagnostics_router)
+    from viewer_server.permission_routes import router as permission_router
+    app.include_router(permission_router)
     app.include_router(connection_router(connection_store))
     app.include_router(team_library_router)
     from viewer_server.gateway_library_proxy import router as gateway_library_router

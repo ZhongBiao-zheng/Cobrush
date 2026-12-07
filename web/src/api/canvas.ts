@@ -3,6 +3,7 @@ import { request, requestJson } from './http';
 import type { Job } from '@/schema/jobs';
 import type {
   CanvasAgentApprovalDecision,
+  CanvasAgentAttachmentUpload,
   CanvasAgentBatchItems,
   CanvasAgentChatModelList,
   CanvasAgentGenerationModel,
@@ -792,15 +793,43 @@ export function reviewCanvasLesson(projectId: string, index: number, adopt: bool
   });
 }
 
-export function uploadStudioAgentAttachment(sessionId: string, file: File) {
+export function uploadCanvasAgentAttachment(
+  projectId: string,
+  sessionId: string,
+  file: File,
+): Promise<CanvasAgentAttachmentUpload> {
   const form = new FormData();
   form.append('file', file);
-  return requestJson<{ attachment_id: string }>(agentSessionPath(null, sessionId) + '/attachments',
+  return requestJson<CanvasAgentAttachmentUpload>(
+    `${agentSessionPath(projectId, sessionId)}/attachments`,
+    '上传对话参考图',
+    { method: 'POST', body: form },
+  );
+}
+
+export function canvasAgentAttachmentUrl(
+  projectId: string,
+  sessionId: string,
+  attachmentId: string,
+): string {
+  return `${agentSessionPath(projectId, sessionId)}/attachments/${encodeURIComponent(attachmentId)}`;
+}
+
+export function uploadStudioAgentAttachment(sessionId: string, file: File): Promise<CanvasAgentAttachmentUpload> {
+  const form = new FormData();
+  form.append('file', file);
+  return requestJson<CanvasAgentAttachmentUpload>(agentSessionPath(null, sessionId) + '/attachments',
     '上传对话参考图', { method: 'POST', body: form });
 }
 
 export function sendStudioAgentMessage(sessionId: string, message: {
-  text: string; skill: string | null; asset_ids: string[]; attachment_ids: string[]; client_message_id: string;
+  text: string;
+  skill: string | null;
+  asset_ids: string[];
+  attachment_ids: string[];
+  client_message_id: string;
+  referenced_project_ids?: string[];
+  recipe_contexts?: string[];
 }) {
   return sendAgentJson<StudioAgentSession>(agentSessionPath(null, sessionId) + '/messages', '发送消息', message);
 }

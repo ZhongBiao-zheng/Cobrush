@@ -6,7 +6,7 @@ import { CanvasGroupRunDialog } from './CanvasGroupRunDialog';
 import { CanvasNodeFlash } from './canvasNodeAttention';
 import { CanvasNodeLockButton } from './CanvasNodeLockButton';
 import type { CanvasNodeLockView } from '@/pages/canvas/canvasLock';
-import { AddIcon, CheckIcon, LoadingIcon, PlayIcon, SaveAssetIcon } from '@/components/ui/icons';
+import { AddIcon, CheckIcon, LoadingIcon, ParamsIcon, PlayIcon, SaveAssetIcon } from '@/components/ui/icons';
 import { Button } from '@/components/ui/button';
 import { SwapIcon } from '@/components/ui/swap-icon';
 import { SwapLabel } from '@/components/ui/swap-label';
@@ -125,6 +125,8 @@ export function CanvasGroupFrame({ node, context, selected, lock }: {
         </Hint>}
         {context.saveGroupTemplate && <Button size="sm" variant="ghost" className="h-7"
           onClick={() => context.saveGroupTemplate?.({ id: node.id, title: node.title })}><SaveAssetIcon />存为模板</Button>}
+        {context.captureGroupRecipe && <Button size="sm" variant="ghost" className="h-7"
+          onClick={() => context.captureGroupRecipe?.({ id: node.id, title: node.title })}><ParamsIcon />捕获配方</Button>}
         {!lock?.badge && <Hint label="解散分组，保留成员节点"><Button size="sm" variant="ghost" className="h-7" aria-label={`解散分组 ${node.title}`} onClick={() => context.deleteNode(node.id)}>解散</Button></Hint>}
       </div>}
       {progress && <Hint key={resumable ? run?.status : 'active'} label={run?.steps[failed]?.error}>
