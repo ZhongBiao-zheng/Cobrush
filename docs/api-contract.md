@@ -238,6 +238,10 @@ compare 节点不提供任何连线、不参与生成。显示的是来源节点
 图片工具栏只在局部修改 / 扩图 / 智能超清 结果上露出“对比”：原图取自生成快照；快照登记的原图节点仍显示该版本就直接连，
 否则新建一张固定原图版本的图片节点再连。分界位置只是本地显示状态。
 
+### Google 原生图片与视频
+
+Google 官方图片协议 `gemini-interactions` 使用 `params.ratio` 和 `params.resolution`；`512` 对应 Flash Image 的 `0.5K`。视频协议 `gemini-omni` 使用 `duration`、`resolution`、`ratio` 与 `reference_images`。两张首尾帧插值限 3–10 秒，普通参考最多六张，最长 15 秒。同步请求一旦超时，记为未确认。
+
 ### Tuzi 图片任务（5.42.3）
 
 - 精确 `gpt-image-2`、`gpt-image-2-vip`、`gpt-image-1.5`、`gpt-image-1` 普通出图走
