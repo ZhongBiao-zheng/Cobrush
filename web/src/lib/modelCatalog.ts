@@ -26,6 +26,9 @@ export function modelFamily(key: string | undefined): ModelFamily | undefined {
 // Order is display popularity only; it never changes automatic routing priority.
 // description 显示在创作台、画布模型菜单和供应商详情页：中文短句，不写特定中转的措辞。
 const catalog: CatalogEntry[] = [
+  { key: 'grok-imagine-image-2.0', name: 'Grok Imagine Image 2.0', brand: 'xai', description: '文生图与单张参考图编辑。', match: /^grok-imagine-image-2\.0$/ },
+  { key: 'grok-imagine-video-1.5', name: 'Grok Imagine Video 1.5', brand: 'xai', description: '生成 1–15 秒视频，可指定首帧和尾帧。', match: /^grok-imagine-video-1\.5$/ },
+  { key: 'grok-imagine-video-1.5-lite', name: 'Grok Imagine Video 1.5 Lite', brand: 'xai', description: '生成 1–15 秒视频，可指定首帧。', match: /^grok-imagine-video-1\.5-lite$/ },
   { key: 'gpt-image-2.6-sunburst', family: 'gpt-image-2.6', name: 'GPT Image 2.6 Sunburst', brand: 'openai', description: '细节最丰富，多轮编辑保持一致，可出 GIF。', match: /^gpt-image-2\.6-sunburst$/ },
   { key: 'gpt-image-2.6-flare', family: 'gpt-image-2.6', name: 'GPT Image 2.6 Flare', brand: 'openai', description: 'OpenAI 最快的图片模型，低质量档约 6 秒，可出 GIF。', match: /^gpt-image-2\.6-flare$/ },
   { key: 'gpt-image-2.6', family: 'gpt-image-2.6', name: 'GPT Image 2.6', brand: 'openai', description: 'GPT Image 2.6 的网关别名，固定 1K 档。', match: /^gpt-image-2\.6(-1k)?$/ },

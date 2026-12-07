@@ -112,6 +112,16 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
             ratios = resolutions = None
             if kind == "image":
                 ratios, resolutions = _image_dimensions(key, model)
+            if configured.protocol == "xai-image":
+                limits.update(image=1)
+                count = {"min": 1, "max": 1}
+                ratios, resolutions = [], []
+                quality = complexity = None
+            if configured.protocol == "xai-video":
+                from .callers.xai_media import VIDEO_RATIOS, video_resolutions
+                limits.update(image=2 if model.id == "grok-imagine-video-1.5" else 1)
+                duration = {"min": 1, "max": 15}
+                ratios, resolutions = list(VIDEO_RATIOS), list(video_resolutions(model.id))
             if configured.protocol == "gemini-interactions":
                 quality = None
             if configured.protocol == "gemini-omni":

@@ -3,6 +3,8 @@
     "generation": 0.08,
     "imageEdit": 0.12
   },
+  "XAI_IMAGE_USD": {"grok-imagine-image": 0.02, "grok-imagine-image-2.0": 0.04},
+  "XAI_VIDEO_USD_PER_SECOND": {"grok-imagine-video": 0.05, "grok-imagine-video-1.5": 0.08, "grok-imagine-video-1.5-lite": 0.02},
   "GEMINI_IMAGE_USD": {
     "gemini-nano-banana-2.1": {"1K": 0.0336, "2K": 0.0504, "4K": 0.113},
     "gemini-3.1-flash-image": {"512": 0.045, "1K": 0.067, "2K": 0.101, "4K": 0.151},

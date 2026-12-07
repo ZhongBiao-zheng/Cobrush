@@ -8,6 +8,8 @@ import {
   ARK_SEEDREAM_YUAN_PER_IMAGE,
   EVOLINK_MIDJOURNEY_USD_PER_REQUEST,
   GENERATION_USD_TO_CNY,
+  XAI_IMAGE_USD,
+  XAI_VIDEO_USD_PER_SECOND,
   GEMINI_IMAGE_USD,
   GEMINI_OMNI_1_2_USD_PER_SECOND,
   HAPPYHORSE_1_0_YUAN_PER_SECOND,
@@ -35,6 +37,7 @@ export interface GenerationCostRequest {
   generateAudio?: boolean;
   hasReferenceVideo?: boolean;
   imageEdit?: boolean;
+  referenceImageCount?: number;
   /** 语音按朗读文本字数计价。 */
   textLength?: number;
 }
@@ -299,6 +302,20 @@ function estimateDashScopeVideo(request: GenerationCostRequest): number | null {
 export function estimateGenerationCost(request: GenerationCostRequest): number | null {
   if (!request.model?.id || !request.provider || request.provider.provider === 'jimeng_cli') return null;
 
+  if (hostname(request.provider.baseUrl) === 'api.x.ai') {
+    const { id, protocol } = request.model;
+    if (request.kind === 'image' && protocol === 'xai-image') {
+      const rate = XAI_IMAGE_USD[id];
+      const units = request.imageEdit || (request.referenceImageCount ?? 0) > 0 ? 2 : 1;
+      return rate == null ? null : priced(rate * units * safeCount(request.count) * GENERATION_USD_TO_CNY);
+    }
+    if (request.kind === 'video' && protocol === 'xai-video') {
+      const rate = XAI_VIDEO_USD_PER_SECOND[id];
+      const seconds = request.duration ?? 8;
+      return rate == null || seconds < 1 || seconds > 15 ? null
+        : priced(rate * seconds * safeCount(request.count) * GENERATION_USD_TO_CNY);
+    }
+  }
   if (hostname(request.provider.baseUrl) === 'generativelanguage.googleapis.com') {
     const { id, protocol } = request.model;
     if (request.kind === 'image' && protocol === 'gemini-interactions') {
@@ -407,6 +424,7 @@ export function estimateGenerationCostForSubmission(
     hasReferenceVideo: Array.isArray(params.reference_videos)
       && params.reference_videos.length > 0,
     imageEdit: params.image_edit != null,
+    referenceImageCount: params.reference_images?.length,
   });
 }
 

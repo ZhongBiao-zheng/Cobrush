@@ -20,6 +20,7 @@ export function imageSizeOptions(model?: string | null, provider?: string | null
   }
   let host = '';
   try { host = new URL(baseUrl ?? '').hostname.toLowerCase(); } catch { /* Unconfigured channel. */ }
+  if (host === 'api.x.ai' && /^grok-imagine-image(?:-2\.0)?$/.test(model ?? '')) return { ratios: [], resolutions: [] };
   if (host === 'generativelanguage.googleapis.com') {
     const native = (catalog.gemini_native as Record<string, ImageSizeOptions>)[model ?? ''];
     if (native) return native;

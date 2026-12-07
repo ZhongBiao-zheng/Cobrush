@@ -79,7 +79,8 @@ def test_xai_timeout_never_reposts(monkeypatch, tmp_path):
 VIDEO = "grok-imagine-video-1.5"
 
 
-def test_video_order_survives_restart(tmp_path, monkeypatch):
+@pytest.mark.parametrize("canvas", [False, True], ids=["studio", "canvas"])
+def test_video_order_survives_restart(monkeypatch, canvas):
     from character_workflow.lib import jobs, job_runner
     from character_workflow.lib.callers import xai_media
     from character_workflow.lib.schemas import JobKind, JobStatus
@@ -97,16 +98,29 @@ def test_video_order_survives_restart(tmp_path, monkeypatch):
         api.on("GET", "/v1/videos/order-1", (503, {}), {"status": "pending"},
                {"status": "done", "video": {"url": api.url + "/movie"}})
         api.on("GET", "/movie", MP4)
-        job = jobs.write_job(job_id="xai-1", character_id="grok", prompt="sea", model=VIDEO,
-                             alias="grok", params={}, kind=JobKind.VIDEO, status=JobStatus.PENDING)
+        if canvas:
+            from character_workflow.lib import canvas_projects, canvas_runs
+            from tests.test_generation_recipe import NOW, _media_node, _save_nodes
+            project = canvas_projects.create_canvas_project("xAI 视频")
+            doc = _save_nodes(project.project_id, [_media_node("video", dict(
+                mode="video", prompt="sea", model=VIDEO, alias="grok", params={}, updated_at=NOW), "video")], [])
+            job, _ = canvas_runs.submit_canvas_run(project.project_id, "video", doc.revision)
+            run = canvas_runs.run_canvas_job
+        else:
+            job = jobs.write_job(job_id="xai-1", character_id="grok", prompt="sea", model=VIDEO,
+                                 alias="grok", params={}, kind=JobKind.VIDEO, status=JobStatus.PENDING)
+            run = job_runner.run_job
         poll = xai_media.poll_responses
         monkeypatch.setattr(xai_media, "poll_responses", stop_before_poll)
         with pytest.raises(Interrupted):
-            job_runner.run_job(job.job_id)
+            run(job.job_id)
         saved = jobs.read_job(job.job_id)
         assert saved.params.provider_task_ids == ["order-1"]
         assert saved.params.provider_task_protocol == "xai-video"
-        assert jobs.is_resumable_studio_job(saved)
+        if canvas:
+            assert canvas_runs.reconcile_canvas_jobs(fail_pending=True) == [job.job_id]
+        else:
+            assert jobs.is_resumable_studio_job(saved)
         def fast_poll(**kw):
             return poll(**{**kw, "poll_interval": 0})
         monkeypatch.setattr(xai_media, "poll_responses", fast_poll)
@@ -117,7 +131,9 @@ def test_video_order_survives_restart(tmp_path, monkeypatch):
                 raise requests.ConnectionError("interrupted")
             return get(url, **kw)
         monkeypatch.setattr(requests, "get", interrupted_get)
-        done = job_runner.run_job(job.job_id)
+        done = run(job.job_id)
+        if canvas:
+            assert done.canvas_run.candidates[0].version_id
         assert done.status == JobStatus.DONE and Path(done.output_paths[0]).read_bytes() == MP4
         [post] = api.calls("POST")
         assert post.json() == {"model": VIDEO, "prompt": "sea", "duration": 8, "aspect_ratio": "16:9",

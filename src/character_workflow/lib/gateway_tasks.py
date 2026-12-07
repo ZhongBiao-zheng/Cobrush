@@ -373,6 +373,7 @@ def submit(
         ):
             raise GatewayRequestError(422, "提示词为空或过长")
         estimate = _estimate(picked, n, size, params, kind, bool(files.get("video")),
+                             reference_image_count=len(files.get("ref", [])),
                              text_length=len(prompt.strip()) if kind == "audio" else None)
         gateway_quota.admit(key, estimate or 0)
         picked = _pick_member(model, [], key, modality_for(kind), params=selection_params,
@@ -408,7 +409,7 @@ def submit(
 
 
 def _estimate(picked, n: int, size: str | None, params: dict, kind="image",
-              has_reference_video=False, text_length: int | None = None) -> float | None:
+              has_reference_video=False, text_length: int | None = None, reference_image_count: int = 0) -> float | None:
     from character_workflow.lib.generation_pricing import estimate_cost_cny, with_manual_price
     from character_workflow.lib.image_size import normalize_image_size_params
 
@@ -429,6 +430,7 @@ def _estimate(picked, n: int, size: str | None, params: dict, kind="image",
         duration=effective.get("duration"), ratio=effective.get("ratio"),
         generate_audio=effective.get("generate_audio", False),
         has_reference_video=has_reference_video, image_edit=kind == "image_edit",
+        reference_image_count=reference_image_count,
         text_length=text_length,
     ), model, kind=modality_for(kind), duration=effective.get("duration"), n=n)
 

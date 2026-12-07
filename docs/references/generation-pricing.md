@@ -164,3 +164,7 @@ OpenAI-HK上述已核实型号的单价、Tuzi已支持规则内的单价、系�
 调价仅影响新提交的 `params.estimated_cost_cny`。历史只读取提交时快照；有
 `actual_cost_cny` 时优先实际扣费，不因现价更新重算。OpenRouter 使用响应里的实际费用，
 不维护推测单价。完整费用语义见 [provider-config.md](provider-config.md#已核实媒体价目)。
+
+### xAI 官方直连
+
+Grok Imagine Image 每张 0.02 美元，Image 2.0 每张 0.04 美元。编辑一张图同时计入输入和输出，Image 2.0 编辑一次估价 0.08 美元。视频按秒计，Video 1.5 为 0.08 美元，1.5 Lite 为 0.02 美元，旧版 Video 为 0.05 美元。界面按共享美元汇率换算成人民币。以上为契约估价，实际账单和耗时由管理会话实测。[官方模型定价](https://docs.grok.com/developers/models)
