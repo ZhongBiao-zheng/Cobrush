@@ -35,6 +35,22 @@ def test_local_network_urls(url, expected):
     assert keys.is_local_network_url(url) is expected
 
 
+def test_provider_storage_contract():
+    from typing import get_args
+
+    # ADR-0049: adding a provider literal breaks keys.json in older releases.
+    assert set(get_args(keys.Provider)) == {
+        "comfyui", "chatgpt", "jimeng_cli", "openai", "midjourney", "nano_banana",
+        "seedream", "runway", "kling", "veo", "seedance", "tokendance", "openrouter",
+        "evolink", "custom", "atelier",
+    }
+    key = keys.KeySpec.model_validate({
+        "alias": "models", "provider": "custom", "created_at": "2026-12-07",
+        "models": [{"name": "image", "id": "m", "protocol": "modelscope-image"}],
+    })
+    assert key.models[0].protocol == "modelscope-image"
+
+
 def test_custom_provider_empty_key_requires_local_address(client):
     body = {**_make_payload(), "provider": "custom", "access_key": ""}
     public = "https://public.example"

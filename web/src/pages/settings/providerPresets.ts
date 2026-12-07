@@ -17,7 +17,9 @@ export const PROVIDER_KIND_LABELS: Record<ProviderKind, string> = {
 export function providerPresetId(key?: { provider?: string; base_url?: string | null } | null): string {
   if (key?.provider && key.provider !== 'custom') return key.provider;
   try {
-    const host = new URL(key?.base_url || '').hostname;
+    const url = new URL(key?.base_url || '');
+    const host = url.hostname;
+    if (url.port === '11434' && ['127.0.0.1', 'localhost', '[::1]'].includes(host)) return 'ollama';
     for (const [domain, id] of [['tu-zi.com', 'tuzi'], ['openai-hk.com', 'openai-hk'], ['api.anthropic.com', 'anthropic'],
       ['generativelanguage.googleapis.com', 'gemini'], ['api.deepseek.com', 'deepseek'], ['api.moonshot.cn', 'kimi'],
       ['api.moonshot.ai', 'kimi'], ['open.bigmodel.cn', 'zhipu'], ['dashscope.aliyuncs.com', 'qwen'],
@@ -27,6 +29,8 @@ export function providerPresetId(key?: { provider?: string; base_url?: string | 
       ['ideogram.ai', 'ideogram'], ['recraft.ai', 'recraft'], ['elevenlabs.io', 'elevenlabs'], ['fish.audio', 'fishaudio'],
       ['x.ai', 'xai'], ['tencentmaas.com', 'hunyuan'], ['fal.run', 'fal'], ['replicate.com', 'replicate'],
       ['302.ai', '302ai'], ['kie.ai', 'kie'], ['piapi.ai', 'piapi'], ['together.ai', 'together'], ['together.xyz', 'together'],
+      ['runninghub.ai', 'runninghub'], ['runninghub.cn', 'runninghub-cn'], ['modelscope.cn', 'modelscope'],
+      ['modelscope.ai', 'modelscope-global'], ['apihub.agnes-ai.com', 'agnes'], ['openspeech.bytedance.com', 'doubao-speech'],
       ['ppio.com', 'ppio'], ['moark.com', 'giteeai'], ['dmxapi.cn', 'dmxapi'], ['dmxapi.com', 'dmxapi']]) {
       if (host === domain || host.endsWith(`.${domain}`)) return id;
     }
@@ -57,6 +61,13 @@ export interface ProviderPreset {
 }
 
 export const PROVIDER_PRESETS: ProviderPreset[] = [
+  { id: 'runninghub', value: 'custom', label: 'RunningHub', kind: 'relay', modalities: ['image', 'video', 'audio', 'llm'], executable: false, homepageUrl: 'https://www.runninghub.ai', docsUrl: 'https://www.runninghub.ai/runninghub-api-doc-en/llms.txt', defaultBaseUrl: 'https://www.runninghub.ai', defaultModels: [] },
+  { id: 'runninghub-cn', value: 'custom', label: 'RunningHub 国内站', kind: 'relay', modalities: ['image', 'video', 'audio'], executable: false, homepageUrl: 'https://www.runninghub.cn', defaultBaseUrl: 'https://www.runninghub.cn', defaultModels: [] },
+  { id: 'modelscope', value: 'custom', label: 'ModelScope', kind: 'relay', modalities: ['image', 'video', 'llm'], executable: false, homepageUrl: 'https://www.modelscope.cn', docsUrl: 'https://www.modelscope.cn/docs/model-service/API-Inference/intro.md', apiKeyUrl: 'https://modelscope.cn/my/myaccesstoken', defaultBaseUrl: 'https://api-inference.modelscope.cn', defaultModels: [] },
+  { id: 'modelscope-global', value: 'custom', label: 'ModelScope Global', kind: 'relay', modalities: ['image', 'video', 'llm'], executable: false, defaultBaseUrl: 'https://api-inference.modelscope.ai', defaultModels: [] },
+  { id: 'agnes', value: 'custom', label: 'Agnes AI', kind: 'official', modalities: ['image', 'video', 'llm'], executable: false, docsUrl: 'https://wiki.agnes-ai.com/llms.txt', defaultBaseUrl: 'https://apihub.agnes-ai.com/v1', defaultModels: [] },
+  { id: 'doubao-speech', value: 'custom', label: '豆包语音', kind: 'official', modalities: ['audio'], executable: false, docsUrl: 'https://docs.volcengine.com/docs/6561/1598757', defaultBaseUrl: 'https://openspeech.bytedance.com', defaultModels: [] },
+  { id: 'ollama', value: 'custom', label: 'Ollama', kind: 'local', modalities: ['llm'], executable: false, homepageUrl: 'https://ollama.com', docsUrl: 'https://docs.ollama.com', defaultBaseUrl: 'http://127.0.0.1:11434/v1', defaultModels: [] },
   { id: 'comfyui', value: 'comfyui', label: 'ComfyUI', kind: 'local', modalities: ['image'], defaultBaseUrl: 'http://127.0.0.1:8188', defaultModels: [] },
   { id: 'openai', value: 'openai', label: 'OpenAI', kind: 'official', modalities: ['image', 'llm'], homepageUrl: 'https://platform.openai.com', docsUrl: 'https://platform.openai.com/docs', apiKeyUrl: 'https://platform.openai.com/api-keys', defaultBaseUrl: 'https://api.openai.com/v1', defaultModels: [{ name: 'GPT Image 1', id: 'gpt-image-1' }, { name: 'GPT 5', id: 'gpt-5', modality: 'text', protocol: 'openai-responses', input_modalities: ['text'] }] },
   { id: 'anthropic', value: 'custom', label: 'Anthropic', kind: 'official', modalities: ['llm'], homepageUrl: 'https://www.anthropic.com', docsUrl: 'https://platform.claude.com/docs', apiKeyUrl: 'https://platform.claude.com/settings/keys', defaultBaseUrl: 'https://api.anthropic.com', textProtocol: 'anthropic-messages', defaultModels: [{ name: 'Claude Sonnet 5.5', id: 'claude-sonnet-5-5', modality: 'text', protocol: 'anthropic-messages', input_modalities: ['text', 'image'] }] },
@@ -66,7 +77,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: 'deepseek', value: 'custom', label: 'DeepSeek', kind: 'official', modalities: ['llm'], docsUrl: 'https://api-docs.deepseek.com', apiKeyUrl: 'https://platform.deepseek.com/api_keys', defaultBaseUrl: 'https://api.deepseek.com', defaultModels: [] },
   { id: 'kimi', value: 'custom', label: 'Kimi', kind: 'official', modalities: ['llm'], docsUrl: 'https://platform.kimi.com/docs', apiKeyUrl: 'https://platform.kimi.com/console/api-keys', defaultBaseUrl: 'https://api.moonshot.cn/v1', defaultModels: [] },
   { id: 'zhipu', value: 'custom', label: '智谱', kind: 'official', modalities: ['llm'], homepageUrl: 'https://bigmodel.cn', docsUrl: 'https://docs.bigmodel.cn/cn/guide/start/quick-start', apiKeyUrl: 'https://bigmodel.cn/usercenter/proj-mgmt/apikeys', defaultBaseUrl: 'https://open.bigmodel.cn/api/paas/v4', defaultModels: [] },
-  { id: 'qwen', value: 'custom', label: '通义', kind: 'official', modalities: ['llm'], docsUrl: 'https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope', apiKeyUrl: 'https://bailian.console.aliyun.com/model/settings/api-key', defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', defaultModels: [{ name: 'Qwen Plus', id: 'qwen-plus', modality: 'text', protocol: 'openai-chat', input_modalities: ['text'] }] },
+  { id: 'qwen', value: 'custom', label: '阿里云百炼', searchAliases: ['通义', '百炼', 'DashScope', 'Qwen'], kind: 'official', modalities: ['llm'], docsUrl: 'https://help.aliyun.com/zh/model-studio/compatibility-of-openai-with-dashscope', apiKeyUrl: 'https://bailian.console.aliyun.com/model/settings/api-key', defaultBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', defaultModels: [{ name: 'Qwen Plus', id: 'qwen-plus', modality: 'text', protocol: 'openai-chat', input_modalities: ['text'] }] },
   { id: 'siliconflow', value: 'custom', label: '硅基流动', kind: 'relay', modalities: ['llm'], docsUrl: 'https://docs.siliconflow.cn/cn/userguide/quickstart', apiKeyUrl: 'https://cloud.siliconflow.cn/account/ak', defaultBaseUrl: 'https://api.siliconflow.cn/v1', defaultModels: [] },
   { id: 'seedream', value: 'seedream', label: 'Volcengine Ark', kind: 'official', modalities: ['image', 'audio', 'llm'], searchAliases: ['火山方舟', '火山引擎', '豆包'], homepageUrl: 'https://www.volcengine.com', docsUrl: 'https://www.volcengine.com/docs/82379/1399008', apiKeyUrl: 'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey', defaultBaseUrl: 'https://ark.cn-beijing.volces.com/api/v3', defaultModels: [{ name: '图片 5.0', id: 'doubao-seedream-5-0-260128' }, { name: 'Seed Audio 1.5', id: 'doubao-seed-audio-1-5-261128', modality: 'audio', protocol: 'ark-audio' }, { name: '豆包 Seed 1.8', id: 'doubao-seed-1-8-251228', modality: 'text', protocol: 'openai-chat', input_modalities: ['text'] }] },
   // 12-03 起扩充的官方预置：地址与鉴权照 .scratch 核实表（官方文档 + 免费探针）。
