@@ -129,10 +129,26 @@ def _rendered_size(width: int | None, height: int | None) -> tuple[float, float]
     return _NODE_WIDTH, rendered_height
 
 
+def _reproduction_params(mode: str, values: dict, model: str | None, alias: str | None) -> dict:
+    allowed = CANVAS_DRAFT_PARAM_FIELDS[mode]
+    extra = {"loras", "negative_prompt", "guidance", "steps"}
+    if mode == "image":
+        extra.add("seed")
+    elif mode == "video":
+        extra.add("size")
+    if mode in {"image", "video"} and extra.intersection(values):
+        from character_workflow.lib.keys import find_by_alias
+
+        key = find_by_alias(alias) if alias else None
+        spec = next((item for item in key.active_models if item.id == model), None) if key else None
+        if spec is None or spec.protocol != f"modelscope-{mode}":
+            allowed = allowed - extra
+    return {key: value for key, value in values.items() if key in allowed}
+
+
 def _draft(recipe: GenerationRecipe, title: str, model: str | None, alias: str | None,
            has_inputs: bool, timestamp: str) -> CanvasGenerationDraft:
-    allowed = CANVAS_DRAFT_PARAM_FIELDS[recipe.mode]
-    params = {key: value for key, value in recipe.params.items() if key in allowed}
+    params = _reproduction_params(recipe.mode, recipe.params, model, alias)
     params["creation_asset_source_title"] = title
     if recipe.mode == "video" and has_inputs and not _frame_slots(recipe):
         # 画布视频的全能参考正式写法是 frame_mode="auto"；缺省时前端会按首尾帧处理并拦住 Run。
@@ -291,8 +307,7 @@ def reproduce_frozen_version(project_id: str, version_id: str, position: CanvasP
         if not frozen:
             raise KeyError(version_id)
         stamp = _now()
-        params = {key: value for key, value in frozen.params.items()
-                  if key in CANVAS_DRAFT_PARAM_FIELDS[frozen.mode]}
+        params = _reproduction_params(frozen.mode, frozen.params, model, alias)
         draft = CanvasGenerationDraft(mode=frozen.mode, prompt=frozen.prompt, model=model or "",
                                       alias=alias, params=JobParams(**params), updated_at=stamp)
         inputs, links = [], []
