@@ -220,6 +220,7 @@ export interface ModelsPreview {
 }
 
 export async function previewModels(payload: {
+  ollama?: boolean;
   alias?: string | null;
   provider?: string | null;
   base_url?: string | null;

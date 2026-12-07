@@ -5,6 +5,7 @@ import { previewModels, reportKeyHealth, type ModelsPreview } from '@/api/keys';
 import { errorText } from '@/lib/errorText';
 
 export interface ConnectionTarget {
+  ollama?: boolean;
   /** 已保存的供应商：服务端按它取存储的密钥。 */
   alias?: string | null;
   provider: string;
@@ -33,7 +34,7 @@ export async function testProviderConnection(target: ConnectionTarget): Promise<
     }
     const preview = await previewModels({ alias: target.alias ?? null, provider: target.provider,
       base_url: target.baseUrl, access_key: target.accessKey ?? null,
-      include_all: false, text_protocol: target.textProtocol ?? null });
+      ...(target.ollama ? { ollama: true } : {}), include_all: false, text_protocol: target.textProtocol ?? null });
     return { ok: true, message: `可用 · ${Math.round(performance.now() - started)} ms`, preview };
   } catch (error) {
     return { ok: false, message: errorText(error), raw: error instanceof ApiError ? error.raw : null };

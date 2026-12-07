@@ -15,6 +15,7 @@ import { SwapIcon } from '@/components/ui/swap-icon';
 import { SwapLabel } from '@/components/ui/swap-label';
 import { Hint } from '@/components/ui/tooltip';
 import { KEYS_CHANGED_EVENT } from '@/lib/announcements';
+import { isLocalNetworkUrl } from '@/lib/localNetwork';
 import { errorText } from '@/lib/errorText';
 import { isHttpUrl, reportConnectionResult, testProviderConnection } from '@/lib/providerConnectionTest';
 import { probeUnsupported } from '@/lib/providerProbes';
@@ -163,7 +164,8 @@ function KeyedFields({ provider: key, onSaved, onHealth, onPreview, onDone, onCa
   const keyEdited = Boolean(accessKey.trim()) && accessKey !== key.access_key && accessKey !== revealedKey;
   // 没重填密钥时，存储的密钥只能用在它原来的站点；换了站点要重填。
   const storedKeyUsable = siteOf(effective(baseUrl)) === siteOf(effective(initialBaseUrl));
-  const keyMissing = !accessKey.trim() && !storedKeyUsable;
+  const localOllama = preset.id === 'ollama' && isLocalNetworkUrl(baseUrl);
+  const keyMissing = !localOllama && !accessKey.trim() && !storedKeyUsable;
   const baseUrlInvalid = Boolean(baseUrl.trim()) && !isHttpUrl(baseUrl.trim());
   const changeBaseUrl = (next: string) => {
     if (accessKey && siteOf(effective(next)) !== siteOf(effective(baseUrl))) {
@@ -192,7 +194,8 @@ function KeyedFields({ provider: key, onSaved, onHealth, onPreview, onDone, onCa
   if (baseUrl.trim() !== initialBaseUrl.trim()) patch.base_url = baseUrl.trim() || null;
   if (billingGroup.trim() !== (key.billing_group ?? '')) patch.billing_group = billingGroup.trim() || null;
   if (custom && homepage.trim() !== (key.homepage_url ?? '')) patch.homepage_url = homepage.trim() || null;
-  if (keyEdited) patch.access_key = accessKey.trim();
+  if (localOllama && !storedKeyUsable) patch.access_key = '';
+  else if (keyEdited) patch.access_key = accessKey.trim();
   if (textProtocol !== (key.text_protocol ?? null)) patch.text_protocol = textProtocol;
   const dirty = Object.keys(patch).length > 0;
   const blocked = custom && !baseUrl.trim() ? '填写请求地址'
@@ -241,11 +244,11 @@ function KeyedFields({ provider: key, onSaved, onHealth, onPreview, onDone, onCa
   const autoText = custom ? autoInterfaceText(null, key.models) : '';
   return <div className="space-y-4">
     <div className={fieldGrid}>
-      {custom && <>
+      {(custom || localOllama) && <>
         <Label htmlFor="connection-base-url" className={fieldLabel}>请求地址</Label>
         {baseUrlField}
       </>}
-      <Label htmlFor="connection-key" className={fieldLabel}>密钥</Label>
+      {!localOllama && <><Label htmlFor="connection-key" className={fieldLabel}>密钥</Label>
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-0 flex-1">
           <SecretInput id="connection-key" revealed={showKey} value={accessKey} placeholder="留空则保留原密钥"
@@ -257,7 +260,7 @@ function KeyedFields({ provider: key, onSaved, onHealth, onPreview, onDone, onCa
         </div>
         {(key.api_key_url || preset.apiKeyUrl) && <a href={key.api_key_url || preset.apiKeyUrl} target="_blank" rel="noreferrer"
           className="whitespace-nowrap text-xs text-primary">获取密钥 ↗</a>}
-      </div>
+      </div></>}
       {custom && <>
         <Label htmlFor="connection-text-protocol" className={fieldLabel}>对话接口</Label>
         <div className="flex items-center gap-2">
@@ -269,7 +272,7 @@ function KeyedFields({ provider: key, onSaved, onHealth, onPreview, onDone, onCa
         </div>
       </>}
     </div>
-    <Disclosure summary="高级" className="border-t border-border pt-3">
+    {!localOllama && <Disclosure summary="高级" className="border-t border-border pt-3">
       <div className={`mt-3 ${fieldGrid}`}>
         {!custom && <>
           <Label htmlFor="connection-base-url" className={fieldLabel}>请求地址</Label>
@@ -282,7 +285,7 @@ function KeyedFields({ provider: key, onSaved, onHealth, onPreview, onDone, onCa
           <Input id="connection-homepage" value={homepage} onChange={event => setHomepage(event.target.value)} />
         </>}
       </div>
-    </Disclosure>
+    </Disclosure>}
     <Collapse open={Boolean(error)}><IssueText issue={error} /></Collapse>
     <Actions dirty={dirty} saving={saving} blocked={blocked} onSave={() => { void save(); }} onCancel={onCancel} />
   </div>;

@@ -1,3 +1,4 @@
+import { isLocalNetworkUrl } from '@/lib/localNetwork';
 import type { KeyCreatePayload, KeyModel } from '@/api/keys';
 
 export type ProviderKind = 'official' | 'relay' | 'custom' | 'team' | 'subscription' | 'local';
@@ -14,12 +15,12 @@ export const PROVIDER_KIND_LABELS: Record<ProviderKind, string> = {
 };
 
 /** One identity rule for presets, settings and generation controls. */
-export function providerPresetId(key?: { provider?: string; base_url?: string | null } | null): string {
+export function providerPresetId(key?: { provider?: string; base_url?: string | null; homepage_url?: string | null } | null): string {
   if (key?.provider && key.provider !== 'custom') return key.provider;
   try {
     const url = new URL(key?.base_url || '');
     const host = url.hostname;
-    if (url.port === '11434' && ['127.0.0.1', 'localhost', '[::1]'].includes(host)) return 'ollama';
+    if ((url.port === '11434' || key?.homepage_url === 'https://ollama.com') && isLocalNetworkUrl(url.href)) return 'ollama';
     for (const [domain, id] of [['tu-zi.com', 'tuzi'], ['openai-hk.com', 'openai-hk'], ['api.anthropic.com', 'anthropic'],
       ['generativelanguage.googleapis.com', 'gemini'], ['api.deepseek.com', 'deepseek'], ['api.moonshot.cn', 'kimi'],
       ['api.moonshot.ai', 'kimi'], ['open.bigmodel.cn', 'zhipu'], ['dashscope.aliyuncs.com', 'qwen'],
@@ -67,7 +68,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: 'modelscope-global', value: 'custom', label: 'ModelScope Global', kind: 'relay', modalities: ['image', 'video', 'llm'], executable: false, defaultBaseUrl: 'https://api-inference.modelscope.ai', defaultModels: [] },
   { id: 'agnes', value: 'custom', label: 'Agnes AI', kind: 'official', modalities: ['image', 'video', 'llm'], executable: false, docsUrl: 'https://wiki.agnes-ai.com/llms.txt', defaultBaseUrl: 'https://apihub.agnes-ai.com/v1', defaultModels: [] },
   { id: 'doubao-speech', value: 'custom', label: '豆包语音', kind: 'official', modalities: ['audio'], executable: false, docsUrl: 'https://docs.volcengine.com/docs/6561/1598757', defaultBaseUrl: 'https://openspeech.bytedance.com', defaultModels: [] },
-  { id: 'ollama', value: 'custom', label: 'Ollama', kind: 'local', modalities: ['llm'], executable: false, homepageUrl: 'https://ollama.com', docsUrl: 'https://docs.ollama.com', defaultBaseUrl: 'http://127.0.0.1:11434/v1', defaultModels: [] },
+  { id: 'ollama', value: 'custom', label: 'Ollama', kind: 'local', modalities: ['llm'], textProtocol: 'openai-chat', homepageUrl: 'https://ollama.com', docsUrl: 'https://docs.ollama.com', defaultBaseUrl: 'http://127.0.0.1:11434/v1', defaultModels: [] },
   { id: 'comfyui', value: 'comfyui', label: 'ComfyUI', kind: 'local', modalities: ['image'], defaultBaseUrl: 'http://127.0.0.1:8188', defaultModels: [] },
   { id: 'openai', value: 'openai', label: 'OpenAI', kind: 'official', modalities: ['image', 'llm'], homepageUrl: 'https://platform.openai.com', docsUrl: 'https://platform.openai.com/docs', apiKeyUrl: 'https://platform.openai.com/api-keys', defaultBaseUrl: 'https://api.openai.com/v1', defaultModels: [{ name: 'GPT Image 1', id: 'gpt-image-1' }, { name: 'GPT 5', id: 'gpt-5', modality: 'text', protocol: 'openai-responses', input_modalities: ['text'] }] },
   { id: 'anthropic', value: 'custom', label: 'Anthropic', kind: 'official', modalities: ['llm'], homepageUrl: 'https://www.anthropic.com', docsUrl: 'https://platform.claude.com/docs', apiKeyUrl: 'https://platform.claude.com/settings/keys', defaultBaseUrl: 'https://api.anthropic.com', textProtocol: 'anthropic-messages', defaultModels: [{ name: 'Claude Sonnet 5.5', id: 'claude-sonnet-5-5', modality: 'text', protocol: 'anthropic-messages', input_modalities: ['text', 'image'] }] },

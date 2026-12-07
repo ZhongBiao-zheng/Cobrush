@@ -23,6 +23,7 @@ import { MOTION_DURATION, MOTION_EASE, MOTION_SPRING, motionAvailable, prefersRe
 import { AnimatePresence, motion } from 'motion/react';
 import { cn } from '@/lib/utils';
 
+import { isLocalNetworkUrl } from '@/lib/localNetwork';
 import { PROVIDER_KIND_LABELS, PROVIDER_PRESETS, providerPresetId } from './providerPresets';
 import { aliasTaken, defaultAliasBase, newProviderAlias, nextFreeAlias, reservedName, type FormIssue, toIssue } from './keyFormNaming';
 import { DiagnosticsExport } from './DiagnosticsExport';
@@ -221,7 +222,8 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
   // 编辑态没重填密钥时，存储的密钥只能用在它原来的站点；换了站点要重填。
   const storedKeyUsable = editing
     && siteOf(fetchModelsBaseUrl) === siteOf(initial?.base_url || initialPreset.defaultBaseUrl || '');
-  const keyMissing = !accessKey.trim() && !storedKeyUsable;
+  const localOllama = preset.id === 'ollama' && isLocalNetworkUrl(fetchModelsBaseUrl);
+  const keyMissing = !localOllama && !accessKey.trim() && !storedKeyUsable;
   /** 换了站点：之前的密钥不属于新站点，清空要求重填，自动校验也不会把它发过去。 */
   const changeBaseUrl = (next: string) => {
     const effective = (value: string) => value.trim() || preset.defaultBaseUrl || '';
@@ -506,7 +508,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
       const remote = await previewModels({
         alias: editing ? initial?.alias ?? null : null,
         provider: provider || null,
-        base_url: fetchModelsBaseUrl || null,
+        ...(localOllama ? { ollama: true } : {}), base_url: fetchModelsBaseUrl || null,
         access_key: keyEdited ? accessKey.trim() : null,
         include_all: includeAll,
         text_protocol: textProtocol,
@@ -691,7 +693,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
         enabled,
         base_url: baseUrl.trim() || null,
         billing_group: billingGroup.trim() || null,
-        access_key: isSubscription || isComfy ? '' : accessKey.trim(),
+        access_key: isSubscription || isComfy || localOllama ? '' : accessKey.trim(),
         ...(isSubscription ? { auth_source: 'codex-cli' as const } : {}),
         secret_key: null,
         capabilities: ['portrait', 'promo', 'turnaround'],
@@ -724,7 +726,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
         const nextName = displayAlias.trim();
         const nextDisplayName = !nextName || nextName === initial.alias ? null : nextName;
         if (nextDisplayName !== (initial.display_name ?? null)) patch.display_name = nextDisplayName;
-        if (!keyEdited) delete patch.access_key;
+        if (!keyEdited && !(localOllama && !storedKeyUsable)) delete patch.access_key;
         if (isComfy) delete patch.models;
         await patchKey(initial.alias, patch);
         onCreated(initial.alias);
@@ -830,7 +832,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
     // 测的是已保存的连接（没改密钥和地址）时，结果记进供应商的健康记录。
     const storedConnection = editing && initial?.alias && !keyEdited && baseUrl.trim() === (initial.base_url ?? '').trim();
     const result = await testProviderConnection({ alias: editing ? initial?.alias ?? null : null, provider,
-      baseUrl: fetchModelsBaseUrl, accessKey: keyEdited ? accessKey.trim() : null, textProtocol });
+      ollama: localOllama, baseUrl: fetchModelsBaseUrl, accessKey: keyEdited ? accessKey.trim() : null, textProtocol });
     if (storedConnection && initial?.alias) reportConnectionResult(initial.alias, result);
     if (run !== listRun.current) return;
     setPendingRequest(null);
@@ -929,7 +931,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
                 </div>
                 <p className="text-xs text-muted-foreground">读取本机 Codex 登录，换号请在 Codex 重新登录后刷新。</p>
               </div>
-            </> : <>
+            </> : localOllama ? null : <>
             <Label htmlFor="key-access" className="pt-2 text-xs text-muted-foreground">{isGateway ? '网关密钥' : '密钥'}</Label>
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative min-w-0 flex-1">

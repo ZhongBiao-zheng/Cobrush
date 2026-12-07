@@ -2,6 +2,7 @@
 import { createKey, testChatGPTSubscription, reportKeyHealth, type KeyCreatePayload, type KeyModel, type ModelsPreview } from '@/api/keys';
 import { probeKey } from '@/api/onboarding';
 import { defaultIconUrl, fetchProviderIcon } from '@/api/providerIcons';
+import { isLocalNetworkUrl } from '@/lib/localNetwork';
 import { modelCatalog } from '@/lib/modelCatalog';
 import { testProviderConnection } from '@/lib/providerConnectionTest';
 import { defaultAliasBase, newProviderAlias, nextFreeAlias, reservedName, type FormIssue } from '../keyFormNaming';
@@ -11,6 +12,7 @@ import { derivedModalities, rememberPreview, withTextInput } from './modelStore'
 /** 新建时预选的模型：预置自带的照预置的写法选上；其余只预选认识的图片、视频模型。
  *  自己填地址的供应商不替用户预选（同名模型不代表同一套接口），返回 null。没有可选的也返回 null。 */
 export function presetModelsFromPreview(preset: ProviderPreset, remote: ModelsPreview): KeyModel[] | null {
+  if (preset.id === 'ollama') return remote.models.filter(model => model.modality === 'text').map(model => ({ ...model, modality: 'text' }));
   if (preset.id === 'custom') return null;
   const own = new Map(preset.defaultModels.map(model => [model.id, model]));
   const picked = remote.models.filter(model => own.has(model.id)
@@ -61,9 +63,10 @@ export async function verifyAndCreate({ preset, baseUrl, accessKey, taken }: Add
     if (result === 'invalid') fail('密钥无效');
     healthy = result === 'ok' ? true : null;
   } else {
-    if (!comfy && !key) fail('填写密钥');
+    const ollama = preset.id === 'ollama' && isLocalNetworkUrl(url);
+    if (!ollama && !comfy && !key) fail('填写密钥');
     const result = await testProviderConnection({ provider: preset.value, baseUrl: url, accessKey: comfy ? null : key,
-      textProtocol: preset.textProtocol ?? null });
+      ...(ollama ? { ollama: true } : {}), textProtocol: preset.textProtocol ?? null });
     if (!result.ok) fail(result.message, result.raw);
     preview = result.ok ? result.preview : null;
     models = (preview && presetModelsFromPreview(preset, preview)) ?? (comfy ? [] : preset.defaultModels);
@@ -95,7 +98,7 @@ export async function verifyAndCreate({ preset, baseUrl, accessKey, taken }: Add
     homepage_url: preset.homepageUrl ?? null,
     docs_url: preset.docsUrl ?? null,
     api_key_url: preset.apiKeyUrl ?? null,
-    modalities: derivedModalities(stored),
+    modalities: preset.id === 'ollama' ? ['llm'] : derivedModalities(stored),
     notes: '',
     ...(preset.textProtocol ? { text_protocol: preset.textProtocol } : {}),
     ...(icon ? { icon } : {}),
