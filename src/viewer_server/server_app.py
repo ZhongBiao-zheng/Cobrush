@@ -501,6 +501,8 @@ def build_app(dist_dir: Path | None = None, *, instance_id: str | None = None) -
     app.include_router(group_router)
     from viewer_server.comfyui_routes import router as comfyui_router
     app.include_router(comfyui_router)
+    from viewer_server.runninghub_routes import router as runninghub_router
+    app.include_router(runninghub_router)
     from viewer_server.trash_routes import router as trash_router
     app.include_router(trash_router)
     from viewer_server.plugin_routes import grants_router as plugin_grants_router, router as plugin_router
