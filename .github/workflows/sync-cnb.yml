@@ -79,6 +79,8 @@ jobs:
               urllib.request.urlopen(urllib.request.Request(base, data=body, headers=headers), timeout=30).close()
           PY
       - name: Upload using CNB official attachments plugin
+        # 正常约 2 分钟；12-07 插件上传后挂住近 2 小时，占住 sync-cnb 并发组，后一版镜像排队时被取消。
+        timeout-minutes: 20
         env:
           CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
           PLUGIN_TAG: ${{ inputs.release_tag }}
