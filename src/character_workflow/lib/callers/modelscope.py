@@ -186,3 +186,52 @@ def render(*, prompt, model, alias, output_dir, params=None, n=1, size=None,
             raise PartialImageBatch(paths, str(error)) from error
         raise
     return paths
+
+
+def video_durations(model):
+    if "minimax" in model.lower():
+        return (3, 5, 10)
+    if "ltx-2.3" in model.lower():
+        return (1, 2, 3, 4, 5, 10)
+    return (1, 2, 3, 4, 5)
+
+
+def validate_video(model, params, image_count, audios, videos):
+    if audios or videos or image_count > 1 or params.get("frame_mode") in ("last", "firstlast"):
+        raise ValueError("ModelScope 视频只支持一张首帧图")
+    if "i2v" in model.lower() and image_count != 1:
+        raise ValueError("此 ModelScope 图生视频模型需要一张首帧图")
+    if "t2v" in model.lower() and image_count:
+        raise ValueError("此 ModelScope 文生视频模型不接受首帧图")
+    if params.get("duration") is not None and params["duration"] not in video_durations(model):
+        raise ValueError("当前 ModelScope 视频模型不支持所选时长")
+
+
+def render_video(*, prompt, model, alias, output_dir, params=None, on_submission=None,
+                 on_task_id=None, on_phase=None, should_cancel=None, timeout=60, max_polls=180,
+                 poll_interval=5, **kwargs):
+    params = params if params is not None else {}
+    refs = params.get("reference_images") or []
+    validate_video(model, params, len(refs), params.get("reference_audios"), params.get("reference_videos"))
+    body = _common_body(prompt, model, params)
+    if refs:
+        body["media"] = [{"type": "image", "url": _image_data_url(str(refs[0]))}]
+    if size := params.get("size") or params.get("resolution"):
+        if not re.fullmatch(r"[1-9]\d*x[1-9]\d*", size):
+            raise ValueError("ModelScope 视频尺寸需要宽×高像素")
+        body["size"] = size
+    if params.get("duration") is not None:
+        body["duration"] = params["duration"]
+    for origin, data in _orders("video", alias, params, body, 1, on_submission=on_submission,
+            on_task_id=on_task_id, on_phase=on_phase, should_cancel=should_cancel, timeout=timeout,
+            max_polls=max_polls, poll_interval=poll_interval):
+        urls = data.get("outputs")
+        if not isinstance(urls, dict) or not isinstance(urls.get("url"), str):
+            raise ValueError("ModelScope 缺少视频结果")
+        blob = outbound_guard.fetch(urls["url"], trusted=origin, max_bytes=256 << 20)
+        if blob[4:8] != b"ftyp":
+            raise ValueError("ModelScope 返回无效 MP4")
+        path = Path(output_dir) / "v1.mp4"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(blob)
+        return [str(path)]

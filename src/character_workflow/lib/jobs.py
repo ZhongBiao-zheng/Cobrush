@@ -685,6 +685,11 @@ def gateway_reattach_params(source: Job | None, alias: str | None) -> dict[str, 
             "gateway_reattach_of": source.job_id}
 
 
+def has_resumable_modelscope_task(job: Job) -> bool:
+    return bool(job.kind in {"image", "video"} and job.params.provider_task_protocol == f"modelscope-{job.kind.value}"
+                and job.params.provider_task_ids)
+
+
 def has_resumable_music_task(job: Job) -> bool:
     """音乐任务拿到厂商任务号后只续查，不重新提交（音潮按首计费）。"""
     return bool(job.params.provider_task_protocol == "yinchao" and job.params.provider_task_ids)
@@ -702,7 +707,7 @@ def has_resumable_jimeng_task(job: Job) -> bool:
 
 
 def is_resumable_studio_job(job: Job) -> bool:
-    if has_resumable_comfyui_task(job) or has_resumable_jimeng_task(job):
+    if has_resumable_comfyui_task(job) or has_resumable_jimeng_task(job) or has_resumable_modelscope_task(job):
         return job.namespace == "studio" and job.status == JobStatus.PENDING
     if job.provider == "evolink":
         from .canvas_image_edits import has_resumable_mj_task

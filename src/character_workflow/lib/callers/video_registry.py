@@ -68,7 +68,13 @@ def _gemini_render(**kwargs):
     return render_video(**kwargs)
 
 
+def _modelscope_render(**kwargs):
+    from .modelscope import render_video
+    return render_video(**kwargs)
+
+
 VIDEO_ADAPTERS: dict[str, VideoAdapter] = {
+    "modelscope-video": VideoAdapter("modelscope-video", "ModelScope 视频", _modelscope_render),
     "gemini-omni": VideoAdapter("gemini-omni", "Gemini Omni", _gemini_render),
     "jimeng_cli": VideoAdapter("jimeng_cli", "即梦 CLI", _jimeng_render),
     "seedance": VideoAdapter("seedance", "Seedance(火山 / Ark)", _seedance_render),

@@ -104,6 +104,11 @@ def dispatch(
     from .image_registry import IMAGE_ADAPTERS
 
     protocol = next((m.protocol for m in key.models if m.id == model), None)
+    resume = kwargs.get("params") or {}
+    if resume.get("provider_task_ids") and resume.get("provider_task_protocol") == "modelscope-image" and (
+        protocol != "modelscope-image" or key.provider == "atelier"
+    ):
+        raise WrongProviderError("原 ModelScope 图片订单需要使用原协议续查")
     adapter = IMAGE_ADAPTERS.get(protocol) if protocol else None
     fn = adapter.render if adapter else _provider_render(key, model)
     if fn is None:
@@ -149,6 +154,9 @@ def dispatch_video(
     from .video_registry import VIDEO_ADAPTERS
 
     key = _dispatch_key(alias, model)
+    if (params and params.get("provider_task_protocol") == "modelscope-video" and params.get("provider_task_ids")
+            and (key.provider == "atelier" or _effective_protocol(key, model) != "modelscope-video")):
+        raise WrongProviderError("原 ModelScope 视频订单需要使用原协议续查")
     if key.provider == "atelier":
         from .atelier_gateway import render_video
         return render_video(prompt=prompt, model=model, alias=alias,
@@ -163,7 +171,7 @@ def dispatch_video(
     if adapter is None:
         raise WrongProviderError(f"未知视频协议 {protocol!r}（模型 {model!r}）")
     seed = (params or {}).get("seed")
-    if seed is not None and int(seed) >= 0 and protocol not in {"seedance", "dashscope", "openrouter", "vidu"}:
+    if seed is not None and int(seed) >= 0 and protocol not in {"seedance", "dashscope", "openrouter", "vidu", "modelscope-video"}:
         raise ValueError("当前视频接口不支持固定种子，请清除种子或更换模型")
     return adapter.render(
         prompt=prompt, model=model, alias=alias,

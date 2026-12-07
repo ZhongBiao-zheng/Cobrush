@@ -1065,7 +1065,7 @@ def _run_once(
             first_dims: tuple[int, int] | None = None
             selected_outputs = (
                 selected
-                if params.get("layer_decomposition") or _is_workflow_job(job)
+                if params.get("layer_decomposition") or _is_workflow_job(job) or params.get("provider_task_protocol") == "modelscope-image"
                 else selected[: max(1, int(params.get("n") or 1))]
             )
             with asset_output_lock(output_dir):
@@ -1292,8 +1292,7 @@ def _run_video_job(job: Job, *, park_gateway_wait: bool = False) -> Job:
         if task_id not in ids:
             ids.append(task_id)
         params["provider_task_ids"] = ids
-        # 网关自己记录订单协议，其余内置视频 caller 记作 seedance。
-        if job.provider != "jimeng_cli" and params.get("provider_task_protocol") != "atelier_gateway":
+        if job.provider != "jimeng_cli" and not params.get("provider_task_protocol"):
             params["provider_task_protocol"] = "seedance"
         update_job_params(job.job_id, params)
 
