@@ -58,9 +58,12 @@ def render(*, prompt, model, alias, output_dir, n=1, size=None, params=None, see
         "model": model, "input": {"messages": [{"role": "user", "content": content}]},
         "parameters": options,
     }, "图片", timeout, on_submission)
-    choices = (receipt.payload.get("output") or {}).get("choices") or []
-    urls = [part["image"] for choice in choices for part in choice.get("message", {}).get("content", [])
-            if isinstance(part, dict) and isinstance(part.get("image"), str) and part["image"]]
+    try:
+        choices = receipt.payload["output"]["choices"]
+        urls = [part["image"] for choice in choices for part in choice["message"]["content"]
+                if isinstance(part, dict) and isinstance(part.get("image"), str) and part["image"]]
+    except (TypeError, KeyError) as exc:
+        raise receipt.unconfirmed("百炼已响应，图片结果格式无效") from exc
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=True)
     paths = []

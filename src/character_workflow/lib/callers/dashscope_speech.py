@@ -20,11 +20,14 @@ def render(*, prompt, model, alias, output_dir, params=None, timeout=(30, 600),
         "model": model, "input": {"text": prompt, "voice": selected["voice"],
                                   "format": "mp3", "sample_rate": 24000},
     }, "语音", timeout, on_submission)
-    audio = (receipt.payload.get("output") or {}).get("audio") or {}
-    if not isinstance(audio.get("url"), str) or not audio["url"]:
+    try:
+        url = receipt.payload["output"]["audio"]["url"]
+    except (TypeError, KeyError) as exc:
+        raise receipt.unconfirmed("百炼已响应，缺少音频地址") from exc
+    if not isinstance(url, str) or not url:
         raise receipt.unconfirmed("百炼已响应，缺少音频地址")
     try:
-        data = outbound_guard.fetch(audio["url"], max_bytes=128 * 1024 * 1024)
+        data = outbound_guard.fetch(url, max_bytes=128 * 1024 * 1024)
     except (outbound_guard.OutboundError, OSError) as exc:
         raise receipt.unconfirmed("百炼已响应，音频下载失败，请核对任务记录") from exc
     output = Path(output_dir) / "speech.mp3"
