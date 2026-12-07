@@ -164,7 +164,7 @@ def write_code(payload: Path, version: str) -> None:
         if name == "scripts":
             excluded.append("agent_eval")
         shutil.copytree(REPO / name, app / name, ignore=shutil.ignore_patterns(*excluded))
-    for name in ("pyproject.toml", "uv.lock", ".python-version"):
+    for name in ("pyproject.toml", "uv.lock", ".python-version", "LICENSE"):
         shutil.copy2(REPO / name, app / name)
     (payload / "VERSION").write_text(version + "\n", encoding="utf-8")
     (payload / "DESKTOP_CONTRACT").write_text(f"{DESKTOP_CONTRACT}\n", encoding="utf-8")
