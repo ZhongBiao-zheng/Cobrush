@@ -136,7 +136,7 @@ export function imageControlCaps(
       showCustomSize: false, showAutoSize: false, qualities: null, sizeKind: 'ratio',
       complexities: null, gifOutput: false, transparentBackground: false, vipResolutions: spec?.vip_resolutions };
   }
-  if (provider === 'chatgpt') return {
+  if (provider === 'chatgpt' || (provider === 'custom' && /^grok-imagine-image(?:-2\.0)?$/.test(modelId ?? ''))) return {
     family, maxCount: 1, maxRefImages: 1, ratios: [], resolutions: [], showResolution: false,
     showCustomSize: false, showAutoSize: false, qualities: null, sizeKind: 'none',
     complexities: null, gifOutput: false, transparentBackground: false,

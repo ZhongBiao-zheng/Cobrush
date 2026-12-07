@@ -149,6 +149,9 @@ def dispatch_video(
     from .video_registry import VIDEO_ADAPTERS
 
     key = _dispatch_key(alias, model)
+    if (params and params.get("provider_task_protocol") == "xai-video" and params.get("provider_task_ids")
+            and (key.provider == "atelier" or _effective_protocol(key, model) != "xai-video")):
+        raise WrongProviderError("原 xAI 视频订单需要使用原协议续查")
     if key.provider == "atelier":
         from .atelier_gateway import render_video
         return render_video(prompt=prompt, model=model, alias=alias,

@@ -25,6 +25,12 @@ def _gemini_render(**kwargs):
     return render(**kwargs)
 
 
+def _xai_render(**kwargs):
+    from .xai_media import render
+    return render(**kwargs)
+
+
 IMAGE_ADAPTERS: dict[str, ImageAdapter] = {
+    "xai-image": ImageAdapter("xai-image", "xAI 图片", _xai_render),
     "gemini-interactions": ImageAdapter("gemini-interactions", "Gemini Interactions", _gemini_render),
 }

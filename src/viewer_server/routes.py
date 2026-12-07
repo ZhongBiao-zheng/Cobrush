@@ -2078,7 +2078,8 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
     tag_categories: dict[str, str] = {}
     mj_entries: set[str] = set()
     mj_protocol = None
-    google_direct = urlsplit(base_url).hostname == "generativelanguage.googleapis.com"
+    host = urlsplit(base_url).hostname
+    google_direct = host == "generativelanguage.googleapis.com"
     if anthropic_listing:
         # Anthropic 默认一页 20 条；带着密钥的请求不跟随重定向，不把密钥带到别的主机。
         rows = _fetch_model_rows(f"{anthropic.models_url(base_url)}?limit=1000",
@@ -2137,6 +2138,11 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
             excluded += 1
             continue
         native = _gemini_media_modality(mid) if google_direct else None
+        if host == "api.x.ai":
+            if mid in {"grok-imagine-image", "grok-imagine-image-2.0"}:
+                native = "image"
+            elif mid in {"grok-imagine-video", "grok-imagine-video-1.5", "grok-imagine-video-1.5-lite"}:
+                native = "video"
         category = ("video" if evolink_video else "image") if evolink else native or _classify_model(item)
         if category == "unknown":
             category = tag_categories.get(mid, category)
@@ -2164,7 +2170,9 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
             protocol = _audio_protocol(item) or _ark_audio_protocol(base_url, mid)
         else:
             protocol = _declared_unknown_protocol(item)
-        if native:
+        if native and host == "api.x.ai":
+            protocol = f"xai-{native}"
+        elif native:
             protocol = "gemini-omni" if native == "video" else "gemini-interactions"
         if protocol == keys.RETIRED_PROTOCOL:
             excluded += 1

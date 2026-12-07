@@ -22,6 +22,7 @@ const FAMILY_LIMITS = {
 } as const;
 
 export function maxReferenceImages(modelId?: string | null): number {
+  if (/^grok-imagine-image(?:-2\.0)?$/.test(modelId ?? '')) return 1;
   const limit = (catalog.gemini_reference_limits as Record<string, number>)[modelId ?? ''];
   if (typeof limit === 'number') return limit;
   return FAMILY_LIMITS[imageFamily(modelId)];

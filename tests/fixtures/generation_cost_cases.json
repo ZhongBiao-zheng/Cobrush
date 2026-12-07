@@ -1,4 +1,77 @@
 [
+  {
+    "request": {
+      "kind": "image",
+      "provider": "custom",
+      "base_url": "https://api.x.ai/v1",
+      "protocol": "xai-image",
+      "model_id": "grok-imagine-image-2.0"
+    },
+    "expected": 0.28
+  },
+  {
+    "request": {
+      "kind": "image",
+      "provider": "custom",
+      "base_url": "https://api.x.ai/v1",
+      "protocol": "xai-image",
+      "model_id": "grok-imagine-image-2.0",
+      "reference_image_count": 1
+    },
+    "expected": 0.56
+  },
+  {
+    "request": {
+      "kind": "image",
+      "provider": "custom",
+      "base_url": "https://api.x.ai/v1",
+      "protocol": "xai-image",
+      "model_id": "grok-imagine-image"
+    },
+    "expected": 0.14
+  },
+  {
+    "request": {
+      "kind": "video",
+      "provider": "custom",
+      "base_url": "https://api.x.ai/v1",
+      "protocol": "xai-video",
+      "model_id": "grok-imagine-video-1.5",
+      "duration": 8
+    },
+    "expected": 4.48
+  },
+  {
+    "request": {
+      "kind": "video",
+      "provider": "custom",
+      "base_url": "https://api.x.ai/v1",
+      "protocol": "xai-video",
+      "model_id": "grok-imagine-video-1.5-lite",
+      "duration": 15
+    },
+    "expected": 2.1
+  },
+  {
+    "request": {
+      "kind": "video",
+      "provider": "custom",
+      "base_url": "https://api.x.ai/v1",
+      "protocol": "xai-video",
+      "model_id": "grok-imagine-video"
+    },
+    "expected": 2.8
+  },
+  {
+    "request": {
+      "kind": "image",
+      "provider": "custom",
+      "base_url": "https://relay.example.com/v1",
+      "protocol": "xai-image",
+      "model_id": "grok-imagine-image-2.0"
+    },
+    "expected": null
+  },
   {"request":{"kind":"image","model_id":"gemini-3.1-flash-image","protocol":"gemini-interactions","resolution":"512","duration":10,"n":2,"provider":"custom","base_url":"https://generativelanguage.googleapis.com/v1beta/openai"},"expected":0.63},
   {"request":{"kind":"video","model_id":"gemini-omni-1.2-flash","protocol":"gemini-omni","resolution":"1080p","duration":10,"n":2,"provider":"custom","base_url":"https://generativelanguage.googleapis.com/v1beta/openai"},"expected":14.56},
   {

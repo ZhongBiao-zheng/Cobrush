@@ -575,6 +575,9 @@ def _normalized_image_preference_params(
 
     key, model = size_channel(key, model)
 
+    if model.protocol == "xai-image":
+        return JobParams(n=1)
+
     if not any(params.get(field) is not None for field in (
         "size_mode", "size", "ratio", "resolution", "custom_size",
     )) and supports_auto_image_size(key.provider, key.base_url, model.id):
@@ -1206,6 +1209,17 @@ def _validate_input_capabilities(
                 raise ValueError("HappyHorse i2v 需要 1 张首帧图")
         else:
             limit = 0
+    elif protocol == "xai-video":
+        from .callers.xai_media import VIDEO_RATIOS, video_resolutions
+        if params.frame_mode in {"last", "firstlast"} and model.id != "grok-imagine-video-1.5":
+            raise ValueError("当前 xAI 视频模型不支持尾帧")
+        if params.duration is not None and not 1 <= params.duration <= 15:
+            raise ValueError("xAI 视频时长应为 1 至 15 秒")
+        if params.resolution and params.resolution not in video_resolutions(model.id):
+            raise ValueError("当前 xAI 视频模型不支持所选分辨率")
+        if params.ratio and params.ratio not in VIDEO_RATIOS:
+            raise ValueError("xAI 视频不支持所选比例")
+        limit = 2 if params.frame_mode == "firstlast" else 1
     elif protocol == "gemini-omni":
         if params.frame_mode == "firstlast" and (params.duration or 10) > 10:
             raise ValueError("Omni 首尾帧视频时长应为 3 至 10 秒")
@@ -1236,6 +1250,8 @@ def _normalized_params(
     # 只在模型确实支持时由下面的视频分支重新放回。
     normalized.pop("watermark", None)
     effective_count = requested_count
+    if model.protocol == "xai-image" and requested_count != 1:
+        raise ValueError("xAI 每次生成一个产物")
     if draft.mode == "image":
         from character_workflow.lib.image_size import normalize_image_size_params
 
@@ -3964,7 +3980,7 @@ def reconcile_canvas_jobs(
     两遍：这里一遍，路由拼列表时又一遍。
     """
     from character_workflow.lib.canvas_image_edits import has_resumable_mj_task
-    from character_workflow.lib.jobs import has_resumable_gateway_task, has_resumable_music_task
+    from character_workflow.lib.jobs import has_resumable_gateway_task, has_resumable_music_task, has_resumable_xai_video
     reconciled: list[str] = []
     for job in (list_jobs() if jobs is None else jobs):
         if job.namespace != "canvas" or not job.canvas_project_id:
@@ -3994,7 +4010,7 @@ def reconcile_canvas_jobs(
                 _fail_pending_canvas_candidates(job.canvas_project_id, job.job_id,
                                                 "共享画布连接已中断，请回到画布重新生成")
             elif (has_resumable_comfyui_task(job) or has_resumable_jimeng_task(job) or has_resumable_mj_task(job) or has_resumable_gateway_task(job)
-                  or has_resumable_music_task(job)):
+                  or has_resumable_music_task(job) or has_resumable_xai_video(job)):
                 # Only resume a known order. The caller reuses its durable task ID.
                 reconciled.append(job.job_id)
                 continue

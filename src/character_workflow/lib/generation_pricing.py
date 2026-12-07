@@ -268,6 +268,16 @@ def estimate_cost_cny(
     host = _hostname(base_url)
     proto = _normalize(protocol)
     p = _PRICES
+    if host == "api.x.ai":
+        if kind == "image" and proto == "xai-image":
+            rate = p["XAI_IMAGE_USD"].get(model_id)
+            units = 2 if image_edit or reference_image_count > 0 else 1
+            return None if rate is None else _priced(rate * units * count * p["GENERATION_USD_TO_CNY"])
+        if kind == "video" and proto == "xai-video":
+            rate = p["XAI_VIDEO_USD_PER_SECOND"].get(model_id)
+            seconds = 8 if duration is None else duration
+            return None if rate is None or not 1 <= seconds <= 15 else _priced(
+                rate * seconds * count * p["GENERATION_USD_TO_CNY"])
     if host == "generativelanguage.googleapis.com":
         if kind == "image" and proto == "gemini-interactions":
             rate = p["GEMINI_IMAGE_USD"].get(model_id, {}).get(resolution or "1K")
