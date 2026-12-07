@@ -19,3 +19,9 @@ it('Agnes Flash 限定 720P，首尾帧与图音参考互斥', () => {
   expect(agnesInputError('agnes-video', true, 1, 1, 0)).toBeTruthy();
   expect(agnesInputError('agnes-video', false, 5, 3, 0)).toBeNull();
 });
+
+it('标准版从模型目录添加，可选 720P、1080P、1K 和 2K', () => {
+  const preset = PROVIDER_PRESETS.find(p => p.id === 'agnes')!;
+  expect(preset.defaultModels.map(m => m.id)).not.toContain('agnes-video-2.5');
+  expect(videoControlCaps('agnes-video-2.5', 'agnes-video').resolutions).toEqual(['720P', '1080P', '1K', '2K']);
+});

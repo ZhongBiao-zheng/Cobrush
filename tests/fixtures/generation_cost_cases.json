@@ -3124,5 +3124,10 @@
       "base_url": "https://relay.example.com"
     },
     "expected": null
-  }
+  },
+  {"request":{"kind":"video","model_id":"agnes-video-2.5","protocol":"agnes-video","provider":"custom","base_url":"https://apihub.agnes-ai.com/v1","resolution":"720P","duration":10},"expected":1.75},
+  {"request":{"kind":"video","model_id":"agnes-video-2.5","protocol":"agnes-video","provider":"custom","base_url":"https://apihub.agnes-ai.com/v1","resolution":"1080P","duration":10},"expected":2.8},
+  {"request":{"kind":"video","model_id":"agnes-video-2.5","protocol":"agnes-video","provider":"custom","base_url":"https://apihub.agnes-ai.com/v1","resolution":"1K","duration":10},"expected":2.8},
+  {"request":{"kind":"video","model_id":"agnes-video-2.5","protocol":"agnes-video","provider":"custom","base_url":"https://apihub.agnes-ai.com/v1","resolution":"2K","duration":10},"expected":3.85},
+  {"request":{"kind":"video","model_id":"agnes-video-2.5","protocol":"agnes-video","provider":"custom","base_url":"https://apihub.agnes-ai.com/v1","resolution":"4K","duration":10},"expected":null}
 ]
