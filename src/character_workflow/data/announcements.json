@@ -6,7 +6,7 @@
       "version": "5.155.0",
       "title": "Gemini 官方图片与视频",
       "summary": "Google Gemini 可生成 Nano Banana 图片和 Omni 视频，支持文字和参考图。",
-      "imageUrl": "",
+      "imageUrl": "https://ai.google.dev/static/site-assets/images/share-ais-513315318.png",
       "models": [
         {
           "name": "Nano Banana",
