@@ -22,6 +22,15 @@ def test_discover_local_models_and_partial_show_failure():
         assert all("Authorization" not in r.headers for r in vendor.calls())
         assert all(text_callable("custom", r["protocol"]) for r in rows)
         key = SimpleNamespace(provider="custom", base_url=url, homepage_url="https://ollama.com")
+        from character_workflow.lib import canvas_agent_models, keys
+        stored = keys.KeySpec(alias="local", provider="custom", base_url=url, created_at="2026-12-07",
+                              homepage_url=key.homepage_url, modalities=["llm"],
+                              models=[keys.ModelSpec.model_validate(row) for row in rows])
+        keys.add_key(stored)
+        catalogue = canvas_agent_models.list_chat_models()
+        assert [row["model"] for row in catalogue["models"]] == ["vision", "a"]
+        assert catalogue["errors"] == []
+        assert not vendor.calls("GET", "/v1/models")
         assert estimate_text_cost_cny("vision", 1000, 1000, key=key) == 0
         vendor.on("GET", "/api/tags", (503, {}))
         failure = client.post("/api/keys/models-preview",
