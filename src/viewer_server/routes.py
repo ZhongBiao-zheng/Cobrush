@@ -2078,6 +2078,8 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
     tag_categories: dict[str, str] = {}
     mj_entries: set[str] = set()
     mj_protocol = None
+    from character_workflow.lib.callers.openai_compat import is_modelscope
+    modelscope_direct = is_modelscope(base_url)
     google_direct = urlsplit(base_url).hostname == "generativelanguage.googleapis.com"
     if anthropic_listing:
         # Anthropic 默认一页 20 条；带着密钥的请求不跟随重定向，不把密钥带到别的主机。
@@ -2164,7 +2166,9 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
             protocol = _audio_protocol(item) or _ark_audio_protocol(base_url, mid)
         else:
             protocol = _declared_unknown_protocol(item)
-        if native:
+        if modelscope_direct and modality in {"image", "video", "text"}:
+            protocol = "openai-chat" if modality == "text" else f"modelscope-{modality}"
+        elif native:
             protocol = "gemini-omni" if native == "video" else "gemini-interactions"
         if protocol == keys.RETIRED_PROTOCOL:
             excluded += 1

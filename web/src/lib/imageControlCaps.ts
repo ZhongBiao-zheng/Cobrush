@@ -146,6 +146,11 @@ export function imageControlCaps(
   const normalized = normalizedModelId(modelId);
   let host = '';
   try { host = new URL(baseUrl ?? '').hostname.toLowerCase(); } catch { /* Unconfigured key. */ }
+  if (host === 'api-inference.modelscope.cn' || host === 'api-inference.modelscope.ai') return {
+    ...base, family, ratios: sizeOptions.ratios, resolutions: ['1K'], showResolution: true, showAutoSize: false,
+    showCustomSize: true, sizeKind: 'pixels', maxRefImages: /edit|klein|kontext/i.test(modelId ?? '') ? maxReferenceImages(modelId) : 0,
+    qualities: null, complexities: null, gifOutput: false, transparentBackground: false,
+  };
   if (host === 'generativelanguage.googleapis.com' && isGeminiNativeImage(modelId)) return {
     ...base, family, ratios: sizeOptions.ratios, resolutions: sizeOptions.resolutions,
     showResolution: true, showAutoSize: false, sizeKind: 'ratio', maxRefImages: maxReferenceImages(modelId),

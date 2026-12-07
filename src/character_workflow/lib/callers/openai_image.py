@@ -462,6 +462,9 @@ def resolve_image_protocol(provider: str, base_url: str | None, model: str) -> s
     判据同时看 provider 名与 base_url 的 host：把词元跳动配成 provider=custom（UI 完全
     允许）时，只看 provider 名会漏判，又回到那个 503。
     """
+    from .openai_compat import is_modelscope
+    if is_modelscope(base_url):
+        return "modelscope-image"
     if provider == "evolink" and model == "mj-v8.2":
         return "evolink"
     if (provider == "tokendance" or _is_tokendance_gateway(base_url)) and (

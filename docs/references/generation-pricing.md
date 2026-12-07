@@ -164,3 +164,5 @@ OpenAI-HK上述已核实型号的单价、Tuzi已支持规则内的单价、系�
 调价仅影响新提交的 `params.estimated_cost_cny`。历史只读取提交时快照；有
 `actual_cost_cny` 时优先实际扣费，不因现价更新重算。OpenRouter 使用响应里的实际费用，
 不维护推测单价。完整费用语义见 [provider-config.md](provider-config.md#已核实媒体价目)。
+
+ModelScope 两站显示「免费额度」。额度与并发限制随模型和账号变化，超额可能按次消耗魔粒，人民币估价留空。详见[额度说明](https://www.modelscope.cn/docs/model-service/API-Inference/limits.md)。

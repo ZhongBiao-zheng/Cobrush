@@ -163,7 +163,11 @@ def render(*, prompt, model, alias, output_dir, params=None, n=1, size=None,
     if source and source not in refs:
         refs.insert(0, source)
     if refs:
-        if not any(hint in model.lower() for hint in ("edit", "klein", "kontext")):
+        key = keys.find_by_alias(alias)
+        spec = next((item for item in key.models if item.id == model), None) if key else None
+        if not (spec and "image" in spec.input_modalities) and not any(
+            hint in model.lower() for hint in ("edit", "klein", "kontext")
+        ):
             raise ValueError("此 ModelScope 模型不支持图片编辑")
         body["image_url"] = [_image_data_url(str(ref)) for ref in refs]
     directory = Path(output_dir)

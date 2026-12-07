@@ -482,3 +482,7 @@ caller `callers/ark_speech.py`。
 - TokenDance `:save` 后缀变体（seedance-2.0:save 等）含义全站无说明。
 - 产物 URL 全员短命：seedance video_url 24h（任务 ID 7 天）、happyhorse task_id/video_url 24h——出片后立即落盘。
 - seedance 参考视频仅公网直链：base64 被上游显式拒（`reference_video must be provided as a web url`，2026-06-12 经 TokenDance 网关实测）；本地参考视频由 `oss_upload.py` 中转阿里云 OSS（私有桶 + presigned 24h GET，配置在 keys.json `oss` 字段，同日真实上传冒烟通过）；参考音频 base64 内联可用（同日实测任务进 running），单段 ≤15MB（`_video_payload_url` / `_audio_payload_url`）。
+
+### ModelScope 中国站与 Global
+
+中国站根地址为 `https://api-inference.modelscope.cn`，Global 为 `https://api-inference.modelscope.ai`，凭证分别配置。中国站使用已绑定阿里云且完成实名认证的账号 Token。两站均提供对话、异步图片和视频。预置 Qwen-Image、Z-Image-Turbo、FLUX.2 Klein 4B 与 Qwen3.5-35B-A3B；其他已开通模型可按类型手填 Model-Id。LoRA 可添加 1 至 6 个，多个按权重比例分配。详见[官方推理指南](https://www.modelscope.cn/docs/model-service/API-Inference/intro.md)。

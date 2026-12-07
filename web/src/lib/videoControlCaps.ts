@@ -434,6 +434,10 @@ export function videoControlCaps(
       vipResolutions: spec?.vip_resolutions };
   }
   // 显式协议优先：custom 模型 id 不含族关键词也能定族；id 仍用于族内分代（seedance 2.0 vs 1.5pro 等）。
+  if (p === 'modelscope-video') return { ...STANDARD_CAPS, known: true, maxCount: 1, modes: ['firstlast'],
+    maxFrames: id.includes('t2v') ? 0 : 1, maxRefImages: 1,
+    durations: id.includes('minimax') ? [3, 5, 10] : id.includes('ltx-2.3') ? [1, 2, 3, 4, 5, 10] : durationRange(1, 5),
+    ratios: [], resolutions: ['768x1280', '1280x768'] };
   if (p === 'gemini-omni') return { ...STANDARD_CAPS, known: true, modes: ['firstlast', 'omni'], maxFrames: 2,
     maxRefImages: 6, durations: durationRange(3, 15), ratios: ['16:9', '9:16'], resolutions: ['360p', '720p', '1080p', '4k'] };
   if (p === 'seedance') return seedanceCaps(id);

@@ -299,6 +299,7 @@ function estimateDashScopeVideo(request: GenerationCostRequest): number | null {
 export function estimateGenerationCost(request: GenerationCostRequest): number | null {
   if (!request.model?.id || !request.provider || request.provider.provider === 'jimeng_cli') return null;
 
+  if (request.model.protocol === 'modelscope-image' || request.model.protocol === 'modelscope-video') return null;
   if (hostname(request.provider.baseUrl) === 'generativelanguage.googleapis.com') {
     const { id, protocol } = request.model;
     if (request.kind === 'image' && protocol === 'gemini-interactions') {

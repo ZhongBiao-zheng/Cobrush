@@ -105,6 +105,7 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
           // 不可选时图标与文字置灰，「需会员」标签保持正常对比度：不悬停也能看出原因。
           const dim = vipOnly ? 'opacity-50' : undefined;
           const subscription = channel.provider === 'chatgpt';
+          const modelscope = channelModel.protocol?.startsWith('modelscope-');
           const entry = modelCatalog(choice.model.id);
           const name = modelPickerName(choice.model, (choice.key.models ?? []).map(model => model.id));
           const media = group.kind === 'image' || group.kind === 'video';
@@ -123,9 +124,9 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
             <span className="min-w-0 flex-1">
               <span className={cn('block truncate text-sm font-medium', dim)}>{name}</span>
               {entry && !subscription && <span className={cn('mt-1 block line-clamp-2 text-xs text-muted-foreground', dim)}>{entry.description}</span>}
-              {(seconds != null || cost != null || jimeng || subscription || local) && <span className="mt-2 flex justify-between gap-2 text-xs tabular-nums text-muted-foreground">
+              {(seconds != null || cost != null || jimeng || subscription || local || modelscope) && <span className="mt-2 flex justify-between gap-2 text-xs tabular-nums text-muted-foreground">
                 {seconds != null && <MetaTag className={dim}>{formatModelDuration(seconds)}</MetaTag>}
-                {jimeng ? <MetaTag className="ml-auto">{vipOnly ? '需会员' : '即梦积分'}</MetaTag> : local ? <MetaTag className="ml-auto">本机</MetaTag> : subscription ? <MetaTag className="ml-auto">订阅</MetaTag> : cost != null && <MetaTag className="ml-auto">{formatGenerationCost(cost)}{costUnit}</MetaTag>}
+                {jimeng ? <MetaTag className="ml-auto">{vipOnly ? '需会员' : '即梦积分'}</MetaTag> : local ? <MetaTag className="ml-auto">本机</MetaTag> : subscription ? <MetaTag className="ml-auto">订阅</MetaTag> : modelscope ? <MetaTag className="ml-auto">免费额度</MetaTag> : cost != null && <MetaTag className="ml-auto">{formatGenerationCost(cost)}{costUnit}</MetaTag>}
               </span>}
             </span>
           </Button>;

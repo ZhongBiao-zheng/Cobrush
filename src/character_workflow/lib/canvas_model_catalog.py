@@ -114,6 +114,16 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
                 ratios, resolutions = _image_dimensions(key, model)
             if configured.protocol == "gemini-interactions":
                 quality = None
+            if configured.protocol == "modelscope-image" and "image" not in configured.input_modalities and not any(
+                hint in model.id.lower() for hint in ("edit", "klein", "kontext")
+            ):
+                limits.update(image=0)
+            if configured.protocol == "modelscope-video":
+                from .callers.modelscope import video_durations
+                seconds = video_durations(model.id)
+                duration = {"min": min(seconds), "max": max(seconds)}
+                limits.update(image=0 if "t2v" in model.id.lower() else 1, video=0, audio=0)
+                resolutions, ratios = ["768x1280", "1280x768"], []
             if configured.protocol == "gemini-omni":
                 limits.update(image=6)
                 duration = {"min": 3, "max": 15}

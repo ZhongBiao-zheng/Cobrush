@@ -26,6 +26,10 @@ export function modelFamily(key: string | undefined): ModelFamily | undefined {
 // Order is display popularity only; it never changes automatic routing priority.
 // description 显示在创作台、画布模型菜单和供应商详情页：中文短句，不写特定中转的措辞。
 const catalog: CatalogEntry[] = [
+  { key: 'Qwen/Qwen-Image', name: 'Qwen-Image', brand: 'alibaba', description: '文字出图，可叠加 LoRA。', match: /^qwen-image$/i },
+  { key: 'Tongyi-MAI/Z-Image-Turbo', name: 'Z-Image-Turbo', brand: 'alibaba', description: '快速文生图。', match: /^z-image-turbo$/i },
+  { key: 'black-forest-labs/FLUX.2-klein-4B', name: 'FLUX.2 Klein 4B', brand: 'flux', description: '文字出图与参考图编辑。', match: /^flux\.2-klein-4b$/i },
+  { key: 'Qwen/Qwen3.5-35B-A3B', name: 'Qwen3.5-35B-A3B', brand: 'alibaba', description: '支持图片输入的对话模型。', match: /^qwen3\.5-35b-a3b$/i },
   { key: 'gpt-image-2.6-sunburst', family: 'gpt-image-2.6', name: 'GPT Image 2.6 Sunburst', brand: 'openai', description: '细节最丰富，多轮编辑保持一致，可出 GIF。', match: /^gpt-image-2\.6-sunburst$/ },
   { key: 'gpt-image-2.6-flare', family: 'gpt-image-2.6', name: 'GPT Image 2.6 Flare', brand: 'openai', description: 'OpenAI 最快的图片模型，低质量档约 6 秒，可出 GIF。', match: /^gpt-image-2\.6-flare$/ },
   { key: 'gpt-image-2.6', family: 'gpt-image-2.6', name: 'GPT Image 2.6', brand: 'openai', description: 'GPT Image 2.6 的网关别名，固定 1K 档。', match: /^gpt-image-2\.6(-1k)?$/ },

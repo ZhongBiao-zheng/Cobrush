@@ -1239,6 +1239,11 @@ def _normalized_params(
     normalized = canvas_allowed_draft_params(draft.mode, draft.params)
     # 只在模型确实支持时由下面的视频分支重新放回。
     normalized.pop("watermark", None)
+    if model.protocol in {"modelscope-image", "modelscope-video"}:
+        from .callers.modelscope import lora_value
+        lora_value(normalized.get("loras"))
+    else:
+        normalized.pop("loras", None)
     effective_count = requested_count
     if draft.mode == "image":
         from character_workflow.lib.image_size import normalize_image_size_params

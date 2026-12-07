@@ -3116,6 +3116,8 @@ export function CanvasGenerationComposer({
               ComfyUI 未启动
             </Button>
           </Hint>
+        ) : !running && channelProtocol?.startsWith('modelscope-') ? (
+          <span className="shrink-0 text-xs text-muted-foreground">免费额度</span>
         ) : !running && estimate != null ? (
           <span className="shrink-0 text-xs tabular-nums text-muted-foreground">约 {formatGenerationCost(estimate)}</span>
         ) : !running && audioUnitPrice && (

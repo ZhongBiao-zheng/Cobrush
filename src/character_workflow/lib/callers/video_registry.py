@@ -92,6 +92,9 @@ def resolve_protocol(provider: str, base_url: str | None, model: str) -> str | N
 
     规则与历史一一对应，故回填后命名 provider 行为逐字节不变。
     """
+    from .openai_compat import is_modelscope
+    if is_modelscope(base_url):
+        return "modelscope-video"
     m = (model or "").lower()
     if provider == "jimeng_cli":
         return "jimeng_cli"

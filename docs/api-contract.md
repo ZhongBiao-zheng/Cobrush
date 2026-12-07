@@ -1763,3 +1763,8 @@ params.subjects 记录本次主体的 id、名称、revision 和实际选中的 
 | 409 | jimeng_quote_stale | 刷新原报价。价格变动须再次确认 |
 
 Job Runner 在首次提交前持久化 `params.provider_task_ids[0]` 与 `params.jimeng_cli = {project_id, node_id}`。Job 参数的 `jimeng_credits` 保存确认的积分，用量任务和历史记录以积分展示；没有积分快照的旧记录省略费用。重启用同一提交 ID 续查。退出码 10 写入 `jimeng_cli.rejected` 后终止续查。再次生成取得新的报价。草稿与参数复用均排除上述一次性字段。群组使用按节点 ID 对应的 `jimeng_quotes`，取消积分确认时可用 `skip_jimeng` 运行其余节点。
+
+ModelScope 的中国站和 Global 分别保存根地址。对话走 OpenAI Chat，图片与视频分别使用
+`modelscope-image` 和 `modelscope-video`。两种任务均持久化订单号，重启后续查。
+两端提交可带 `params.loras` 数组，每条含 `id` 和 `weight`。厂商实际收到的单个 ID
+或归一化权重字典记录在 `params.loras_sent`。LoRA 仅随本次草稿和历史记录保存。

@@ -268,6 +268,8 @@ def estimate_cost_cny(
     host = _hostname(base_url)
     proto = _normalize(protocol)
     p = _PRICES
+    if proto in {"modelscope-image", "modelscope-video"}:
+        return None
     if host == "generativelanguage.googleapis.com":
         if kind == "image" and proto == "gemini-interactions":
             rate = p["GEMINI_IMAGE_USD"].get(model_id, {}).get(resolution or "1K")
