@@ -94,22 +94,61 @@ if remote.get("refs/heads/main") != git("rev-parse", "HEAD"):
 git("tag", tag)
 git("push", "origin", "refs/tags/" + tag)
 print("已推送 " + tag)
-# Actions 创建 run 有短暂延迟；链接查询失败不改变已成功的发布请求。
-for attempt in range(5):
+# tag 已推出，之后的失败不回滚 tag：等发布流水线跑完并逐 job 报告，没发出去就以非零退出，
+# 避免门禁拦下发版却没人发现（v5.153.0 推了 tag 但没有 Release）。
+def stop(message):
+    print("发布未完成：" + message, file=sys.stderr)
+    sys.exit(1)
+
+def gh_json(*args):
+    result = subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    if result.returncode:
+        raise OSError(result.stderr.strip())
+    return json.loads(result.stdout)
+
+TRANSIENT = (OSError, ValueError, subprocess.TimeoutExpired)
+run = None
+# Actions 创建 run 有短暂延迟。
+for attempt in range(10):
     try:
-        result = subprocess.run(["gh", "run", "list", "--workflow", "release.yml", "--branch", tag,
-                                 "--event", "push", "--limit", "1", "--json", "url"],
-                                capture_output=True, text=True, timeout=5)
-        runs = json.loads(result.stdout) if result.returncode == 0 else []
+        runs = gh_json("run", "list", "--workflow", "release.yml", "--branch", tag,
+                       "--event", "push", "--limit", "1", "--json", "databaseId,url")
         if runs:
-            print(runs[0]["url"])
+            run = runs[0]
             break
-    except (OSError, ValueError, subprocess.TimeoutExpired):
+    except TRANSIENT:
         pass
-    if attempt < 4:
-        time.sleep(1)
-else:
-    print("发布运行尚未可查询：https://github.com/ZhongBiao-zheng/Cobrush/actions/workflows/release.yml")
+    time.sleep(3)
+if run is None:
+    stop("查不到 " + tag + " 的发布流水线，请到 Actions 页手动确认")
+run_id = str(run["databaseId"])
+print(run["url"])
+print("等待发布流水线结束（每 30 秒查一次，最长 90 分钟）…")
+deadline = time.monotonic() + 90 * 60
+view = None
+try:
+    while time.monotonic() < deadline:
+        try:
+            view = gh_json("run", "view", run_id, "--json", "status,conclusion,jobs")
+        except TRANSIENT:
+            view = None
+        if view and view["status"] == "completed":
+            break
+        time.sleep(30)
+    else:
+        stop("90 分钟内发布流水线没有结束，用 gh run watch " + run_id + " 继续看")
+except KeyboardInterrupt:
+    print("\n已停止等待，流水线仍在运行；用 gh run watch " + run_id + " 继续看", file=sys.stderr)
+    sys.exit(130)
+for job in view["jobs"]:
+    print("  " + (job.get("conclusion") or job["status"]).ljust(10) + job["name"])
+if view["conclusion"] != "success":
+    stop("发布流水线结论为 " + str(view["conclusion"]) + "，" + tag + " 没有发出去：" + run["url"])
+try:
+    release = gh_json("release", "view", tag, "--json", "url,assets")
+except TRANSIENT:
+    stop("流水线成功，但 GitHub 上查不到 " + tag + " 的 Release")
+print("已发布 " + tag + "：" + release["url"] + "（" + str(len(release["assets"])) + " 个附件）")
 endef
 export RELEASE_COMMAND
 

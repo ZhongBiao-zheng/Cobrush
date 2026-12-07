@@ -360,13 +360,32 @@ def release_checkout(tmp_path):
     git("commit", "-m", "release")
     git("remote", "add", "origin", str(remote))
     git("push", "-u", "origin", "main")
+    # 假 gh：make release 推完 tag 会等发布流水线并核对 Release，不能碰真实 GitHub。
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    (fake_bin / "gh").write_text(f"""#!{sys.executable}
+import json, sys
+args = sys.argv[1:]
+url = "https://github.com/example/repo/actions/runs/1"
+if args[:2] == ["run", "list"]:
+    print(json.dumps([{{"databaseId": 1, "url": url}}]))
+elif args[:2] == ["run", "view"]:
+    print(json.dumps({{"status": "completed", "conclusion": "success",
+                      "jobs": [{{"name": "publish", "status": "completed", "conclusion": "success"}}]}}))
+elif args[:2] == ["release", "view"]:
+    print(json.dumps({{"url": "https://github.com/example/repo/releases/tag/v5.128.0", "assets": []}}))
+else:
+    sys.exit(1)
+""", encoding="utf-8")
+    (fake_bin / "gh").chmod(0o755)
     return local, remote, git
 
 
 def _make_release(local):
     import shlex
+    env = {**os.environ, "PATH": str(local.parent / "bin") + os.pathsep + os.environ["PATH"]}
     return subprocess.run(["make", "release", "PYTHON=" + shlex.quote(sys.executable)], cwd=local,
-                          capture_output=True, text=True, encoding="utf-8", timeout=45)
+                          env=env, capture_output=True, text=True, encoding="utf-8", timeout=45)
 
 
 @pytest.mark.parametrize("condition,expected", [
@@ -423,6 +442,7 @@ def test_make_release_pushes_only_approved_local_tag(release_checkout):
     assert result.returncode == 0, result.stderr
     assert "已推送 v5.128.0" in result.stdout
     assert "https://github.com/" in result.stdout
+    assert "已发布 v5.128.0" in result.stdout
     assert subprocess.check_output(["git", "--git-dir", str(remote), "rev-parse", "refs/tags/v5.128.0"], text=True).strip() == git("rev-parse", "HEAD")
 
 
