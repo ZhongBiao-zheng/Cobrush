@@ -1763,3 +1763,9 @@ params.subjects 记录本次主体的 id、名称、revision 和实际选中的 
 | 409 | jimeng_quote_stale | 刷新原报价。价格变动须再次确认 |
 
 Job Runner 在首次提交前持久化 `params.provider_task_ids[0]` 与 `params.jimeng_cli = {project_id, node_id}`。Job 参数的 `jimeng_credits` 保存确认的积分，用量任务和历史记录以积分展示；没有积分快照的旧记录省略费用。重启用同一提交 ID 续查。退出码 10 写入 `jimeng_cli.rejected` 后终止续查。再次生成取得新的报价。草稿与参数复用均排除上述一次性字段。群组使用按节点 ID 对应的 `jimeng_quotes`，取消积分确认时可用 `skip_jimeng` 运行其余节点。
+
+### MiniMax H3 官方接口
+
+`minimax-image` 发送文生图至 `/v1/images/generations`，显式关闭提示词增强。编辑至多使用 16 张参考图，发送至 `/v1/images/edits`，每张对应一个 `images[].image_url`。MiniMax 编辑始终增强提示词，Studio 和画布在提交前提示。两种请求都显式指定图片数量、比例、面积、JPEG 输出和 URL 返回，同步读取超时记为提交未确认。
+
+`minimax-video` 创建 `/v2/video_generation` 任务，将订单号保存到 Job，重启后用原号查询。图生视频用帧的宽高比；普通参考图最多 9 张，可指定输出比例。标准版 H3 支持 768P / 2K，Highspeed、Lite 和 Max 支持 480P / 768P。Max 为 5–15 秒，其余为 4–15 秒。Speech 2.8 HD / Turbo 共用已有的 `minimax-t2a`。

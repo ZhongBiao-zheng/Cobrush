@@ -482,3 +482,7 @@ caller `callers/ark_speech.py`。
 - TokenDance `:save` 后缀变体（seedance-2.0:save 等）含义全站无说明。
 - 产物 URL 全员短命：seedance video_url 24h（任务 ID 7 天）、happyhorse task_id/video_url 24h——出片后立即落盘。
 - seedance 参考视频仅公网直链：base64 被上游显式拒（`reference_video must be provided as a web url`，2026-06-12 经 TokenDance 网关实测）；本地参考视频由 `oss_upload.py` 中转阿里云 OSS（私有桶 + presigned 24h GET，配置在 keys.json `oss` 字段，同日真实上传冒烟通过）；参考音频 base64 内联可用（同日实测任务进 running），单段 ≤15MB（`_video_payload_url` / `_audio_payload_url`）。
+
+### MiniMax 官方
+
+预置地址为 `https://api.minimax.cn/v1`。默认为 H3 Image、H3、H3 Lite 和 Speech 2.8 HD。图片一次生成或编辑，多参考图编辑会增强原提示词。视频支持文字、图片帧和参考图，重启可按原订单续查。语音使用 `/v1/t2a_v2`。[官方图片编辑说明](https://platform.minimax.cn/docs/api-reference/image-generation-h3-edits.md) · [逐型号视频规格](https://platform.minimax.cn/docs/api-reference/video-generation-v2-create.md)

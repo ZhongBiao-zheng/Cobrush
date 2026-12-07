@@ -75,6 +75,9 @@ def render(*, prompt, model, alias, output_dir, n=1, params=None, on_params_chan
             "area": area, "response_format": "url", "output_format": "jpeg", "aigc_watermark": False}
     path = "/v1/images/generations"
     if refs:
+        notice = "MiniMax 会增强编辑提示词"
+        if notice not in (params.get("warnings") or []):
+            params["warnings"] = [*(params.get("warnings") or []), notice]
         path = "/v1/images/edits"
         body["images"] = [{"image_url": _image_data_url(str(ref))} for ref in refs]
     else:

@@ -171,6 +171,7 @@
     "instructions": true
   },
   "minimax-t2a": {
+    "official_model_ids": ["speech-2.8-hd", "speech-2.8-turbo"],
     "family": "speech",
     "voices": [
       {

@@ -51,6 +51,8 @@ def image_size_options(provider: str, base_url: str | None, model: str) -> dict[
 
     host = (urlsplit(base_url or "").hostname or "").lower()
     normalized = model.lower().rsplit("/", 1)[-1].replace("_", "-").replace(".", "-")
+    if provider == "custom" and model in {"MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed"}:
+        return {"ratios": list(_CATALOG["common_ratios"]), "resolutions": ["1K", "2K", "4K"]}
     if host == "generativelanguage.googleapis.com" and (options := gemini_image_options(model)):
         return options
     nano = is_nano_image_size_model(model)

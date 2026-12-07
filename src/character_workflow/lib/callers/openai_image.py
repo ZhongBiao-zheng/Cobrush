@@ -978,6 +978,8 @@ def _gif_params(kwargs: dict) -> dict[str, int] | None:
 def max_reference_images(model: str) -> int:
     """Return the image-reference limit shared by submission and provider callers."""
     from character_workflow.lib.image_size_catalog import gemini_reference_limit
+    if model in {"MiniMax-H3-Image", "MiniMax-H3-Image-Highspeed"}:
+        return 16
     if (limit := gemini_reference_limit(model)) is not None:
         return limit
     family = image_family(model)

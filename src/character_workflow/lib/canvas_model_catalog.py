@@ -112,6 +112,15 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
             ratios = resolutions = None
             if kind == "image":
                 ratios, resolutions = _image_dimensions(key, model)
+            if configured.protocol == "minimax-image":
+                quality = complexity = None
+                limits.update(image=16)
+            if configured.protocol == "minimax-video":
+                from .callers.minimax_h3 import VIDEO_RATIOS, video_options
+                options, minimum = video_options(model.id)
+                ratios, resolutions = list(VIDEO_RATIOS), list(options)
+                limits.update(image=9)
+                duration = {"min": minimum, "max": 15}
             if configured.protocol == "gemini-interactions":
                 quality = None
             if configured.protocol == "gemini-omni":

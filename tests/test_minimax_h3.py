@@ -159,3 +159,17 @@ def test_minimax_video_invalid_model_option_never_submits(tmp_path, model, inval
         with pytest.raises(ValueError, match="MiniMax"):
             dispatch_video(alias="mm", model=model, prompt="sea", output_dir=tmp_path, params=invalid)
         assert not api.received
+
+
+@pytest.mark.parametrize("model", ["speech-2.8-hd", "speech-2.8-turbo"])
+def test_official_speech_models_reuse_t2a(tmp_path, model):
+    from character_workflow.lib.audio_caps import AUDIO_CAPS
+    from character_workflow.lib.callers import dispatch_audio, minimax_speech
+    assert model in AUDIO_CAPS["minimax-t2a"].official_model_ids
+    assert minimax_speech._endpoint("https://api.minimax.cn/v1") == "https://api.minimax.cn/v1/t2a_v2"
+    with FakeVendor() as api:
+        configure(api, model, "minimax-t2a", "audio")
+        api.on("POST", "/v1/t2a_v2", {"data": {"audio": b"ID3audio".hex()}, "base_resp": {"status_code": 0}})
+        outputs = dispatch_audio(prompt="你好", model=model, alias="mm", output_dir=tmp_path, params={})
+        assert Path(outputs[0]).read_bytes() == b"ID3audio"
+        assert api.calls("POST")[0].json()["model"] == model

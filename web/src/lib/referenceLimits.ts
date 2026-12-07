@@ -22,6 +22,7 @@ const FAMILY_LIMITS = {
 } as const;
 
 export function maxReferenceImages(modelId?: string | null): number {
+  if (/^minimax-h3-image(?:-highspeed)?$/i.test(modelId ?? '')) return 16;
   const limit = (catalog.gemini_reference_limits as Record<string, number>)[modelId ?? ''];
   if (typeof limit === 'number') return limit;
   return FAMILY_LIMITS[imageFamily(modelId)];

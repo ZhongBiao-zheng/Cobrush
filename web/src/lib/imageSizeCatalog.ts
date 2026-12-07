@@ -20,6 +20,9 @@ export function imageSizeOptions(model?: string | null, provider?: string | null
   }
   let host = '';
   try { host = new URL(baseUrl ?? '').hostname.toLowerCase(); } catch { /* Unconfigured channel. */ }
+  if (provider === 'custom' && /^minimax-h3-image(?:-highspeed)?$/i.test(model ?? '')) {
+    return { ratios: catalog.common_ratios, resolutions: ['1K', '2K', '4K'] };
+  }
   if (host === 'generativelanguage.googleapis.com') {
     const native = (catalog.gemini_native as Record<string, ImageSizeOptions>)[model ?? ''];
     if (native) return native;
