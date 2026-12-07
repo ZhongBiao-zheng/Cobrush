@@ -449,7 +449,7 @@ def test_ark_speech_http_error_and_unsupported_base(tmp_path, monkeypatch):
     with pytest.raises(ark_speech.ArkSpeechError, match="403: AccountOverdueError"):
         ark_speech.render(prompt="hi", model="seed-tts-2.0", alias="ark", output_dir=tmp_path, params={})
     keys.delete_key("ark")
-    _add_ark("https://openspeech.bytedance.com")
+    _add_ark("https://unsupported.example.com")
     with pytest.raises(ark_speech.ArkSpeechError, match="词元跳动"):
         ark_speech.render(prompt="hi", model="seed-tts-2.0", alias="ark", output_dir=tmp_path, params={})
 
