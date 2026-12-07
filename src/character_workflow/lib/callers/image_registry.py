@@ -25,6 +25,12 @@ def _gemini_render(**kwargs):
     return render(**kwargs)
 
 
+def _agnes_render(**kwargs):
+    from .agnes_media import render
+    return render(**kwargs)
+
+
 IMAGE_ADAPTERS: dict[str, ImageAdapter] = {
+    "agnes-image": ImageAdapter("agnes-image", "Agnes 图片", _agnes_render),
     "gemini-interactions": ImageAdapter("gemini-interactions", "Gemini Interactions", _gemini_render),
 }
