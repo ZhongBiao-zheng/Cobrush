@@ -32,6 +32,16 @@ export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = {
 
 /** 新版在前，最新日志必须覆盖插件当前版本。 */
 export const CHANGELOG: ChangelogEntry[] = [
+  { version: '5.154.0', date: '2026-12-07', headline: '新增在线资产库，画布 Agent 支持排队发消息、配方复用与权限审批', changes: [
+    { kind: 'feat', text: '资产面板可展开宽屏资产库：新增在线资产库，按角色、服装、姿势、音色浏览，能试听、缓存并收藏到我的资产；个人资产支持 ZIP 导入。' },
+    { kind: 'feat', text: '画布 Agent 回复中也能继续发消息，消息按顺序排队，排队中的消息可以取出修改或删除。' },
+    { kind: 'feat', text: '画布配方：把一组节点存成带参数的配方，之后在模板面板里填参数即可一键复现到画布。' },
+    { kind: 'feat', text: '新增内置技法 Skill：角色一致性、多场景漫画、透明主体合成，以及信息图、分镜短片、叙事视频等场景 Skill；个人 Skill 可以新建、编辑，或同名覆盖内置 Skill。' },
+    { kind: 'feat', text: 'Agent 访问新的本机目录或外部地址前会先请求你批准，批准记录可在设置里撤销。' },
+    { kind: 'feat', text: 'Agent 改画布时协作者实时看到变化，并避免覆盖别人正在改的节点；Agent 删除节点在 Auto 模式下也要先确认。' },
+    { kind: 'feat', text: 'Agent 检查视频时看到的联系表增加到 12 帧，检查音频时会测响度、峰值、削波和静音段。' },
+    { kind: 'fix', text: '修复 Windows 上改写文本后正文混入多余换行符。' },
+  ] },
   { version: '5.153.0', date: '2026-12-06', headline: '供应商管理全面改版，接入 Seed Audio 1.5，共享画布访客与房主体验对齐', changes: [
     { kind: 'feat', text: '供应商设置全新改版：预置目录扩充到 41 家，列表固定列并直接显示健康状态与余额额度；点进详情页可按「家族 → 系列 → 变体」分组开关模型，视频模型按秒标价并支持按秒自设价格。' },
     { kind: 'feat', text: '接入 Seed Audio 1.5：创作台新增音频模式、画布音频节点支持文生音与视频参考生音，覆盖翻配、音色选择、人声/伴奏分轨与字幕生成。' },
