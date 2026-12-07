@@ -1,7 +1,126 @@
 {
+  "gemini_native": {
+    "gemini-nano-banana-2.1": {
+      "ratios": [
+        "1:1",
+        "2:3",
+        "3:2",
+        "3:4",
+        "4:3",
+        "4:5",
+        "5:4",
+        "9:16",
+        "16:9",
+        "21:9",
+        "1:4",
+        "4:1",
+        "1:8",
+        "8:1"
+      ],
+      "resolutions": [
+        "1K",
+        "2K",
+        "4K"
+      ]
+    },
+    "gemini-3.1-flash-image": {
+      "ratios": [
+        "1:1",
+        "2:3",
+        "3:2",
+        "3:4",
+        "4:3",
+        "4:5",
+        "5:4",
+        "9:16",
+        "16:9",
+        "21:9",
+        "1:4",
+        "4:1",
+        "1:8",
+        "8:1"
+      ],
+      "resolutions": [
+        "512",
+        "1K",
+        "2K",
+        "4K"
+      ]
+    },
+    "gemini-3.1-flash-lite-image": {
+      "ratios": [
+        "1:1",
+        "2:3",
+        "3:2",
+        "3:4",
+        "4:3",
+        "4:5",
+        "5:4",
+        "9:16",
+        "16:9",
+        "21:9"
+      ],
+      "resolutions": [
+        "1K"
+      ]
+    },
+    "gemini-3-pro-image": {
+      "ratios": [
+        "1:1",
+        "2:3",
+        "3:2",
+        "3:4",
+        "4:3",
+        "4:5",
+        "5:4",
+        "9:16",
+        "16:9",
+        "21:9"
+      ],
+      "resolutions": [
+        "1K",
+        "2K",
+        "4K"
+      ]
+    },
+    "gemini-2.5-flash-image": {
+      "ratios": [
+        "1:1",
+        "2:3",
+        "3:2",
+        "3:4",
+        "4:3",
+        "4:5",
+        "5:4",
+        "9:16",
+        "16:9",
+        "21:9"
+      ],
+      "resolutions": [
+        "1K"
+      ]
+    }
+  },
   "verified_at": "2026-10-08",
-  "legacy_ratios": ["1:1", "4:3", "3:4", "16:9", "9:16", "3:2", "2:3", "21:9"],
-  "hk_nano_ratios": ["1:1", "4:3", "3:4", "16:9", "9:16", "2:3", "3:2"],
+  "legacy_ratios": [
+    "1:1",
+    "4:3",
+    "3:4",
+    "16:9",
+    "9:16",
+    "3:2",
+    "2:3",
+    "21:9"
+  ],
+  "hk_nano_ratios": [
+    "1:1",
+    "4:3",
+    "3:4",
+    "16:9",
+    "9:16",
+    "2:3",
+    "3:2"
+  ],
   "sources": {
     "openrouter": "https://openrouter.ai/api/v1/images/models",
     "tuzi_nano": "https://tuzi-api.apifox.cn/343646956e0",
@@ -51,7 +170,10 @@
         "21:9",
         "auto"
       ],
-      "resolutions": ["2K", "4K"]
+      "resolutions": [
+        "2K",
+        "4K"
+      ]
     },
     "openai/gpt-image-2.5-flare": {
       "ratios": [
@@ -79,7 +201,10 @@
         "21:9",
         "auto"
       ],
-      "resolutions": ["2K", "4K"]
+      "resolutions": [
+        "2K",
+        "4K"
+      ]
     },
     "openai/gpt-image-2.6-flare": {
       "ratios": [
@@ -909,5 +1034,12 @@
       ],
       "resolutions": []
     }
+  },
+  "gemini_reference_limits": {
+    "gemini-nano-banana-2.1": 14,
+    "gemini-3.1-flash-image": 14,
+    "gemini-3.1-flash-lite-image": 1,
+    "gemini-3-pro-image": 14,
+    "gemini-2.5-flash-image": 3
   }
 }

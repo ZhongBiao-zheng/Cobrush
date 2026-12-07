@@ -5,6 +5,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 
+class PartialImageBatch(Exception):
+    """Earlier requests in a serial batch already produced files."""
+
+    def __init__(self, paths: list[str], reason: str):
+        super().__init__(reason)
+        self.paths = paths
+
+
 @dataclass(frozen=True)
 class ImageAdapter:
     protocol: str

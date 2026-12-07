@@ -13,9 +13,11 @@
  * provider 决定传输与尺寸子集：OpenRouter 从共享目录读取精确型号的比例/分辨率；
  * 分辨率默认不指定，不因为新增控件而静默改变计费档位。
  */
+import { maxReferenceImages } from './referenceLimits';
 import { jimengCaps } from './jimengModelCaps';
 import {
   imageFamily,
+  isGeminiNativeImage,
   normalizedModelId,
   supportsImageQuality,
   type ImageFamily,
@@ -144,6 +146,11 @@ export function imageControlCaps(
   const normalized = normalizedModelId(modelId);
   let host = '';
   try { host = new URL(baseUrl ?? '').hostname.toLowerCase(); } catch { /* Unconfigured key. */ }
+  if (host === 'generativelanguage.googleapis.com' && isGeminiNativeImage(modelId)) return {
+    ...base, family, ratios: sizeOptions.ratios, resolutions: sizeOptions.resolutions,
+    showResolution: true, showAutoSize: false, sizeKind: 'ratio', maxRefImages: maxReferenceImages(modelId),
+    qualities: null, complexities: null, gifOutput: false, transparentBackground: false,
+  };
   const isHk = host === 'openai-hk.com' || host.endsWith('.openai-hk.com');
   const isTuzi = host === 'tu-zi.com' || host.endsWith('.tu-zi.com');
   // 2026-09-17 实测：Tuzi / OpenAI-HK 的 gpt-image-2.5 系也接受 size=auto 并正常出图，

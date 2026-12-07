@@ -21,7 +21,7 @@ import { gptImage26JobParams, imageSizeMode, normalizeImageSizeParams, prepareIm
 import { imageControlCaps, MJ_IMAGES_PER_TASK, type Quality } from '@/lib/imageControlCaps';
 import { hasSrefCode, MJ_DEFAULTS, mjParamsToJob, type MjParams } from '@/lib/mjParams';
 import { EMPTY_MJ_REFS, type MjRefSlots } from '@/components/studio/MjReferenceSlots';
-import { nearestDuration, videoControlCaps, type VideoMode, type VideoQuality } from '@/lib/videoControlCaps';
+import { nearestDuration, videoControlCaps, videoFrameDurationError, type VideoMode, type VideoQuality } from '@/lib/videoControlCaps';
 import { audioCapsOf, normalizeMusicParams, normalizeSpeechParams } from '@/lib/audioCaps';
 import { estimateGenerationCostForSubmission } from '@/lib/generationCost';
 import { isAutoProvider, resolveChannel, sizeContext, withAutoProvider } from '@/lib/modelRoutes';
@@ -421,6 +421,13 @@ export function StudioCompact() {
     const selectedModel = selectedKey?.models.find((item) => item.id === effectiveModel);
     const channel = resolveChannel(keys, selectedKey, effectiveModel);
     const effectiveCaps = videoControlCaps(channel.modelId, selectedModel?.protocol);
+    const bothFrames = overrideConfig ? overrideConfig.frameMode === 'firstlast'
+      : videoMode === 'firstlast' && !!videoFrames.first && !!videoFrames.last;
+    const frameError = videoFrameDurationError(selectedModel?.protocol, bothFrames, overrideConfig?.duration ?? duration);
+    if (frameError) {
+      setCompactError(frameError);
+      return;
+    }
 
     const finishPreparation = channel.key?.provider === 'jimeng_cli' ? beginPreparation() : undefined;
     setPending(true);

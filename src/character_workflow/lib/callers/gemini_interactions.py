@@ -5,6 +5,7 @@ import base64
 from pathlib import Path
 
 from character_workflow.lib import keys, net_env
+from .image_registry import PartialImageBatch
 from .image_output import write_image
 from .openai_image import _image_data_url
 from .task_submission import SubmissionUnconfirmed, submit_task
@@ -47,20 +48,21 @@ def _result(alias, model, blocks, fmt, attempt, on_submission, timeout):
 
 def render(*, prompt, model, alias, output_dir, params=None, n=1, size=None,
            on_params_changed=None, should_cancel=None, timeout=net_env.DEFAULT_TIMEOUT, **kwargs):
-    from character_workflow.lib.image_size_catalog import gemini_image_options
+    from character_workflow.lib.image_size_catalog import gemini_image_options, gemini_reference_limit
 
     params = params if params is not None else {}
     options = gemini_image_options(model)
     ratio = params.get("ratio") or size or "1:1"
     resolution = params.get("resolution") or "1K"
-    if ratio not in options["ratios"] or resolution not in options["resolutions"]:
+    if not options or ratio not in options["ratios"] or resolution not in options["resolutions"]:
         raise ValueError("当前 Gemini 模型不支持所选比例或分辨率")
     refs = list(params.get("reference_images") or kwargs.get("reference_images") or [])
     source = params.get("source_image") or kwargs.get("source_image")
     if source:
         refs = list(dict.fromkeys([source, *refs]))
-    if len(refs) > 14:
-        raise ValueError("Gemini 图片最多使用 14 张参考图")
+    limit = gemini_reference_limit(model)
+    if limit is not None and len(refs) > limit:
+        raise ValueError(f"当前 Gemini 模型最多使用 {limit} 张参考图")
     if not 1 <= n <= 4:
         raise ValueError("每批生成 1 至 4 张图片")
     blocks = _input(prompt, refs)
@@ -77,10 +79,15 @@ def render(*, prompt, model, alias, output_dir, params=None, n=1, size=None,
             on_params_changed()
 
     for i in range(1, n + 1):
-        if should_cancel and should_cancel():
-            raise ValueError("生成已按请求停止")
-        data = _result(alias, model, blocks, fmt, i, record, timeout)
-        paths.append(str(write_image(directory, f"v{i}", data)))
+        try:
+            if should_cancel and should_cancel():
+                raise ValueError("生成已按请求停止")
+            data = _result(alias, model, blocks, fmt, i, record, timeout)
+            paths.append(str(write_image(directory, f"v{i}", data)))
+        except (ValueError, SubmissionUnconfirmed) as exc:
+            if paths:
+                raise PartialImageBatch(paths, f"已生成 {len(paths)}/{n} 张图片。{exc}") from exc
+            raise
     return paths
 
 
@@ -97,14 +104,20 @@ def render_video(*, prompt, model, alias, output_dir, params=None, on_submission
         raise ValueError("Omni 视频不支持所选比例或分辨率")
     if len(references) > 6:
         raise ValueError("Omni 视频最多使用 6 张参考图")
-    if references and params.get("frame_mode") in {"first", "last", "firstlast"}:
-        if params["frame_mode"] == "firstlast" and duration > 10:
-            raise ValueError("Omni 首尾帧视频时长应为 3 至 10 秒")
-        raise ValueError("当前 Omni 接口仅支持普通参考图")
+    frame_mode = params.get("frame_mode")
+    if frame_mode == "firstlast" and references:
+        if len(references) != 2 or duration > 10:
+            raise ValueError("Omni 首尾帧需要两张图片，视频时长应为 3 至 10 秒")
+        prompt = "Use the first image as the first frame and the second image as the last frame. " + prompt
+    elif frame_mode in {"first", "last"} and references:
+        if len(references) != 1:
+            raise ValueError("Omni 单帧模式需要一张图片")
+        prompt = f"Use the image as the {frame_mode} frame. " + prompt
     if should_cancel and should_cancel():
         raise ValueError("生成已按请求停止")
     fmt = {"type": "video", "aspect_ratio": ratio, "resolution": resolution, "duration": f"{duration}s"}
-    data = _result(alias, model, _input(prompt, references), fmt, 1, on_submission, timeout)
+    blocks = _input(prompt, references)
+    data = _result(alias, model, [*blocks[1:], blocks[0]], fmt, 1, on_submission, timeout)
     if data[4:8] != b"ftyp":
         raise ValueError("Google 返回的视频不是 MP4")
     output = Path(output_dir) / "v1.mp4"

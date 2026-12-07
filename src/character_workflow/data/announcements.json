@@ -1,6 +1,32 @@
 {
   "announcements": [
     {
+      "id": "2026-12-gemini-interactions",
+      "date": "2026-12-07",
+      "version": "5.155.0",
+      "title": "Gemini 官方图片与视频",
+      "summary": "Google Gemini 可生成 Nano Banana 图片和 Omni 视频，支持文字和参考图。",
+      "imageUrl": "",
+      "models": [
+        {
+          "name": "Nano Banana",
+          "ids": [
+            "gemini-nano-banana-2.1",
+            "gemini-3.1-flash-image",
+            "gemini-3.1-flash-lite-image",
+            "gemini-3-pro-image",
+            "gemini-2.5-flash-image"
+          ]
+        },
+        {
+          "name": "Gemini Omni",
+          "ids": [
+            "gemini-omni-1.2-flash"
+          ]
+        }
+      ]
+    },
+    {
       "id": "2026-11-vidu-q4-q3",
       "date": "2026-11-30",
       "version": "5.144.0",

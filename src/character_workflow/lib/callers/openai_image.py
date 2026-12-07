@@ -803,7 +803,8 @@ def image_family(model: str) -> str:
         return "midjourney"
     if "gpt-image" in m:
         return "gpt-image"
-    if "nano-banana" in m:
+    from character_workflow.lib.image_size_catalog import gemini_image_options
+    if "nano-banana" in m or gemini_image_options(model):
         return "nano-banana"
     if "seedream" in m or "seededit" in m:
         return "seedream"
@@ -976,6 +977,9 @@ def _gif_params(kwargs: dict) -> dict[str, int] | None:
 
 def max_reference_images(model: str) -> int:
     """Return the image-reference limit shared by submission and provider callers."""
+    from character_workflow.lib.image_size_catalog import gemini_reference_limit
+    if (limit := gemini_reference_limit(model)) is not None:
+        return limit
     family = image_family(model)
     if family == "seedream":
         return 10

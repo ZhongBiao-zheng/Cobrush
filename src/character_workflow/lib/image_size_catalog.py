@@ -30,12 +30,12 @@ def is_tuzi_gpt25(base_url: str | None, model: str) -> bool:
     )
 
 
+def gemini_reference_limit(model: str) -> int | None:
+    return _CATALOG["gemini_reference_limits"].get(model)
+
+
 def gemini_image_options(model: str) -> dict[str, list[str]]:
-    options = _CATALOG["openrouter"].get(f"google/{model}")
-    extra_ratios = model in {"gemini-nano-banana-2.1", "gemini-3.1-flash-image"}
-    ratios = options["ratios"] if options else _CATALOG["common_ratios"]
-    return {"ratios": [r for r in ratios if r != "auto" and (extra_ratios or r not in {"4:1", "1:4", "8:1", "1:8"})],
-            "resolutions": (["512"] if model == "gemini-3.1-flash-image" else []) + ["1K", "2K", "4K"]}
+    return _CATALOG["gemini_native"].get(model, {})
 
 
 def image_size_options(provider: str, base_url: str | None, model: str) -> dict[str, list[str]]:
@@ -51,6 +51,8 @@ def image_size_options(provider: str, base_url: str | None, model: str) -> dict[
 
     host = (urlsplit(base_url or "").hostname or "").lower()
     normalized = model.lower().rsplit("/", 1)[-1].replace("_", "-").replace(".", "-")
+    if host == "generativelanguage.googleapis.com" and (options := gemini_image_options(model)):
+        return options
     nano = is_nano_image_size_model(model)
     ratios = _CATALOG["common_ratios"]
     if nano and (host == "openai-hk.com" or host.endswith(".openai-hk.com")):

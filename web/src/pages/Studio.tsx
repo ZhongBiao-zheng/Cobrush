@@ -51,7 +51,7 @@ import { imageControlCaps, MJ_IMAGES_PER_TASK, type Quality } from '@/lib/imageC
 import { imageFamily, isEvolinkMidjourney } from '@/lib/modelFamily';
 import { promptToAssetSegments } from '@/lib/promptVariables';
 import { evolinkMjParams, hasSrefCode, MJ_DEFAULTS, mjParamsToJob, type MjParams } from '@/lib/mjParams';
-import { nearestDuration, videoControlCaps, type VideoMode, type VideoQuality } from '@/lib/videoControlCaps';
+import { nearestDuration, videoControlCaps, videoFrameDurationError, type VideoMode, type VideoQuality } from '@/lib/videoControlCaps';
 import { deriveGenMode, filterRounds, hasHistoryFilters, mixedTimeline, type TimelineRound, DEFAULT_HISTORY_FILTERS, type HistoryFilters } from '@/lib/historyFilters';
 import { audioCapsOf, normalizeMusicParams, normalizeSpeechParams } from '@/lib/audioCaps';
 import { audioUnitPriceLabel, estimateGenerationCostForSubmission } from '@/lib/generationCost';
@@ -1243,6 +1243,13 @@ function StudioFull() {
     const selectedModel = selectedKey?.models.find((item) => item.id === effectiveModel);
     // 协议由后端按模型 id/供应商自动判定（read_keys_db 回填）；前端只在已知时用它精化 caps。
     const effectiveCaps = videoControlCaps(channel.modelId, selectedModel?.protocol);
+    const bothFrames = overrideConfig ? overrideConfig.frameMode === 'firstlast'
+      : videoMode === 'firstlast' && !!videoFrames.first && !!videoFrames.last;
+    const frameError = videoFrameDurationError(selectedModel?.protocol, bothFrames, overrideConfig?.duration ?? duration);
+    if (frameError) {
+      notify.error(frameError);
+      return;
+    }
 
     const finishPreparation = effectiveProvider === 'jimeng_cli' ? beginPreparation() : undefined;
     setPending(true);

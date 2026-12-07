@@ -125,6 +125,7 @@ import {
   videoReferenceLimitLabel,
   videoReferenceLimits,
   type VideoReferenceLimits,
+  videoFrameDurationError,
 } from '@/lib/videoControlCaps';
 import { dragFileName, FILE_DRAG_HINT, fileDragProps } from '@/lib/fileDrag';
 import { cn } from '@/lib/utils';
@@ -2661,7 +2662,9 @@ export function CanvasGenerationComposer({
   const pendingInputs = usesVideoFrameSlots
     ? EMPTY_CANVAS_PENDING_INPUTS
     : context.pendingInputNodesByNodeId?.get(node.id) ?? EMPTY_CANVAS_PENDING_INPUTS;
-  const referenceProblem = usesVideoFrameSlots && connectedMaterialNodeIds.size > 0
+  const frameDurationError = videoFrameDurationError(channelProtocol,
+    usesVideoFrameSlots && !!videoFrames.first_frame && !!videoFrames.last_frame, Number(draft.params.duration ?? 10));
+  const referenceProblem = frameDurationError ?? (usesVideoFrameSlots && connectedMaterialNodeIds.size > 0
     ? '首尾帧模式请移除普通参考连接，使用首帧或尾帧槽位。'
     : !usesVideoFrameSlots && Object.values(videoFrames).some(Boolean)
       ? '请先移除首尾帧连接，再使用全能参考。'
@@ -2671,7 +2674,7 @@ export function CanvasGenerationComposer({
     missingVideoFrame,
     videoReferenceCapacityExceeded,
     pendingInputTitles: pendingInputs.map(input => input.title),
-  });
+  }));
   // 结构性问题优先，因为补引用也无法让一个没有模型或提示词的请求变得可提交。
   const generateBlock = canvasGenerateBlock({
     mode: draft.mode,

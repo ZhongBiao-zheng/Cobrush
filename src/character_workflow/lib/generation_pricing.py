@@ -268,6 +268,14 @@ def estimate_cost_cny(
     host = _hostname(base_url)
     proto = _normalize(protocol)
     p = _PRICES
+    if host == "generativelanguage.googleapis.com":
+        if kind == "image" and proto == "gemini-interactions":
+            rate = p["GEMINI_IMAGE_USD"].get(model_id, {}).get(resolution or "1K")
+            return None if rate is None else _priced(rate * count * p["GENERATION_USD_TO_CNY"])
+        if kind == "video" and proto == "gemini-omni" and model_id == "gemini-omni-1.2-flash":
+            rate = p["GEMINI_OMNI_1_2_USD_PER_SECOND"].get((resolution or "720p").lower())
+            seconds = 10 if duration is None else duration
+            return None if rate is None or seconds <= 0 else _priced(rate * seconds * count * p["GENERATION_USD_TO_CNY"])
     ark = host == "ark.cn-beijing.volces.com" if (base_url or "").strip() else (
         _normalize(provider) in ("seedream", "seedance", "volces", "volcengine-video")
     )

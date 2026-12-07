@@ -528,7 +528,8 @@ def _supports_canvas_image_generation(key: KeySpec, model: ModelSpec) -> bool:
     if key.provider not in {"openai", "midjourney", "seedream", "tokendance", "custom"}:
         return False
     protocol = model.protocol or resolve_image_protocol(key.provider, key.base_url, model.id)
-    return protocol in {None, "openai", "ark"}
+    from character_workflow.lib.callers.image_registry import IMAGE_ADAPTERS
+    return protocol in {None, "openai", "ark"} or protocol in IMAGE_ADAPTERS
 
 
 def _gpt_image_26_params(key: KeySpec, model_id: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -1205,6 +1206,10 @@ def _validate_input_capabilities(
                 raise ValueError("HappyHorse i2v 需要 1 张首帧图")
         else:
             limit = 0
+    elif protocol == "gemini-omni":
+        if params.frame_mode == "firstlast" and (params.duration or 10) > 10:
+            raise ValueError("Omni 首尾帧视频时长应为 3 至 10 秒")
+        limit = 6
     elif protocol == "openrouter":
         if params.frame_mode == "firstlast":
             limit = 2

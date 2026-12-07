@@ -50,6 +50,34 @@ def test_rejection_and_unknown_outcome(tmp_path, status, error):
         assert len(server.received) == 1
 
 
+def test_partial_image_batch_keeps_first_paid_output(tmp_path):
+    from character_workflow.lib.callers.image_registry import PartialImageBatch
+    with FakeVendor() as server:
+        configure(server.url)
+        server.on("POST", "/v1beta/interactions", response("image", png_bytes()), (503, {}))
+        with pytest.raises(PartialImageBatch) as error:
+            dispatch(alias="google", model="gemini-3.1-flash-image", prompt="draw", n=3, output_dir=tmp_path)
+        assert error.value.paths == [str(tmp_path / "v1.png")]
+        assert (tmp_path / "v1.png").read_bytes() == png_bytes()
+        assert len(server.received) == 2
+
+
+def test_first_and_last_frame_wire_order(tmp_path):
+    from tests.fake_http_vendor import MP4
+    with FakeVendor() as server:
+        model = "gemini-omni-1.2-flash"
+        configure(server.url, model, "gemini-omni", "video")
+        server.on("POST", "/v1beta/interactions", response("video", MP4))
+        paths = [tmp_path / "first.png", tmp_path / "last.png"]
+        for i, path in enumerate(paths):
+            path.write_bytes(png_bytes() + bytes([i]))
+        gemini.render_video(alias="google", model=model, prompt="transition", output_dir=tmp_path,
+                            params={"duration": 10, "frame_mode": "firstlast", "reference_images": paths})
+        first, last, prompt = server.received[0].json()["input"]
+        assert [base64.b64decode(b["data"]) for b in (first, last)] == [p.read_bytes() for p in paths]
+        assert prompt["text"].endswith("transition")
+
+
 def test_timeout_never_resubmits(monkeypatch, tmp_path):
     configure("http://127.0.0.1")
     calls = []
