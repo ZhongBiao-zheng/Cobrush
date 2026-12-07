@@ -95,7 +95,7 @@ def test_installer_payload_excludes_eval_but_keeps_runtime_scripts(tmp_path, mon
     (repo / ".claude-plugin/plugin.json").write_text('{"version":"1.0.0"}')
     (repo / "scripts/bootstrap.py").write_text("# runtime")
     (repo / "scripts/agent_eval/__main__.py").write_text("# offline harness")
-    for filename in ("pyproject.toml", "uv.lock", ".python-version"):
+    for filename in ("pyproject.toml", "uv.lock", ".python-version", "LICENSE"):
         (repo / filename).touch()
     interpreter = tmp_path / "runtime" / ("python.exe" if os.name == "nt" else "bin/python3")
     interpreter.parent.mkdir(parents=True)

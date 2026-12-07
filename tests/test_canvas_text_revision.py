@@ -75,7 +75,7 @@ def text_model(monkeypatch):
 
 def _finish(project_id: str, job_id: str, output: str):
     target = canvas_output_dir(project_id, job_id) / "result.txt"
-    target.write_text(output, encoding="utf-8")
+    target.write_text(output, encoding="utf-8", newline="")
     job = read_job(job_id)
     save_job(job.model_copy(update={"status": JobStatus.DONE, "output_paths": [str(target)]}))
     return finalize_canvas_run(project_id, job_id)

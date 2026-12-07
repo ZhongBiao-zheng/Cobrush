@@ -1180,7 +1180,7 @@ def _run_text_job(job: Job, *, should_cancel: Callable[[], bool] | None = None,
         with asset_output_lock(output_dir):
             for text in texts[: max(1, int(params.get("n") or 1))]:
                 target = next_asset_path(output_dir, "txt")
-                target.write_text(text, encoding="utf-8")
+                target.write_text(text, encoding="utf-8", newline="")
                 output_paths.append(str(target))
         job = _save_params(read_job(job.job_id), params)
         for output_path in output_paths:

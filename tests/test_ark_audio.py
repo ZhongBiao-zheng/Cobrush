@@ -162,7 +162,8 @@ def test_input_size_limit_before_post(tmp_path, key, upstream, task, mb):
 
 
 @pytest.mark.parametrize("prompt,params,error", [(" \t", {}, "请输入提示词"), ("声" * 10001, {}, "10000"),
-                                                ("声", {"reference_audios": ["a.flac"]}, "只接受 wav 或 mp3")])
+                                                ("声", {"reference_audios": ["a.flac"]}, "只接受 wav 或 mp3")],
+                         ids=["blank", "too-long", "bad-format"])
 def test_invalid_request_never_sends(tmp_path, key, upstream, prompt, params, error):
     with pytest.raises(ValueError, match=error):
         render(tmp_path, key, params, prompt=prompt)
