@@ -13,7 +13,12 @@ class MediaConversation(Conversation):
     def start(self, page, kind, refs):
         self.new_chat(page)
         # A slow navigation must never turn a previous answer into the new result.
-        page.wait_until(lambda: not self.answer(page), timeout=15)
+        def empty_conversation():
+            replies = page.read_matches(self.site.rule("assistant_message"), """function() {
+                return Boolean(this.innerText.trim() || this.querySelector('img,video'));
+            }""")
+            return not any(replies)
+        page.wait_until(empty_conversation, timeout=15)
         if kind != "text":
             entry = kind + "_entry"
             if not self.optional_click(page, entry):
