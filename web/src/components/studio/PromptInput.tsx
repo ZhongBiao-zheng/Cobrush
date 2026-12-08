@@ -19,7 +19,7 @@ import { modelBrand, sortModels } from '@/lib/modelCatalog';
 import { modelPickerName } from '@/lib/modelVariants';
 import { modelModality, type KeyView } from '@/api/keys';
 import { hasImageSizeSelection, imageSizeMode, imageSizeSummary, imageSizeError, normalizeImageSizeParams } from '@/lib/imageSizeMode';
-import { isAutoProvider, sizeContext } from '@/lib/modelRoutes';
+import { isAutoProvider, routeChannel, sizeContext } from '@/lib/modelRoutes';
 import { localComfyUrl, useComfyStatus } from '@/lib/useComfyStatus';
 import { normalizeImagePixelSize } from '@/lib/studioSize';
 import { LoraList } from './LoraList';
@@ -401,6 +401,7 @@ export function PromptInput({
   ).map(model => ({ key: provider!, model }));
   // 模型不在当前列表时模型位空着、不能生成，不偷偷换成第一个模型：换类型后的收敛由上层做。
   const selectedModel = isAgent ? undefined : models.find((item) => item.id === model);
+  const channel = provider && selectedModel ? routeChannel(provider, selectedModel) : null;
   const { status: comfyStatus, recheck: recheckComfy } = useComfyStatus(isAgent || isAudio ? null : localComfyUrl(provider, selectedModel));
   const comfyStopped = comfyStatus === 'stopped';
   const loraEditor = onLorasChange && (selectedModel?.protocol === 'modelscope-image' || selectedModel?.protocol === 'modelscope-video')
@@ -1699,8 +1700,8 @@ export function PromptInput({
           {workflowInputs != null && <WorkflowParameters inputs={workflowInputs} params={{ ...sizeParams, n: count }} menuDirection={menuDirection} onPatch={patch => { onSizeParamsChange?.(patch); if (patch.n != null) onCountChange?.(patch.n); }} />}
             </>
           )}
-          {selectedModel?.protocol === 'pippit_cli' && provider && <PippitParameters
-            key={provider.alias + selectedModel.id} alias={provider.alias} model={selectedModel.id} kind={isVideo ? 'video' : 'image'}
+          {channel?.model.protocol === 'pippit_cli' && <PippitParameters
+            key={channel.key.alias + channel.model.id} alias={channel.key.alias} model={channel.model.id} kind={isVideo ? 'video' : 'image'}
             value={sizeParams.pippit_options} onChange={pippit_options => onSizeParamsChange?.({ pippit_options })} />}
           {isVideo && workflowInputs != null && <WorkflowParameters inputs={workflowInputs} params={sizeParams} menuDirection={menuDirection} onPatch={patch => onSizeParamsChange?.(patch)} />}
           {isVideo && videoCaps && workflowInputs == null && (

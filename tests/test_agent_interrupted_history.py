@@ -8,6 +8,7 @@ from openai import AsyncOpenAI
 
 from character_workflow.lib import canvas_agent_runtime as runtime, keys, studio_agent_sessions
 from character_workflow.lib.canvas_agent_sessions import create_canvas_agent_session
+from character_workflow.lib import canvas_agent_cost as cost
 from character_workflow.lib.canvas_projects import create_canvas_project
 from character_workflow.lib.studio_agent import StudioWorkspace
 from tests.test_canvas_agent_batch import IMAGE_KEY
@@ -17,6 +18,7 @@ from viewer_server import studio_agent_routes
 
 @pytest.fixture
 def harness(monkeypatch):
+    monkeypatch.setattr(cost, "_estimate", lambda *args: 1.0)
     chat = keys.KeySpec(alias="chat", provider="custom", base_url="http://fixture.invalid/v1",
                         access_key="fixture", created_at="test", models=[keys.ModelSpec(
                             id="gpt-test", name="Chat", modality="text", protocol="openai-chat")])
