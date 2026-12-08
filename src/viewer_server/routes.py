@@ -1332,6 +1332,10 @@ def _provider_config_io(*, read_only: bool = False):
 def create_key(payload: _KeyCreatePayload) -> dict:
     from datetime import datetime, timezone
     _reject_3d_models(payload.models)
+    if payload.provider == "pippit_cli":
+        if payload.models or payload.secret_key or payload.base_url or payload.auth_source or payload.billing_group:
+            raise HTTPException(422, "小云雀 CLI 仅支持 AK，模型通过刷新获取")
+        payload.modalities = ["image", "video"]
     if payload.cli_edition and payload.provider != "jimeng_cli":
         raise HTTPException(422, "只有即梦 CLI 可指定版本")
     if payload.provider == "jimeng_cli":
@@ -1342,7 +1346,7 @@ def create_key(payload: _KeyCreatePayload) -> dict:
     elif payload.auth_source == "dreamina-cli":
         raise HTTPException(422, "只有即梦 CLI 可使用即梦登录")
     local_custom = payload.provider == "custom" and keys.is_local_network_url(payload.base_url)
-    if (not local_custom and payload.provider not in {"chatgpt", "comfyui", "jimeng_cli"}
+    if (not local_custom and payload.provider not in {"chatgpt", "comfyui", "jimeng_cli", "pippit_cli"}
             and not payload.access_key.strip()):
         raise HTTPException(422, "供应商密钥不能为空")
     if payload.provider == "comfyui" and payload.models:
@@ -1429,6 +1433,10 @@ def patch_key_endpoint(alias: str, payload: _KeyPatchPayload) -> dict:
         {"access_key", "secret_key", "base_url", "billing_group", "models"}
     ):
         raise HTTPException(422, "即梦 CLI 读取本机登录，模型通过刷新获取")
+    if stored and stored.provider == "pippit_cli" and payload.model_fields_set.intersection(
+        {"secret_key", "base_url", "billing_group", "models"}
+    ):
+        raise HTTPException(422, "小云雀 CLI 仅支持 AK，模型通过刷新获取")
     if stored and stored.provider == "comfyui" and "models" in patch_data:
         raise HTTPException(422, "请通过工作流编辑修改 ComfyUI 模型")
     if payload.models is not None:
@@ -1495,6 +1503,45 @@ def _jimeng_key_status() -> dict:
     key_id = creds.access_key_id
     hint = f"{key_id[:4]}…{key_id[-4:]}" if len(key_id) > 10 else "已填写"
     return {"configured": True, "access_key_id_hint": hint}
+
+
+@router.get("/pippit-cli/{alias}/status")
+def pippit_status(alias: str):
+    from character_workflow.lib import pippit_cli
+    try:
+        return pippit_cli.status(pippit_cli.member(alias).access_key)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+
+
+@router.post("/pippit-cli/{alias}/models")
+def refresh_pippit_models(alias: str):
+    from character_workflow.lib import pippit_cli
+    try:
+        key = pippit_cli.member(alias)
+        models = [m for kind in ("image", "video") for m in pippit_cli.list_models(kind, key.access_key)]
+    except (ValueError, KeyError, TypeError) as error:
+        raise HTTPException(422, str(error)) from None
+    with keys.keys_lock():
+        db = keys.read_keys_db()
+        current = next((k for k in db.keys if k.alias == alias and k.provider == "pippit_cli"), None)
+        if not current or current.created_at != key.created_at or current.access_key != key.access_key:
+            raise HTTPException(409, "供应商已变更，请重试")
+        current.models = models
+        keys.write_keys_db(db)
+    return {"models": models}
+
+
+@router.get("/pippit-cli/{alias}/describe")
+def describe_pippit_model(alias: str, kind: Literal["image", "video"], model: str):
+    from character_workflow.lib import pippit_cli
+    try:
+        key = pippit_cli.member(alias)
+        if not any(m.id == model and m.modality == kind for m in key.models):
+            raise ValueError("请先刷新小云雀模型列表")
+        return pippit_cli.describe(kind, model, key.access_key)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
 
 
 @router.get("/jimeng-cli/status")
