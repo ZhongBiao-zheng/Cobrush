@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { cliLogin, cliStatus, dailyCredits, forgetDailyCredits, openDailyCreditsWindow, refreshModels, type DailyCredits, type DailyOutcome, type Edition, type CliStatus, type LoginState } from '@/api/jimengCli';
+import { cliLogin, cliStatus, dailyCredits, forgetDailyCredits, refreshModels, type DailyCredits, type DailyOutcome, type Edition, type CliStatus, type LoginState } from '@/api/jimengCli';
 import type { KeyModel } from '@/api/keys';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { WebLoginDialog } from '@/components/keys/WebLoginDialog';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { CopyIcon } from '@/components/ui/icons';
@@ -124,14 +125,15 @@ const DAILY_LABEL: Record<DailyOutcome, string> = {
   failed: '领取失败，稍后再试',
 };
 
-/** 每日免费积分：在专用浏览器里登录一次即梦网页，之后检测余额时后台自动领取。 */
+/** 每日免费积分：在 Cobrush 里登录一次即梦网页，之后检测余额时后台自动领取。 */
 export function JimengDailyCredits() {
   const [state, setState] = useState<DailyCredits>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirmLogout, setConfirmLogout] = useState(false);
+  const [loginOpen, setLoginOpen] = useState(false);
 
-  // 登录完回到这个页面时重新读：到期会立刻开始领取；领取中每 2 秒看一次结果。
+  // 读状态时到期会立刻开始领取（登录弹窗关闭、窗口重新获得焦点时都重读）；领取中每 2 秒看一次结果。
   useEffect(() => {
     let active = true;
     const load = () => void dailyCredits().then(next => { if (active) setState(next); }).catch(e => { if (active) setError(errorText(e)); });
@@ -160,11 +162,13 @@ export function JimengDailyCredits() {
     <span className="flex-1">每日积分</span>
     <span className={`text-xs ${error || needsUser ? 'text-destructive' : 'text-muted-foreground'}`}>{label}</span>
     {!state?.enabled
-      ? <Button size="sm" variant="outline" disabled={busy} onClick={() => void act(openDailyCreditsWindow)}>登录网页开启</Button>
+      ? <Button size="sm" variant="outline" disabled={busy} onClick={() => setLoginOpen(true)}>登录开启</Button>
       : <>
-        <Button size="sm" variant={needsUser ? 'outline' : 'ghost'} disabled={busy || running} onClick={() => void act(openDailyCreditsWindow)}>打开网页</Button>
+        {needsUser && <Button size="sm" variant="outline" disabled={busy || running} onClick={() => setLoginOpen(true)}>重新登录</Button>}
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmLogout(true)}>退出登录</Button>
       </>}
+    <WebLoginDialog site="jimeng" title="登录即梦" provider={{ provider: 'jimeng_cli' }} open={loginOpen}
+      onOpenChange={next => { setLoginOpen(next); if (!next) void act(dailyCredits); }} />
     <ConfirmDialog open={confirmLogout} variant="destructive" title="退出即梦网页登录？"
       message="不再自动领取每日积分。重新开启需要再登录一次。" confirmText="退出登录"
       onCancel={() => setConfirmLogout(false)}
