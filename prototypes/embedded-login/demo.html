@@ -1,0 +1,94 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>画面转发实验</title>
+<style>
+body { margin: 12px; font: 14px system-ui }
+canvas { display: block; width: min(100%, 960px); height: auto; background: #ddd; }
+textarea { position: fixed; opacity: 0; width: 1px; height: 1px; pointer-events: none }
+</style>
+<form><label>视口宽 <input id="w" type="number" value="960" min="64" max="4096"></label>
+<label>高 <input id="h" type="number" value="640" min="64" max="4096"></label>
+<button>调整</button> <button type="button" id="status">检查登录</button> <output id="result"></output></form>
+<canvas aria-label="浏览器画面" tabindex="0"></canvas><textarea aria-label="输入到浏览器" spellcheck="false"></textarea>
+<script>
+const canvas = document.querySelector("canvas"), ime = document.querySelector("textarea");
+const result = document.querySelector("output"), ctx = canvas.getContext("2d");
+let current, pending, painting = false, requests = Promise.resolve(), move;
+const stream = new EventSource("/frames");
+async function paint() {
+  if (painting) return;
+  painting = true;
+  try {
+    while (pending) {
+      const frame = pending;
+      pending = undefined;
+      const img = new Image();
+      img.src = "data:image/jpeg;base64," + frame.jpeg;
+      await img.decode();
+      if (canvas.width !== img.width || canvas.height !== img.height) {
+        canvas.width = img.width;
+        canvas.height = img.height;
+      }
+      ctx.drawImage(img, 0, 0);
+      current = {generation: frame.generation, width: frame.width, height: frame.height};
+    }
+  } catch { result.value = "帧解码失败"; } finally { painting = false; }
+}
+stream.onmessage = e => { pending = JSON.parse(e.data); paint(); };
+stream.addEventListener("closed", () => { stream.close(); current = undefined; result.value = "浏览器已关闭"; });
+function post(event) {
+  if (!current) return;
+  const body = JSON.stringify({...current, ...event});
+  requests = requests.then(async () => {
+    const r = await fetch("/input", {method:"POST", headers:{"Content-Type":"application/json"}, body});
+    if (!r.ok && r.status !== 409) throw Error();
+  }).catch(() => { result.value = "输入发送失败"; });
+}
+function point(e) {
+  const r = canvas.getBoundingClientRect();
+  return {x: (e.clientX-r.left)/r.width, y: (e.clientY-r.top)/r.height};
+}
+canvas.onmousemove = e => {
+  if (!move) requestAnimationFrame(() => { if (move) post({type:"move", ...move}); move = undefined; });
+  move = point(e);
+};
+canvas.onclick = e => {
+  ime.style.left = e.clientX + "px";
+  ime.style.top = e.clientY + "px";
+  ime.focus({preventScroll:true});
+  post({type:"click", ...point(e)});
+};
+canvas.onfocus = () => ime.focus({preventScroll:true});
+canvas.addEventListener("wheel", e => {
+  e.preventDefault();
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? current?.height || 640 : 1;
+  post({type:"wheel", ...point(e), dy:e.deltaY * unit});
+}, {passive:false});
+let composing = false, commit;
+function flush(fallback = "") {
+  const text = ime.value || fallback;
+  ime.value = "";
+  if (text) post({type:"insert_text", text});
+}
+ime.oncompositionstart = () => { composing = true; };
+ime.oncompositionend = e => {
+  composing = false;
+  // Some IMEs deliver the final input event after compositionend.
+  commit = setTimeout(() => { commit = undefined; flush(e.data); }, 0);
+};
+ime.oninput = e => { if (!composing && !e.isComposing && commit === undefined) flush(); };
+ime.onkeydown = e => {
+  if (e.isComposing || composing || e.keyCode === 229 || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (["Tab","Enter","Backspace","Delete","Escape","ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End"].includes(e.key)) {
+    e.preventDefault();
+    post({type:"key", key:e.key, code:e.code});
+  }
+};
+document.querySelector("form").onsubmit = e => {
+  e.preventDefault();
+  post({type:"resize", w:Number(document.querySelector("#w").value), h:Number(document.querySelector("#h").value)});
+};
+document.querySelector("#status").onclick = async () => {
+  await requests;
+  const response = await fetch("/status");
+  result.value = response.ok ? (await response.json()).logged_in ? "已登录" : "未登录" : "检查失败";
+};
+</script></html>
