@@ -93,6 +93,12 @@ export function AddWebAccount({ preset, onBack, onCreated }: {
 
 const checkLabels: Record<string, string> = {
   prompt: '输入框', send: '发送按钮', image: '出图按钮', upload: '上传控件', stop: '停止按钮', check: '网页状态',
+  new_chat: '新建对话', assistant_message: '生成结果', result_image: '成图', result_video: '视频',
+  choose_first: '第一个回复', cookie: 'Cookie 选项', login: '登录入口', think_toggle: '深度思考',
+  think_block: '思考区块', search_toggle: '联网搜索', attach: '附件入口', upload_ready: '附件预览',
+  tools: '工具菜单', image_entry: '图片工具', video_entry: '视频工具', landing_entry: '介绍页入口',
+  project_list: '项目列表', project: 'Cobrush 项目', current_project: '当前项目', new_project: '新建项目',
+  project_name: '项目名称', create_project: '创建项目', count: '生成数量', one: '单个结果', google_login_refused: 'Google 登录',
 };
 
 export function WebAccountCard({ site, onDelete }: { site: string; onDelete: () => void }) {

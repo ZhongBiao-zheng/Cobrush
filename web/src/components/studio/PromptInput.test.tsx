@@ -827,3 +827,19 @@ describe('PromptInput 音频模式', () => {
     cleanup();
   });
 });
+
+
+it('keeps Flow edits blocked until a reference image is attached', () => {
+  const model = { id: 'web-flow-image-edit', name: 'Flow 图片编辑', modality: 'image' as const,
+    protocol: 'web_account', min_refs: 1, max_refs: 1, input_modalities: ['text', 'image'] as ('text' | 'image')[] };
+  const key = { ...hkKey, alias: 'flow', provider: 'web_account', models: [model] };
+  const props = { providers: [key], model: model.id, providerAlias: key.alias, value: '调整色调', onSubmit: vi.fn() };
+  const { rerender } = render(<PromptInput {...props} />);
+  expect(screen.getByText('需要一张参考图')).toBeVisible();
+  fireEvent.keyDown(screen.getByLabelText('生图 prompt'), { key: 'Enter', metaKey: true });
+  expect(props.onSubmit).not.toHaveBeenCalled();
+  Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: () => 'blob:local' });
+  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: () => {} });
+  rerender(<PromptInput {...props} referenceImages={[new File(['fixture'], 'image.png', { type: 'image/png' })]} />);
+  expect(screen.getByRole('button', { name: '生成' })).toBeEnabled();
+});

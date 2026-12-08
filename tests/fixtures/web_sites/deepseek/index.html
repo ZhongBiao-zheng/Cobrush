@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8"><title>本地对话练习页</title>
+<button id="cookie" onclick="this.remove()">仅接受必要 Cookies</button>
+<button onclick="answer.replaceChildren()">开启新对话</button>
+<button id="think" aria-pressed="false">深度思考</button>
+<button id="search" aria-pressed="true">联网搜索</button>
+<textarea aria-label="给 DeepSeek 发送消息"></textarea><button id="send">发送</button>
+<button id="stop" hidden>停止生成</button><article id="answer" data-role="assistant"></article>
+<script>
+for (const el of [think, search]) el.onclick = () => el.ariaPressed = String(el.ariaPressed !== "true");
+send.onclick = async () => {
+  stopButton.hidden = false;
+  await (await fetch('/api/v0/chat/completion')).text();
+  if (think.ariaPressed === 'true') {
+    const reasoning = document.createElement('div');
+    reasoning.dataset.role = 'thinking'; reasoning.textContent = '思考过程'; answer.append(reasoning);
+  }
+  answer.append('正文' + (search.ariaPressed === 'true' ? '联网' : ''));
+  stopButton.hidden = true;
+};
+const stopButton = document.querySelector('#stop');
+if (location.pathname === '/sign_in') document.body.textContent = '登录';
+if (location.pathname === '/risk') document.body.textContent = '请求过于频繁';
+</script>

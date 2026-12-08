@@ -1,0 +1,275 @@
+{
+  "site": "google_flow",
+  "name": "Google Flow",
+  "home_url": "https://labs.google/fx/tools/flow",
+  "hosts": [
+    "labs.google",
+    "flow.google.com"
+  ],
+  "verified": false,
+  "capabilities": [
+    "image",
+    "video"
+  ],
+  "models": [
+    {
+      "id": "web-flow-image-edit",
+      "name": "Google Flow 图片编辑",
+      "modality": "image",
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "max_refs": 1,
+      "min_refs": 1,
+      "price_label": "按 Google Flow 积分扣费"
+    },
+    {
+      "id": "web-flow-video",
+      "name": "Google Flow 参考图视频",
+      "modality": "video",
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "max_refs": 3,
+      "min_refs": 1,
+      "price_label": "按 Google Flow 积分扣费"
+    }
+  ],
+  "locators": {
+    "landing_entry": [
+      {
+        "role": "button",
+        "names": [
+          "使用 Google Flow 创建",
+          "Create with Google Flow"
+        ]
+      },
+      {
+        "css": "button[aria-label=\"使用 Google Flow 创建\"]"
+      }
+    ],
+    "project_list": [
+      {
+        "role": "region",
+        "names": [
+          "项目列表",
+          "Projects"
+        ]
+      },
+      {
+        "css": "[data-testid=\"project-list\"]:not([aria-busy=true])"
+      }
+    ],
+    "project": [
+      {
+        "role": "link",
+        "names": [
+          "Cobrush"
+        ]
+      }
+    ],
+    "current_project": [
+      {
+        "role": "heading",
+        "names": [
+          "Cobrush"
+        ]
+      },
+      {
+        "css": "[data-testid=\"current-project-name\"]"
+      }
+    ],
+    "new_project": [
+      {
+        "role": "button",
+        "names": [
+          "新建项目",
+          "New project"
+        ]
+      }
+    ],
+    "project_name": [
+      {
+        "role": "textbox",
+        "names": [
+          "项目名称",
+          "Project name"
+        ]
+      }
+    ],
+    "create_project": [
+      {
+        "role": "button",
+        "names": [
+          "创建",
+          "Create"
+        ]
+      }
+    ],
+    "count": [
+      {
+        "role": "combobox",
+        "names": [
+          "每次生成数量",
+          "Outputs per prompt"
+        ]
+      },
+      {
+        "role": "button",
+        "names": [
+          "每次生成数量",
+          "Outputs per prompt"
+        ]
+      },
+      {
+        "css": "[data-testid=\"generation-count\"]"
+      }
+    ],
+    "one": [
+      {
+        "role": "option",
+        "names": [
+          "1",
+          "1 个",
+          "1 output"
+        ]
+      }
+    ],
+    "prompt": [
+      {
+        "role": "textbox",
+        "names": [
+          "输入提示词",
+          "Prompt"
+        ]
+      },
+      {
+        "css": "textarea[placeholder*=\"提示\"]"
+      }
+    ],
+    "send": [
+      {
+        "role": "button",
+        "names": [
+          "生成",
+          "Generate"
+        ]
+      }
+    ],
+    "image_entry": [
+      {
+        "role": "button",
+        "names": [
+          "图片编辑",
+          "Edit image"
+        ]
+      }
+    ],
+    "video_entry": [
+      {
+        "role": "button",
+        "names": [
+          "参考图视频",
+          "Ingredients to video"
+        ]
+      }
+    ],
+    "upload": [
+      {
+        "css": "input[type=file]"
+      }
+    ],
+    "upload_ready": [
+      {
+        "role": "img",
+        "names": [
+          "附件预览",
+          "Reference image"
+        ]
+      },
+      {
+        "css": "[data-testid=\"attachment-preview\"] img"
+      }
+    ],
+    "assistant_message": [
+      {
+        "role": "article",
+        "names": [
+          "生成结果",
+          "Generation result"
+        ]
+      },
+      {
+        "css": "[data-testid=\"generation-result\"]"
+      }
+    ],
+    "result_image": [
+      {
+        "css": "img:not([aria-hidden=true])"
+      }
+    ],
+    "result_video": [
+      {
+        "css": "video"
+      }
+    ],
+    "stop": [
+      {
+        "role": "button",
+        "names": [
+          "停止生成",
+          "Stop generating"
+        ]
+      }
+    ]
+  },
+  "optional_checks": [
+    "landing_entry",
+    "project",
+    "current_project",
+    "new_project",
+    "project_name",
+    "create_project",
+    "count",
+    "one",
+    "send",
+    "image_entry",
+    "video_entry",
+    "upload",
+    "upload_ready",
+    "assistant_message",
+    "result_image",
+    "result_video",
+    "stop",
+    "prompt"
+  ],
+  "login_markers": [
+    {
+      "url_part": "flow.google.com/about"
+    },
+    {
+      "locator": "landing_entry"
+    },
+    {
+      "text": "此浏览器或应用可能不安全",
+      "detail": "google_login_refused"
+    },
+    {
+      "text": "This browser or app may not be secure",
+      "detail": "google_login_refused"
+    },
+    {
+      "url_part": "accounts.google.com"
+    }
+  ],
+  "captcha_markers": [
+    {
+      "css": "iframe[src*=\"/recaptcha/\"][src*=\"/bframe\"]"
+    },
+    {
+      "text": "请完成人机验证"
+    }
+  ]
+}

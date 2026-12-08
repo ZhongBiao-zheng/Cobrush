@@ -1,0 +1,50 @@
+<!doctype html><meta charset="utf-8"><title>本地项目工作台</title>
+<main>
+  <section aria-label="项目列表" id="list"><a href="#other" id="other">私人项目</a>
+    <button id="newProject">新建项目</button><div id="create" hidden>
+      <input id="nameInput" aria-label="项目名称"><button id="save">创建</button>
+    </div>
+  </section>
+  <section id="work" hidden><h1 id="title"></h1>
+    <button id="image">图片编辑</button><button id="video">参考图视频</button>
+    <label>每次生成数量<select id="count"><option>1</option><option selected>2</option></select></label>
+    <input id="upload" type="file" multiple hidden><div id="refs"></div>
+    <textarea aria-label="输入提示词"></textarea><button id="submit">生成</button>
+    <button hidden id="halt">停止生成</button><section id="results"></section>
+  </section>
+</main>
+<script>
+const el = id => document.getElementById(id), db = localStorage;
+let kind = 'image';
+function openProject(name) {
+  el('title').textContent=name; el('work').hidden=false; el('list').hidden=true;
+}
+function projectLink(name) {
+  const a = document.createElement('a'); a.href='#project'; a.textContent=name;
+  a.onclick=()=>openProject(name); el('list').append(a);
+}
+if (db.project) projectLink(db.project);
+el('other').onclick = () => { db.otherVisited='yes'; openProject('私人项目'); };
+el('newProject').onclick = () => el('create').hidden=false;
+el('save').onclick = () => {db.project=el('nameInput').value;db.creates=Number(db.creates||0)+1;openProject(db.project);};
+el('image').onclick = () => kind='image';
+el('video').onclick = () => kind='video';
+if (db.unreadable) el('count').remove();
+el('upload').onchange = () => {
+  el('refs').replaceChildren();
+  for (const _ of el('upload').files) {
+    const img = new Image(); img.alt='附件预览'; img.src='/thumb.png'; el('refs').append(img);
+  }
+};
+el('submit').onclick = async () => {
+  const count = el('count')?.value; const files = el('upload').files.length;
+  await fetch('/submitted?count='+count+'&refs='+files+'&kind='+kind);
+  db.sends=Number(db.sends||0)+1; el('halt').hidden=false;
+  const result = document.createElement('article'); result.setAttribute('aria-label','生成结果');
+  const media = kind==='image' ? new Image() : document.createElement('video');
+  media.preload='auto'; media.src=kind==='image'?'/flow.png':'/clip.mp4';
+  result.append(media); el('results').append(result); el('halt').hidden=true;
+};
+if (location.pathname.startsWith('/landing')) document.querySelector('main').innerHTML =
+  '<div '+(location.pathname.endsWith('hidden')?'aria-hidden="true"':'')+'><button aria-label="使用 Google Flow 创建">开始</button></div>';
+</script>

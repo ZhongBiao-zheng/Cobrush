@@ -1,0 +1,158 @@
+{
+  "site": "gemini",
+  "name": "Gemini 网页",
+  "home_url": "https://gemini.google.com/app",
+  "hosts": [
+    "gemini.google.com"
+  ],
+  "verified": false,
+  "capabilities": [
+    "text",
+    "image"
+  ],
+  "models": [
+    {
+      "id": "web-gemini-chat",
+      "name": "Gemini 网页",
+      "modality": "text",
+      "input_modalities": [
+        "text"
+      ],
+      "max_refs": 0
+    },
+    {
+      "id": "web-gemini-image",
+      "name": "Gemini 网页 出图",
+      "modality": "image",
+      "input_modalities": [
+        "text"
+      ],
+      "max_refs": 0,
+      "max_n": 4
+    }
+  ],
+  "locators": {
+    "assistant_message": [
+      {
+        "role": "article",
+        "names": [
+          "助手回复",
+          "Gemini response"
+        ]
+      },
+      {
+        "css": "model-response"
+      }
+    ],
+    "result_image": [
+      {
+        "css": "img:not([aria-hidden=true])"
+      }
+    ],
+    "stop": [
+      {
+        "role": "button",
+        "names": [
+          "停止生成",
+          "Stop generating",
+          "停止"
+        ]
+      }
+    ],
+    "choose_first": [
+      {
+        "role": "button",
+        "names": [
+          "选择第一个回复",
+          "我更喜欢这个回复",
+          "I prefer this response"
+        ]
+      }
+    ],
+    "login": [
+      {
+        "role": "button",
+        "names": [
+          "登录",
+          "Log in"
+        ]
+      }
+    ],
+    "prompt": [
+      {
+        "role": "textbox",
+        "names": [
+          "为 Gemini 输入提示",
+          "Enter a prompt for Gemini"
+        ]
+      },
+      {
+        "css": "rich-textarea [contenteditable=\"true\"]"
+      }
+    ],
+    "send": [
+      {
+        "role": "button",
+        "names": [
+          "发送",
+          "Send"
+        ]
+      }
+    ],
+    "new_chat": [
+      {
+        "role": "link",
+        "names": [
+          "发起新对话",
+          "New chat"
+        ]
+      },
+      {
+        "css": "[data-test-id=\"side-nav-sparkle-button\"]"
+      }
+    ],
+    "tools": [
+      {
+        "role": "button",
+        "names": [
+          "上传和工具",
+          "Upload and tools"
+        ]
+      }
+    ],
+    "image_entry": [
+      {
+        "role": "menuitemcheckbox",
+        "names": [
+          "制作图片",
+          "Create images"
+        ]
+      }
+    ]
+  },
+  "optional_checks": [
+    "assistant_message",
+    "result_image",
+    "stop",
+    "choose_first",
+    "login",
+    "send",
+    "image_entry"
+  ],
+  "login_markers": [
+    {
+      "text": "此浏览器或应用可能不安全",
+      "detail": "google_login_refused"
+    },
+    {
+      "text": "This browser or app may not be secure",
+      "detail": "google_login_refused"
+    },
+    {
+      "url_part": "accounts.google.com"
+    }
+  ],
+  "network": {
+    "text_stream": "/_/BardChatUi/data/assistant.lamda.BardFrontendService/StreamGenerate"
+  }
+}

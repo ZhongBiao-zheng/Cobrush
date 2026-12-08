@@ -1,0 +1,149 @@
+{
+  "site": "deepseek",
+  "name": "DeepSeek",
+  "home_url": "https://chat.deepseek.com/",
+  "hosts": [
+    "chat.deepseek.com"
+  ],
+  "verified": false,
+  "capabilities": [
+    "text"
+  ],
+  "models": [
+    {
+      "id": "web-deepseek-chat",
+      "name": "DeepSeek 网页",
+      "modality": "text",
+      "input_modalities": [
+        "text"
+      ],
+      "max_refs": 0
+    },
+    {
+      "id": "web-deepseek-think",
+      "name": "DeepSeek 网页 深度思考",
+      "modality": "text",
+      "input_modalities": [
+        "text"
+      ],
+      "max_refs": 0
+    }
+  ],
+  "locators": {
+    "prompt": [
+      {
+        "role": "textbox",
+        "names": [
+          "给 DeepSeek 发送消息",
+          "Message DeepSeek"
+        ]
+      },
+      {
+        "css": "textarea[placeholder*=\"DeepSeek\"]"
+      }
+    ],
+    "send": [
+      {
+        "role": "button",
+        "names": [
+          "发送",
+          "Send"
+        ]
+      },
+      {
+        "css": "button[type=submit]"
+      }
+    ],
+    "new_chat": [
+      {
+        "role": "button",
+        "names": [
+          "开启新对话",
+          "New chat"
+        ]
+      }
+    ],
+    "think_toggle": [
+      {
+        "role": "button",
+        "names": [
+          "深度思考",
+          "DeepThink"
+        ]
+      }
+    ],
+    "search_toggle": [
+      {
+        "role": "button",
+        "names": [
+          "联网搜索",
+          "Search"
+        ]
+      }
+    ],
+    "assistant_message": [
+      {
+        "css": "[data-role=\"assistant\"], .ds-markdown"
+      }
+    ],
+    "think_block": [
+      {
+        "css": "[data-role=\"thinking\"], .ds-think-content"
+      }
+    ],
+    "stop": [
+      {
+        "role": "button",
+        "names": [
+          "停止生成",
+          "停止",
+          "Stop generating"
+        ]
+      }
+    ],
+    "cookie": [
+      {
+        "role": "button",
+        "names": [
+          "仅接受必要 Cookies",
+          "Necessary cookies only"
+        ]
+      }
+    ]
+  },
+  "optional_checks": [
+    "send",
+    "new_chat",
+    "assistant_message",
+    "think_block",
+    "stop",
+    "cookie"
+  ],
+  "network": {
+    "text_stream": "/api/v0/chat/completion"
+  },
+  "login_markers": [
+    {
+      "url_part": "/sign_in"
+    },
+    {
+      "css": "input[placeholder=\"请输入密码\"]"
+    }
+  ],
+  "risk_markers": [
+    {
+      "text": "请求过于频繁"
+    },
+    {
+      "text": "账号异常"
+    }
+  ],
+  "captcha_markers": [
+    {
+      "url_part": "token.awswaf.com"
+    },
+    {
+      "text": "Verify you are human"
+    }
+  ]
+}

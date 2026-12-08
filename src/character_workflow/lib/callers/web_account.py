@@ -76,6 +76,7 @@ def _generate(kind, *, alias, model, prompt, params=None, n=1, should_cancel=Non
     cancel = Cancellation(should_cancel)
     results = []
     driver = sites.driver_for(site)
+    driver.model = spec
     for _index in range(n):
         with accounts.visit(site, cancel) as raw:
             raw.guard()

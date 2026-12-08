@@ -6,7 +6,6 @@ from pathlib import Path
 import random
 import threading
 import time
-from urllib.parse import urlsplit
 
 from .errors import CANCELED, WebBridgeError
 from .launcher import LaunchedBrowser, launch
@@ -45,24 +44,32 @@ class BrowserPool:
             if slot.idle_timer:
                 slot.idle_timer.cancel()
                 slot.idle_timer = None
-            if not slot.browser or slot.browser.process.poll() is not None:
+            fresh = not slot.browser or slot.browser.process.poll() is not None
+            if fresh:
                 if slot.browser:
                     slot.browser.close()
-                slot.browser = self._launch(browser, profile_dir, start_url=start_url)
+                slot.browser = self._launch(browser, profile_dir, start_url="about:blank")
                 slot.foreground = False
             client = slot.browser.client
             targets = client.send("Target.getTargets", cancel=cancel)["targetInfos"]
             target = next((t["targetId"] for t in targets if t["type"] == "page" and host_match(t["url"])), None)
+            navigate = not target
+            if not target and fresh:
+                target = next((t["targetId"] for t in targets if t["type"] == "page"
+                               and t["url"] in ("", "about:blank")), None)
             if not target:
-                target = client.send("Target.createTarget", {"url": start_url}, cancel=cancel)["targetId"]
+                target = client.send("Target.createTarget", {"url": "about:blank"}, cancel=cancel)["targetId"]
             page = PageSession(client, target, cancel=cancel)
-            if not slot.foreground:
-                try:
+            try:
+                if not slot.foreground:
                     page.minimize()
-                except BaseException:
-                    page.close()
-                    raise
-            return page
+                if navigate:
+                    # Wait for the first document before checking its origin or login state.
+                    page.goto(start_url, cancel=cancel)
+                return page
+            except BaseException:
+                page.close()
+                raise
 
     @contextmanager
     def acquire(self, key: str, *, browser: Path, profile_dir: Path, start_url: str,
@@ -102,14 +109,15 @@ class BrowserPool:
                     slot.idle_timer = timer
                     timer.start()
 
-    def bring_to_front(self, key, *, browser, profile_dir, start_url):
+    def bring_to_front(self, key, *, browser, profile_dir, start_url, host_match, on_open=None):
         slot = self._slot(key)
         with slot.state:
-            host = urlsplit(start_url).hostname
-            page = self._page(slot, browser, profile_dir, start_url, lambda url: urlsplit(url).hostname == host)
+            page = self._page(slot, browser, profile_dir, start_url, host_match)
             try:
                 page.bring_to_front()
                 slot.foreground = True
+                if on_open is not None and not slot.lease.locked():
+                    on_open(page)
             finally:
                 page.close()
 

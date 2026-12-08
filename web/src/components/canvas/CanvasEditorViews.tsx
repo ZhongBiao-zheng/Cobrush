@@ -99,6 +99,7 @@ import { CanvasTextContentPanel } from '@/components/canvas/CanvasTextContentPan
 import { defaultTextPanelTab, type CanvasTextRevisionInput } from '@/components/canvas/canvasTextRevision';
 import { useTextPreviewWheel } from '@/components/canvas/canvasTextWheel';
 import { useScrollFade } from '@/components/ui/scroll-fade';
+import { webAccountReferenceError } from '@/lib/webAccountInputs';
 import { compatibleWorkflowValues, workflowReferenceError } from '@/lib/workflowInputs';
 import {
   CanvasMaterialHoverDetail,
@@ -2709,7 +2710,9 @@ export function CanvasGenerationComposer({
   const workBuddyInputProblem = unsupportedWorkBuddyInput
     ? `当前 WorkBuddy 模型不支持${mentionKindLabel(unsupportedWorkBuddyInput.kind)}输入`
     : null;
-  const modelInputProblem = workflowReferenceProblem ?? workBuddyInputProblem;
+  const webInputProblem = webAccountReferenceError(selectedModel, connectedVideoMediaCounts.image,
+    mentionReferences.map(ref => ref.kind));
+  const modelInputProblem = workflowReferenceProblem ?? workBuddyInputProblem ?? webInputProblem;
   const blockedReason = generateBlock?.message
     ?? (workflowWithoutPrompt ? null : promptVariableError(draft.prompt)) ?? referenceProblem ?? modelInputProblem;
 

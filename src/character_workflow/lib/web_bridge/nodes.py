@@ -72,7 +72,7 @@ def query(page, sid, rule):
         doc = page._send("DOM.getDocument", session=sid)["root"]["nodeId"]
         params = {"nodeId": doc}
         if "role" in rule:
-            params["role"] = rule["role"]
+            params["role"] = "image" if rule["role"] == "img" else rule["role"]
         rows = page._send("Accessibility.queryAXTree", params, session=sid)["nodes"]
         criteria = {"name": rule["label"]} if "label" in rule else rule
         hits = [Node(sid, row["backendDOMNodeId"]) for row in rows if row.get("backendDOMNodeId")

@@ -182,6 +182,22 @@ class PageSession:
                         raise
         return None
 
+    def read_matches(self, rules, function, *args):
+        """Read visible matches of the first working locator, in document order."""
+        for rule in rules:
+            values = []
+            for sid in self._sessions():
+                try:
+                    for node in nodes.query(self, sid, rule):
+                        if self._call(node, nodes.VISIBLE):
+                            values.append(self._call(node, function, *args))
+                except WebBridgeError as error:
+                    if not stale(error):
+                        raise
+            if values:
+                return values
+        return []
+
     def exists(self, rule, *, visible=True):
         return self._find(rule, visible) is not None
 
@@ -247,6 +263,20 @@ class PageSession:
 
     def attr_of(self, rule, name):
         return self._operate(rule, lambda node: self._call(node, "function(n){return this.getAttribute(n)}", name))
+
+    def select_value(self, rule, value):
+        def select(node):
+            ok = self._call(node, """function(value) {
+                if (!(this instanceof HTMLSelectElement) || this.disabled ||
+                    !Array.from(this.options).some(o => o.value === value && !o.disabled)) return false;
+                this.value = value;
+                this.dispatchEvent(new Event('input', {bubbles:true}));
+                this.dispatchEvent(new Event('change', {bubbles:true}));
+                return this.value === value;
+            }""", value)
+            if not ok:
+                raise WebBridgeError(LOCATOR, "select")
+        self._operate(rule, select)
 
     def _point(self, node):
         quads = self._send("DOM.getContentQuads", {"backendNodeId": node.backend}, session=node.session)["quads"]
