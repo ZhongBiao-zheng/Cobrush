@@ -1270,3 +1270,15 @@ it('blocks WorkBuddy text-only models with image inputs and lets the vision mode
   fireEvent.click(screen.getByRole('button', { name: '生成' }));
   expect(context.submitRun).toHaveBeenCalledWith(node.id);
 });
+
+
+it('requires a reference before submitting a Flow image edit', () => {
+  const key: KeyView = { alias: 'flow', provider: 'web_account', base_url: null, access_key: '', secret_key: null,
+    capabilities: [], notes: '', created_at: '', models: [{ id: 'web-flow-image-edit', name: 'Flow 图片编辑',
+      modality: 'image', protocol: 'web_account', input_modalities: ['text', 'image'], min_refs: 1, max_refs: 1 }] };
+  const context = nodeContext({ keys: [key], connectedMaterialNodeIdsByNodeId: new Map() });
+  render(<CanvasGenerationComposer node={node} context={context}
+    draft={{ ...draft, alias: key.alias, model: key.models[0].id, mode: 'image', prompt: '调整色调' }} />);
+  expect(screen.getByText('需要一张参考图')).toBeVisible();
+  expect(screen.getByRole('button', { name: '生成' })).toBeDisabled();
+});

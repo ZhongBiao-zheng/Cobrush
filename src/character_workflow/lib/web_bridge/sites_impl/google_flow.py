@@ -4,6 +4,7 @@ from .media import MediaConversation
 
 class Driver(MediaConversation):
     video_timeout = 1200
+    project_history = True
 
     def in_project(self, page):
         values = page.read_matches(self.site.rule("current_project"), "function(){return this.innerText.trim()}")
@@ -14,6 +15,7 @@ class Driver(MediaConversation):
         page.goto(self.site.home_url)
         rule = self.site.rule
         page.locate(rule("project_list"))
+        page.wait_until(lambda: page.attr_of(rule("project_list"), "aria-busy") != "true", timeout=15)
         rows = page.read_matches(rule("project"), "function(){return true}")
         if len(rows) > 1:
             raise WebBridgeError(LOCATOR, "project")
@@ -30,13 +32,16 @@ class Driver(MediaConversation):
             if (this instanceof HTMLSelectElement) return this.value;
             return this.getAttribute('aria-valuenow') || this.dataset.value || this.innerText.trim();
         }""")
-        return values[0] if len(values) == 1 else None
+        if len(values) == 1 and isinstance(values[0], str) and values[0].isascii() and values[0].isdecimal():
+            return values[0]
+        return None
 
     def single_output(self, page):
         try:
-            if self.count(page) != "1":
-                if not self.count(page):
-                    raise WebBridgeError("web_output_count_unknown")
+            count = self.count(page)
+            if count is None:
+                raise WebBridgeError("web_output_count_unknown")
+            if count != "1":
                 rule = self.site.rule("count")
                 if page.read_matches(rule, "function(){return this.tagName}") == ["SELECT"]:
                     page.select_value(rule, "1")
@@ -50,3 +55,18 @@ class Driver(MediaConversation):
             if error.code in (TIMEOUT, LOCATOR):
                 raise WebBridgeError("web_output_count_unknown") from None
             raise
+
+    def start(self, page, kind, refs):
+        self.open_project(page)
+        page.click(self.site.rule(kind + "_entry"))
+        if page.exists(self.site.rule("upload_ready")):
+            raise WebBridgeError(LOCATOR, "已有参考图")
+        self.attach_refs(page, refs)
+
+    def before_send(self, page):
+        if not self.in_project(page):
+            raise WebBridgeError(LOCATOR, "project")
+        self.single_output(page)
+
+    def video(self, page, prompt, refs, cancel):
+        return self.generate(page, prompt, refs, cancel, "video")

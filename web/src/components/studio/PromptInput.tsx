@@ -2,6 +2,7 @@ import { PippitParameters } from '@/components/PippitParameters';
 import { ControlButton } from './ControlButton';
 import { useVipResolutionFallback } from '@/lib/jimengVip';
 import { WorkflowParameters } from './WorkflowParameters';
+import { webAccountReferenceError } from '@/lib/webAccountInputs';
 import { compatibleWorkflowValues, workflowReferenceError } from '@/lib/workflowInputs';
 import { ProviderBrandIcon } from '@/components/ProviderBrandIcon';
 import { ModelBrandIcon } from '@/components/ModelBrandIcon';
@@ -409,7 +410,8 @@ export function PromptInput({
   const workflowInputs = selectedModel?.workflow_inputs;
   const fixedWorkflowSeed = workflowInputs?.some(input => input.type === 'seed' && sizeParams.workflow_inputs?.[input.id] != null) ?? false;
   const noWorkflowPrompt = workflowInputs != null && !workflowInputs.some(input => input.type === 'prompt');
-  const workflowReferenceProblem = workflowReferenceError(workflowInputs, referenceImages.length, Boolean(sizeParams.mask_image));
+  const referenceProblem = webAccountReferenceError(selectedModel, referenceImages.length)
+    ?? workflowReferenceError(workflowInputs, referenceImages.length, Boolean(sizeParams.mask_image));
   const isOmni = isVideo && videoMode === 'omni' && Boolean(videoCaps);
   const audioMaxRefImgs = isAudio ? (audioCaps?.maxReferenceImages ?? 0) : 0;
   const audioMaxRefVids = isAudio ? (audioCaps?.maxReferenceVideos ?? 0) : 0;
@@ -769,7 +771,7 @@ export function PromptInput({
   const canSubmit = isAgent ? Boolean(!disabled && (text.trim() || referenceImages.length)) :
     Boolean(provider && selectedModel && (text.trim() || allowEmptyPrompt) && !disabled) && !lastFrameOnlyBlocked
       && !variableError
-      && !workflowReferenceProblem
+      && !referenceProblem
       && (isVideo || isAudio || !imageSizeError(sizeParams, selectedModel?.id));
   const pickerParams = { image: { ...sizeParams, quality,
                   reference_images: referenceImages.map(() => 'reference'),
@@ -800,7 +802,7 @@ export function PromptInput({
       void onSubmit(serializeMentions(text.trim()));
       return;
     }
-    if (workflowReferenceProblem) return;
+    if (referenceProblem) return;
     if (!noWorkflowPrompt && promptVariableError(text)) {
       if (editorRef.current) focusEmptyVariable(editorRef.current, true);
       return;
@@ -812,7 +814,7 @@ export function PromptInput({
     announcePromptSubmitted(editorRef.current);
     if (promptVariableParts(template).some(part => part.kind === 'variable')) onSubmit(trimmed, template);
     else onSubmit(trimmed);
-  }, [isAgent, isAudio, allowEmptyPrompt, canSubmit, text, disabled, provider, selectedModel, onSubmit, lastFrameOnlyBlocked, isVideo, sizeParams, noWorkflowPrompt, workflowReferenceProblem]);
+  }, [isAgent, isAudio, allowEmptyPrompt, canSubmit, text, disabled, provider, selectedModel, onSubmit, lastFrameOnlyBlocked, isVideo, sizeParams, noWorkflowPrompt, referenceProblem]);
 
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (variableInput(e.target)) return;
@@ -1796,11 +1798,11 @@ export function PromptInput({
           {kind === 'image' && referenceImages.length > 0 && caps.editPromptNotice && (
             <span role="status" className="text-xs text-muted-foreground">{caps.editPromptNotice}</span>
           )}
-          {estimateLabel && !workflowReferenceProblem && !lastFrameOnlyBlocked && !comfyStopped && (
+          {estimateLabel && !referenceProblem && !lastFrameOnlyBlocked && !comfyStopped && (
             <span data-testid="studio-estimate" className="content-swap-in whitespace-nowrap text-xs tabular-nums text-muted-foreground">{estimateLabel}</span>
           )}
-          {workflowReferenceProblem && <span role="status" className="content-swap-in text-xs text-muted-foreground">{workflowReferenceProblem}</span>}
-          {!workflowReferenceProblem && !lastFrameOnlyBlocked && comfyStopped && (
+          {referenceProblem && <span role="status" className="content-swap-in text-xs text-muted-foreground">{referenceProblem}</span>}
+          {!referenceProblem && !lastFrameOnlyBlocked && comfyStopped && (
             <Hint label="点击重新检查连接">
               <Button
                 variant="ghost"
@@ -1832,7 +1834,7 @@ export function PromptInput({
       {/* 提交按钮：唯一一颗，锚定壳右下角，固定 40px。收起只在外层做 transform（缩到 80%、上移 2px
           落到单行条中线），不改尺寸与位置；缩放放在外层，按下反馈的 scale 不会和它打架。 */}
       <div className={`absolute bottom-4 right-4 origin-center transition-transform duration-300 ease-in-out ${collapsed ? '-translate-y-0.5 scale-80' : ''}`}>
-      <Hint label={isAgent ? (onStop ? '停止' : '发送 ↵') : workflowReferenceProblem ?? (lastFrameOnlyBlocked ? 'Seedance 不支持只给尾帧：请先放首帧，或首尾都放' : '生成 ⌘↵ / Ctrl+↵')}><Button variant="bare"
+      <Hint label={isAgent ? (onStop ? '停止' : '发送 ↵') : referenceProblem ?? (lastFrameOnlyBlocked ? 'Seedance 不支持只给尾帧：请先放首帧，或首尾都放' : '生成 ⌘↵ / Ctrl+↵')}><Button variant="bare"
         ref={submitButtonRef}
         type="button"
         onClick={(e) => { e.stopPropagation(); if (onStop) onStop(); else submit(); }}

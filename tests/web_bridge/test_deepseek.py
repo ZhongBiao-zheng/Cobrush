@@ -42,3 +42,20 @@ def test_interrupted_capture_never_repeats_send(code):
         driver.stream_answer(page, "提示", Event(), timeout=300)
     assert caught.value.code == code
     page.click_send.assert_called_once()
+
+
+@pytest.mark.real_browser
+def test_canvas_text_node_creates_a_text_version(monkeypatch):
+    from character_workflow.lib import canvas_projects, canvas_runs
+    from tests.test_generation_recipe import NOW, _media_node, _save_nodes
+
+    with local_site(monkeypatch, "deepseek") as (site, _):
+        project = canvas_projects.create_canvas_project("网页测试")
+        node = _media_node("text", dict(mode="text", prompt="测试", alias=site.site,
+                                       model="web-deepseek-chat", params={}, updated_at=NOW), "text")
+        node["data"].pop("display")
+        doc = _save_nodes(project.project_id, [node], [])
+        job, _ = canvas_runs.submit_canvas_run(project.project_id, "text", doc.revision)
+        done = canvas_runs.run_canvas_job(job.job_id)
+        assert done.canvas_run.candidates[0].version_id
+        assert Path(done.output_paths[0]).read_text() == "正文"

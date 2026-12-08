@@ -227,7 +227,6 @@
   },
   "optional_checks": [
     "landing_entry",
-    "project_list",
     "project",
     "current_project",
     "new_project",
@@ -243,7 +242,8 @@
     "assistant_message",
     "result_image",
     "result_video",
-    "stop"
+    "stop",
+    "prompt"
   ],
   "login_markers": [
     {
