@@ -1,7 +1,6 @@
 """Local Dreamina CLI process, account cache and single-flight device authorization."""
 from __future__ import annotations
 
-import json
 import logging
 import math
 import os
@@ -15,6 +14,7 @@ from pathlib import Path
 
 from . import jimeng_cli_contract as contract
 from . import jimeng_cli_errors as errors
+from .cli_process import run_json
 from .net_env import configure_proxy_bypass
 
 
@@ -69,44 +69,16 @@ def _once(args, deadline, should_cancel):
         raise contract.CliError(errors.CANCELED)
     configure_proxy_bypass(("jimeng.jianying.com", ".jianying.com", ".vlabstatic.com"))
     try:
-        proc = subprocess.Popen([*_command(), *args, "--format", "json", "--non-interactive"],
-                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                creationflags=subprocess.CREATE_NO_WINDOW if _windows() else 0)
+        result = run_json([*_command(), *args, "--format", "json", "--non-interactive"],
+                          deadline=deadline, should_cancel=should_cancel,
+                          cancel_error=lambda: contract.CliError(errors.CANCELED),
+                          keep_stderr=args[0] != "auth",
+                          creationflags=subprocess.CREATE_NO_WINDOW if _windows() else 0)
+    except TimeoutError:
+        raise TimeoutError("即梦 CLI 响应超时") from None
     except OSError:
         raise contract.CliError(errors.NOT_INSTALLED) from None
-    try:
-        while True:
-            if should_cancel and should_cancel():
-                raise contract.CliError(errors.CANCELED)
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError("即梦 CLI 响应超时")
-            try:
-                stdout, stderr = proc.communicate(timeout=min(.5, remaining))
-                break
-            except subprocess.TimeoutExpired:
-                continue
-    finally:
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.communicate(timeout=2)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.communicate()
-    # CLI 1.5.1 失败时 stdout 为空，错误 JSON 写在 stderr（真机实测 node create 退出码 1）。
-    payload = None
-    for stream in (stdout, stderr):
-        try:
-            candidate = json.loads(stream.decode("utf-8", errors="replace"))
-        except ValueError:
-            continue
-        if isinstance(candidate, dict):
-            payload = candidate
-            break
-    # Login diagnostics can echo the device challenge. Never retain those bytes.
-    tail = "" if args[0] == "auth" else stderr[-2048:].decode("utf-8", errors="replace")
-    return CliResult(proc.returncode, payload, tail, " ".join(args[:2]))
+    return CliResult(result.exit_code, result.payload, result.stderr_tail, " ".join(args[:2]))
 
 
 _RETRYABLE = {("auth", "account"), ("model", "ls"), ("operation", "wait"),
