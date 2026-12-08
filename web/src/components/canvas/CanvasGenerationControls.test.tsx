@@ -38,14 +38,14 @@ describe('CanvasModelPicker', () => {
     expect(screen.getByRole('button', { name: '选择生成模型' })).toHaveTextContent('Nano Banana Pro · 4K');
   });
 
-  it('智能路由按钮和列表显示同一标签与分流图标', () => {
+  it('全部模型按钮和列表显示同一标签与图标', () => {
     const auto = key('@auto', 'auto', 'gpt-image-2');
     render(<CanvasModelPicker choices={[{ key: auto, model: auto.models[0] }]} alias={null} model="gpt-image-2" onSelect={vi.fn()} />);
     const button = screen.getByRole('button', { name: '选择生成供应商' });
-    expect(button).toHaveTextContent('智能路由');
-    expect(button.querySelector('[data-icon="route"]')).toBeInTheDocument();
+    expect(button).toHaveTextContent('全部模型');
+    expect(button.querySelector('[data-icon="all-models"]')).toBeInTheDocument();
     fireEvent.click(button);
-    expect(screen.getByRole('option', { name: '智能路由' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: '全部模型' })).toBeInTheDocument();
   });
 
   it('selects a provider and its highest ranked model, then shows only its models', () => {

@@ -51,9 +51,9 @@ describe('provider identity and local branding', () => {
   });
 });
 
- it('智能路由使用 Split 图标，不落到普通厂商图标', () => {
+ it('全部模型使用专用图标，不落到普通厂商图标', () => {
   const { container } = render(<ProviderBrandIcon provider={{ provider: 'auto' }} />);
-  expect(container.querySelector('[data-icon="route"]')).toBeInTheDocument();
+  expect(container.querySelector('[data-icon="all-models"]')).toBeInTheDocument();
   expect(container.querySelector('[data-icon="provider"]')).not.toBeInTheDocument();
 });
 

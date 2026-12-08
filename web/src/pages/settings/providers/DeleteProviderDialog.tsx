@@ -20,7 +20,7 @@ export function DeleteProviderDialog<T extends Target>({ target, removing, onClo
     <AlertDialogContent>
       <AlertDialogHeader>
         <AlertDialogTitle>删除供应商「{keyName(shown)}」？</AlertDialogTitle>
-        <AlertDialogDescription>{shown.provider === 'web_account' ? '删除后需要重新登录' : '删除后不能恢复，它的模型会从智能路由里移除。只是暂时不用可以改为停用。'}</AlertDialogDescription>
+        <AlertDialogDescription>{shown.provider === 'web_account' ? '删除后需要重新登录' : '删除后不能恢复，它的模型会一起移除。只是暂时不用可以改为停用。'}</AlertDialogDescription>
       </AlertDialogHeader>
       <AlertDialogFooter>
         <AlertDialogCancel disabled={removing}>取消</AlertDialogCancel>

@@ -507,5 +507,5 @@ export function OptionTrack<T extends string | number>({
 }
 
 function groupLabel(key: KeyView) {
-  return isAutoProvider(key) ? '智能路由' : keyName(key);
+  return isAutoProvider(key) ? '全部模型' : keyName(key);
 }

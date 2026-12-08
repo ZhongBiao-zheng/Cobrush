@@ -45,10 +45,10 @@ export function CanvasAgentPreferencePicker({ models, mode, auto, preferred, tri
   const chosenCount = (kind: Kind) => (models ?? []).filter(item => item.kind === kind && isChosen(item)).length;
   const rows = useMemo(() => (models ?? []).filter(item => item.kind === activeKind), [models, activeKind]);
   const groups = useMemo(() => {
-    // alias 为 null 的是「智能路由」组。
+    // alias 为 null 的是「全部模型」组。
     const byAlias = new Map<string, CanvasAgentGenerationModel[]>();
     for (const item of rows) {
-      const groupKey = item.alias ?? '智能路由';
+      const groupKey = item.alias ?? '全部模型';
       byAlias.set(groupKey, [...(byAlias.get(groupKey) ?? []), item]);
     }
     return [...byAlias.entries()];
@@ -128,7 +128,7 @@ export function CanvasAgentPreferencePicker({ models, mode, auto, preferred, tri
             const head = items[0];
             const isAutoGroup = head?.alias === null;
             const shownName = keyName({ alias: groupAlias, display_name: head?.display_name });
-            const groupLabel = isAutoGroup ? '智能路由' : (head?.provider ? providerLabel(head.provider, shownName) : shownName);
+            const groupLabel = isAutoGroup ? '全部模型' : (head?.provider ? providerLabel(head.provider, shownName) : shownName);
             return (
               <div key={groupAlias} role="group" aria-label={shownName} className="flex flex-col gap-0.5 pb-1">
                 <div className="flex items-center gap-1.5 px-2.5 pb-1 pt-2 text-xs text-muted-foreground">
