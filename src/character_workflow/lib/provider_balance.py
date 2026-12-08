@@ -104,6 +104,9 @@ def _new_api(key: KeySpec):
 
 
 def _probe(key: KeySpec):
+    if key.provider == "pippit_cli":
+        from . import pippit_cli
+        return pippit_cli.credit_balance(key.access_key), "credits", None
     if key.provider == "jimeng_cli":
         from . import jimeng_edition as editions
         with editions.using(editions.edition_of(key)):

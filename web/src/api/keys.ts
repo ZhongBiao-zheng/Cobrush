@@ -128,6 +128,10 @@ export async function listKeys(): Promise<{ keys: KeyView[] }> {
   return data;
 }
 
+export function createPippitProvider() {
+  return createKey({ alias: '小云雀 CLI', provider: 'pippit_cli', access_key: '', capabilities: [], modalities: ['image', 'video'] });
+}
+
 export function createJimengProvider(intl = false) {
   return createKey({ alias: intl ? 'Dreamina 海外 CLI' : '即梦 CLI', ...(intl ? { cli_edition: 'intl' as const } : {}), provider: 'jimeng_cli', auth_source: 'dreamina-cli',
     access_key: '', capabilities: [], modalities: ['image', 'video'] });

@@ -184,7 +184,7 @@ def test_confirmation_rules(monkeypatch, tool, mode, over, expected):
 
 
 @pytest.mark.parametrize(("estimate", "expected"), [
-    (None, False),  # 未计价不拦
+    (None, True),  # 未计价时需要确认
     (10.0, False),
     (10.01, True),
 ])
@@ -250,7 +250,7 @@ def test_audio_and_missing_drafts_are_unpriced(isolated_data_root, fake_estimate
     assert fake_estimate == []
 
 
-def test_auto_mode_confirms_generation_only_above_the_amount(isolated_data_root, fake_estimate):
+def test_auto_mode_confirms_unknown_or_above_the_amount(isolated_data_root, fake_estimate):
     with _client(isolated_data_root) as client:
         project_id = _project(client)
         _image_node(project_id, "seedream")
@@ -259,7 +259,7 @@ def test_auto_mode_confirms_generation_only_above_the_amount(isolated_data_root,
         assert confirmation_required(project_id, "run_generation", {"surface_node_id": "cat-1"}, "auto") is False
         _image_node(project_id, "unknown")
         cost.write_confirm_above_cny(0)
-        assert confirmation_required(project_id, "run_generation", {"surface_node_id": "cat-1"}, "auto") is False
+        assert confirmation_required(project_id, "run_generation", {"surface_node_id": "cat-1"}, "auto") is True
 
 
 def test_approval_callback_applies_the_amount_in_auto_mode(isolated_data_root, fake_estimate):

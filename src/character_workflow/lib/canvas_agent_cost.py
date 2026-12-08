@@ -1,7 +1,7 @@
 """画布 Agent 发起生成前的估价，以及「超过多少元要先确认」的阈值。
 
 估价与界面模型菜单用同一套（`estimate_submission`；「自动」取路由排序后的第一家），
-所以确认卡上的数和用户在界面上看到的预计费用一致。估价为 None = 未计价：不拦，卡片上标明。
+所以确认卡上的数和用户在界面上看到的预计费用一致。估价为 None = 未计价时先确认，卡片上标明。
 阈值存 `<data_root>/.config/canvas-agent.json`，对 Agent 的所有生成生效（2026-11-19 飙哥定，
 更新 10-09「Auto 一律不确认」：Auto 下单次估价超过阈值也先确认）。
 """
@@ -134,8 +134,8 @@ def generation_estimate(project_id: str, node_id: str, count: int,
 
 
 def needs_cost_confirmation(estimate_cny: float | None) -> bool:
-    """未计价不拦：拦了 Agent 在大量未定价渠道上就没法用；确认卡与面板标「未计价」。"""
-    return estimate_cny is not None and estimate_cny > confirm_above_cny()
+    """未知价格或超过确认金额时先请用户确认。"""
+    return estimate_cny is None or estimate_cny > confirm_above_cny()
 
 
 GENERATION_TOOLS = {"run_generation", "run_generations"}
@@ -166,6 +166,8 @@ class TurnSpend:
         amount = sum(value for value in prices if value is not None)
         with self.lock:
             self.reserved.pop(call_id, None)
+            if None in prices:
+                return True
             if amount and needs_cost_confirmation(round(self.submitted + sum(self.reserved.values()) + amount, 6)):
                 return True
             self.reserved[call_id] = amount

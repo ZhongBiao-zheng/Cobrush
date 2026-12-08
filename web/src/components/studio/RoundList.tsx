@@ -64,6 +64,8 @@ const MEDIA_ROOT_MARGIN = '600px 0px';
 const HISTORY_LOAD_ROOT_MARGIN = '800px 0px 0px';
 
 export interface RoundConfig {
+  pippitOptions?: JobParams['pippit_options'];
+  webThreadLink?: string;
   loras?: JobParams['loras'];
   lorasSent?: JobParams['loras_sent'];
   workflowInputs?: JobParams['workflow_inputs'];
@@ -304,6 +306,7 @@ function SpecChips({ config, reuseParameter, testId, children }: {
   ].filter((tag): tag is string => Boolean(tag)) : [];
   return (
     <div data-testid={testId} className="flex flex-wrap items-center gap-1.5 text-xs text-foreground">
+      {config.webThreadLink?.startsWith('https://') && <a className="underline" href={config.webThreadLink} target="_blank" rel="noreferrer">小云雀网页任务</a>}
       {Boolean(config.loras?.length) && <MetaTag>LoRA ×{config.loras?.length}</MetaTag>}
       {config.provider === 'chatgpt' && <MetaTag>ChatGPT 订阅</MetaTag>}
       {values.map(({ parameter, label }) => {

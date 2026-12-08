@@ -52,6 +52,7 @@ Provider = Literal[
     "comfyui",
     "chatgpt",
     "jimeng_cli",
+    "pippit_cli",
     "openai",
     "midjourney",
     "nano_banana",
@@ -375,6 +376,7 @@ def read_keys_db() -> KeysDB:
 
 # ADR-0050: providers unknown to older releases must stay out of keys.json.
 SIDE_RECORDS = {
+    ("pippit_cli", None): "pippit-cli-provider.json",
     ("jimeng_cli", None): "jimeng-cli-provider.json",
     ("jimeng_cli", "intl"): "dreamina-intl-cli-provider.json",
 }
@@ -651,7 +653,7 @@ def patch_key(alias: str, patch: dict) -> None:
             if k.alias == alias:
                 updated = KeySpec.model_validate({**k.model_dump(), **patch})
                 if ("access_key" in patch or (updated.provider == "custom" and "base_url" in patch)):
-                    if not updated.access_key.strip() and not (
+                    if not updated.access_key.strip() and updated.provider != "pippit_cli" and not (
                         updated.provider == "custom" and is_local_network_url(updated.base_url)
                     ):
                         raise MissingAccessKeyError("供应商密钥不能为空")

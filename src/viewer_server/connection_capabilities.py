@@ -77,6 +77,9 @@ DELETE /api/keys/{alias}
 POST /api/jimeng-cli/quotes
 POST /api/jimeng-cli/quotes/{quote_id}/refresh
 DELETE /api/jimeng-cli/quotes/{quote_id}
+GET /api/pippit-cli/{alias}/status
+POST /api/pippit-cli/{alias}/models
+GET /api/pippit-cli/{alias}/describe
 GET /api/jimeng-cli/status
 POST /api/jimeng-cli/login
 GET /api/jimeng-cli/login
@@ -376,6 +379,7 @@ LOCAL_MANAGEMENT = frozenset({
     "/api/subscriptions/chatgpt",
     "/api/subscriptions/chatgpt/test",
     "/api/jimeng-cli/quotes", "/api/jimeng-cli/quotes/{quote_id}/refresh", "/api/jimeng-cli/quotes/{quote_id}",
+    "/api/pippit-cli/{alias}/status", "/api/pippit-cli/{alias}/models", "/api/pippit-cli/{alias}/describe",
     "/api/jimeng-cli/status", "/api/jimeng-cli/login", "/api/jimeng-cli/models",
     "/api/runninghub/connections", "/api/runninghub/{alias}/inspect", "/api/runninghub/{alias}/models",
     "/api/comfyui/connection", "/api/comfyui/{alias}/workflows",

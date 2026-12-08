@@ -26,7 +26,7 @@ def model_configuration(alias: str, model_id: str, kind: str):
         raise CanvasToolError("MODEL_UNAVAILABLE", "供应商已停用", 422)
     model = next((m for m in key.active_models if m.id == model_id), None) if key else None
     local_custom = key and key.provider == "custom" and keys.is_local_network_url(key.base_url)
-    if key is None or model is None or (not key.access_key and key.provider != "jimeng_cli" and not local_custom):
+    if key is None or model is None or (not key.access_key and key.provider not in {"jimeng_cli", "pippit_cli"} and not local_custom):
         raise CanvasToolError("MODEL_UNAVAILABLE", "模型没有在本机配置，请先在设置中配置", 422)
     modalities = key.modalities or (["image"] if key.capabilities else [])
     if (model.modality is not None and model.modality != kind) or (
@@ -45,7 +45,8 @@ def model_configuration(alias: str, model_id: str, kind: str):
             raise CanvasToolError("MODEL_UNAVAILABLE", "当前音频模型没有可用的生成协议", 422)
     else:
         from character_workflow.lib.callers import _provider_render
-        if _provider_render(key, model.id) is None:
+        from character_workflow.lib.callers.image_registry import IMAGE_ADAPTERS
+        if model.protocol not in IMAGE_ADAPTERS and _provider_render(key, model.id) is None:
             raise CanvasToolError("MODEL_UNAVAILABLE", "当前图片模型没有已支持的调用协议", 422)
     return key, model
 

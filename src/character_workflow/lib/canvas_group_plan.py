@@ -102,7 +102,7 @@ def group_plan(project_id, group_id, document=None):
     return {"order": order, "steps": steps, "total_cny": total,
             "unpriced": sum(row["estimate_cny"] is None and not row.get("jimeng_cli") for row in steps),
             "blocked": blocked, "cycle": bool(remaining), "cycle_nodes": _cycle_members(remaining),
-            "needs_confirmation": cost.needs_cost_confirmation(total)}
+            "needs_confirmation": any(row["estimate_cny"] is None for row in steps) or cost.needs_cost_confirmation(total)}
 
 
 def agent_group_quote(project_id, group_id, document=None):

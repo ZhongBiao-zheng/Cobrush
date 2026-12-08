@@ -150,6 +150,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: 'kie', value: 'custom', label: 'Kie.ai', kind: 'relay', modalities: ['image', 'video', 'audio', 'llm'], executable: false, homepageUrl: 'https://kie.ai', docsUrl: 'https://docs.kie.ai', apiKeyUrl: 'https://kie.ai/api-key', defaultBaseUrl: 'https://api.kie.ai', defaultModels: [] },
   { id: 'piapi', value: 'custom', label: 'PiAPI', kind: 'relay', modalities: ['image', 'video', 'audio', 'llm'], executable: false, homepageUrl: 'https://piapi.ai', docsUrl: 'https://piapi.ai/docs', apiKeyUrl: 'https://app.piapi.ai', defaultBaseUrl: 'https://api.piapi.ai', defaultModels: [] },
   { id: 'jimeng_cli', value: 'jimeng_cli', label: '即梦 CLI', kind: 'local', modalities: ['image', 'video'], defaultModels: [] },
+  { id: 'pippit_cli', value: 'pippit_cli', label: '小云雀 CLI', kind: 'local', modalities: ['image', 'video'], defaultModels: [] },
   { id: 'dreamina-intl', value: 'jimeng_cli', label: 'Dreamina 海外 CLI', kind: 'local', modalities: ['image', 'video'], defaultModels: [] },
   { id: 'chatgpt', value: 'chatgpt', label: 'ChatGPT（Codex 登录）', kind: 'subscription', modalities: ['image'], defaultModels: [{ name: 'GPT Image', id: 'gpt-image-2', modality: 'image' }] },
   { id: 'custom', value: 'custom', label: '自定义', kind: 'custom', modalities: ['image'], defaultBaseUrl: '', defaultModels: [{ name: '', id: '' }] },

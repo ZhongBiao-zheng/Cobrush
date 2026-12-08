@@ -1,3 +1,4 @@
+import { PippitParameters } from '@/components/PippitParameters';
 import { isRunningHubMedia, runningHubBilling } from '@/lib/runninghub';
 import { WorkflowParameters } from '@/components/studio/WorkflowParameters';
 import { Popover, PopoverAnchor } from '@/components/ui/popover';
@@ -2997,6 +2998,10 @@ export function CanvasGenerationComposer({
             }))}
           />
         )}
+          {channelProtocol === 'pippit_cli' && channel && (draft.mode === 'image' || draft.mode === 'video') &&
+            <PippitParameters key={channel.key.alias + channelModelId} alias={channel.key.alias} model={channel.model.id} kind={draft.mode}
+              value={draft.params.pippit_options} onChange={pippit_options => updateDraftWithHistory(current =>
+                ({ ...current, params: { ...current.params, pippit_options } }))} />}
           {draft.mode === 'image' && imageCaps && (
           <CanvasImageSettings
             extraControls={loraEditor}
