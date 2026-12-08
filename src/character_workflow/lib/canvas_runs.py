@@ -517,8 +517,8 @@ def _supports_canvas_image_generation(key: KeySpec, model: ModelSpec) -> bool:
 
     if model_modality(model, key) != "image" or key.provider == "nano_banana":
         return False
-    if key.provider == "jimeng_cli":
-        return model.protocol == "jimeng_cli"
+    if key.provider in {"jimeng_cli", "pippit_cli"}:
+        return model.protocol == key.provider
     if key.provider == "comfyui":
         return model.workflow_inputs is not None
     if key.provider == "evolink":

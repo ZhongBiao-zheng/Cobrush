@@ -1331,7 +1331,7 @@ function isTuziBaseUrl(baseUrl: string | null | undefined) {
 
 function canvasImageModelIsRoutable(key: KeyView, model: KeyView['models'][number]) {
   if (key.provider === 'comfyui') return model.workflow_inputs != null;
-  if (key.provider === 'jimeng_cli') return model.protocol === 'jimeng_cli';
+  if (key.provider === 'jimeng_cli' || key.provider === 'pippit_cli') return model.protocol === key.provider;
   if (key.provider === 'chatgpt') return model.id === 'gpt-image-2';
   if (key.provider === 'evolink') return isEvolinkMidjourney(model.id, key.provider)
     && (!model.protocol || model.protocol === 'evolink');
@@ -1345,7 +1345,7 @@ function canvasImageModelIsRoutable(key: KeyView, model: KeyView['models'][numbe
 }
 
 function canvasVideoModelIsRoutable(key: KeyView, model: KeyView['models'][number]) {
-  if (key.provider === 'jimeng_cli') return model.protocol === 'jimeng_cli';
+  if (key.provider === 'jimeng_cli' || key.provider === 'pippit_cli') return model.protocol === key.provider;
   const protocol = model.protocol ?? (() => {
     const id = model.id.toLowerCase();
     if (key.provider === 'seedance') return 'seedance';
