@@ -148,6 +148,16 @@ describe('CanvasTextSettings', () => {
     expect(onPatch).toHaveBeenCalledWith({ reasoning_effort: 'xhigh' });
   });
 
+  it('saves Antigravity maximum effort without exposing unavailable sampling controls', () => {
+    const onPatch = vi.fn();
+    render(<CanvasTextSettings supportsReasoning antigravity params={{ n: 1 }} onPatch={onPatch} />);
+    fireEvent.click(screen.getByRole('button', { name: '文本设置' }));
+    fireEvent.click(screen.getByRole('radio', { name: '最高' }));
+    expect(onPatch).toHaveBeenCalledWith({ agy_effort: 'max' });
+    expect(screen.queryByLabelText('选择对话随机性')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('选择最大输出长度')).not.toBeInTheDocument();
+  });
+
   it('hides reasoning for chat-completions models', () => {
     const onPatch = vi.fn();
     render(<CanvasTextSettings supportsReasoning={false} params={{ n: 1 }} onPatch={onPatch} />);

@@ -244,6 +244,7 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
   };
 
   const saveModel = (model: KeyModel, previousId: string | null) => {
+    if (manualOnly) model = { ...model, modality: 'text', protocol: 'agy_cli', input_modalities: ['text'] };
     if (provider.base_url === 'https://llm.runninghub.ai/v1') model = { ...model, modality: 'text', protocol: 'openai-chat' };
     setEditOpen(false);
     void saver.commit(list => previousId !== null && list.some(item => item.id === previousId)
