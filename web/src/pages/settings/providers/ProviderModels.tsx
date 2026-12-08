@@ -184,6 +184,7 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
   const priceOf = (id: string): ReactNode => {
     const entry = entryOf.get(id);
     const model = entry?.enabled;
+    if (provider.provider === 'chatgpt') return <span className="text-muted-foreground">订阅</span>;
     if (entry?.tab === 'text') {
       if (providerPresetId(provider) === 'ollama') return <span className="text-muted-foreground">本地</span>;
       if (model?.input_cny_per_m != null && model.output_cny_per_m != null) {

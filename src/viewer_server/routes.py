@@ -1674,6 +1674,15 @@ def chatgpt_subscription_status(response: Response) -> dict:
     return get_auth_status()
 
 
+@router.post("/subscriptions/chatgpt/{alias}/models")
+def refresh_chatgpt_models(alias: str) -> dict:
+    from character_workflow.lib.chatgpt_models import refresh
+    try:
+        return refresh(alias)
+    except keys.NoSuchAliasError:
+        raise HTTPException(404, "找不到 ChatGPT 订阅") from None
+
+
 @router.post("/subscriptions/chatgpt/test")
 def chatgpt_subscription_test(response: Response) -> dict:
     from character_workflow.lib.callers.chatgpt_image import test_connection

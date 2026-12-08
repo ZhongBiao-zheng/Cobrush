@@ -1824,6 +1824,13 @@ def _agent_client(key: keys.KeySpec, protocol: str | None,
     from character_workflow.lib import llm_protocols
     # 局域网网关：直连不读本机代理；SDK 自带重试关掉（读超时也会重发，可能重复计费），
     # 只保留「主机确定没收下才重发」（gateway_text_wait，第 5 批 5-4）。
+    if key.provider == "chatgpt":
+        import httpx
+        from character_workflow.lib import chatgpt_auth
+        from character_workflow.lib.callers.chatgpt_text import SubscriptionAuth
+
+        return AsyncOpenAI(base_url=chatgpt_auth.BASE_URL, api_key="subscription", max_retries=0,
+                           http_client=httpx.AsyncClient(auth=SubscriptionAuth(), follow_redirects=False))
     if key.provider == "atelier":
         from character_workflow.lib.gateway_text_wait import UpdatingAwareTransport
         transport = UpdatingAwareTransport(on_wait=on_gateway_wait)
@@ -1888,6 +1895,8 @@ def build_agent(session: CanvasAgentSession, on_gateway_wait: Callable[[], None]
         raise CanvasToolError("MODEL_UNAVAILABLE", SOCKS_PROXY_MESSAGE, 422) from None
     settings = ModelSettings(reasoning=Reasoning(effort=session.effort)) if session.effort \
         else ModelSettings()
+    if key.provider == "chatgpt":
+        settings.store = False
     if cache_policy.capabilities.parallel:
         settings.parallel_tool_calls = True
     settings.preserve_raw_usage = True

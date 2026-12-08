@@ -153,7 +153,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: 'agy_cli', value: 'agy_cli', label: 'Gemini CLI（Antigravity）', kind: 'local', modalities: ['llm'], defaultModels: [] },
   { id: 'pippit_cli', value: 'pippit_cli', label: '小云雀 CLI', kind: 'local', modalities: ['image', 'video'], defaultModels: [] },
   { id: 'dreamina-intl', value: 'jimeng_cli', label: 'Dreamina 海外 CLI', kind: 'local', modalities: ['image', 'video'], defaultModels: [] },
-  { id: 'chatgpt', value: 'chatgpt', label: 'ChatGPT（Codex 登录）', kind: 'subscription', modalities: ['image'], defaultModels: [{ name: 'GPT Image', id: 'gpt-image-2', modality: 'image' }] },
+  { id: 'chatgpt', value: 'chatgpt', label: 'ChatGPT（Codex 登录）', kind: 'subscription', modalities: ['image', 'llm'], defaultModels: [{ name: 'GPT Image', id: 'gpt-image-2', modality: 'image' }] },
   { id: 'custom', value: 'custom', label: '自定义', kind: 'custom', modalities: ['image'], defaultBaseUrl: '', defaultModels: [{ name: '', id: '' }] },
   // 局域网里另一台开了团队网关的 Atelier（ADR-0025）：模型由网关决定，连接后自动带回。
   { id: 'atelier', value: 'atelier', label: '团队网关', kind: 'team', modalities: ['image'], defaultBaseUrl: '', defaultModels: [] },

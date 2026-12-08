@@ -345,7 +345,7 @@ def generate(
     base_url = (key.base_url or "").strip()
     if not base_url and key.provider == "openai":
         base_url = "https://api.openai.com/v1"
-    if not base_url:
+    if not base_url and key.provider != "chatgpt":
         raise OpenAITextError("text provider requires base_url")
     on_usage = _kwargs.get("on_text_usage")
     options = params or {}
@@ -367,23 +367,6 @@ def generate(
             f"当前模型接口不支持{'、'.join(labels[item] for item in unsupported)}输入"
         )
     has_references = bool(image_references or video_references or audio_references)
-    content: str | list[dict[str, Any]] = prompt
-    if has_references:
-        content = [
-            {"type": "text", "text": prompt},
-            *[
-                {"type": "image_url", "image_url": {"url": _image_url(reference)}}
-                for reference in image_references
-            ],
-            *[
-                {"type": "video_url", "video_url": {"url": _video_url(reference)}}
-                for reference in video_references
-            ],
-            *[
-                {"type": "input_audio", "input_audio": _chat_audio(reference)}
-                for reference in audio_references
-            ],
-        ]
     if protocol == "openai-responses":
         response_input: str | list[dict[str, Any]] = prompt
         if has_references:
@@ -409,6 +392,11 @@ def generate(
         effort = str(options.get("reasoning_effort") or "auto")
         if effort != "auto":
             response_payload["reasoning"] = {"effort": effort}
+        if key.provider == "chatgpt":
+            from . import chatgpt_text
+            response_payload["instructions"] = str(options.get("instructions") or "")
+            return chatgpt_text.generate(key, response_payload, n=max(1, int(n)), timeout=timeout,
+                                         on_usage=on_usage)
         if options.get("max_tokens") is not None:
             response_payload["max_output_tokens"] = int(options["max_tokens"])
         generated: list[str] = []
@@ -429,6 +417,23 @@ def generate(
             generated.append(text)
         return generated
 
+    content: str | list[dict[str, Any]] = prompt
+    if has_references:
+        content = [
+            {"type": "text", "text": prompt},
+            *[
+                {"type": "image_url", "image_url": {"url": _image_url(reference)}}
+                for reference in image_references
+            ],
+            *[
+                {"type": "video_url", "video_url": {"url": _video_url(reference)}}
+                for reference in video_references
+            ],
+            *[
+                {"type": "input_audio", "input_audio": _chat_audio(reference)}
+                for reference in audio_references
+            ],
+        ]
     count = max(1, int(n))
     payload: dict[str, Any] = {
         "model": model,

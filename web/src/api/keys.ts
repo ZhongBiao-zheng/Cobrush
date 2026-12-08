@@ -58,6 +58,7 @@ export interface KeyCreatePayload {
 }
 
 export interface KeyModel {
+  reasoning_levels?: string[];
   workflow_inputs?: WorkflowInput[] | null;
   name: string;
   id: string;
@@ -272,6 +273,12 @@ export function getChatGPTSubscription(): Promise<ChatGPTSubscriptionStatus> {
   return requestJson<ChatGPTSubscriptionStatus>('/api/subscriptions/chatgpt', '读取 Codex 登录状态', {
     cache: 'no-store',
   });
+}
+
+export function refreshChatGPTModels(alias: string) {
+  return requestJson<{ count: number; hint: string | null }>(
+    `/api/subscriptions/chatgpt/${encodeURIComponent(alias)}/models`, '刷新模型', { method: 'POST' },
+  );
 }
 
 export function testChatGPTSubscription(): Promise<ChatGPTSubscriptionTestResult> {

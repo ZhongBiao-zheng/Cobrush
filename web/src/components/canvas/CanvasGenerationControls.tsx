@@ -240,6 +240,7 @@ export function CanvasImageSettings({
 
 export function CanvasTextSettings({
   supportsReasoning, antigravity = false,
+  reasoningLevels,
   params,
   onPatch,
   menuDirection = 'up',
@@ -247,12 +248,15 @@ export function CanvasTextSettings({
 }: {
   supportsReasoning: boolean;
   antigravity?: boolean;
+  reasoningLevels?: string[];
   params: JobParams;
   onPatch: (patch: JobParams) => void;
 } & ToolbarPopoverMenuProps) {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
-  const efforts = antigravity ? [...REASONING_OPTIONS, 'max' as const] : REASONING_OPTIONS;
+  const efforts = antigravity
+    ? [...REASONING_OPTIONS, 'max' as const]
+    : REASONING_OPTIONS.filter(value => !reasoningLevels || value === 'auto' || reasoningLevels.includes(value));
   const labels = { ...REASONING_LABELS, max: '最高' };
   const effort = antigravity ? params.agy_effort : params.reasoning_effort;
   const reasoning = efforts.find(option => option === effort) ?? 'auto';
@@ -316,7 +320,7 @@ export function CanvasTextSettings({
               />
             </SettingsSection>
           )}
-          {!antigravity && <SettingsSection title="最大输出长度">
+          {!antigravity && !reasoningLevels && <SettingsSection title="最大输出长度">
             <OptionTrack
               label="选择最大输出长度"
               values={TEXT_MAX_TOKEN_OPTIONS}

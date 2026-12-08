@@ -17,6 +17,7 @@ from character_workflow.lib import data_root
 from character_workflow.lib.atomic_io import _replace_with_retry
 from character_workflow.lib.file_lock import file_lock
 
+BASE_URL = "https://chatgpt.com/backend-api/codex"
 LOGIN_REQUIRED = "请先在 Codex 里用 ChatGPT 登录"
 LOGIN_EXPIRED = "登录已失效，请在 Codex 里重新登录"
 
@@ -29,6 +30,12 @@ class ChatGPTAuthError(RuntimeError):
 class Credentials:
     access_token: str = field(repr=False)
     account_id: str
+
+
+def subscription_headers(credentials: Credentials) -> dict[str, str]:
+    return {"Authorization": f"Bearer {credentials.access_token}",
+            "chatgpt-account-id": credentials.account_id,
+            "OpenAI-Beta": "responses=experimental"}
 
 
 def auth_path() -> Path:
