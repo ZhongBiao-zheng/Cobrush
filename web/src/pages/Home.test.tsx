@@ -1,8 +1,9 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Router } from 'wouter';
 import { memoryLocation } from 'wouter/memory-location';
 
+import { AssetPanelProvider, useGlobalAssetPanel, type GlobalAssetPanelBridge } from '@/components/assets/AssetPanelContext';
 import { Home } from './Home';
 import { updateStudioView } from './studioDraft';
 
@@ -407,5 +408,62 @@ describe('Home', () => {
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/studio/jobs', expect.any(Object)));
     await waitFor(() => expect(location.history).toContain('/studio'));
+  });
+
+  it('registers the global asset panel bridge on home to import references, prompts, and subjects', async () => {
+    (URL as unknown as { createObjectURL?: unknown }).createObjectURL ??= vi.fn(() => 'blob:home-test');
+    (URL as unknown as { revokeObjectURL?: unknown }).revokeObjectURL ??= vi.fn();
+    let latestBridge: GlobalAssetPanelBridge | null = null;
+    function BridgeObserver() {
+      latestBridge = useGlobalAssetPanel()?.bridge ?? null;
+      return null;
+    }
+    const { hook } = memoryLocation({ path: '/', static: true });
+    const view = render(
+      <Router hook={hook}>
+        <AssetPanelProvider>
+          <BridgeObserver />
+          <Home />
+        </AssetPanelProvider>
+      </Router>,
+    );
+
+    await waitFor(() => expect(latestBridge).not.toBeNull());
+
+    const imgFile = new File(['png'], 'hero.png', { type: 'image/png' });
+    await act(async () => {
+      await latestBridge!.onHistoryReference([{ kind: 'image', read: async () => imgFile }]);
+    });
+    expect(await screen.findByText('已加入参考图')).toBeInTheDocument();
+    expect(screen.getAllByTestId('reference-stack-item')).toHaveLength(1);
+
+    const textFile = Object.assign(new File(['赛博朋克霓虹雨夜'], 'prompt.txt', { type: 'text/plain' }), {
+      text: async () => '赛博朋克霓虹雨夜',
+    });
+    await act(async () => {
+      await latestBridge!.onHistoryReference([{ kind: 'text', read: async () => textFile }]);
+    });
+    expect(screen.getByLabelText('生图 prompt')).toHaveTextContent('赛博朋克霓虹雨夜');
+
+    await act(async () => {
+      latestBridge!.onSubject?.('@xiaoming');
+    });
+    expect(screen.getByLabelText('生图 prompt')).toHaveTextContent('赛博朋克霓虹雨夜 @xiaoming');
+
+    const audio = vi.fn();
+    await act(async () => {
+      await latestBridge!.onHistoryReference([{ kind: 'audio', read: audio }]);
+    });
+    expect(audio).not.toHaveBeenCalled();
+    expect(await screen.findByText('当前模式不支持音频参考')).toBeInTheDocument();
+
+    view.rerender(
+      <Router hook={hook}>
+        <AssetPanelProvider>
+          <BridgeObserver />
+        </AssetPanelProvider>
+      </Router>,
+    );
+    await waitFor(() => expect(latestBridge).toBeNull());
   });
 });

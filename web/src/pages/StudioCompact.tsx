@@ -8,14 +8,17 @@ import {
   createStudioJob, findStudioJobByRequest, newStudioRequestId, resolveImageReferencePaths, submissionRejected,
   uploadReferenceImage, type StudioJobCreate,
 } from '@/api/studio';
+import type { HistoryReference } from '@/api/history';
 import { generationKeys, listKeys, modelModality, type KeyView } from '@/api/keys';
 import { loadTokenDancePrices } from '@/api/usage';
 import { listModelRoutes, type ModelRoute } from '@/api/models';
+import { useGlobalAssetPanel, type GlobalAssetPanelBridge } from '@/components/assets/AssetPanelContext';
 import { StudioComposer, useStudioComposer } from '@/components/studio/StudioComposer';
 import { MAX_REF_IMAGES, type FrameSlots } from '@/components/studio/VideoReferenceAssets';
 import { maxReferenceImages } from '@/lib/referenceLimits';
 import { studioEstimateLabel } from './studioEstimate';
 import { errorText } from '@/lib/errorText';
+import { notify } from '@/lib/notify';
 import type { RoundConfig } from '@/components/studio/RoundList';
 import { gptImage26JobParams, imageSizeMode, normalizeImageSizeParams, prepareImageSizeSubmission } from '@/lib/imageSizeMode';
 import { imageControlCaps, MJ_IMAGES_PER_TASK, type Quality } from '@/lib/imageControlCaps';
@@ -29,6 +32,7 @@ import type { JobKind, JobParams } from '@/schema/jobs';
 import {
   DEFAULT_STUDIO_SESSION_ID, markStudioInputSubmitted, updateStudioView, readStudioDraft, writeStudioDraft,
 } from './studioDraft';
+import { routeStudioMediaAsset } from './studioAssetRouting';
 import { convergeModelSelection, modelsForKind } from './studioModelSelection';
 import { KEYS_CHANGED_EVENT } from '@/lib/announcements';
 import { HomeMascot } from '@/components/HomeMascot';
@@ -127,6 +131,8 @@ export function StudioCompact() {
   const [referenceVideos, setReferenceVideos] = useState<File[]>(draft?.referenceVideos ?? []);
   const [referenceAudios, setReferenceAudios] = useState<File[]>(draft?.referenceAudios ?? []);
   const [videoFrames, setVideoFrames] = useState<FrameSlots>(draft?.videoFrames ?? { first: null, last: null });
+  const referenceSlots = useRef({ referenceImages, referenceVideos, referenceAudios, videoFrames, mjRefs });
+  referenceSlots.current = { referenceImages, referenceVideos, referenceAudios, videoFrames, mjRefs };
   // iPhone 的 HEIC 照片 Chrome 预览不了：无论从哪个入口进来，都在后台换成 JPEG。
   useHeicAsJpeg(referenceImages, setReferenceImages, setCompactError);
   useHeicAsJpeg(mjRefs, setMjRefs, setCompactError);
@@ -604,6 +610,137 @@ export function StudioCompact() {
   const headingRef = useRef<HTMLSpanElement>(null);
   /** 小球看着的输入区：在这里打字它会转头倾听，提交时笑一下 */
   const composerAreaRef = useRef<HTMLDivElement>(null);
+
+  function showImportNotice(message: string) {
+    setCompactNotice(message);
+    const rect = composerAreaRef.current?.getBoundingClientRect();
+    if (rect && rect.height > 0 && rect.bottom < 80) {
+      notify.info(message);
+    }
+  }
+
+  function mediaReferenceRoute(mime: string, empty = false): ReturnType<typeof routeStudioMediaAsset> {
+    if (composer.mode === 'agent') {
+      if (!mime.startsWith('image/')) return { notice: '只支持图片参考' } as const;
+      if (!empty && referenceSlots.current.referenceImages.length >= 16) return { notice: '参考图已满' } as const;
+      return { target: 'images' } as const;
+    }
+    const slots = referenceSlots.current;
+    return routeStudioMediaAsset(mime, {
+      kind, videoMode, model, videoCaps: kind === 'video' ? videoCaps : null,
+      audioCaps: kind === 'audio' ? audioCaps : null,
+      maxImageReferences: sizeContext(providers, providers.find(item => item.alias === providerAlias), model).caps.maxRefImages,
+      counts: empty ? { images: 0, mj: 0, videos: 0, audios: 0 } : {
+        images: slots.referenceImages.length, mj: slots.mjRefs.image.length,
+        videos: slots.referenceVideos.length, audios: slots.referenceAudios.length,
+      },
+    });
+  }
+
+  function addReferenceFile(file: File, mime: string) {
+    if (composer.mode === 'agent') {
+      if (!mime.startsWith('image/')) return false;
+      const next = [...referenceSlots.current.referenceImages, file].slice(0, 16);
+      referenceSlots.current.referenceImages = next;
+      setReferenceImages(next);
+      showImportNotice('已加入参考图');
+      return true;
+    }
+    const slots = referenceSlots.current;
+    const target = mediaReferenceRoute(mime, true);
+    if ('notice' in target) { showImportNotice(target.notice); return false; }
+    const current = target.target === 'frame' ? [slots.videoFrames.first, slots.videoFrames.last]
+      : target.target === 'mj' ? slots.mjRefs.image : target.target === 'videos' ? slots.referenceVideos
+        : target.target === 'audios' ? slots.referenceAudios : slots.referenceImages;
+    if (current.includes(file)) { showImportNotice('已在参考图中'); return false; }
+    const route = mediaReferenceRoute(mime);
+    if ('notice' in route) { showImportNotice(route.notice); return false; }
+    if (route.target === 'frame') {
+      const slot = !slots.videoFrames.first ? 'first' : !slots.videoFrames.last && (videoCaps?.maxFrames ?? 2) >= 2 ? 'last' : null;
+      if (!slot) { showImportNotice('参考图已满'); return false; }
+      slots.videoFrames = { ...slots.videoFrames, [slot]: file }; setVideoFrames(slots.videoFrames);
+      showImportNotice('已加入参考图');
+    } else if (route.target === 'mj') {
+      slots.mjRefs = { ...slots.mjRefs, image: [...slots.mjRefs.image, file] }; setMjRefs(slots.mjRefs);
+      showImportNotice('已加入参考图');
+    } else if (route.target === 'videos') {
+      slots.referenceVideos = [...slots.referenceVideos, file]; setReferenceVideos(slots.referenceVideos);
+      showImportNotice('已加入参考视频');
+    } else if (route.target === 'audios') {
+      slots.referenceAudios = [...slots.referenceAudios, file]; setReferenceAudios(slots.referenceAudios);
+      showImportNotice('已加入参考音频');
+    } else {
+      slots.referenceImages = [...slots.referenceImages, file]; setReferenceImages(slots.referenceImages);
+      showImportNotice('已加入参考图');
+    }
+    return true;
+  }
+
+  async function handleHistoryReference(items: HistoryReference[]) {
+    let added = 0;
+    let firstNotice: string | null = null;
+    const texts: string[] = [];
+    const agentImages: File[] = [];
+    for (const item of items) {
+      if (item.kind === 'text') {
+        texts.push(await (await item.read()).text());
+        added++;
+      } else if (composer.mode === 'agent') {
+        if (item.kind !== 'image') { firstNotice ??= '只支持图片参考'; continue; }
+        if (referenceSlots.current.referenceImages.length + agentImages.length >= 16) { firstNotice ??= '参考图已满'; continue; }
+        agentImages.push(await item.read());
+        added++;
+      } else {
+        const route = mediaReferenceRoute(`${item.kind}/`);
+        if ('notice' in route) { firstNotice ??= route.notice; continue; }
+        const frames = referenceSlots.current.videoFrames;
+        if (route.target === 'frame' && frames.first && (frames.last || (videoCaps?.maxFrames ?? 2) < 2)) {
+          firstNotice ??= '参考图已满';
+          continue;
+        }
+        const file = await item.read();
+        if (addReferenceFile(file, file.type || `${item.kind}/`)) added++;
+      }
+    }
+    if (agentImages.length) {
+      const next = [...referenceSlots.current.referenceImages, ...agentImages].slice(0, 16);
+      referenceSlots.current.referenceImages = next;
+      setReferenceImages(next);
+      showImportNotice('已加入参考图');
+    }
+    if (texts.length) {
+      setPromptText(current => [current, ...texts].filter(Boolean).join('\n'));
+      if (added === texts.length) showImportNotice('已加入提示词');
+    }
+    if (added < items.length) {
+      showImportNotice(added === 0 && firstNotice
+        ? firstNotice
+        : `只加入了 ${added} ${items.every(item => item.kind === 'image') ? '张' : '项'}`);
+    }
+  }
+
+  function handleSubject(token: string) {
+    if (composer.mode === 'agent') composer.switchMode('image');
+    setPromptText(current => [current, token].filter(Boolean).join(' '));
+  }
+
+  const bridgeHandlers = useRef<{
+    onHistoryReference: GlobalAssetPanelBridge['onHistoryReference'];
+    onSubject: NonNullable<GlobalAssetPanelBridge['onSubject']>;
+  }>({ onHistoryReference: handleHistoryReference, onSubject: handleSubject });
+  bridgeHandlers.current = { onHistoryReference: handleHistoryReference, onSubject: handleSubject };
+
+  const globalAssetPanel = useGlobalAssetPanel();
+  const registerBridge = globalAssetPanel?.registerBridge;
+  useEffect(() => {
+    if (!registerBridge) return;
+    registerBridge({
+      onHistoryReference: (items, placeOnCanvas) => bridgeHandlers.current.onHistoryReference(items, placeOnCanvas),
+      onSubject: token => bridgeHandlers.current.onSubject(token),
+    });
+    return () => registerBridge(null);
+  }, [registerBridge]);
+
   useAnimateOnChange(heroHeading, () => {
     const element = headingRef.current;
     if (!element) return;

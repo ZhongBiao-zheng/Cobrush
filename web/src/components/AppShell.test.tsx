@@ -205,6 +205,59 @@ describe('AppShell', () => {
     expect(eventStreams()).toBe(1);
     view.unmount();
   });
+
+  it('imports history images from the global asset panel directly into the home composer', async () => {
+    (URL as unknown as { createObjectURL?: unknown }).createObjectURL ??= vi.fn(() => 'blob:shell-test');
+    (URL as unknown as { revokeObjectURL?: unknown }).revokeObjectURL ??= vi.fn();
+    const historyItem = {
+      job_id: 'hist-1',
+      output_index: 0,
+      kind: 'image',
+      filename: 'home-ref.png',
+      prompt: '首页测试图',
+      url: '/api/raw/home-ref.png',
+      thumbnail_url: '/api/thumb/home-ref.png',
+      width: 512,
+      height: 512,
+      duration: null,
+      text_preview: null,
+      submitted_at: '2026-12-08T10:00:00Z',
+    };
+    const fetchMock = vi.fn(async (url: RequestInfo | URL) => {
+      const s = String(url);
+      if (s === '/api/raw/home-ref.png') {
+        return new Response(new Blob(['png-bytes'], { type: 'image/png' }), {
+          status: 200,
+          headers: { 'Content-Type': 'image/png' },
+        });
+      }
+      if (s.startsWith('/api/history')) {
+        return { ok: true, json: async () => ({ items: [historyItem], next_cursor: null }) };
+      }
+      if (s.startsWith('/api/gallery/recent')) {
+        return { ok: true, json: async () => ({ items: [] }) };
+      }
+      if (s.startsWith('/api/keys')) {
+        return { ok: true, json: async () => ({ keys: [], default_alias: null }) };
+      }
+      if (s.startsWith('/api/ui-prefs')) {
+        return { ok: true, json: async () => ({}) };
+      }
+      return { ok: true, json: async () => ({ jobs: [], sessions: [], items: [] }) };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderAt('/');
+    fireEvent.click(screen.getByLabelText('打开创作资产'));
+
+    const panel = await screen.findByRole('complementary', { name: '创作资产' });
+    fireEvent.click(await within(panel).findByRole('checkbox', { name: '选择 home-ref.png' }));
+    fireEvent.click(within(panel).getByRole('button', { name: '用作参考' }));
+
+    expect(await screen.findAllByTestId('reference-stack-item')).toHaveLength(1);
+    expect(screen.getByText('已加入参考图')).toBeInTheDocument();
+    expect(screen.queryByText(/请进入.*使用素材/)).toBeNull();
+  });
 });
 
 // The updater owns one polling loop across shell and settings, including reload recovery.

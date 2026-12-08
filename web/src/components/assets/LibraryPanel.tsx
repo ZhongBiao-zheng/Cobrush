@@ -225,7 +225,6 @@ export function LibraryPanel({
         cover={cover}
         highlighted={highlighted}
         listMode={viewMode === 'list'}
-        reduced={reduced}
         onOpen={() => navigate(folder.id)}
         onAction={key => void perform(() => action(key, folder))}
       />
@@ -421,7 +420,7 @@ export function LibraryPanel({
               </div>
             </>
           ) : (
-            <motion.div layoutScroll className="min-h-0 flex-1 space-y-5 overflow-y-auto p-3">
+            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-3">
               {/* 搜索 + 右侧紧凑「+」按钮（对照参考图 2） */}
               <div className="flex items-center gap-2">
                 <div className="relative min-w-0 flex-1">
@@ -528,7 +527,7 @@ export function LibraryPanel({
                   </div>
                 )}
               </section>
-            </motion.div>
+            </div>
           )}
         </motion.div>
       </AnimatePresence>
@@ -682,7 +681,6 @@ function FolderCardItem({
   cover,
   highlighted,
   listMode,
-  reduced,
   onOpen,
   onAction,
 }: {
@@ -690,7 +688,6 @@ function FolderCardItem({
   cover: string | null;
   highlighted: boolean;
   listMode: boolean;
-  reduced: boolean;
   onOpen: () => void;
   onAction: (key: Action) => void;
 }) {
@@ -724,7 +721,6 @@ function FolderCardItem({
 
   return (
     <motion.div
-      layout={!reduced ? 'position' : false}
       exit={{ opacity: 0, scale: 0.96 }}
       transition={{ duration: MOTION_DURATION.base, ease: MOTION_EASE.out }}
       className="group min-w-0"

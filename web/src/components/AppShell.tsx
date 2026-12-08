@@ -272,10 +272,17 @@ function AppShellContent() {
           <SidePanelMotion key="global-assets">
             <AssetPanel
               key={assetPanel.mountKey}
-              onClose={assetPanel.closePanel}
-              onHistoryReference={async () => {
-                notify.info('请进入创作台或画布使用素材');
+              openLibrary={assetPanel.bridge?.openLibrary}
+              saveRequest={assetPanel.bridge?.saveRequest}
+              onSaveRequestHandled={assetPanel.bridge?.onSaveRequestHandled}
+              onSubject={assetPanel.bridge?.onSubject}
+              onClose={() => {
+                assetPanel.closePanel();
+                assetPanel.bridge?.onCloseExtra?.();
               }}
+              onHistoryReference={assetPanel.bridge?.onHistoryReference ?? (async () => {
+                notify.info('请进入首页、创作台或画布使用素材');
+              })}
             />
           </SidePanelMotion>
         )}

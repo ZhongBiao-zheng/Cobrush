@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, LayoutGroup, motion, useIsPresent } from 'motion/react';
+import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import { deleteRecipe, listRecipes, updateRecipe, type CanvasRecipe, type RecipeParamSpec } from '@/api/recipes';
 import { deleteTemplate, duplicateTemplate, listTemplates, renameTemplate, templateCoverUrl, type CanvasTemplate } from '@/api/templates';
 import { restoreTrash } from '@/api/trash';
@@ -450,49 +450,47 @@ export function TemplatesPanel({
               )}
             </div>
 
-            <LayoutGroup>
-              <section aria-label="我的">
-                <h3 className="mb-2 text-xs font-medium text-muted-foreground">我的模板</h3>
-                {visibleItems.length > 0 && (
-                  <div className={cn(viewMode === 'list' ? 'space-y-1.5' : `relative grid gap-3 ${gridClass}`)}>
-                    <AnimatePresence initial={false} mode="popLayout">
-                      {visibleItems.map(item => (
-                        <motion.div
-                          key={item.id}
-                          layout={animated && !reduced ? 'position' : false}
-                          initial={animated ? 'hidden' : false}
-                          animate="shown"
-                          exit={animated ? 'hidden' : undefined}
-                          transition={cardTransition}
-                        >
-                          <TemplateCard
-                            item={item}
-                            busy={busy}
-                            reduced={reduced}
-                            listMode={viewMode === 'list'}
-                            onOpen={() => openDetail({ kind: 'template', item })}
-                            onAdd={onAdd && (() => void action(() => onAdd(item.id)))}
-                            onEdit={() => setEditing(item)}
-                            onDuplicate={() => void action(async () => {
-                              await duplicateTemplate(item.id);
-                              setReload(value => value + 1);
-                            })}
-                            onDelete={() => void action(() => remove(item.id))}
-                          />
-                        </motion.div>
-                      ))}
-                    </AnimatePresence>
-                  </div>
-                )}
-                {visibleItems.length === 0 && (
-                  <div className="space-y-1 py-6 text-center">
-                    <p className="text-sm">{q ? '没有匹配的模板' : '还没有模板'}</p>
-                    {!q && <p className="text-xs text-muted-foreground">在画布里选中一个组，点「存为模板」</p>}
-                  </div>
-                )}
-              </section>
+            <section aria-label="我的">
+              <h3 className="mb-2 text-xs font-medium text-muted-foreground">我的模板</h3>
+              {visibleItems.length > 0 && (
+                <div className={cn(viewMode === 'list' ? 'space-y-1.5' : `grid gap-3 ${gridClass}`)}>
+                  <AnimatePresence initial={false}>
+                    {visibleItems.map(item => (
+                      <motion.div
+                        key={item.id}
+                        initial={animated ? 'hidden' : false}
+                        animate="shown"
+                        exit={animated ? 'hidden' : undefined}
+                        transition={cardTransition}
+                      >
+                        <TemplateCard
+                          item={item}
+                          busy={busy}
+                          reduced={reduced}
+                          listMode={viewMode === 'list'}
+                          onOpen={() => openDetail({ kind: 'template', item })}
+                          onAdd={onAdd && (() => void action(() => onAdd(item.id)))}
+                          onEdit={() => setEditing(item)}
+                          onDuplicate={() => void action(async () => {
+                            await duplicateTemplate(item.id);
+                            setReload(value => value + 1);
+                          })}
+                          onDelete={() => void action(() => remove(item.id))}
+                        />
+                      </motion.div>
+                    ))}
+                  </AnimatePresence>
+                </div>
+              )}
+              {visibleItems.length === 0 && (
+                <div className="space-y-1 py-6 text-center">
+                  <p className="text-sm">{q ? '没有匹配的模板' : '还没有模板'}</p>
+                  {!q && <p className="text-xs text-muted-foreground">在画布里选中一个组，点「存为模板」</p>}
+                </div>
+              )}
+            </section>
 
-              <motion.section aria-label="参数化配方" layout={animated && !reduced ? 'position' : false} transition={cardTransition}>
+            <section aria-label="参数化配方">
                 <h3 className="mb-2 text-xs font-medium text-muted-foreground">参数化配方</h3>
                 {visibleRecipes.length > 0 ? (
                   <div className={cn(viewMode === 'list' ? 'space-y-1.5' : `grid gap-3 ${gridClass}`)}>
@@ -577,13 +575,12 @@ export function TemplatesPanel({
                 ) : (
                   <p className="py-3 text-center text-xs text-muted-foreground">在画布选中节点，右键「捕获为配方」</p>
                 )}
-              </motion.section>
+            </section>
 
-              <motion.section aria-label="团队共享" layout={animated && !reduced ? 'position' : false} transition={cardTransition}>
-                <h3 className="mb-2 text-xs font-medium text-muted-foreground">团队共享</h3>
-                <p className="py-3 text-center text-xs text-muted-foreground">还没有模板</p>
-              </motion.section>
-            </LayoutGroup>
+            <section aria-label="团队共享">
+              <h3 className="mb-2 text-xs font-medium text-muted-foreground">团队共享</h3>
+              <p className="py-3 text-center text-xs text-muted-foreground">还没有模板</p>
+            </section>
           </motion.div>
         )}
       </AnimatePresence>
