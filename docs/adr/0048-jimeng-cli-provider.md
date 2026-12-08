@@ -17,4 +17,4 @@ status: accepted
 
 ## 字段核对（2026-12-02，CLI 1.5.1）
 
-回执字段按本机 `dreamina-canvas schema` 核对后定稿，集中在 `lib/jimeng_cli_contract.py`；能力表 `data/jimeng_model_caps.json` 按 `model ls`（无需登录）的真实目录生成，分辨率大小写与比例因模型而异（如 Wan / HappyHorse / 影灵用 `720P`，Seedance 用 `720p`）。模型目录因账号而异，表里查不到的模型用保守默认，参数不合法时在报价阶段被拒，不会扣费。全能参考（m2v）各类型参考上限与必需类型记在 `m2v_refs` / `m2v_requires`（2026-12-08 起支持视频、音频参考，上传时带 `--type`）。
+回执字段按本机 `dreamina-canvas schema` 核对后定稿，集中在 `lib/jimeng_cli_contract.py`；能力表 `data/jimeng_model_caps.json` 按 `model ls`（无需登录）的真实目录生成，分辨率大小写与比例因模型而异（如 Wan / HappyHorse / 影灵用 `720P`，Seedance 用 `720p`）。模型目录因账号而异，表里查不到的模型用保守默认，参数不合法时在报价阶段被拒，不会扣费。全能参考（m2v）各类型参考上限与必需类型记在 `m2v_refs` / `m2v_requires`（2026-12-08 起支持视频、音频参考，上传时带 `--type`）。没有 t2v 模式的模型记 `t2v: false`，`max_frames` 取 `first_last_frame` 模式的参考上限（HappyHorse、Seedance 1.0 Fast 只收首帧）。

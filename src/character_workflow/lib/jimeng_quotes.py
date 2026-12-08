@@ -150,6 +150,8 @@ def _plan(alias, model, kind, prompt, params, refs):
     if kind == "image":
         mode = "i2i" if refs else "t2i"
     elif not refs:
+        if caps.get("t2v") is False:  # model ls 没有 t2v 模式（如 Vidu Q4）
+            raise ValueError("当前即梦模型需要参考图")
         mode = "t2v"
     elif params.frame_mode in ("first", "last", "firstlast"):
         if media != {"image"}:

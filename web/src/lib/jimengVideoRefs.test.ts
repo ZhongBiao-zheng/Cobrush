@@ -15,6 +15,7 @@ describe('即梦 CLI 视频参考', () => {
     expect(wan.durations.at(-1)).toBe(45);
     const horse = videoControlCaps('happyhorse_1.1', 'jimeng_cli');
     expect([horse.supportsReferenceVideo, horse.supportsReferenceAudio, horse.maxRefImages]).toEqual([false, false, 9]);
+    expect(horse.maxFrames).toBe(1); // model ls 的首尾帧模式只收首帧
   });
 
   it('能力表没有的模型不开放视频、音频参考', () => {

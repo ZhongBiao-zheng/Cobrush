@@ -549,7 +549,7 @@
       ],
       "min_duration": 5,
       "max_duration": 10,
-      "max_frames": 2,
+      "max_frames": 1,
       "multimodal": false,
       "vip_resolutions": [
         "1080p"
@@ -573,6 +573,7 @@
       "max_duration": 16,
       "max_frames": 1,
       "multimodal": true,
+      "t2v": false,
       "m2v_refs": {
         "image": 12,
         "audio": 3,
@@ -662,7 +663,7 @@
       ],
       "min_duration": 4,
       "max_duration": 15,
-      "max_frames": 2,
+      "max_frames": 1,
       "multimodal": true,
       "m2v_refs": {
         "image": 9,
@@ -694,7 +695,7 @@
       ],
       "min_duration": 4,
       "max_duration": 15,
-      "max_frames": 2,
+      "max_frames": 1,
       "multimodal": true,
       "m2v_refs": {
         "image": 9,

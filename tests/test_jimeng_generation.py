@@ -134,6 +134,21 @@ def test_video_and_audio_references(fake, supplier):
     assert job_runner.run_job(create_job(request, quote).job_id).status == "done"
 
 
+@pytest.mark.parametrize("params,message", [
+    ({}, "需要参考图"),  # 没有 t2v 模式（Vidu Q4）
+    ({"frame_mode": "firstlast", "images": 2}, "需要首帧或首尾帧"),  # 首尾帧只收首帧（HappyHorse）
+])
+def test_mode_limits_from_model_ls(fake, supplier, monkeypatch, params, message):
+    from character_workflow.lib import jimeng_model_caps
+    row = {**jimeng_model_caps.TABLE["video"]["即梦 Seedance 2.5"], "t2v": False, "max_frames": 1}
+    monkeypatch.setitem(jimeng_model_caps.TABLE["video"], "即梦 Seedance 2.5", row)
+    fake(**scenario("video"))
+    images = [media_file(f"f{i}.png", base64.b64decode(PNG)) for i in range(params.pop("images", 0))]
+    with pytest.raises(HTTPException, match=message):
+        routes.quote_jimeng(body("video", reference_images=images, **params))
+    assert not (data_root.config_dir() / "jimeng-cli.json").exists()  # 没发任何 CLI 命令
+
+
 @pytest.mark.parametrize("kind,params,message", [
     ("image", {"reference_videos": ["v"]}, "图片生成仅支持图片参考"),
     ("video", {"reference_videos": ["v"], "frame_mode": "first"}, "首尾帧只能用图片"),
