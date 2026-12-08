@@ -30,6 +30,8 @@ _MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*(?::[A-Za-z0-9._-]+)?")
 
 
 def _direct_preset(key: KeySpec) -> str | None:
+    if key.provider == "workbuddy" and key.auth_mode == "key" and key.access_key:
+        return "workbuddy"
     if not key.base_url:
         return key.provider if key.provider in {*_DIRECT_DOMAINS, "chatgpt"} else None
     try:

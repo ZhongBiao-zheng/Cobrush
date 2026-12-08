@@ -54,6 +54,7 @@ Provider = Literal[
     "jimeng_cli",
     "pippit_cli",
     "agy_cli",
+    "workbuddy",
     "openai",
     "midjourney",
     "nano_banana",
@@ -155,6 +156,13 @@ def usable_models(models: list[ModelSpec]) -> list[ModelSpec]:
 
 
 class KeySpec(BaseModel):
+    auth_mode: Literal["key", "account"] | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @field_validator("auth_mode", mode="before")
+    @classmethod
+    def _known_auth_mode(cls, value):
+        return value if value in ("key", "account") else None
+
     cli_edition: Literal["cn", "intl"] | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("cli_edition", mode="before")
@@ -276,6 +284,10 @@ class DuplicateAliasError(Exception):
     ...
 
 
+class DuplicateWorkBuddyError(ValueError):
+    pass
+
+
 class DuplicateJimengCliError(ValueError):
     pass
 
@@ -382,6 +394,8 @@ def read_keys_db() -> KeysDB:
 
 # ADR-0050: providers unknown to older releases must stay out of keys.json.
 SIDE_RECORDS = {
+    ("workbuddy", "key"): "workbuddy-key-provider.json",
+    ("workbuddy", "account"): "workbuddy-account-provider.json",
     ("agy_cli", None): "agy-cli-provider.json",
     ("pippit_cli", None): "pippit-cli-provider.json",
     ("jimeng_cli", None): "jimeng-cli-provider.json",
@@ -390,6 +404,8 @@ SIDE_RECORDS = {
 
 
 def _side_key(spec: KeySpec):
+    if spec.provider == "workbuddy":
+        return spec.provider, spec.auth_mode or "key"
     return spec.provider, "intl" if spec.provider == "jimeng_cli" and spec.cli_edition == "intl" else None
 
 
@@ -405,14 +421,14 @@ def _read_side_record(path: Path):
     except FileNotFoundError:
         return None
     except (OSError, ValueError):
-        logging.getLogger(__name__).warning("CLI 供应商记录无法读取，已忽略：%s", path.name)
+        logging.getLogger(__name__).warning("旁路供应商记录无法读取，已忽略：%s", path.name)
         return None
     holder = {"keys": [raw.get("provider") if isinstance(raw, dict) else None]}
     _migrate_legacy_providers(holder)
     try:
         spec = KeySpec.model_validate(holder["keys"][0])
     except (IndexError, ValidationError):
-        logging.getLogger(__name__).warning("CLI 供应商记录无法识别，已忽略：%s", path.name)
+        logging.getLogger(__name__).warning("旁路供应商记录无法识别，已忽略：%s", path.name)
         return None
     index = raw.get("index")
     return (index if type(index) is int and index >= 0 else float("inf")), spec
@@ -535,6 +551,8 @@ def write_keys_db(db: KeysDB) -> None:
         if key not in SIDE_RECORDS:
             ordinary.append(spec)
         elif key in side:
+            if spec.provider == "workbuddy":
+                raise DuplicateWorkBuddyError("本机已添加此 WorkBuddy 连接")
             message = "本机已添加即梦 CLI" if spec.provider == "jimeng_cli" else "本机已添加此 CLI"
             raise DuplicateJimengCliError("本机已添加 Dreamina 海外 CLI" if key[1] == "intl" else message)
         else:
@@ -547,7 +565,10 @@ def write_keys_db(db: KeysDB) -> None:
             record = side[key]
             if existing and existing[0] == record["index"] and existing[1].model_dump() == record["provider"]:
                 continue
-            atomic_write_json(record_path, record)
+            if key[0] == "workbuddy":
+                _write_private_json(record_path, record)
+            else:
+                atomic_write_json(record_path, record)
         else:
             record_path.unlink(missing_ok=True)
     stored = db.model_copy(update={"keys": ordinary})
@@ -564,8 +585,19 @@ def write_keys_db(db: KeysDB) -> None:
             models = [m for m in models if m["id"] == "gpt-image-2"]
             row["modalities"] = ["image"]
         row["models"] = models
+    _write_private_json(path, payload)
+    try:
+        _recovered_marker().unlink(missing_ok=True)
+    except OSError:
+        logging.getLogger(__name__).warning("供应商配置已保存，旧恢复提示暂时无法清理")
+    # 引用集合只在这里变：每次写完顺手清掉没人引用、过了宽限期的图标文件（调用方已持 keys_lock）。
+    from character_workflow.lib import provider_icons
+    provider_icons.prune(provider_icons.referenced_shas([k.icon for k in db.keys]))
+
+
+def _write_private_json(path: Path, payload: dict) -> None:
     # mkstemp 创建时即为 0600，原子替换让不持锁的模型目录读取也只看到完整配置。
-    fd, temporary = tempfile.mkstemp(prefix="keys.", suffix=".tmp", dir=path.parent)
+    fd, temporary = tempfile.mkstemp(prefix=f"{path.stem}.", suffix=".tmp", dir=path.parent)
     tmp = Path(temporary)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
@@ -584,13 +616,6 @@ def write_keys_db(db: KeysDB) -> None:
             _replace_with_retry(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
-    try:
-        _recovered_marker().unlink(missing_ok=True)
-    except OSError:
-        logging.getLogger(__name__).warning("供应商配置已保存，旧恢复提示暂时无法清理")
-    # 引用集合只在这里变：每次写完顺手清掉没人引用、过了宽限期的图标文件（调用方已持 keys_lock）。
-    from character_workflow.lib import provider_icons
-    provider_icons.prune(provider_icons.referenced_shas([k.icon for k in db.keys]))
 
 
 def _restrict_permissions(path: Path) -> None:
@@ -657,11 +682,15 @@ def add_key(spec: KeySpec) -> None:
         write_keys_db(db)
 
 
-def patch_key(alias: str, patch: dict) -> None:
+def patch_key(alias: str, patch: dict, *, expected_key: KeySpec | None = None) -> None:
     with keys_lock():
         db = read_keys_db()
         for i, k in enumerate(db.keys):
             if k.alias == alias:
+                if expected_key is not None and (k.provider, k.auth_mode, k.access_key, k.created_at) != (
+                    expected_key.provider, expected_key.auth_mode, expected_key.access_key, expected_key.created_at
+                ):
+                    raise NoSuchAliasError(alias)
                 values = k.model_dump()
                 if k.provider == "chatgpt":
                     values["models"] = [m for m in values["models"] if m["id"] == "gpt-image-2"]
@@ -756,7 +785,7 @@ def keys_for_api(db: KeysDB | None = None) -> list[dict]:
                 row["agent_unverified"] = True  # 只在不进 Agent 时出现：表单据此提示，判据只在 detect 一处
             if generation_pricing.has_no_synced_price(k, spec):
                 row["unpriced"] = True  # 只在未定价时出现：供应商页据此显示「单价」框
-        d["access_key"] = _mask(d.get("access_key"))
+        d["access_key"] = ("••••••••" if k.access_key else "") if k.provider == "workbuddy" else _mask(k.access_key)
         d["secret_key"] = None
         d["is_default"] = (k.alias == db.default_alias)
         out.append(d)

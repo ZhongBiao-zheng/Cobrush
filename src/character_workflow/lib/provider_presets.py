@@ -11,5 +11,5 @@ PRESET_LABELS = {
     "openrouter": "OpenRouter", "tokendance": "TokenDance", "evolink": "EvoLink",
     "comfyui": "ComfyUI", "openai": "OpenAI", "chatgpt": "ChatGPT", "atelier": "团队网关",
     "anthropic": "Anthropic", "gemini": "Gemini", "deepseek": "DeepSeek", "kimi": "Kimi",
-    "zhipu": "智谱", "qwen": "通义", "siliconflow": "硅基流动", "custom": "自定义",
+    "workbuddy": "WorkBuddy", "zhipu": "智谱", "qwen": "通义", "siliconflow": "硅基流动", "custom": "自定义",
 }

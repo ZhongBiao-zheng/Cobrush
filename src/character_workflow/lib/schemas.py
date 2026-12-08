@@ -200,6 +200,7 @@ class JobParams(BaseModel):
     custom_size: str | None = Field(default=None, max_length=40)
     pippit_options: dict[str, str | int] | None = Field(default=None, exclude_if=lambda v: v is None)
     agy_effort: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    workbuddy_usage: dict[str, int] | None = Field(default=None, exclude_if=lambda value: value is None)
     agy_usage: dict[str, int] | None = Field(default=None, exclude_if=lambda v: v is None)
     web_thread_link: str | None = Field(default=None, exclude_if=lambda v: v is None)
     loras: list[dict[str, Any]] | None = None

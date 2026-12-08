@@ -52,6 +52,8 @@ def text_callable(provider: str, protocol: str | None) -> bool:
     """文本模型能不能调用的唯一判据（前端读 `text_unsupported`，不另抄一份）。
 
     协议未标注时只认已知会讲 OpenAI 格式的供应商；明确标注了已实现协议的，任何供应商都可以。"""
+    if provider == "workbuddy":
+        return protocol == "workbuddy-chat"
     if provider == "agy_cli":
         return protocol == "agy_cli"
     return protocol in llm_protocols.TEXT_PROTOCOLS and (
@@ -65,6 +67,8 @@ def supports_model(key: Any, model: Any) -> bool:
 
 def supports_input_modality(provider: str, protocol: str | None, modality: str) -> bool:
     """Whether this caller has a wire format for one declared model input."""
+    if provider == "workbuddy":
+        return modality in {"text", "image"}
     if provider == "agy_cli":
         return modality == "text"
     if protocol in (llm_protocols.ANTHROPIC_MESSAGES, llm_protocols.GEMINI_GENERATE_CONTENT):
@@ -336,6 +340,10 @@ def generate(
         raise OpenAITextError(f"alias not found: {alias}")
     if not key.enabled:
         raise OpenAITextError("供应商已停用")
+    if key.provider == "workbuddy":
+        from .. import workbuddy
+
+        return workbuddy.generate(key=key, prompt=prompt, model=model, n=n, params=params, timeout=timeout, **_kwargs)
     spec = next((item for item in key.models if item.id == model), None)
     protocol = spec.protocol if spec is not None else None
     if not supports_model(key, spec):
