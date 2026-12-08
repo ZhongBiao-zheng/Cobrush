@@ -65,7 +65,7 @@ it('添加弹窗按渠道页签筛选，点击其他中转打开表单，无包�
   render(<KeysPage embedded />);
   await screen.findByText('还没有配置供应商');
   const catalog = await openCatalog();
-  expect(within(catalog).getAllByRole('tab').map(tab => tab.textContent)).toEqual(['全部', '官方', '中转', '本机', '订阅', '团队网关']);
+  expect(within(catalog).getAllByRole('tab').map(tab => tab.textContent)).toEqual(['全部', '官方', '中转', '本机', '订阅', '团队网关', '网页账号']);
   const tuziBtn = within(catalog).getByRole('button', { name: /Tuzi/ });
   expect(tuziBtn).not.toHaveClass('bg-card');
   expect(within(catalog).getByRole('button', { name: /OpenAI-HK/ })).toBeInTheDocument();
