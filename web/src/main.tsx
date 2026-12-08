@@ -1,4 +1,4 @@
-// 必须第一个导入：远程访问的非安全上下文里补 crypto.randomUUID（ADR-0050）。
+// 必须第一个导入：远程访问的非安全上下文里补 crypto.randomUUID（ADR-0051）。
 import './lib/secureContext';
 import { StrictMode } from 'react';
 import { MotionConfig } from 'motion/react';

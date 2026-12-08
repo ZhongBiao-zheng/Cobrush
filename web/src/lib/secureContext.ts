@@ -1,5 +1,5 @@
 /**
- * 经 Tailscale 远程访问（http://100.x / http://*.ts.net，ADR-0050）打开时页面不是安全上下文，
+ * 经 Tailscale 远程访问（http://100.x / http://*.ts.net，ADR-0051）打开时页面不是安全上下文，
  * 浏览器不提供 crypto.randomUUID。由 main.tsx 第一个导入，先于任何模块求值。
  * getRandomValues 在非安全上下文里也可用，按 RFC 4122 v4 生成。
  */

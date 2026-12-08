@@ -1,5 +1,5 @@
 /**
- * SHA-256 十六进制摘要。crypto.subtle 只在安全上下文里有；经 Tailscale 远程访问（http，ADR-0050）
+ * SHA-256 十六进制摘要。crypto.subtle 只在安全上下文里有；经 Tailscale 远程访问（http，ADR-0051）
  * 打开时退到下面的纯 JS 实现（FIPS 180-4），结果与 subtle 一致。
  */
 export async function sha256Hex(data: ArrayBuffer | Uint8Array<ArrayBuffer>): Promise<string> {

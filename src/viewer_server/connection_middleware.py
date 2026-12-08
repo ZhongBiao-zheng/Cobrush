@@ -75,7 +75,7 @@ class ConnectionMiddleware:
             state["connection_base_url"] = f"http://{authority}"
             origin = _header(scope, b"origin")
             site = _header(scope, b"sec-fetch-site")
-            # Tailscale 远程访问是 http，非安全上下文里浏览器不发 Fetch Metadata（ADR-0050）：
+            # Tailscale 远程访问是 http，非安全上下文里浏览器不发 Fetch Metadata（ADR-0051）：
             # 缺这个头按同源处理；Origin 校验、Host 白名单与 SameSite=Strict cookie 照旧。
             same_origin = site == "same-origin" or (site is None and _tailnet(scope))
             authorization = _header(scope, b"authorization")

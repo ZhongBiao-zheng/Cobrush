@@ -1,6 +1,6 @@
 import { requestJson } from './http';
 
-/** Tailscale 远程访问（ADR-0050）：url 只在监听器运行时给出，error 是开着但没能监听的原因。 */
+/** Tailscale 远程访问（ADR-0051）：url 只在监听器运行时给出，error 是开着但没能监听的原因。 */
 export interface RemoteAccess {
   enabled: boolean;
   url: string | null;

@@ -313,7 +313,7 @@ async def normal_lifespan(app: FastAPI):
     # 局域网共享（ADR-0025）：默认关闭；开着的话随主服务一起起来。配置损坏时网关停在错误状态。
     await asyncio.to_thread(gateway_server.apply_saved)
     await asyncio.to_thread(start_collab)
-    # Tailscale 远程访问（ADR-0050）：默认关闭；开着的话在本事件循环里加一个只绑 tailnet 地址的监听器。
+    # Tailscale 远程访问（ADR-0051）：默认关闭；开着的话在本事件循环里加一个只绑 tailnet 地址的监听器。
     await app.state.tailnet.apply()
     tailnet_task = asyncio.create_task(app.state.tailnet.supervise())
     heartbeat_task = asyncio.create_task(_record_host_lifecycle(app))

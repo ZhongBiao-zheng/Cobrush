@@ -391,7 +391,7 @@ LOCAL_MANAGEMENT = frozenset({
     "/api/gateway/keys/{key_id}/token",
     "/api/gateway/keys/{key_id}/revoke", "/api/usage", "/api/usage/tasks", "/api/usage/key-last-used",
     "/api/gateway/check",
-    # Tailscale 远程访问：开关让本机对 tailnet 开端口（ADR-0050）。
+    # Tailscale 远程访问：开关让本机对 tailnet 开端口（ADR-0051）。
     "/api/remote-access",
     "/api/gateway/providers/{alias}/sync", "/api/gateway/options",
     "/api/gateway/tasks", "/api/gateway/tasks/{task_id}/outputs/{index}",

@@ -1,4 +1,4 @@
-"""Tailscale 远程访问：本人其他设备经 tailnet 打开完整工坊（ADR-0050）。
+"""Tailscale 远程访问：本人其他设备经 tailnet 打开完整工坊（ADR-0051）。
 
 默认关闭。打开后在主服务的事件循环里加一个只绑本机 Tailscale 地址的监听器，端口与主服务相同，
 跑同一个 app；回环监听不变，局域网与公网都连不上。Host / Origin / Fetch Metadata / 会话校验

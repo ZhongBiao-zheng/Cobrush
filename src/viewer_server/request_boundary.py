@@ -61,7 +61,7 @@ _TS_NET_HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+ts\.net")
 
 
 def _tailnet(scope: Scope) -> bool:
-    """Tailscale 远程访问监听器上的连接：服务端与对端地址都在 tailnet 里（ADR-0050）。"""
+    """Tailscale 远程访问监听器上的连接：服务端与对端地址都在 tailnet 里（ADR-0051）。"""
     server, client = scope.get("server"), scope.get("client")
     return bool(server and client and is_tailnet_ip(server[0]) and is_tailnet_ip(client[0]))
 

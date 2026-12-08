@@ -243,7 +243,7 @@ def test_localhost_document_navigation_redirects_to_loopback_address(client):
     assert fetch.status_code == 421
 
 
-# Tailscale 远程访问（ADR-0050）：监听器只绑 tailnet 地址，边界把它当本机地址，但 Host / Origin /
+# Tailscale 远程访问（ADR-0051）：监听器只绑 tailnet 地址，边界把它当本机地址，但 Host / Origin /
 # Fetch Metadata 校验照旧。
 TAILNET_HOST = "100.101.102.103:5174"
 TAILNET_ORIGIN = f"http://{TAILNET_HOST}"
