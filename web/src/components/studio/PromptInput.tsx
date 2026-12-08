@@ -171,11 +171,19 @@ const STACK_LAYERS = [
   { x: 4, y: 0, angle: 3 },
   { x: 8, y: 0, angle: 8 },
 ] as const;
-// hover 堆叠时：首图上浮微放大，后面叠层也微微向外张开一点。
-const STACK_HOVER_LAYERS = [
-  { x: 0, y: -5, angle: -4 },
-  { x: 10, y: -2, angle: 7 },
-  { x: 18, y: 0, angle: 14 },
+// hover 堆叠时统一水平基线（y = -4px）+ 偏下枢轴（50% 85%），首图左倾、后图右倾展开约 35%–42%，
+// 容器保持 62px 不推右侧输入文字；仅点击原地展开时再平滑让位。
+const STACK_HOVER_LAYERS_1 = [
+  { x: 0, y: -4, angle: -6 },
+] as const;
+const STACK_HOVER_LAYERS_2 = [
+  { x: 0, y: -4, angle: -8 },
+  { x: 15, y: -4, angle: 8 },
+] as const;
+const STACK_HOVER_LAYERS_3 = [
+  { x: 0, y: -4, angle: -8 },
+  { x: 15, y: -4, angle: 3 },
+  { x: 30, y: -4, angle: 9 },
 ] as const;
 // hover 单张时微放大（与图片卡片统一 1.02）+ 微上抬
 const REF_HOVER_SCALE = 1.02;
@@ -1249,11 +1257,16 @@ export function PromptInput({
             ? cardsWidth + (stackCanAdd ? INLINE_REF_GAP + ADD_BTN_SIZE : 0)
             : REF_W + 14;
           const visibleStackLayers = Math.min(displayRefs.length, STACK_LAYERS.length);
-          const stackHoverAddX = visibleStackLayers <= 1
-            ? REF_W - 6
+          const hoverStackLayers = visibleStackLayers <= 1
+            ? STACK_HOVER_LAYERS_1
             : visibleStackLayers === 2
-              ? STACK_HOVER_LAYERS[1].x + REF_W - 10
-              : STACK_HOVER_LAYERS[2].x + REF_W - 14;
+              ? STACK_HOVER_LAYERS_2
+              : STACK_HOVER_LAYERS_3;
+          const stackHoverAddX = visibleStackLayers <= 1
+            ? 40
+            : visibleStackLayers === 2
+              ? 60
+              : 76;
           const addX = inlineExpanded
             ? cardsWidth + INLINE_REF_GAP
             : stackHovered
@@ -1271,7 +1284,7 @@ export function PromptInput({
             ref={refPanelRef}
             data-testid="reference-images-panel"
             data-inline-expanded={inlineExpanded ? 'true' : undefined}
-            className={`shrink-0 relative h-[60px] overflow-visible origin-left transition-[width,transform,translate,scale,outline-color] duration-300 ease-out ${collapsed ? 'scale-80' : 'translate-y-4'} rounded-lg outline-2 outline-offset-4 ${flashArea === 'references' ? 'outline-primary' : 'outline-transparent'}`}
+            className={`relative z-10 shrink-0 h-[60px] overflow-visible origin-left transition-[width,transform,translate,scale,outline-color] duration-300 ease-out ${collapsed ? 'scale-80' : 'translate-y-4'} rounded-lg outline-2 outline-offset-4 ${flashArea === 'references' ? 'outline-primary' : 'outline-transparent'}`}
             style={{ width: panelWidth }}
             onMouseEnter={() => { if (!collapsed && displayRefs.length > 0) setRefPanelHovered(true); }}
             onMouseLeave={() => { setRefPanelHovered(false); setRefHovered(null); }}
@@ -1312,7 +1325,7 @@ export function PromptInput({
                   {visibleRefs.map((item, slot) => {
                     const leaving = item.live === null;
                     const cardHovered = inlineExpanded && !leaving && refHovered !== null && refHovered === item.live;
-                    const stackLayer = stackHovered ? STACK_HOVER_LAYERS[slot] : STACK_LAYERS[slot];
+                    const stackLayer = stackHovered ? hoverStackLayers[slot] : STACK_LAYERS[slot];
                     const x = inlineExpanded ? slot * (REF_W + INLINE_REF_GAP) : stackLayer.x;
                     const y = inlineExpanded
                       ? (cardHovered ? REF_HOVER_LIFT : 0)
@@ -1347,6 +1360,7 @@ export function PromptInput({
                           width: REF_W,
                           height: REF_H,
                           zIndex,
+                          transformOrigin: '50% 85%',
                           transform: `translateX(${x}px) translateY(calc(-50% + ${y}px)) rotate(${angle}deg) scale(${scale})`,
                         }}
                       >

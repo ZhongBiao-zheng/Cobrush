@@ -691,12 +691,19 @@ describe('参考素材堆叠与顶部抽屉', () => {
     const restingAddTransform = addWrapper.style.transform;
     const restingSecondTransform = screen.getAllByTestId('reference-stack-item')[1].style.transform;
 
-    // 悬停：首图微上抬、后层叠卡微微向外张开、+ 向右平滑移动、顶部浮出预览且不出现 ×
+    // 悬停：首图左倾、后层右倾沿统一水平基线（-4px）以偏下枢轴张开，+ 右移至最顶层且容器保持 62px 不推右侧文字
     const stack = screen.getByTestId('reference-drawer-expand');
+    const panel = screen.getByTestId('reference-images-panel');
+    expect(panel.style.width).toBe('62px');
     fireEvent.mouseEnter(stack);
+    expect(panel.style.width).toBe('62px');
     expect(screen.getByTestId('reference-hover-preview').style.translate).toBe('16px -100%');
-    expect(screen.getAllByTestId('reference-stack-item')[0].style.transform).toContain('scale(1.02)');
-    expect(screen.getAllByTestId('reference-stack-item')[1].style.transform).not.toBe(restingSecondTransform);
+    const hoveredItems = screen.getAllByTestId('reference-stack-item');
+    expect(hoveredItems[0].style.transformOrigin).toBe('50% 85%');
+    expect(hoveredItems[0].style.transform).toContain('translateY(calc(-50% + -4px)) rotate(-8deg) scale(1.02)');
+    expect(hoveredItems[1].style.transform).toContain('translateX(15px) translateY(calc(-50% + -4px)) rotate(3deg)');
+    expect(hoveredItems[2].style.transform).toContain('translateX(30px) translateY(calc(-50% + -4px)) rotate(9deg)');
+    expect(hoveredItems[1].style.transform).not.toBe(restingSecondTransform);
     expect(addWrapper.style.transform).not.toBe(restingAddTransform);
     expect(screen.queryByRole('button', { name: /移除参考素材/ })).toBeNull();
 
