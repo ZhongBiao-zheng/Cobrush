@@ -2,8 +2,7 @@ import { keyName } from '@/lib/providerLabels';
 import { WorkflowParameters } from '@/components/studio/WorkflowParameters';
 import { useVipResolutionFallback } from '@/lib/jimengVip';
 import type { WorkflowInput } from '@/api/keys';
-import { ProviderBrandIcon } from '@/components/ProviderBrandIcon';
-import { ModelBrandIcon } from '@/components/ModelBrandIcon';
+import { ModelLogo, ProviderBrandIcon } from '@/components/ProviderBrandIcon';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { HelpIcon, ImagesIcon, ParamsIcon, WorkflowIcon } from '@/components/ui/icons';
 
@@ -112,7 +111,7 @@ export function CanvasModelPicker({ choices, alias, model, onSelect, params = {}
         onPointerEnter={() => void prefetchModelPickerMetrics(models, pickerParams)}
         onFocus={() => void prefetchModelPickerMetrics(models, pickerParams)}
         onClick={() => setOpen(open === 'model' ? null : 'model')} className={buttonClass}>
-        {selected?.model.id.startsWith('comfyui-') ? <WorkflowIcon size="sm" aria-hidden /> : <ModelBrandIcon brand={modelBrand(selected?.model.id ?? '')} size="sm" />}
+        {selected?.model.id.startsWith('comfyui-') ? <WorkflowIcon size="sm" aria-hidden /> : <ModelLogo brand={modelBrand(selected?.model.id ?? '')} provider={selected?.key} size="sm" />}
         <span className="truncate">{selected ? modelPickerName(selected.model, (selected.key.models ?? []).map(item => item.id)) : '选择模型'}</span>
       </Button>
       <ToolbarPopover open={open === 'model'} onClose={() => setOpen(null)} anchorRef={modelRef}

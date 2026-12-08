@@ -1,5 +1,5 @@
-import type { ReactNode } from 'react';
-import { ModelBrandIcon } from '@/components/ModelBrandIcon';
+import type { ComponentProps, ReactNode } from 'react';
+import { ModelLogo } from '@/components/ProviderBrandIcon';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Collapse } from '@/components/ui/collapse';
@@ -8,8 +8,9 @@ import { cn } from '@/lib/utils';
 import type { FamilyView } from './modelSections';
 
 /** 家族行：品牌图标、家族名、「已启用 N / M」（按系列计），没有开关；展开后是它的系列行。 */
-export function ModelFamilyRow({ family, expanded, onExpand, batch, selected, selectDisabled, onSelect, children }: {
+export function ModelFamilyRow({ family, provider, expanded, onExpand, batch, selected, selectDisabled, onSelect, children }: {
   family: FamilyView;
+  provider: ComponentProps<typeof ModelLogo>['provider'];
   expanded: boolean;
   onExpand: (open: boolean) => void;
   batch: boolean;
@@ -29,7 +30,7 @@ export function ModelFamilyRow({ family, expanded, onExpand, batch, selected, se
         <ChevronRightIcon size="sm" className={cn('transition-transform duration-150', expanded && 'rotate-90')} />
       </Button>
       <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary/50">
-        <ModelBrandIcon brand={brand} size="md" />
+        <ModelLogo brand={brand} provider={provider} size="md" />
       </span>
       <div className="flex min-w-0 flex-1 cursor-pointer flex-wrap items-baseline gap-x-2" onClick={() => onExpand(!expanded)}>
         <span className="min-w-0 max-w-full truncate text-sm font-medium text-foreground">{name}</span>

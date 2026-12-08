@@ -1,8 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { CheckIcon, ChevronDownIcon, ModelIcon } from '@/components/ui/icons';
-import { ModelBrandIcon } from '@/components/ModelBrandIcon';
-import { ProviderBrandIcon } from '@/components/ProviderBrandIcon';
+import { ModelLogo, ProviderBrandIcon } from '@/components/ProviderBrandIcon';
 import { ToolbarPopover } from '@/components/studio/ToolbarPopover';
 import { modelBrand } from '@/lib/modelCatalog';
 import { keyName, providerLabel } from '@/lib/providerLabels';
@@ -154,7 +153,7 @@ export function CanvasAgentPreferencePicker({ models, mode, auto, preferred, tri
                       )}
                     >
                       <span className={checked ? 'text-foreground' : 'text-muted-foreground'}>
-                        <ModelBrandIcon brand={modelBrand(item.model)} size="md" />
+                        <ModelLogo brand={modelBrand(item.model)} provider={item.alias ? { provider: item.provider ?? undefined, alias: item.alias } : null} size="md" />
                       </span>
                       <Hint label={item.model}><span className="min-w-0 flex-1 truncate text-sm font-medium">{item.name}</span></Hint>
                       {checked && <CheckIcon size="sm" className="shrink-0 text-primary" />}

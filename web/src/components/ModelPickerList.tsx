@@ -7,7 +7,7 @@ import { modelBrand, modelCatalog, sortModels } from '@/lib/modelCatalog';
 import { modelPickerName } from '@/lib/modelVariants';
 import { useModelPickerMetrics, type ModelPickerChoice } from '@/lib/useModelPickerMetrics';
 import type { JobParams } from '@/schema/jobs';
-import { ModelBrandIcon } from './ModelBrandIcon';
+import { ModelLogo } from './ProviderBrandIcon';
 import { MetaTag } from './MetaTag';
 import { formatGenerationCost } from '@/lib/generationCost';
 import { routeChannel } from '@/lib/modelRoutes';
@@ -123,7 +123,7 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
             onClick={() => { if (!vipOnly) onSelect(choice); }}
             className={cn('flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left transition-colors duration-150 hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary aria-selected:bg-secondary aria-selected:ring-1 aria-selected:ring-inset aria-selected:ring-primary/60',
               vipOnly && 'cursor-not-allowed hover:bg-transparent')}>
-            <span className={cn(selected === id ? 'text-foreground' : 'text-muted-foreground', dim)}>{local ? <WorkflowIcon size="lg" aria-hidden /> : <ModelBrandIcon brand={modelBrand(choice.model.id)} size="lg" />}</span>
+            <span className={cn(selected === id ? 'text-foreground' : 'text-muted-foreground', dim)}>{local ? <WorkflowIcon size="lg" aria-hidden /> : <ModelLogo brand={modelBrand(choice.model.id)} provider={choice.key} size="lg" />}</span>
             <span className="min-w-0 flex-1">
               <span className={cn('block truncate text-sm font-medium', dim)}>{name}</span>
               {entry && !subscription && <span className={cn('mt-1 block line-clamp-2 text-xs text-muted-foreground', dim)}>{entry.description}</span>}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { modelModality, previewModels, type KeyModel, type KeyView, type ModelModality, type RemoteModel } from '@/api/keys';
-import { ModelBrandIcon } from '@/components/ModelBrandIcon';
+import { ModelLogo } from '@/components/ProviderBrandIcon';
 import { Button } from '@/components/ui/button';
 import { Disclosure } from '@/components/ui/disclosure';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -56,7 +56,7 @@ export function ProviderModels(props: Props) {
   if (provider.provider === 'comfyui') {
     return <section aria-label="工作流" className="space-y-3"><ComfyWorkflows alias={provider.alias} /></section>;
   }
-  if (READ_ONLY_PROVIDERS.has(provider.provider)) return <ReadOnlyModels models={provider.models ?? EMPTY} subscription={provider.provider === 'workbuddy'} />;
+  if (READ_ONLY_PROVIDERS.has(provider.provider)) return <ReadOnlyModels provider={provider} models={provider.models ?? EMPTY} subscription={provider.provider === 'workbuddy'} />;
   // 还没有调用代码的预置（SPEC C2）：只存配置，不拉模型、不能启用。
   if (PROVIDER_PRESETS.find(preset => preset.id === providerPresetId(provider))?.executable === false) {
     return <section aria-label="模型">
@@ -66,13 +66,13 @@ export function ProviderModels(props: Props) {
   return <EditableModels {...props} />;
 }
 
-function ReadOnlyModels({ models, subscription }: { models: readonly KeyModel[]; subscription: boolean }) {
+function ReadOnlyModels({ provider, models, subscription }: { provider: Props['provider']; models: readonly KeyModel[]; subscription: boolean }) {
   if (!models.length) return null;
   return <section aria-label="模型">
     <ul className="rounded-lg border border-border bg-card">
       {models.map(model => <li key={model.id} className="flex items-center gap-3 border-b border-border px-4 py-3 last:border-b-0">
         <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary/50">
-          <ModelBrandIcon brand={modelBrand(model.id)} size="md" />
+          <ModelLogo brand={modelBrand(model.id)} provider={provider} size="md" />
         </span>
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{modelDisplayName(model)}</span>
         <span className="shrink-0 text-xs text-muted-foreground">{subscription ? '订阅' : TAB_LABELS[model.modality ?? 'image']}</span>
@@ -335,7 +335,7 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
     return next;
   });
 
-  const seriesRow = (view: SeriesView, familyName?: string) => <ModelSeriesRow key={view.full.key} view={view} familyName={familyName}
+  const seriesRow = (view: SeriesView, familyName?: string) => <ModelSeriesRow key={view.full.key} view={view} familyName={familyName} provider={provider}
       // 搜索只命中部分变体时直接展开，命中的那几行看得见。
       expanded={expanded.has(view.full.key) || (searching && view.series.variants.length < view.full.variants.length)}
       onExpand={open => setOpen(view.full.key, open)}
@@ -346,7 +346,7 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
     {groups.map(group => {
       if (group.kind === 'series') return seriesRow(group.view);
       const pickable = familyPickable(group.family);
-      return <ModelFamilyRow key={group.key} family={group.family} expanded={familyOpen(group)}
+      return <ModelFamilyRow key={group.key} family={group.family} provider={provider} expanded={familyOpen(group)}
         onExpand={open => setOpen(group.key, open)} batch={batch}
         selected={pickable.length > 0 && pickable.every(view => selectedSeries.has(view.full.key))}
         selectDisabled={locked || !pickable.length} onSelect={checked => selectFamily(group.family, checked)}>

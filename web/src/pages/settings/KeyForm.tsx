@@ -18,7 +18,7 @@ import { UNDO_DURATION_MS } from '@/lib/notify';
 import { parseGatewayInvite } from './lan-sharing/invite';
 import { probeKey, recordOnboardingEvent, type KeyProbeResult } from '@/api/onboarding';
 import { modelBrand, modelCatalog, modelDisplayName } from '@/lib/modelCatalog';
-import { ModelBrandIcon } from '@/components/ModelBrandIcon';
+import { ModelLogo } from '@/components/ProviderBrandIcon';
 import { MOTION_DURATION, MOTION_EASE, MOTION_SPRING, motionAvailable, prefersReducedMotion } from '@/lib/motion';
 import { AnimatePresence, motion } from 'motion/react';
 import { cn } from '@/lib/utils';
@@ -1008,7 +1008,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
                       const rowId = `remote-model-${model.id}`;
                       return <div key={model.id} role="listitem" className="flex min-h-11 items-center gap-3 px-3 py-1.5 hover:bg-secondary/60">
                         <Checkbox id={rowId} checked={checked} aria-label={`${model.name} ${model.id}`} onCheckedChange={() => toggleFetched(model.id)} />
-                        <span className="text-muted-foreground"><ModelBrandIcon brand={modelBrand(model.id)} size="md" /></span>
+                        <span className="text-muted-foreground"><ModelLogo brand={modelBrand(model.id)} provider={{ provider, base_url: baseUrl, alias: aliasInput, icon }} size="md" /></span>
                         <Label htmlFor={rowId} className="min-w-0 flex-1 cursor-pointer font-normal">
                           <span className="block truncate text-sm">{name}</span>
                           {name !== model.id && <span className="block truncate font-mono text-xs text-muted-foreground">{model.id}</span>}

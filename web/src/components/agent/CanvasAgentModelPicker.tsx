@@ -1,8 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { AddIcon, CheckIcon, ChevronDownIcon } from '@/components/ui/icons';
 import { Link } from 'wouter';
-import { ModelBrandIcon } from '@/components/ModelBrandIcon';
-import { ProviderBrandIcon } from '@/components/ProviderBrandIcon';
+import { ModelLogo, ProviderBrandIcon } from '@/components/ProviderBrandIcon';
 import { ToolbarPopover } from '@/components/studio/ToolbarPopover';
 import { modelBrand } from '@/lib/modelCatalog';
 import { keyName, providerLabel } from '@/lib/providerLabels';
@@ -59,7 +58,7 @@ export function CanvasAgentModelPicker({ models, alias, model, triggerClassName,
           triggerClassName,
         )}
       >
-        {activeModelId && <ModelBrandIcon brand={modelBrand(activeModelId)} size="sm" />}
+        {activeModelId && <ModelLogo brand={modelBrand(activeModelId)} provider={current} size="sm" />}
         {/* 记住的模型已不在列表里（Key 里停用了）：当作没选。 */}
         <span className="truncate">{(models ? current?.name : model) ?? '选择模型'}</span>
         <ChevronDownIcon size="sm" className="shrink-0 text-muted-foreground" />
@@ -108,7 +107,7 @@ export function CanvasAgentModelPicker({ models, alias, model, triggerClassName,
                       className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary aria-selected:bg-secondary aria-selected:ring-1 aria-selected:ring-inset aria-selected:ring-primary/60"
                     >
                       <span className={selected ? 'text-foreground' : 'text-muted-foreground'}>
-                        <ModelBrandIcon brand={modelBrand(item.model)} size="md" />
+                        <ModelLogo brand={modelBrand(item.model)} provider={item} size="md" />
                       </span>
                       <Hint label={item.model}>
                         <span className="min-w-0 flex-1 truncate font-medium text-foreground">{item.name}</span>

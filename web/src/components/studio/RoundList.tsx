@@ -14,7 +14,7 @@ import { isGalleryFavorited, isGalleryHidden } from '@/api/gallery';
 import { formatBeijingTime } from '@/lib/time';
 import { formatGenerationCost } from '@/lib/generationCost';
 import { MetaTag } from '@/components/MetaTag';
-import { ModelBrandIcon } from '@/components/ModelBrandIcon';
+import { ModelLogo } from '@/components/ProviderBrandIcon';
 import { modelBrand, modelDisplayName } from '@/lib/modelCatalog';
 import { COMPLEXITY_LABELS, QUALITY_LABELS } from '@/lib/imageControlCaps';
 import { gifSummary } from './GptImage26Fields';
@@ -315,7 +315,7 @@ function SpecChips({ config, reuseParameter, testId, children }: {
         const apply = typeof result === 'function' ? result : undefined;
         return <MetaTag key={parameter} className="inline-flex items-center gap-1"
           onClick={apply ?? (() => undefined)} disabled={!apply} disabledReason={typeof result === 'string' ? result : undefined}>
-          {parameter === 'model' && (config.model?.startsWith('comfyui-') ? <WorkflowIcon size="sm" aria-hidden /> : <ModelBrandIcon brand={modelBrand(config.model)} size="sm" />)}
+          {parameter === 'model' && (config.model?.startsWith('comfyui-') ? <WorkflowIcon size="sm" aria-hidden /> : <ModelLogo brand={modelBrand(config.model)} provider={config.provider ? { provider: config.provider, alias: config.alias ?? undefined } : null} size="sm" />)}
           {label}
         </MetaTag>;
       })}

@@ -4,8 +4,7 @@ import { useVipResolutionFallback } from '@/lib/jimengVip';
 import { WorkflowParameters } from './WorkflowParameters';
 import { webAccountReferenceError } from '@/lib/webAccountInputs';
 import { compatibleWorkflowValues, workflowReferenceError } from '@/lib/workflowInputs';
-import { ProviderBrandIcon } from '@/components/ProviderBrandIcon';
-import { ModelBrandIcon } from '@/components/ModelBrandIcon';
+import { ModelLogo, ProviderBrandIcon } from '@/components/ProviderBrandIcon';
 import { type KeyboardEvent, type ReactNode, type RefObject, useImperativeHandle, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { openOnboarding } from '@/lib/onboardingGuide';
@@ -1572,7 +1571,7 @@ export function PromptInput({
               onFocus={() => void prefetchModelPickerMetrics(pickerChoices, pickerParams)}
               onClick={() => !provider || models.length === 0 ? openOnboarding('model_chip') : setOpenPanel(openPanel === 'model' ? null : 'model')}
             >
-              {selectedModel?.id.startsWith('comfyui-') ? <WorkflowIcon size="sm" aria-hidden /> : <ModelBrandIcon brand={modelBrand(selectedModel?.id ?? '')} size="sm" />} {selectedModel ? modelPickerName(selectedModel, (provider?.models ?? []).map(item => item.id)) : models.length > 0 ? '选择模型' : '未配置模型'}
+              {selectedModel?.id.startsWith('comfyui-') ? <WorkflowIcon size="sm" aria-hidden /> : <ModelLogo brand={modelBrand(selectedModel?.id ?? '')} provider={selectedModel ? provider : null} size="sm" />} {selectedModel ? modelPickerName(selectedModel, (provider?.models ?? []).map(item => item.id)) : models.length > 0 ? '选择模型' : '未配置模型'}
             </ControlButton>
             <ToolbarPopover
               open={openPanel === 'model'}

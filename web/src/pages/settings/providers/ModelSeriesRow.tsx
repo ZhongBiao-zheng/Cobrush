@@ -1,5 +1,5 @@
-import { useRef, type ReactNode } from 'react';
-import { ModelBrandIcon } from '@/components/ModelBrandIcon';
+import { useRef, type ComponentProps, type ReactNode } from 'react';
+import { ModelLogo } from '@/components/ProviderBrandIcon';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Collapse } from '@/components/ui/collapse';
@@ -14,6 +14,7 @@ const UNUSABLE_REASON = '不能用于生成';
 
 export interface SeriesRowProps {
   view: SeriesView;
+  provider: ComponentProps<typeof ModelLogo>['provider'];
   expanded: boolean;
   onExpand: (open: boolean) => void;
   /** 3D：开关禁用（当前不支持 3D 生成）。 */
@@ -34,7 +35,7 @@ export interface SeriesRowProps {
 }
 
 /** 系列行（SPEC B3）：品牌图标、显示名、「已启用 M / N」、一句话描述、系列开关；多个版本时展开出变体子行。 */
-export function ModelSeriesRow({ view, expanded, onExpand, locked, batch, seriesSelected, onSelectSeries, selected, onSelect, priceOf, onSeries, onVariant, onEdit, familyName }: SeriesRowProps) {
+export function ModelSeriesRow({ view, provider, expanded, onExpand, locked, batch, seriesSelected, onSelectSeries, selected, onSelect, priceOf, onSeries, onVariant, onEdit, familyName }: SeriesRowProps) {
   const { series, full, entries, enabledCount } = view;
   const multi = full.variants.length > 1;
   const single = full.variants[0];
@@ -58,7 +59,7 @@ export function ModelSeriesRow({ view, expanded, onExpand, locked, batch, series
         </Button>
         : <span aria-hidden className="size-5 shrink-0" />}
       <span aria-hidden className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary/50">
-        <ModelBrandIcon brand={full.brand} size="md" />
+        <ModelLogo brand={full.brand} provider={provider} size="md" />
       </span>
       <div className={cn('min-w-0 flex-1', multi && 'cursor-pointer')} onClick={multi ? () => onExpand(!expanded) : undefined}>
         {/* 窄屏时计数换到名称下一行，名称不被挤成省略号。 */}

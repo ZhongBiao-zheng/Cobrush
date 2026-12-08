@@ -25,6 +25,8 @@ import { useState } from 'react';
 import { providerIconUrl } from '@/api/providerIcons';
 import { ICON_PX, ProviderIcon, RouteIcon, type IconSize } from '@/components/ui/icons';
 import { providerPresetId } from '@/pages/settings/providerPresets';
+import type { ModelBrand } from '@/lib/modelCatalog';
+import { ModelBrandIcon } from './ModelBrandIcon';
 import { BrandGlyph, brandOfIcon, type ProviderBrand } from './providerBrands';
 import tokendance from '@/assets/providers/tokendance.svg';
 import tuzi from '@/assets/providers/tuzi.png';
@@ -53,6 +55,13 @@ const PRESET_BRANDS: Record<string, ProviderBrand> = {
   pixverse: 'pixverse', ideogram: 'ideogram', recraft: 'recraft', bfl: 'flux', fal: 'fal', replicate: 'replicate',
 };
 
+type ProviderLike = { provider?: string; base_url?: string | null; alias?: string; icon?: string | null; web_site?: string | null };
+
+/** 模型图标：认得出模型品牌用品牌图标，认不出用所属供应商的图标，不留通用占位。 */
+export function ModelLogo({ brand, provider, size = 'lg' }: { brand?: ModelBrand; provider?: ProviderLike | null; size?: IconSize }) {
+  return brand || !provider ? <ModelBrandIcon brand={brand} size={size} /> : <ProviderBrandIcon provider={provider} size={size} />;
+}
+
 /** 名称首字母：拉丁字母转大写，中文取第一个字。 */
 export function providerInitial(alias: string | undefined): string {
   const first = Array.from(alias?.trim() ?? '')[0];
@@ -62,7 +71,7 @@ export function providerInitial(alias: string | undefined): string {
 /** 显示优先级：上传的图片 → 用户选的内置品牌 → 预置 / 域名规则 → 名称首字母 → 通用图标。
  * 图片按原色显示；文件不在（拷贝了 keys.json、清理竞态）时退回后面的规则。 */
 export function ProviderBrandIcon({ provider, size = 'lg' }: {
-  provider?: { provider?: string; base_url?: string | null; alias?: string; icon?: string | null; web_site?: string | null } | null;
+  provider?: ProviderLike | null;
   size?: IconSize;
 }) {
   const px = ICON_PX[size];
