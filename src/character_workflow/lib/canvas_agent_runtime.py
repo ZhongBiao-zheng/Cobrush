@@ -1333,7 +1333,7 @@ def build_tools(skill_catalog=None) -> list:
                     return True
                 if plan["blocked"]:
                     return False
-                if review or any(step.get("jimeng_cli") for step in plan["steps"]):
+                if review or plan["unpriced"] or any(step.get("jimeng_cli") for step in plan["steps"]):
                     return True
                 prices = [plan["total_cny"]]
             elif review:
