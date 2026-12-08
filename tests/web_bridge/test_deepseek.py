@@ -49,7 +49,7 @@ def test_canvas_text_node_creates_a_text_version(monkeypatch):
     from character_workflow.lib import canvas_projects, canvas_runs
     from tests.test_generation_recipe import NOW, _media_node, _save_nodes
 
-    with local_site(monkeypatch, "deepseek") as (site, _):
+    with local_site(monkeypatch, "deepseek", home_delay=1) as (site, _):
         project = canvas_projects.create_canvas_project("网页测试")
         node = _media_node("text", dict(mode="text", prompt="测试", alias=site.site,
                                        model="web-deepseek-chat", params={}, updated_at=NOW), "text")

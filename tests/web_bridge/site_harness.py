@@ -20,13 +20,15 @@ FIXTURES = Path(__file__).parents[1] / "fixtures/web_sites"
 
 
 @contextmanager
-def local_site(monkeypatch, name, *, ws_url="", submissions=None):
+def local_site(monkeypatch, name, *, ws_url="", submissions=None, home_delay=0):
     template = sites.get_site(name)
     html = (FIXTURES / name / "index.html").read_bytes().replace(b"MOCK_WS_URL", ws_url.encode())
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             path = urlsplit(self.path).path
+            if path == "/" and home_delay:
+                sleep(home_delay)
             if path == "/submitted" and submissions is not None:
                 submissions.append(self.path)
                 self.send_response(204)
