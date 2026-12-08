@@ -32,7 +32,7 @@ export interface ProviderStatusInput {
 }
 
 /** 不靠密钥连接的供应商：订阅、本机、团队网关。 */
-const KEYLESS = new Set(['chatgpt', 'comfyui', 'jimeng_cli', 'pippit_cli', 'agy_cli', 'atelier']);
+const KEYLESS = new Set(['chatgpt', 'comfyui', 'jimeng_cli', 'pippit_cli', 'agy_cli', 'web_account', 'atelier']);
 
 const tone = (value: ProviderStatusValue): ProviderStatusTone => (
   value === '待配置' ? 'pending' : value === '可用' ? 'done' : value === '未检测' ? 'none' : 'failed');

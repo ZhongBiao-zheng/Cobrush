@@ -1,5 +1,5 @@
 """Local browser account lifecycle. Only the bundled site catalog selects a driver."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from threading import RLock
 
 from .. import keys, ui_prefs
@@ -9,6 +9,12 @@ from .pool import browser_pool
 
 _lock = RLock()
 _health = {}
+_site_locks = {}
+
+
+def _site_lock(site):
+    with _lock:
+        return _site_locks.setdefault(site.site, RLock())
 
 
 def account(site):
@@ -47,8 +53,14 @@ def options(site):
 @contextmanager
 def visit(site, cancel=None):
     try:
-        with browser_pool.acquire(site.site, host_match=site.matches, cancel=cancel, **options(site)) as page:
-            page.guard = lambda: sites.guard_for(site)(page)
+        with ExitStack() as stack:
+            # A delete can close an active page, but a queued caller must recheck its record
+            # before starting another browser with a profile that was just removed.
+            with _site_lock(site):
+                page = stack.enter_context(browser_pool.acquire(
+                    site.site, host_match=site.matches, cancel=cancel, **options(site)))
+            guard = sites.guard_for(site)
+            page.guard = lambda: guard(page)
             yield page
     except WebBridgeError as error:
         with _lock:
@@ -57,7 +69,8 @@ def visit(site, cancel=None):
 
 
 def window(site):
-    browser_pool.bring_to_front(site.site, **options(site))
+    with _site_lock(site):
+        browser_pool.bring_to_front(site.site, **options(site))
 
 
 def check(site):
@@ -75,11 +88,12 @@ def check(site):
 
 
 def remove(site):
-    key = account(site.site)
-    if not key:
-        raise ValueError("找不到网页账号")
-    browser_pool.close(site.site)
-    profiles.delete_profile(site.site)
-    keys.delete_key(key.alias)
-    with _lock:
-        _health.pop(site.site, None)
+    with _site_lock(site):
+        key = account(site.site)
+        if not key:
+            raise ValueError("找不到网页账号")
+        browser_pool.close(site.site)
+        profiles.delete_profile(site.site)
+        keys.delete_key(key.alias)
+        with _lock:
+            _health.pop(site.site, None)

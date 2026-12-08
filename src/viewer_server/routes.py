@@ -2763,6 +2763,8 @@ def _prepare_user_job(
     params.provider_task_protocol = None
     params.runninghub_money = None
     params.runninghub_coins = None
+    params.web_sent = None
+    params.web_site = None
     params.web_thread_link = None
     params.provider_task_ids = None
     params.video_submission_attempts = None
@@ -2807,6 +2809,16 @@ def _prepare_user_job(
             raise HTTPException(status_code=422, detail=str(error)) from None
         model_id = model_spec.id
     alias = key_row.alias
+    if key_row.provider == "web_account":
+        if studio_agent_session_id or body.studio_agent_session_id:
+            raise HTTPException(422, "网页账号只支持在本机手动生成")
+        params.web_site = key_row.web_site
+        model = next((m for m in key_row.active_models if m.id == model_id and m.modality == body.kind.value), None)
+        if not model:
+            raise HTTPException(422, "网页账号没有这个模型")
+        if (not (model.min_refs or 0) <= len(params.reference_images or []) <= (model.max_refs or 0)
+                or params.reference_videos or params.reference_audios):
+            raise HTTPException(422, "参考素材与网页模型的输入要求不符")
     if body.kind == JobKind.AUDIO:
         from character_workflow.lib.audio_caps import audio_caps, audio_submission_params
 

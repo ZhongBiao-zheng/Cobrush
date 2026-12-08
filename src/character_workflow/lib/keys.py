@@ -364,6 +364,8 @@ def read_keys_db() -> KeysDB:
     if not isinstance(raw, dict) or "keys" not in raw:
         raise KeysConfigError(invalid_structure)
     _migrate_legacy_providers(raw)
+    if isinstance(raw["keys"], list):
+        raw["keys"] = [row for row in raw["keys"] if not isinstance(row, dict) or row.get("provider") != "web_account"]
     try:
         db = KeysDB.model_validate(raw)
     except ValidationError:
@@ -405,10 +407,12 @@ def _side_records():
     return records
 
 
+_WEB_RECORD_FIELDS = {"provider", "web_site", "alias", "display_name", "enabled", "created_at", "models", "modalities"}
+
+
 def _side_row(spec):
     if spec.provider == "web_account":
-        return spec.model_dump(include={"provider", "web_site", "alias", "display_name", "enabled",
-                                        "created_at", "models", "modalities"})
+        return spec.model_dump(include=_WEB_RECORD_FIELDS)
     return spec.model_dump()
 
 
@@ -432,7 +436,10 @@ def _read_side_record(path: Path):
     except (OSError, ValueError):
         logging.getLogger(__name__).warning("CLI 供应商记录无法读取，已忽略：%s", path.name)
         return None
-    holder = {"keys": [raw.get("provider") if isinstance(raw, dict) else None]}
+    row = raw.get("provider") if isinstance(raw, dict) else None
+    if isinstance(row, dict) and row.get("provider") == "web_account":
+        row = {field: row[field] for field in _WEB_RECORD_FIELDS if field in row}
+    holder = {"keys": [row]}
     _migrate_legacy_providers(holder)
     try:
         spec = KeySpec.model_validate(holder["keys"][0])

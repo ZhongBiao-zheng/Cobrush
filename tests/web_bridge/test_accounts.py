@@ -53,6 +53,10 @@ def test_account_api_and_exclusions(monkeypatch):
     assert not model_routes._routes(keys.read_keys_db())
     assert not collab_borrow.borrowable_models()
     assert not gateway_access.member_relayable("image", SimpleNamespace(provider="web_account"))
+    from character_workflow.lib import canvas_agent_runtime, canvas_model_catalog, studio_agent
+    assert canvas_model_catalog.model_rows("image")
+    assert not canvas_model_catalog.model_rows("image", external=True)
+    assert not studio_agent.studio_models(canvas_agent_runtime.ALL_MODELS, "image")
     assert not canvas_agent_models.list_chat_models()["models"]
     assert agent_tools_unverified(key, key.models[0])
     profile = profiles.profile_dir(site.site)
@@ -108,3 +112,26 @@ def test_browser_account_jobs(monkeypatch, tmp_path):
             assert profiles.profile_dir("fake").is_relative_to(tmp_path)
         finally:
             pool.close_all()
+
+
+def test_canvas_saves_whole_page_result_group(monkeypatch):
+    from character_workflow.lib import canvas_projects, canvas_runs
+    from tests.test_generation_recipe import NOW, _media_node, _save_nodes
+    _, _, key = local_account(monkeypatch)
+    project = canvas_projects.create_canvas_project("网页图片")
+    doc = _save_nodes(project.project_id, [_media_node("node", dict(
+        mode="image", prompt="测试", alias=key.alias, model="web-fake-image", params={}, updated_at=NOW), "image")], [])
+    job, _ = canvas_runs.submit_canvas_run(project.project_id, "node", doc.revision)
+    assert job.params.web_site == "fake"
+
+    def page_outputs(*, output_dir, **_):
+        files = [output_dir / f"group-{i}.png" for i in range(2)]
+        for file in files:
+            file.write_bytes(PNG)
+        return [str(file) for file in files]
+
+    monkeypatch.setattr(job_runner, "dispatch", page_outputs)
+    done = canvas_runs.run_canvas_job(job.job_id)
+    assert done.status == JobStatus.DONE and len(done.output_paths) == 2
+    assert len(done.canvas_run.candidates) == 2
+    assert all(candidate.version_id for candidate in done.canvas_run.candidates)

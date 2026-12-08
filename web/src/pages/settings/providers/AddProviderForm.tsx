@@ -16,6 +16,7 @@ import { isHttpUrl, testProviderConnection } from '@/lib/providerConnectionTest'
 import { IssueText } from '../KeyForm';
 import { toIssue, type FormIssue } from '../keyFormNaming';
 import type { ProviderPreset } from '../providerPresets';
+import { AddWebAccount } from './WebAccounts';
 import { RunningHubConnection } from './RunningHub';
 import { verifyAndCreate, VerifyError } from './addProvider';
 
@@ -31,7 +32,11 @@ interface Props {
 }
 
 /** 添加弹窗里选中卡片后的精简表单（SPEC C1）：只有必填项，「验证并添加」通过才保存。 */
-export function AddProviderForm({ preset, taken, onBack, onCreated }: Props) {
+export function AddProviderForm(props: Props) {
+  return props.preset.value === 'web_account' ? <AddWebAccount {...props} /> : <KeyProviderForm {...props} />;
+}
+
+function KeyProviderForm({ preset, taken, onBack, onCreated }: Props) {
   const custom = preset.id === 'custom';
   const subscription = preset.value === 'chatgpt';
   const comfy = preset.value === 'comfyui';

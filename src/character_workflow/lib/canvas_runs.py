@@ -1057,6 +1057,10 @@ def _validate_input_capabilities(
 
         if kind != JobKind.IMAGE or image_family(model.id) != "midjourney":
             raise ValueError("当前模型不支持 Midjourney 参考，请更换模型或断开该参考连接")
+    if provider == "web_account":
+        if counts["audio"] or counts["video"] or not (model.min_refs or 0) <= counts["image"] <= (model.max_refs or 0):
+            raise ValueError("参考素材与网页模型的输入要求不符")
+        return
     if provider == "jimeng_cli":
         if counts["video"] or counts["audio"]:
             raise ValueError("即梦 CLI 仅支持图片参考")
@@ -1353,6 +1357,8 @@ def _normalized_params(
             normalized["watermark"] = draft.params.watermark
     # 「自动」记下路由 id，运行时遇到确定没执行的失败才能换下一家；不进快照 normalized_params。
     route = {"route_id": draft.model} if draft.alias is None else {}
+    if key.provider == "web_account":
+        route["web_site"] = key.web_site
     return normalized, JobParams(**normalized, **route), effective_count
 
 
@@ -1855,6 +1861,8 @@ def submit_canvas_run(
         prepared = prepare_canvas_generation(
             project_id, current, surface, requested_count, consume_route=True,
         )
+        if external and prepared.key.provider == "web_account":
+            raise ValueError("网页账号只支持在本机手动生成")
         if external and prepared.key.provider == "jimeng_cli":
             from .jimeng_cli_errors import LOCAL_ONLY
             raise ValueError(LOCAL_ONLY)
@@ -3751,6 +3759,10 @@ def _finalize_canvas_run_under_locks(
     versions: list[CanvasContentVersion] = []
     candidates: list[CanvasResultCandidate] = []
     slots = list(context.candidates)
+    if job.provider == "web_account" and job.kind == JobKind.IMAGE:
+        for index in range(len(slots), len(job.output_paths)):
+            slots.append(CanvasResultCandidate(candidate_id=f"{context.run_id}-output-{index}",
+                                               index=index, status="pending"))
     for index, candidate in enumerate(slots):
         if index >= len(job.output_paths):
             candidates.append(candidate.model_copy(update={

@@ -18,7 +18,7 @@ def profile_dir(site):
     get_site(site)
     root = profiles_root()
     path = root / site
-    if root.is_symlink() or path.is_symlink():
+    if root.is_symlink() or path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
         raise ValueError("浏览器用户目录不能是符号链接")
     return path
 

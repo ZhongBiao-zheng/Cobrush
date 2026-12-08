@@ -124,6 +124,8 @@ def guard_for(site):
                         or (marker.css and page.exists([{"css": marker.css}]))
                         or (marker.text and page.eval("document.body?.innerText.includes(" + json.dumps(marker.text) + ")"))):
                     raise WebBridgeError(code, "check")
+        if not urls or not site.matches(urls[0]):
+            raise WebBridgeError("web_login_required", "站点地址")
     return guard
 
 
@@ -138,6 +140,7 @@ class SiteDriver:
         guard(page)
         rows = []
         for key in self.site.locators:
+            guard(page)
             ok = page.exists(self.site.rule(key), visible=key != "upload")
             rows.append({"step": key, "ok": ok, "detail": "已找到" if ok else "未找到"})
         guard(page)
