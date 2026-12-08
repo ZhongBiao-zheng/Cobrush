@@ -113,6 +113,7 @@ class ModelSpec(BaseModel):
     input_modalities: list[ModelInputModality] = Field(default_factory=list)
     # 只有局域网 Atelier 供应商有：网关那边的成员快照，能力取交集、估价取第一个（ADR-0025）。
     via: list[ViaMember] | None = None
+    reasoning_levels: list[str] | None = Field(default=None, exclude_if=lambda v: v is None)
     workflow_inputs: list[WorkflowInput] | None = None
     retired_interface: bool | None = Field(default=None, exclude_if=lambda value: not value)
     # 只在内存保存旧行，写其他供应商或全局设置时原样带回。
@@ -202,7 +203,7 @@ class KeySpec(BaseModel):
         if self.auth_source != "codex-cli":
             raise ValueError("ChatGPT 订阅必须使用 Codex 登录")
         if any(model.id != "gpt-image-2" for model in self.models):
-            raise ValueError("ChatGPT 订阅只支持 GPT Image")
+            raise ValueError("ChatGPT 订阅的文字模型须从 Codex 刷新")
         self.models = [ModelSpec(id="gpt-image-2", name="GPT Image", modality="image",
                                  input_modalities=["text", "image"])]
         self.modalities = ["image"]
@@ -363,6 +364,10 @@ def read_keys_db() -> KeysDB:
                 model.via = None
     _merge_jimeng_cli_provider(db)
     _backfill_model_protocols(db)
+    for key in db.keys:
+        if key.provider == "chatgpt":
+            from .chatgpt_models import merge_snapshot
+            merge_snapshot(key)
     return db
 
 
@@ -513,6 +518,10 @@ def write_keys_db(db: KeysDB) -> None:
                 models.append(model._stored_retired_row)
             elif not model.uses_retired_interface:
                 models.append(serialized)
+        if key.provider == "chatgpt":
+            # Text models are a derived view. Older clients validate the image-only record on read.
+            models = [m for m in models if m["id"] == "gpt-image-2"]
+            row["modalities"] = ["image"]
         row["models"] = models
     # mkstemp 创建时即为 0600，原子替换让不持锁的模型目录读取也只看到完整配置。
     fd, temporary = tempfile.mkstemp(prefix="keys.", suffix=".tmp", dir=path.parent)
@@ -614,7 +623,10 @@ def patch_key(alias: str, patch: dict) -> None:
         db = read_keys_db()
         for i, k in enumerate(db.keys):
             if k.alias == alias:
-                updated = KeySpec.model_validate({**k.model_dump(), **patch})
+                values = k.model_dump()
+                if k.provider == "chatgpt":
+                    values["models"] = [m for m in values["models"] if m["id"] == "gpt-image-2"]
+                updated = KeySpec.model_validate({**values, **patch})
                 if ("access_key" in patch or (updated.provider == "custom" and "base_url" in patch)):
                     if not updated.access_key.strip() and not (
                         updated.provider == "custom" and is_local_network_url(updated.base_url)
@@ -656,6 +668,8 @@ def delete_key(alias: str) -> None:
                                       if (modality, identifier) in active})}
         provider_health.remove(alias)
         write_keys_db(db)
+        from .chatgpt_models import snapshot_path
+        snapshot_path(alias).unlink(missing_ok=True)
 
 
 def set_default_alias(alias: str) -> None:

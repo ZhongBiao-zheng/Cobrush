@@ -1,6 +1,6 @@
 import { useEffect, useState, type ClipboardEvent as ReactClipboardEvent } from 'react';
 import { checkGateway } from '@/api/gateway';
-import { getChatGPTSubscription, patchKey, reportKeyHealth, revealKey, type ChatGPTSubscriptionStatus, type KeyCreatePayload, type KeyView, type ModelsPreview, type ProviderHealth } from '@/api/keys';
+import { getChatGPTSubscription, refreshChatGPTModels, patchKey, reportKeyHealth, revealKey, type ChatGPTSubscriptionStatus, type KeyCreatePayload, type KeyView, type ModelsPreview, type ProviderHealth } from '@/api/keys';
 import { JimengCliStatus } from '@/components/keys/JimengCliStatus';
 import { ProviderStatusCell } from '@/components/keys/ProviderRow';
 import { Button } from '@/components/ui/button';
@@ -81,7 +81,7 @@ export function ConnectionCard(props: Props) {
   return <section aria-label="连接" className="rounded-lg border border-border bg-card">
     <div className="flex flex-wrap items-center gap-3 px-4 py-3">
       <div className="min-w-0 flex-1 text-sm text-muted-foreground">
-        {kind === 'subscription' ? <SubscriptionSummary checking={props.checking} /> : kind === 'jimeng' ? <JimengCliStatus onModels={() => props.onSaved()} />
+        {kind === 'subscription' ? <SubscriptionSummary checking={props.checking} alias={key.alias} onSaved={props.onSaved} /> : kind === 'jimeng' ? <JimengCliStatus onModels={() => props.onSaved()} />
           : <span className="block truncate font-mono text-xs">{summaryOf(key)}</span>}
       </div>
       {right}
@@ -103,9 +103,23 @@ function summaryOf(key: KeyView) {
     key.billing_group ? `分组 ${key.billing_group}` : ''].filter(Boolean).join(' · ');
 }
 
-function SubscriptionSummary({ checking }: { checking: boolean }) {
+function SubscriptionSummary({ checking, alias, onSaved }: { checking: boolean; alias: string; onSaved: () => void }) {
   const [subscription, setSubscription] = useState<ChatGPTSubscriptionStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [message, setMessage] = useState('');
+  async function refresh() {
+    setRefreshing(true);
+    try {
+      const result = await refreshChatGPTModels(alias);
+      setMessage(result.hint ?? `已刷新 ${result.count} 个文字模型`);
+      if (!result.hint) onSaved();
+    } catch (error) {
+      setMessage(errorText(error));
+    } finally {
+      setRefreshing(false);
+    }
+  }
   useEffect(() => {
     if (checking) return;
     let active = true;
@@ -120,6 +134,8 @@ function SubscriptionSummary({ checking }: { checking: boolean }) {
         : !subscription.available ? <span>请先在 Codex 里用 ChatGPT 登录</span>
         : <span className="text-foreground">{[subscription.email, subscription.plan].filter(Boolean).join(' · ') || '已登录'}</span>}
     </div>
+    <Button variant="outline" size="sm" type="button" disabled={refreshing} onClick={refresh}>刷新模型</Button>
+    {message && <span role="status" className="ml-2 text-xs">{message}</span>}
     <p className="text-xs text-muted-foreground">读取本机 Codex 登录，换号请在 Codex 重新登录后重新检测。</p>
   </div>;
 }

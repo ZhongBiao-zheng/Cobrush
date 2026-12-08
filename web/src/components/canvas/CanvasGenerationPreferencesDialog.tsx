@@ -306,6 +306,7 @@ export function CanvasGenerationPreferencesDialog({
               <div className="flex flex-wrap items-center gap-2">
                 {activeMode === 'text' && (
                   <CanvasTextSettings
+                    reasoningLevels={effectiveChannel?.model.reasoning_levels}
                     supportsReasoning={supportsCanvasTextReasoning(effectiveChoice.model.protocol)}
                     params={params}
                     menuDirection="up"

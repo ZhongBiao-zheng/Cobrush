@@ -240,18 +240,21 @@ export function CanvasImageSettings({
 
 export function CanvasTextSettings({
   supportsReasoning,
+  reasoningLevels,
   params,
   onPatch,
   menuDirection = 'up',
   portalContainerRef,
 }: {
   supportsReasoning: boolean;
+  reasoningLevels?: string[];
   params: JobParams;
   onPatch: (patch: JobParams) => void;
 } & ToolbarPopoverMenuProps) {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
-  const reasoning = REASONING_OPTIONS.includes(params.reasoning_effort as (typeof REASONING_OPTIONS)[number])
+  const options = REASONING_OPTIONS.filter(value => !reasoningLevels || value === 'auto' || reasoningLevels.includes(value));
+  const reasoning = options.includes(params.reasoning_effort as (typeof REASONING_OPTIONS)[number])
     ? params.reasoning_effort as (typeof REASONING_OPTIONS)[number]
     : 'auto';
   const temperature = typeof params.temperature === 'number'
@@ -291,7 +294,7 @@ export function CanvasTextSettings({
             <SettingsSection title="推理强度">
               <OptionTrack
                 label="选择推理强度"
-                values={REASONING_OPTIONS}
+                values={options}
                 selected={reasoning}
                 getLabel={value => REASONING_LABELS[value]}
                 onSelect={value => onPatch({ reasoning_effort: value })}
@@ -311,7 +314,7 @@ export function CanvasTextSettings({
               />
             </SettingsSection>
           )}
-          <SettingsSection title="最大输出长度">
+          {!reasoningLevels && <SettingsSection title="最大输出长度">
             <OptionTrack
               label="选择最大输出长度"
               values={TEXT_MAX_TOKEN_OPTIONS}
@@ -321,7 +324,7 @@ export function CanvasTextSettings({
                 max_tokens: value === 'auto' ? undefined : Number(value),
               })}
             />
-          </SettingsSection>
+          </SettingsSection>}
           <SettingsSection title="生成数量">
             <OptionTrack
               label="选择文本生成数量"

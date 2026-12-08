@@ -26,7 +26,7 @@ from character_workflow.lib.callers.connect_failure import (
 
 _log = logging.getLogger(__name__)
 
-BASE_URL = "https://chatgpt.com/backend-api/codex"
+BASE_URL = chatgpt_auth.BASE_URL
 FORBIDDEN = "ChatGPT 拒绝了这次出图：套餐或工作区可能不支持出图"
 # Verified with subscription generation on 2026-12-04. Desktop launchers may lack CLI PATH.
 DEFAULT_CODEX_VERSION = "0.166.0"
@@ -48,11 +48,10 @@ def _codex_version() -> str:
 def _headers(credentials: chatgpt_auth.Credentials) -> dict[str, str]:
     version = _codex_version()
     return {
-        "Authorization": f"Bearer {credentials.access_token}",
-        "chatgpt-account-id": credentials.account_id,
+        **chatgpt_auth.subscription_headers(credentials),
         "originator": "codex_cli_rs", "version": version,
         "User-Agent": f"codex_cli_rs/{version} ({platform.system()}; {platform.machine()})",
-        "OpenAI-Beta": "responses=experimental", "Accept": "application/json",
+        "Accept": "application/json",
         "Content-Type": "application/json",
         "x-codex-imagegen-request-id": str(uuid4()), "x-codex-image-turn-id": str(uuid4()),
     }

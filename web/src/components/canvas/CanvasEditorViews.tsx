@@ -2985,6 +2985,7 @@ export function CanvasGenerationComposer({
         />
           {draft.mode === 'text' && selectedModel && (
           <CanvasTextSettings
+            reasoningLevels={channel?.model.reasoning_levels}
             supportsReasoning={supportsCanvasTextReasoning(selectedModel?.protocol)}
             params={draft.params}
             onPatch={patch => updateDraftWithHistory(current => ({

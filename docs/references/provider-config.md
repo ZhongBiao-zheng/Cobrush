@@ -504,3 +504,7 @@ caller `callers/ark_speech.py`。
 ### ModelScope 中国站与 Global
 
 中国站根地址为 `https://api-inference.modelscope.cn`，Global 为 `https://api-inference.modelscope.ai`，凭证分别配置。中国站使用已绑定阿里云且完成实名认证的账号 Token。两站均提供对话、异步图片和视频。预置 Qwen-Image、Z-Image-Turbo、FLUX.2 Klein 4B 与 Qwen3.5-35B-A3B；其他已开通模型可按类型手填 Model-Id。LoRA 可添加 1 至 6 个，多个按权重比例分配。详见[官方推理指南](https://www.modelscope.cn/docs/model-service/API-Inference/intro.md)。
+
+### ChatGPT 订阅文字模型
+
+在订阅连接卡片点「刷新模型」，读取本机 Codex 的模型缓存。仅列出可见且支持 API 的文字模型。刷新快照保存在数据目录的 `.config/chatgpt-text-models/`，按供应商分别保存；文本节点与两端 Agent 读取同一快照。旧版仍可从 keys.json 读取 GPT Image。文字调用使用 Responses 流，按订阅记账。
