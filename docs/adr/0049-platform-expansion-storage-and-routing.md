@@ -11,3 +11,5 @@ status: accepted
 本地网络的 HTTP 自定义供应商可保存空密钥。写入时以地址中的主机名或 IP 判断，包括 localhost、.local 域名、回环、RFC1918、链路本地和 IPv6 ULA，无需 DNS 查询。改地址或密钥时按更新后的组合检查；不在读取历史配置时校验。OpenAI 兼容文本请求省略空 Bearer 头，要求 API Key 的 Agent SDK 使用 local 占位。
 
 启动时在已有 NO_PROXY 与 no_proxy 条目上追加本机、IPv4 私网和国内供应商域名。国际站沿用用户的代理设置。
+
+CLI 供应商的独立记录与进程调用见 [ADR-0050](0050-cli-provider-side-records.md)。

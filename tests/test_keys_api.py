@@ -38,12 +38,24 @@ def test_local_network_urls(url, expected):
 def test_provider_storage_contract():
     from typing import get_args
 
-    # ADR-0049: adding a provider literal breaks keys.json in older releases.
-    assert set(get_args(keys.Provider)) == {
-        "comfyui", "chatgpt", "jimeng_cli", "openai", "midjourney", "nano_banana",
+    import json
+    from character_workflow.lib import data_root
+
+    # ADR-0050: v5.154.1 stores these providers in keys.json; all newer CLI values live separately.
+    legacy = {
+        "comfyui", "chatgpt", "openai", "midjourney", "nano_banana",
         "seedream", "runway", "kling", "veo", "seedance", "tokendance", "openrouter",
         "evolink", "custom", "atelier",
     }
+    providers = set(get_args(keys.Provider))
+    assert providers - legacy <= {provider for provider, _ in keys.SIDE_RECORDS}
+    records = [keys.KeySpec(alias=p, provider=p, created_at="now",
+                            auth_source="codex-cli" if p == "chatgpt" else None)
+               for p in sorted(providers)]
+    keys.write_keys_db(keys.KeysDB(keys=records))
+    stored = json.loads(data_root.keys_file().read_text())
+    assert {row["provider"] for row in stored["keys"]} == legacy
+    assert [k.alias for k in keys.read_keys_db().keys] == [k.alias for k in records]
     key = keys.KeySpec.model_validate({
         "alias": "models", "provider": "custom", "created_at": "2026-12-07",
         "models": [{"name": "image", "id": "m", "protocol": "modelscope-image"}],
