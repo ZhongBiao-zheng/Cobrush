@@ -1315,7 +1315,7 @@ def _run_video_job(job: Job, *, park_gateway_wait: bool = False) -> Job:
         _raise_if_canceled(should_cancel)
         with tempfile.TemporaryDirectory(prefix=f"{job.job_id}-{job.provider or 'video'}-") as tmp:
             paths = dispatch_video(
-                **({"job_id": job.job_id} if job.provider == "jimeng_cli" else {}),
+                **({"job_id": job.job_id} if job.provider in {"jimeng_cli", "pippit_cli"} else {}),
                 prompt=job.prompt,
                 model=job.model,
                 alias=job.alias,
@@ -1338,7 +1338,7 @@ def _run_video_job(job: Job, *, park_gateway_wait: bool = False) -> Job:
             output_paths: list[str] = []
             with asset_output_lock(output_dir):
                 for src in valid:
-                    extension = src.suffix if params.get("provider_task_protocol") in {"runninghub-workflow", "runninghub-app"} else "mp4"
+                    extension = src.suffix if params.get("provider_task_protocol") in {"runninghub-workflow", "runninghub-app", "pippit_cli"} else "mp4"
                     target = next_asset_path(output_dir, extension)
                     shutil.move(str(src), target)
                     output_paths.append(str(target))

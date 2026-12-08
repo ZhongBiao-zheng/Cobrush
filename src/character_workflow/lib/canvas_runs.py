@@ -42,7 +42,7 @@ from character_workflow.lib.job_runner import (
 from character_workflow.lib.media_probe import video_dimensions
 from character_workflow.lib.jobs import (
     _load_job,
-    has_resumable_comfyui_task, has_resumable_jimeng_task, has_resumable_runninghub_task,
+    has_resumable_comfyui_task, has_resumable_jimeng_task, has_resumable_pippit_task, has_resumable_runninghub_task,
     job_lock,
     list_jobs,
     new_job_id,
@@ -1170,6 +1170,10 @@ def _validate_input_capabilities(
     if protocol == "agnes-video":
         from .callers.agnes_media import video_options
         video_options(model.id, params.model_dump(), counts["image"], counts["audio"], counts["video"])
+        return
+    if protocol == "pippit_cli":
+        if params.frame_mode == "last":
+            raise ValueError("小云雀只设尾帧时无法生成，请添加首帧")
         return
     if protocol == "modelscope-video":
         from .callers.modelscope import validate_video
@@ -4049,7 +4053,7 @@ def reconcile_canvas_jobs(
                 _fail_pending_canvas_candidates(job.canvas_project_id, job.job_id,
                                                 "共享画布连接已中断，请回到画布重新生成")
             elif (has_resumable_comfyui_task(job) or has_resumable_jimeng_task(job) or has_resumable_mj_task(job) or has_resumable_gateway_task(job)
-                  or has_resumable_music_task(job) or has_resumable_xai_video(job) or has_resumable_minimax_video(job) or has_resumable_agnes_video(job) or has_resumable_modelscope_task(job) or has_resumable_runninghub_task(job)):
+                  or has_resumable_music_task(job) or has_resumable_xai_video(job) or has_resumable_minimax_video(job) or has_resumable_agnes_video(job) or has_resumable_modelscope_task(job) or has_resumable_pippit_task(job) or has_resumable_runninghub_task(job)):
                 # Only resume a known order. The caller reuses its durable task ID.
                 reconciled.append(job.job_id)
                 continue

@@ -236,7 +236,7 @@ def post_prompt(job_id: str, patch: WebEditableJobPatch) -> dict:
                 # or make the runner submit a second order after losing its recovery handle.
                 # mask_image / markup_image 同理只由服务端写。
                 for owned in (
-                    "provider_task_protocol", "provider_task_ids", "video_submission_attempts",
+                    "provider_task_protocol", "provider_task_ids", "video_submission_attempts", "web_thread_link",
                     "output_roles", "audio_tracks", "billed_duration_ms", "runninghub_money", "runninghub_coins",
                     "mask_image", "markup_image", "image_edit", "mj_protocol", "mj_submission_ids", "mj_submit_uncertain",
                     "jimeng_quote_id", "jimeng_cli", "jimeng_credits", "comfyui_resume", "evolink_state", "jimeng_state", "edit_inputs", "edit_prompt",
@@ -2651,6 +2651,7 @@ def _prepare_user_job(
     params.provider_task_protocol = None
     params.runninghub_money = None
     params.runninghub_coins = None
+    params.web_thread_link = None
     params.provider_task_ids = None
     params.video_submission_attempts = None
     params.mask_image = None

@@ -246,7 +246,7 @@ def estimate_cost_cny(
     text_length: int | None = None,
 ) -> float | None:
     """Estimate one generation request; None means no verified price."""
-    if provider == "jimeng_cli" or not model_id:
+    if provider in {"jimeng_cli", "pippit_cli"} or not model_id:
         return None
     if kind == "audio":
         from character_workflow.lib.audio_caps import AUDIO_CAPS
@@ -593,7 +593,7 @@ def estimate_submission(key, model_id: str, kind: str, params: dict, *,
         return None
     if kind == "audio":
         return audio_unit_cost_cny(key, model, manual=manual)
-    if key.provider == "jimeng_cli":
+    if key.provider in {"jimeng_cli", "pippit_cli"}:
         return None
     priced_model = model
     key, model = size_channel(key, model)

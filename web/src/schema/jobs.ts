@@ -38,6 +38,8 @@ export interface JobParams {
   size_mode?: 'auto' | 'ratio' | 'custom';
   custom_size?: string;
   size?: string;
+  pippit_options?: Record<string, string | number>;
+  web_thread_link?: string;
   loras?: { id: string; weight: number }[];
   loras_sent?: string | Record<string, number>;
   negative_prompt?: string;
@@ -101,7 +103,7 @@ export interface JobParams {
   /** 同一把幂等键的主机扣费记在了另一条任务上（这条不记金额）；服务端写。 */
   gateway_charged_on?: string | null;
   /** 厂商订单；Web 只读。Tuzi 支持续查，Seedance 留供核对，不自动重提。 */
-  provider_task_protocol?: 'tuzi_async' | 'tuzi_images' | 'seedance' | 'evolink' | 'atelier_gateway' | 'yinchao' | 'xai-video' | 'minimax-video' | 'agnes-video' | 'modelscope-image' | 'modelscope-video' | 'runninghub-workflow' | 'runninghub-app';
+  provider_task_protocol?: 'tuzi_async' | 'tuzi_images' | 'seedance' | 'evolink' | 'atelier_gateway' | 'yinchao' | 'xai-video' | 'minimax-video' | 'agnes-video' | 'modelscope-image' | 'modelscope-video' | 'runninghub-workflow' | 'runninghub-app' | 'pippit_cli';
   provider_task_ids?: string[];
   video_submission_attempts?: Array<{
     attempt: number;
