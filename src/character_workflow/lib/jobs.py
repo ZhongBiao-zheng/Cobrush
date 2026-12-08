@@ -628,6 +628,11 @@ def fail_orphan_studio_jobs(error: str = "server restarted, job interrupted") ->
     reclaimed: list[str] = []
     for job in list_jobs():
         if job.namespace == "studio" and job.status == JobStatus.PENDING:
+            if job.provider == "web_account":
+                from .web_bridge.errors import RESTARTED
+                update_job_status(job.job_id, status=JobStatus.FAILED, error=RESTARTED)
+                reclaimed.append(job.job_id)
+                continue
             if is_resumable_studio_job(job):
                 continue
             update_job_status(job.job_id, status=JobStatus.FAILED, error=error)

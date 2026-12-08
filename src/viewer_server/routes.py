@@ -1504,9 +1504,65 @@ def delete_key_endpoint(alias: str) -> None:
     from character_workflow.lib import gateway_keys
 
     with _provider_config_io():
-        keys.delete_key(alias)
+        key = keys.find_by_alias(alias)
+        if key and key.provider == "web_account":
+            from character_workflow.lib.web_bridge import accounts, sites
+            accounts.remove(sites.get_site(key.web_site))
+        else:
+            keys.delete_key(alias)
     gateway_keys.drop_alias_from_scopes(alias)  # 网关密钥范围里去掉它（第 7 批）
     return None
+
+
+class _BrowserPath(BaseModel):
+    model_config = {"extra": "forbid"}
+    path: str | None
+
+
+@router.get("/web-accounts")
+def list_web_accounts():
+    from character_workflow.lib.web_bridge.accounts import catalog_status
+    return catalog_status()
+
+
+@router.put("/web-accounts/browser")
+def set_web_browser(payload: _BrowserPath):
+    from character_workflow.lib.web_bridge import profiles
+    try:
+        profiles.set_browser(payload.path)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+    return list_web_accounts()
+
+
+def _web_action(site, action):
+    from character_workflow.lib.web_bridge import sites
+    from character_workflow.lib.web_bridge.errors import WebBridgeError, friendly
+    try:
+        return action(sites.get_site(site))
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+    except WebBridgeError as error:
+        raise HTTPException(409, friendly(error)) from None
+
+
+@router.post("/web-accounts/{site}/window")
+def web_account_window(site: str):
+    from character_workflow.lib.web_bridge.accounts import window
+    _web_action(site, window)
+    return {"ok": True}
+
+
+@router.post("/web-accounts/{site}/check")
+def web_account_check(site: str):
+    from character_workflow.lib.web_bridge.accounts import check
+    return {"items": _web_action(site, check)}
+
+
+@router.delete("/web-accounts/{site}", status_code=204)
+def delete_web_account(site: str):
+    from character_workflow.lib.web_bridge.accounts import remove
+    _web_action(site, remove)
 
 
 class JimengKeyUpdate(BaseModel):

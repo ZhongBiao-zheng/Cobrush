@@ -86,7 +86,7 @@ def _switch_route(job_id: str, error: BaseException) -> bool:
 
     job = read_job(job_id)
     params = job.params
-    if job.provider == "jimeng_cli" or not params.route_id or not job.alias or params.provider_task_ids:
+    if job.provider in {"jimeng_cli", "web_account"} or not params.route_id or not job.alias or params.provider_task_ids:
         return False
     if params.gateway_unconfirmed:
         # 网关上这把幂等键的结局未知（20 小时内）：原单可能还在出图，不换家。
@@ -108,7 +108,7 @@ def _switch_route(job_id: str, error: BaseException) -> bool:
         params=params.model_dump(exclude_none=True),
     )) is not None:
         key, model = candidate
-        if key.provider == "jimeng_cli":
+        if key.provider in {"jimeng_cli", "web_account"}:
             tried.append(key.alias)
             continue
         next_params = params.model_dump(exclude_none=True)
@@ -179,6 +179,9 @@ def _settle_canceled(job_id: str, params: dict[str, Any]) -> None:
 
 
 def _canceled_error(params: dict[str, Any]) -> str:
+    if params.get("web_sent"):
+        from .web_bridge.errors import SENT_CANCELED
+        return SENT_CANCELED
     if params.get("jimeng_quote_id"):
         from .jimeng_cli_errors import CANCELED
         return CANCELED
@@ -201,6 +204,9 @@ def _friendly_error(err: BaseException) -> str:
     **永远保留原始报错**：视频侧会把 task_id 挂在报错里（产物已计费、要靠它人工找回），
     整条替换会把这类关键标识一起冲掉。所以分支只负责给中文提示，原文由这里统一附加。
     """
+    from .web_bridge.errors import WebBridgeError, friendly
+    if isinstance(err, WebBridgeError):
+        return friendly(err)
     from .jimeng_cli_contract import CliError
     if isinstance(err, CliError):
         return str(err)
@@ -1068,7 +1074,7 @@ def _run_once(
             first_dims: tuple[int, int] | None = None
             selected_outputs = (
                 selected
-                if params.get("layer_decomposition") or _is_workflow_job(job) or params.get("provider_task_protocol") == "modelscope-image"
+                if job.provider == "web_account" or params.get("layer_decomposition") or _is_workflow_job(job) or params.get("provider_task_protocol") == "modelscope-image"
                 else selected[: max(1, int(params.get("n") or 1))]
             )
             with asset_output_lock(output_dir):
@@ -1172,7 +1178,9 @@ def _run_text_job(job: Job, *, should_cancel: Callable[[], bool] | None = None,
 
     params = _params(job)
     usage_options = {}
-    if job.provider == "agy_cli":
+    if job.provider == "web_account":
+        usage_options.update(should_cancel=should_cancel, on_params_changed=lambda: update_job_params(job.job_id, params))
+    elif job.provider == "agy_cli":
         def record_agy_usage(_key, usage):
             total = params.setdefault("agy_usage", {}) or {}
             for field in ("input_tokens", "output_tokens", "thinking_tokens", "cache_read_tokens", "total_tokens"):
@@ -1219,6 +1227,9 @@ def _run_text_job(job: Job, *, should_cancel: Callable[[], bool] | None = None,
             error=None,
         )
     except Exception as error:
+        if job.provider == "web_account" and should_cancel and should_cancel():
+            _settle_canceled(job.job_id, params)
+            raise JobCanceled(_canceled_error(params)) from error
         if _switch_route(job.job_id, error):
             raise _RouteSwitched() from error
         _fail(job.job_id, error)
@@ -1325,6 +1336,7 @@ def _run_video_job(job: Job, *, park_gateway_wait: bool = False) -> Job:
         _raise_if_canceled(should_cancel)
         with tempfile.TemporaryDirectory(prefix=f"{job.job_id}-{job.provider or 'video'}-") as tmp:
             paths = dispatch_video(
+                **({"on_params_changed": lambda: update_job_params(job.job_id, params)} if job.provider == "web_account" else {}),
                 **({"job_id": job.job_id} if job.provider in {"jimeng_cli", "pippit_cli"} else {}),
                 prompt=job.prompt,
                 model=job.model,
@@ -1348,7 +1360,7 @@ def _run_video_job(job: Job, *, park_gateway_wait: bool = False) -> Job:
             output_paths: list[str] = []
             with asset_output_lock(output_dir):
                 for src in valid:
-                    extension = src.suffix if params.get("provider_task_protocol") in {"runninghub-workflow", "runninghub-app", "pippit_cli"} else "mp4"
+                    extension = src.suffix if job.provider == "web_account" or params.get("provider_task_protocol") in {"runninghub-workflow", "runninghub-app", "pippit_cli"} else "mp4"
                     target = next_asset_path(output_dir, extension)
                     shutil.move(str(src), target)
                     output_paths.append(str(target))

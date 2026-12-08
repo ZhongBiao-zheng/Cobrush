@@ -201,6 +201,8 @@ class JobParams(BaseModel):
     pippit_options: dict[str, str | int] | None = Field(default=None, exclude_if=lambda v: v is None)
     agy_effort: str | None = Field(default=None, exclude_if=lambda v: v is None)
     agy_usage: dict[str, int] | None = Field(default=None, exclude_if=lambda v: v is None)
+    web_site: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    web_sent: bool | None = Field(default=None, exclude_if=lambda v: v is None)
     web_thread_link: str | None = Field(default=None, exclude_if=lambda v: v is None)
     loras: list[dict[str, Any]] | None = None
     loras_sent: str | dict[str, float] | None = None

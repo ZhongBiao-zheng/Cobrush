@@ -80,6 +80,11 @@ POST /api/jimeng-cli/quotes/{quote_id}/refresh
 DELETE /api/jimeng-cli/quotes/{quote_id}
 GET /api/agy-cli/status
 POST /api/agy-cli/{alias}/test
+GET /api/web-accounts
+PUT /api/web-accounts/browser
+POST /api/web-accounts/{site}/window
+POST /api/web-accounts/{site}/check
+DELETE /api/web-accounts/{site}
 GET /api/pippit-cli/{alias}/status
 POST /api/pippit-cli/{alias}/models
 GET /api/pippit-cli/{alias}/describe
@@ -383,6 +388,8 @@ LOCAL_MANAGEMENT = frozenset({
     "/api/subscriptions/chatgpt/test", "/api/subscriptions/chatgpt/{alias}/models",
     "/api/jimeng-cli/quotes", "/api/jimeng-cli/quotes/{quote_id}/refresh", "/api/jimeng-cli/quotes/{quote_id}",
     "/api/agy-cli/status", "/api/agy-cli/{alias}/test",
+    "/api/web-accounts", "/api/web-accounts/browser", "/api/web-accounts/{site}/window",
+    "/api/web-accounts/{site}/check", "/api/web-accounts/{site}",
     "/api/pippit-cli/{alias}/status", "/api/pippit-cli/{alias}/models", "/api/pippit-cli/{alias}/describe",
     "/api/jimeng-cli/status", "/api/jimeng-cli/login", "/api/jimeng-cli/models",
     "/api/runninghub/connections", "/api/runninghub/{alias}/inspect", "/api/runninghub/{alias}/models",

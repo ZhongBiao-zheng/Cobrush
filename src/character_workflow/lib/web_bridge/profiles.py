@@ -32,9 +32,9 @@ def delete_profile(site):
 def browser_path():
     try:
         override = json.loads((data_root.config_dir() / "web-browser.json").read_text(encoding="utf-8"))["path"]
-    except (FileNotFoundError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError):
         override = None
-    return find_browser(Path(override) if override else None)
+    return find_browser(Path(override) if isinstance(override, str) and override else None)
 
 
 def set_browser(value):

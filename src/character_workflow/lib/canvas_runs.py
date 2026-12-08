@@ -517,7 +517,7 @@ def _supports_canvas_image_generation(key: KeySpec, model: ModelSpec) -> bool:
 
     if model_modality(model, key) != "image" or key.provider == "nano_banana":
         return False
-    if key.provider in {"jimeng_cli", "pippit_cli"}:
+    if key.provider in {"jimeng_cli", "pippit_cli", "web_account"}:
         return model.protocol == key.provider
     if key.provider == "comfyui":
         return model.workflow_inputs is not None
@@ -3149,7 +3149,7 @@ def _uses_incremental_candidates(job: Job) -> bool:
     from character_workflow.lib.callers.openai_image import image_family
 
     # Midjourney returns one paid four-image grid from one request.
-    return job.provider != "jimeng_cli" and image_family(job.model) != "midjourney"
+    return job.provider not in {"jimeng_cli", "web_account"} and image_family(job.model) != "midjourney"
 
 
 def _keep_group_frame(document, node, context):
@@ -4039,6 +4039,11 @@ def reconcile_canvas_jobs(
             continue
         if job.status in {JobStatus.PENDING, JobStatus.PENDING_CONFIRM}:
             if not fail_pending:
+                continue
+            if job.provider == "web_account":
+                from .web_bridge.errors import RESTARTED
+                _fail_pending_canvas_candidates(job.canvas_project_id, job.job_id, RESTARTED)
+                reconciled.append(job.job_id)
                 continue
             if job.runner_started_at is not None and _uses_incremental_candidates(job):
                 job = _recover_incremental_candidate_output(job)

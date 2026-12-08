@@ -20,6 +20,8 @@ def text_wire_protocol(protocol: str | None) -> str | None:
 
 
 def member_relayable(modality: str, member: model_routes.RouteMember, wire_protocol: str | None = None) -> bool:
+    if member.provider == "web_account":
+        return False
     if modality != "text":
         return True
     wire = text_wire_protocol(member.protocol)

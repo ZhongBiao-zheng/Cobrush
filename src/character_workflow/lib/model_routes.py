@@ -100,7 +100,7 @@ def _ordered(members: list[RouteMember], preferred: list[str]) -> tuple[RouteMem
 def _routes(database: KeysDB) -> list[ModelRoute]:
     grouped: dict[tuple[ModelModality, str], list[RouteMember]] = {}
     for key in _default_key_order(database):
-        if not key.enabled or key.provider == "jimeng_cli":
+        if not key.enabled or key.provider in {"jimeng_cli", "web_account"}:
             continue
         for model in key.active_models:
             modality = model_modality(model, key)

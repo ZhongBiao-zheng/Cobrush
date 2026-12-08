@@ -204,7 +204,9 @@ def dispatch_text(
     **kwargs: Any,
 ) -> list[str]:
     key = _keys.find_by_alias(alias)
-    if key and key.provider == "agy_cli":
+    if key and key.provider == "web_account":
+        from .web_account import generate
+    elif key and key.provider == "agy_cli":
         from ..agy_cli import generate
     else:
         from .openai_text import generate

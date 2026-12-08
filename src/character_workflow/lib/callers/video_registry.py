@@ -88,6 +88,11 @@ def _modelscope_render(**kwargs):
     return render_video(**kwargs)
 
 
+def _web_render(**kwargs):
+    from .web_account import render_video
+    return render_video(**kwargs)
+
+
 def _pippit_render(**kwargs):
     from .pippit_media import render_video
     return render_video(**kwargs)
@@ -103,6 +108,7 @@ VIDEO_ADAPTERS: dict[str, VideoAdapter] = {
     "minimax-video": VideoAdapter("minimax-video", "MiniMax H3 视频", _minimax_render),
     "agnes-video": VideoAdapter("agnes-video", "Agnes 视频", _agnes_render),
     "modelscope-video": VideoAdapter("modelscope-video", "ModelScope 视频", _modelscope_render),
+    "web_account": VideoAdapter("web_account", "网页账号", _web_render),
     "pippit_cli": VideoAdapter("pippit_cli", "小云雀 CLI", _pippit_render),
     "runninghub-workflow": VideoAdapter("runninghub-workflow", "RunningHub 工作流", _runninghub_render),
     "runninghub-app": VideoAdapter("runninghub-app", "RunningHub AI 应用", _runninghub_render),

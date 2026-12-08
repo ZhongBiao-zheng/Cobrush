@@ -354,6 +354,8 @@ def submit(
                               consume=False)
         if picked is None:
             raise GatewayRequestError(503, "网关没有可用的供应商")
+        if picked[0].provider == "web_account":
+            raise GatewayRequestError(422, "网页账号仅限本机使用")
         if picked[0].provider == "jimeng_cli":
             from .jimeng_cli_errors import LOCAL_ONLY
             raise GatewayRequestError(422, LOCAL_ONLY)
@@ -380,6 +382,8 @@ def submit(
                               freeze_order=route_order, consume=True)
         if picked is None:
             raise GatewayRequestError(503, "网关没有可用的供应商")
+        if picked[0].provider == "web_account":
+            raise GatewayRequestError(422, "网页账号仅限本机使用")
         if picked[0].provider == "jimeng_cli":
             from .jimeng_cli_errors import LOCAL_ONLY
             raise GatewayRequestError(422, LOCAL_ONLY)
@@ -827,7 +831,7 @@ def _pick_member(
         return None
     needs_tools = modality == "text" and params and params.get("tools")
     excluded = [m.alias for m in route.members
-                if m.provider == GATEWAY_PROVIDER or (tried and m.provider == "jimeng_cli")
+                if m.provider in {GATEWAY_PROVIDER, "web_account"} or (tried and m.provider == "jimeng_cli")
                 or not gateway_access.member_in_scope(owner, m)
                 or not gateway_access.member_relayable(modality, m, wire_protocol)
                 or (needs_tools and detect.agent_tools_unverified(*model_routes._member_key_and_model(m)))]
