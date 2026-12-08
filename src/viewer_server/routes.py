@@ -1073,6 +1073,7 @@ def onboarding_key_probe(payload: _KeyProbePayload) -> dict:
 
 
 class _KeyCreatePayload(BaseModel):
+    cli_edition: Literal["cn", "intl"] | None = None
     enabled: bool = True
     alias: str
     provider: str
@@ -1104,6 +1105,7 @@ class _KeyCreatePayload(BaseModel):
 
 
 class _KeyPatchPayload(BaseModel):
+    cli_edition: Literal["cn", "intl"] | None = None
     enabled: bool | None = None
     base_url: str | None = None
     billing_group: str | None = None
@@ -1330,6 +1332,8 @@ def _provider_config_io(*, read_only: bool = False):
 def create_key(payload: _KeyCreatePayload) -> dict:
     from datetime import datetime, timezone
     _reject_3d_models(payload.models)
+    if payload.cli_edition and payload.provider != "jimeng_cli":
+        raise HTTPException(422, "只有即梦 CLI 可指定版本")
     if payload.provider == "jimeng_cli":
         if (payload.auth_source != "dreamina-cli" or payload.access_key or payload.secret_key
                 or payload.base_url or payload.billing_group or payload.models):
@@ -1353,7 +1357,7 @@ def create_key(payload: _KeyCreatePayload) -> dict:
             base_url=payload.base_url,
             billing_group=payload.billing_group,
             access_key=payload.access_key, secret_key=payload.secret_key,
-            auth_source=payload.auth_source,
+            auth_source=payload.auth_source, cli_edition=payload.cli_edition,
             capabilities=payload.capabilities, models=payload.models,
             homepage_url=payload.homepage_url,
             docs_url=payload.docs_url,
@@ -1419,6 +1423,8 @@ def patch_key_endpoint(alias: str, payload: _KeyPatchPayload) -> dict:
     patch_data = {k: v for k, v in payload.model_dump().items() if v is not None}
     with _provider_config_io():
         stored = keys.find_by_alias(alias)
+    if "cli_edition" in payload.model_fields_set:
+        raise HTTPException(422, "CLI 版本在添加供应商时确定")
     if stored and stored.provider == "jimeng_cli" and payload.model_fields_set.intersection(
         {"access_key", "secret_key", "base_url", "billing_group", "models"}
     ):
@@ -1492,48 +1498,54 @@ def _jimeng_key_status() -> dict:
 
 
 @router.get("/jimeng-cli/status")
-def jimeng_cli_status(refresh: bool = False):
-    from character_workflow.lib import jimeng_cli
-    return jimeng_cli.status(refresh)
+def jimeng_cli_status(refresh: bool = False, edition: Literal["cn", "intl"] = "cn"):
+    from character_workflow.lib import jimeng_cli, jimeng_edition
+    with jimeng_edition.using(jimeng_edition.from_id(edition)):
+        return jimeng_cli.status(refresh)
 
 
 @router.post("/jimeng-cli/login")
-def start_jimeng_login():
-    from character_workflow.lib import jimeng_cli
-    return jimeng_cli.login()
+def start_jimeng_login(edition: Literal["cn", "intl"] = "cn"):
+    from character_workflow.lib import jimeng_cli, jimeng_edition
+    with jimeng_edition.using(jimeng_edition.from_id(edition)):
+        return jimeng_cli.login()
 
 
 @router.get("/jimeng-cli/login")
-def get_jimeng_login():
-    from character_workflow.lib import jimeng_cli
-    return jimeng_cli.login_state()
+def get_jimeng_login(edition: Literal["cn", "intl"] = "cn"):
+    from character_workflow.lib import jimeng_cli, jimeng_edition
+    with jimeng_edition.using(jimeng_edition.from_id(edition)):
+        return jimeng_cli.login_state()
 
 
 @router.delete("/jimeng-cli/login")
-def cancel_jimeng_login():
-    from character_workflow.lib import jimeng_cli
-    return jimeng_cli.cancel_login()
+def cancel_jimeng_login(edition: Literal["cn", "intl"] = "cn"):
+    from character_workflow.lib import jimeng_cli, jimeng_edition
+    with jimeng_edition.using(jimeng_edition.from_id(edition)):
+        return jimeng_cli.cancel_login()
 
 
 @router.get("/jimeng-cli/models")
-def get_jimeng_models(refresh: bool = False):
-    from character_workflow.lib import jimeng_cli, jimeng_cli_contract as contract
-    key = next((k for k in keys.read_keys_db().keys if k.provider == "jimeng_cli"), None)
+def get_jimeng_models(refresh: bool = False, edition: Literal["cn", "intl"] = "cn"):
+    from character_workflow.lib import jimeng_cli, jimeng_cli_contract as contract, jimeng_edition
+    key = next((k for k in keys.read_keys_db().keys if k.provider == "jimeng_cli"
+                and (k.cli_edition or "cn") == edition), None)
     if not key:
-        raise HTTPException(404, "请先添加即梦 CLI 供应商")
+        raise HTTPException(404, f"请先添加{jimeng_edition.from_id(edition).label} 供应商")
     if refresh:
         models = []
         try:
-            for kind in ("image", "video"):
-                payload = jimeng_cli.run(["model", "ls", "--type", kind], timeout=30).checked()
-                models.extend(keys.ModelSpec(**m, protocol="jimeng_cli")
-                              for m in contract.models(payload, kind))
+            with jimeng_edition.using(jimeng_edition.from_id(edition)):
+                for kind in ("image", "video"):
+                    payload = jimeng_cli.run(["model", "ls", "--type", kind], timeout=30).checked()
+                    models.extend(keys.ModelSpec(**m, protocol="jimeng_cli")
+                                  for m in contract.models(payload, kind))
         except (ValueError, TimeoutError) as error:
             raise HTTPException(502, str(error)) from None
         with keys.keys_lock():
             db = keys.read_keys_db()
             current = next((k for k in db.keys if k.provider == "jimeng_cli" and
-                            (k.alias, k.created_at) == (key.alias, key.created_at)), None)
+                            (k.cli_edition or "cn") == edition and (k.alias, k.created_at) == (key.alias, key.created_at)), None)
             if not current:
                 raise HTTPException(409, "供应商已变更，请重试")
             current.models = models

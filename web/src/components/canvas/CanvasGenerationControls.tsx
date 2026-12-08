@@ -153,7 +153,7 @@ export function CanvasImageSettings({
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
   useVipResolutionFallback(caps.vipResolutions, caps.resolutions.map(String), params.resolution,
-    resolution => onPatch({ resolution, size: undefined }));
+    resolution => onPatch({ resolution, size: undefined }), caps.cliEdition);
   const fixedWorkflowSeed = workflowInputs?.some(input => input.type === 'seed' && params.workflow_inputs?.[input.id] != null) ?? false;
   const count = fixedWorkflowSeed ? 1 : caps.family === 'midjourney'
     ? 4

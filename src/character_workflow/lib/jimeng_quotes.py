@@ -8,11 +8,13 @@ import shutil
 import tempfile
 import threading
 import time
+from contextvars import copy_context
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
 from . import data_root, jimeng_cli as cli, jimeng_cli_contract as contract
+from . import jimeng_edition as editions, keys
 from .atomic_io import atomic_write_json
 from .file_lock import file_lock
 from .jimeng_cli_errors import LOCAL_ONLY, VIP_MODEL
@@ -36,7 +38,7 @@ def _call(args, timeout=30):
 
 
 def _project(replace=None):
-    path = data_root.config_dir() / "jimeng-cli.json"
+    path = data_root.config_dir() / editions.current.get().canvas_file
     with file_lock(path.with_suffix(".lock")):
         current = json.loads(path.read_text("utf-8"))["project_id"] if path.exists() else None
         if current and current != replace:
@@ -148,7 +150,7 @@ def _balance_later():
         # 走状态刷新：顺带把会员状态写进缓存，下一次报价就能在本地挡下会员分辨率。
         account = cli.status(refresh=True).get("account") or {}
         box["credits"] = account.get("credits")
-    worker = threading.Thread(target=fetch, daemon=True)
+    worker = threading.Thread(target=copy_context().run, args=(fetch,), daemon=True)
     worker.start()
 
     def result():
@@ -165,6 +167,11 @@ def _price(row, balance):
 
 
 def create(alias, model, kind, prompt, params):
+    with editions.using(editions.edition_of(keys.find_by_alias(alias))):
+        return _create(alias, model, kind, prompt, params)
+
+
+def _create(alias, model, kind, prompt, params):
     clean()
     with tempfile.TemporaryDirectory() as temporary:
         # Freeze the exact bytes hashed and uploaded, even if an input file changes mid-request.
@@ -196,6 +203,8 @@ def create(alias, model, kind, prompt, params):
                 node = contract.node_id(_call(args))
                 row = dict(quote_id=uuid4().hex, project_id=project, node_id=node,
                            resource_ids=resources, params_digest=_digest(plan), job_id=None)
+                if editions.current.get() == editions.INTL:
+                    row.update(cli_edition="intl", alias=alias)
                 public = _price(row, balance)
                 atomic_write_json(_path(row["quote_id"]), row, durable=True)
                 return public
@@ -213,7 +222,8 @@ def refresh(identifier, *, since=None):
     observed = row["quoted_at"]
     if since is not None and observed > since and time.time() - observed <= TTL:
         return {k: row.get(k) for k in ("quote_id", "credits", "quoted_at", "balance")}
-    public = _price(row, _balance_later())
+    with editions.using(editions.from_id(row.get("cli_edition"))):
+        public = _price(row, _balance_later())
     with _lock(path):
         current = _read(path)
         if current["job_id"] or current.get("confirmed_at"):
@@ -272,8 +282,10 @@ def claim(job, *, group_run_id=None, node_id=None):
             raise QuoteError("mismatch")
         return
     path = _path(job.params.jimeng_quote_id)
-    plan = _plan(job.alias, job.model, job.kind.value, job.prompt, job.params,
-                 job.params.reference_images or [])
+    edition = editions.edition_of(keys.find_by_alias(job.alias))
+    with editions.using(edition):
+        plan = _plan(job.alias, job.model, job.kind.value, job.prompt, job.params,
+                     job.params.reference_images or [])
     with _lock(path):
         if group_run_id:
             row = _read(path)
@@ -283,7 +295,7 @@ def claim(job, *, group_run_id=None, node_id=None):
                 raise QuoteError("mismatch")
         else:
             row = check_available(job.params.jimeng_quote_id)
-        if _digest(plan) != row["params_digest"]:
+        if _digest(plan) != row["params_digest"] or editions.from_id(row.get("cli_edition")) != edition:
             raise QuoteError("mismatch")
         job.params.jimeng_credits = row["credits"]
         row["job_id"] = job.job_id

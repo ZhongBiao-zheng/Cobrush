@@ -52,7 +52,7 @@ describe('即梦供应商', () => {
     expect(await screen.findByRole('button', { name: '授权登录' })).toBeEnabled();
     expect(screen.getByText('未登录')).toBeVisible();
     expect(screen.queryByText('未安装')).toBeNull();
-    expect(api.cliStatus).toHaveBeenLastCalledWith(true);
+    expect(api.cliStatus).toHaveBeenLastCalledWith(true, 'cn');
   });
   it.each(['pending', 'logged_in'] as const)('授权 %s 后同步状态与目录', async state => {
     const models = [{ id: 'model-i', name: '图片' }];
@@ -80,7 +80,7 @@ describe('即梦供应商', () => {
     expect(screen.getByRole('button', { name: '复制' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     expect(await screen.findByText('授权登录')).toBeInTheDocument();
-    expect(api.cliLogin).toHaveBeenCalledWith('DELETE');
+    expect(api.cliLogin).toHaveBeenCalledWith('DELETE', 'cn');
   });
   it('目录中的即梦模型在画布可选并显示即梦积分', () => {
     const key: KeyView = { alias: '本机', provider: 'jimeng_cli', models: [

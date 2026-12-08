@@ -73,7 +73,7 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
   const [checking, setChecking] = useState<Set<string>>(new Set());
   const [missingKey, setMissingKey] = useState<Set<string>>(new Set());
   const [chatgptLive, setChatgptLive] = useState<LiveProbe>();
-  const [jimengLive, setJimengLive] = useState<LiveProbe>();
+  const [jimengLive, setJimengLive] = useState<Record<string, LiveProbe>>({});
   const [showAdd, setShowAdd] = useState(false);
   // 添加弹窗里选中的预置：有值时弹窗切到精简表单（SPEC C1）。
   const [adding, setAdding] = useState<ProviderPreset | null>(null);
@@ -119,7 +119,7 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
         // 额度、订阅与即梦 CLI 各自到了再补进对应行；单家失败显示「—」或「未检测」。
         for (const row of rows) loadBalance(row.alias);
         if (rows.some(row => row.provider === 'chatgpt')) void probeChatgpt();
-        if (rows.some(row => row.provider === 'jimeng_cli')) void probeJimeng();
+        for (const row of rows.filter(row => row.provider === 'jimeng_cli')) void probeJimeng(row);
       }
       setListMotion('reveal');
       setKeys(rows);
@@ -144,7 +144,10 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
       .finally(() => { if (refresh) setBalanceRefreshing(current => { const next = new Set(current); next.delete(alias); return next; }); });
   }
   async function probeChatgpt() { setChatgptLive(await probeChatgptLive()); }
-  async function probeJimeng() { setJimengLive(await probeJimengLive()); }
+  async function probeJimeng(row: KeyRow) {
+    const probe = await probeJimengLive(false, row.cli_edition ?? undefined);
+    setJimengLive(prev => ({ ...prev, [row.alias]: probe }));
+  }
   /** 「重新检测」：订阅、即梦 CLI 重新探测，其余做一次测试连接；结果记进健康记录。 */
   const retest = async (key: KeyRow) => {
     setChecking(current => new Set(current).add(key.alias));
@@ -153,7 +156,7 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
     // ComfyUI 的「未启动」来自实时探测，要和测试连接一起重测。
     if (key.provider === 'comfyui') recheckComfy();
     try {
-      const record = await retestProvider(key, probe => (key.provider === 'chatgpt' ? setChatgptLive : setJimengLive)(probe));
+      const record = await retestProvider(key, probe => key.provider === 'chatgpt' ? setChatgptLive(probe) : setJimengLive(prev => ({ ...prev, [key.alias]: probe })));
       if (record) setHealth(current => ({ ...current, [key.alias]: record }));
     } finally {
       setChecking(current => { const next = new Set(current); next.delete(key.alias); return next; });
@@ -176,8 +179,8 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
     setShowForm(true);
   };
   const openPreset = (preset: ProviderPreset) => {
-    if (preset.id === 'jimeng_cli') {
-      void createJimengProvider().then(row => onSaved(row.alias)).catch(e => setError(errorText(e)));
+    if ((preset.id === 'jimeng_cli' || preset.id === 'dreamina-intl')) {
+      void createJimengProvider(preset.id === 'dreamina-intl').then(row => onSaved(row.alias)).catch(e => setError(errorText(e)));
       return;
     }
     setFormPreset({ preset, initial: presetInitial(preset) });
@@ -212,7 +215,7 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
 
   const liveFor = (key: KeyRow): LiveProbe | undefined => {
     if (key.provider === 'chatgpt') return chatgptLive;
-    if (key.provider === 'jimeng_cli') return jimengLive;
+    if (key.provider === 'jimeng_cli') return jimengLive[key.alias];
     if (key.provider !== 'comfyui' || key.enabled === false) return undefined;
     const comfy = comfyStatuses[normalizeComfyUrl(key.base_url)] ?? 'checking';
     return comfy === 'running' ? { state: 'ok' } : comfy === 'stopped' ? { state: 'down' } : { state: 'checking' };
@@ -399,7 +402,7 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
                 onCreated={alias => { setShowAdd(false); setAdding(null); onSaved(alias); }} />
               : <ProviderCatalogSection keys={keys} onSelect={preset => {
                 // 即梦 CLI 直接建；团队网关要粘邀请、等连接，仍用完整表单。
-                if (preset.id === 'jimeng_cli' || preset.kind === 'team') { setShowAdd(false); openPreset(preset); return; }
+                if ((preset.id === 'jimeng_cli' || preset.id === 'dreamina-intl') || preset.kind === 'team') { setShowAdd(false); openPreset(preset); return; }
                 setAdding(preset);
               }} />}
           </DialogContent>
@@ -456,6 +459,7 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
 }
 
 function toKeyRow(k: {
+  cli_edition?: KeyRow["cli_edition"];
   alias: string;
   enabled?: boolean;
   provider: string;
@@ -482,7 +486,7 @@ function toKeyRow(k: {
   display_name?: string | null;
 }): KeyRow {
   return {
-    alias: k.alias,
+    alias: k.alias, cli_edition: k.cli_edition,
     enabled: k.enabled !== false,
     provider: k.provider,
     base_url: k.base_url ?? null,

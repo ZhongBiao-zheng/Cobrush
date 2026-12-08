@@ -58,7 +58,9 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
   }
   useLayoutEffect(() => { if (sections && initialKind) goTo(initialKind, false); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const flat = groups.flatMap(group => group.choices);
-  const isVip = useJimengVip(flat.some(choice => routeChannel(choice.key, choice.model).key.provider === 'jimeng_cli'));
+  const accounts = flat.map(choice => routeChannel(choice.key, choice.model).key).filter(key => key.provider === 'jimeng_cli');
+  const domesticVip = useJimengVip(accounts.some(key => key.cli_edition !== 'intl'));
+  const overseasVip = useJimengVip(accounts.some(key => key.cli_edition === 'intl'), 'intl');
   return <div className="flex min-h-0 flex-1 flex-col gap-2">
     {tabs && <Tabs activationMode="manual" value={active} onValueChange={value => goTo(value as ModelModality)}>
       <TabsList aria-label="模型类型" className="grid w-full shrink-0 grid-cols-2">
@@ -102,7 +104,7 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
           const local = choice.model.workflow_inputs != null;
           const { key: channel, model: channelModel } = routeChannel(choice.key, choice.model);
           const jimeng = channel.provider === 'jimeng_cli';
-          const vipOnly = jimeng && jimengModelVipOnly(isVip, group.kind, channelModel.id);
+          const vipOnly = jimeng && jimengModelVipOnly(channel.cli_edition === 'intl' ? overseasVip : domesticVip, group.kind, channelModel.id, channel.cli_edition);
           // 不可选时图标与文字置灰，「需会员」标签保持正常对比度：不悬停也能看出原因。
           const dim = vipOnly ? 'opacity-50' : undefined;
           const subscription = channel.provider === 'chatgpt';
@@ -127,7 +129,7 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
               {entry && !subscription && <span className={cn('mt-1 block line-clamp-2 text-xs text-muted-foreground', dim)}>{entry.description}</span>}
               {(seconds != null || cost != null || jimeng || subscription || local || modelscope) && <span className="mt-2 flex justify-between gap-2 text-xs tabular-nums text-muted-foreground">
                 {seconds != null && <MetaTag className={dim}>{formatModelDuration(seconds)}</MetaTag>}
-                {jimeng ? <MetaTag className="ml-auto">{vipOnly ? '需会员' : '即梦积分'}</MetaTag> : isRunningHubMedia(channelModel.protocol) ? <MetaTag className="ml-auto">实际扣费</MetaTag> : local ? <MetaTag className="ml-auto">本机</MetaTag> : subscription ? <MetaTag className="ml-auto">订阅</MetaTag> : modelscope ? <MetaTag className="ml-auto">免费额度</MetaTag> : cost != null && <MetaTag className="ml-auto">{cost === 0 && choice.model.protocol?.startsWith('agnes-') ? '免费' : `${formatGenerationCost(cost)}${costUnit}`}</MetaTag>}
+                {jimeng ? <MetaTag className="ml-auto">{vipOnly ? '需会员' : channel.cli_edition === 'intl' ? 'Dreamina 积分' : '即梦积分'}</MetaTag> : isRunningHubMedia(channelModel.protocol) ? <MetaTag className="ml-auto">实际扣费</MetaTag> : local ? <MetaTag className="ml-auto">本机</MetaTag> : subscription ? <MetaTag className="ml-auto">订阅</MetaTag> : modelscope ? <MetaTag className="ml-auto">免费额度</MetaTag> : cost != null && <MetaTag className="ml-auto">{cost === 0 && choice.model.protocol?.startsWith('agnes-') ? '免费' : `${formatGenerationCost(cost)}${costUnit}`}</MetaTag>}
               </span>}
             </span>
           </Button>;

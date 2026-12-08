@@ -1,6 +1,6 @@
 /** 订阅与即梦 CLI 的实时探测、「重新检测」：供应商列表与详情页共用。 */
 import { getChatGPTSubscription, testChatGPTSubscription, reportKeyHealth, type ProviderHealth } from '@/api/keys';
-import { cliStatus, type CliStatus } from '@/api/jimengCli';
+import { cliStatus, type CliStatus, type Edition } from '@/api/jimengCli';
 import { probeStoredKey } from '@/api/onboarding';
 import { errorText } from '@/lib/errorText';
 import { testProviderConnection } from '@/lib/providerConnectionTest';
@@ -19,11 +19,12 @@ export function probeChatgpt(): Promise<LiveProbe> {
     .catch(e => ({ state: 'down' as const, error: errorText(e) }));
 }
 
-export function probeJimeng(refresh = false): Promise<LiveProbe> {
-  return cliStatus(refresh).then(jimengProbe).catch(e => ({ state: 'down' as const, error: errorText(e) }));
+export function probeJimeng(refresh = false, edition: Edition = 'cn'): Promise<LiveProbe> {
+  return cliStatus(refresh, edition).then(jimengProbe).catch(e => ({ state: 'down' as const, error: errorText(e) }));
 }
 
 export interface RetestTarget {
+  cli_edition?: Edition | null;
   alias: string;
   provider: string;
   base_url?: string | null;
@@ -57,7 +58,7 @@ export async function retestProvider(key: RetestTarget, onLive?: (probe: LivePro
     ok = result.ok;
     error = result.ok ? null : [result.error, result.detail].filter(Boolean).join(' · ') || '连接失败';
   } else if (key.provider === 'jimeng_cli') {
-    const probe = await probeJimeng(true);
+    const probe = await probeJimeng(true, key.cli_edition ?? undefined);
     onLive?.(probe);
     ok = probe.state === 'ok';
     error = probe.state === 'logged_out' || probe.state === 'down' ? probe.error ?? null : null;

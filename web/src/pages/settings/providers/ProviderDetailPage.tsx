@@ -71,10 +71,11 @@ export function ProviderDetailPage({ alias }: { alias: string }) {
   }, [alias, load]);
 
   const provider = key?.provider;
+  const edition = key?.cli_edition ?? undefined;
   useEffect(() => {
     if (provider !== 'chatgpt' && provider !== 'jimeng_cli') return;
-    void (provider === 'chatgpt' ? probeChatgpt() : probeJimeng()).then(probe => { if (alive.current) setLive(probe); });
-  }, [provider]);
+    void (provider === 'chatgpt' ? probeChatgpt() : probeJimeng(false, edition)).then(probe => { if (alive.current) setLive(probe); });
+  }, [provider, edition]);
 
   // 列表里没有这个 alias（已删除或地址写错）：回列表。
   useEffect(() => {

@@ -81,7 +81,7 @@ export function ConnectionCard(props: Props) {
   return <section aria-label="连接" className="rounded-lg border border-border bg-card">
     <div className="flex flex-wrap items-center gap-3 px-4 py-3">
       <div className="min-w-0 flex-1 text-sm text-muted-foreground">
-        {kind === 'subscription' ? <SubscriptionSummary checking={props.checking} /> : kind === 'jimeng' ? <JimengCliStatus onModels={() => props.onSaved()} />
+        {kind === 'subscription' ? <SubscriptionSummary checking={props.checking} /> : kind === 'jimeng' ? <JimengCliStatus key={key.alias} edition={key.cli_edition ?? undefined} onModels={() => props.onSaved()} />
           : <span className="block truncate font-mono text-xs">{summaryOf(key)}</span>}
       </div>
       {right}

@@ -444,9 +444,9 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
   };
   const changeProvider = (nextProvider: string) => {
     if (editing || saving) return;
-    if (nextProvider === 'jimeng_cli') {
+    if (nextProvider === 'jimeng_cli' || nextProvider === 'dreamina-intl') {
       setSaving(true);
-      void createJimengProvider().then(row => onCreated(row.alias))
+      void createJimengProvider(nextProvider === 'dreamina-intl').then(row => onCreated(row.alias))
         .catch(e => setError(toIssue(e))).finally(() => setSaving(false));
       return;
     }

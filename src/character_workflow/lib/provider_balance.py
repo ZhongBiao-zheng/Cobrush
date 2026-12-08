@@ -105,9 +105,11 @@ def _new_api(key: KeySpec):
 
 def _probe(key: KeySpec):
     if key.provider == "jimeng_cli":
-        account, _ = jimeng_cli.query_account(timeout=_TIMEOUT_SECONDS)
-        if account is None:
-            raise CliError(jimeng_cli_errors.NOT_LOGGED_IN)
+        from . import jimeng_edition as editions
+        with editions.using(editions.edition_of(key)):
+            account, _ = jimeng_cli.query_account(timeout=_TIMEOUT_SECONDS)
+            if account is None:
+                raise CliError(jimeng_cli_errors.NOT_LOGGED_IN)
         return account["credits"], "credits", account["membership"] or None
     if key.provider == "openrouter" and key.access_key:
         return _openrouter(key)

@@ -152,6 +152,13 @@ def usable_models(models: list[ModelSpec]) -> list[ModelSpec]:
 
 
 class KeySpec(BaseModel):
+    cli_edition: Literal["cn", "intl"] | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @field_validator("cli_edition", mode="before")
+    @classmethod
+    def _known_edition(cls, value):
+        return value if value in ("cn", "intl") else None
+
     alias: str
     provider: Provider
     enabled: bool = True
@@ -367,11 +374,14 @@ def read_keys_db() -> KeysDB:
 
 
 # ADR-0050: providers unknown to older releases must stay out of keys.json.
-SIDE_RECORDS = {("jimeng_cli", None): "jimeng-cli-provider.json"}
+SIDE_RECORDS = {
+    ("jimeng_cli", None): "jimeng-cli-provider.json",
+    ("jimeng_cli", "intl"): "dreamina-intl-cli-provider.json",
+}
 
 
 def _side_key(spec: KeySpec):
-    return spec.provider, getattr(spec, "cli_edition", None)
+    return spec.provider, "intl" if spec.provider == "jimeng_cli" and spec.cli_edition == "intl" else None
 
 
 def jimeng_cli_provider_file() -> Path:
@@ -517,13 +527,18 @@ def write_keys_db(db: KeysDB) -> None:
             ordinary.append(spec)
         elif key in side:
             message = "本机已添加即梦 CLI" if spec.provider == "jimeng_cli" else "本机已添加此 CLI"
-            raise DuplicateJimengCliError(message)
+            raise DuplicateJimengCliError("本机已添加 Dreamina 海外 CLI" if key[1] == "intl" else message)
         else:
             side[key] = {"provider": spec.model_dump(), "index": index}
     for key, filename in SIDE_RECORDS.items():
         record_path = path.parent / filename
         if key in side:
-            atomic_write_json(record_path, side[key])
+            # Reading can normalize legacy fields. Preserve an unrelated CLI account byte-for-byte.
+            existing = _read_side_record(record_path)
+            record = side[key]
+            if existing and existing[0] == record["index"] and existing[1].model_dump() == record["provider"]:
+                continue
+            atomic_write_json(record_path, record)
         else:
             record_path.unlink(missing_ok=True)
     stored = db.model_copy(update={"keys": ordinary})

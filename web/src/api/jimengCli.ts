@@ -24,9 +24,16 @@ export interface Quote {
   quoted_at: number;
   balance: number | null;
 }
-export const cliStatus = (refresh = false) => requestJson<CliStatus>(ROOT + '/status' + (refresh ? '?refresh=1' : ''), '检测即梦 CLI', { cache: 'no-store' });
-export const cliLogin = (method = 'GET') => requestJson<LoginState>(ROOT + '/login', '授权登录', { method, cache: 'no-store' });
-export const refreshModels = () => requestJson<{ models: KeyModel[] }>(ROOT + '/models?refresh=1', '刷新即梦模型', { cache: 'no-store' });
+export type Edition = 'cn' | 'intl';
+function editionUrl(path: string, edition: Edition) {
+  return ROOT + path + (edition === 'intl' ? (path.includes('?') ? '&' : '?') + 'edition=intl' : '');
+}
+export const cliStatus = (refresh = false, edition: Edition = 'cn') => requestJson<CliStatus>(
+  editionUrl('/status' + (refresh ? '?refresh=1' : ''), edition), '检测 CLI', { cache: 'no-store' });
+export const cliLogin = (method = 'GET', edition: Edition = 'cn') => requestJson<LoginState>(
+  editionUrl('/login', edition), '授权登录', { method, cache: 'no-store' });
+export const refreshModels = (edition: Edition = 'cn') => requestJson<{ models: KeyModel[] }>(
+  editionUrl('/models?refresh=1', edition), '刷新模型', { cache: 'no-store' });
 export const quoteGeneration = (body: object) => requestJson<Quote>(ROOT + '/quotes', '获取即梦报价', {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 });
