@@ -313,6 +313,9 @@ async def normal_lifespan(app: FastAPI):
     # 局域网共享（ADR-0025）：默认关闭；开着的话随主服务一起起来。配置损坏时网关停在错误状态。
     await asyncio.to_thread(gateway_server.apply_saved)
     await asyncio.to_thread(start_collab)
+    # Tailscale 远程访问（ADR-0050）：默认关闭；开着的话在本事件循环里加一个只绑 tailnet 地址的监听器。
+    await app.state.tailnet.apply()
+    tailnet_task = asyncio.create_task(app.state.tailnet.supervise())
     heartbeat_task = asyncio.create_task(_record_host_lifecycle(app))
     from viewer_server import loop_watch
 
@@ -397,6 +400,8 @@ async def normal_lifespan(app: FastAPI):
         gateway_sync.cancel()
         share_sync.cancel()
         await asyncio.gather(share_sync, return_exceptions=True)
+        tailnet_task.cancel()
+        await app.state.tailnet.stop()
         await asyncio.to_thread(stop_collab)
         await asyncio.to_thread(gateway_server.stop)
         # 换过数据目录后监听已不是启动时那个 observer：停当前的。
@@ -444,6 +449,8 @@ def build_app(dist_dir: Path | None = None, *, instance_id: str | None = None) -
     app.state.update_controller = UpdateController(connection_status.instance_id)
     from viewer_server.shell_control import ShellControl, router as shell_router
     app.state.shell_control = ShellControl()
+    from viewer_server.tailnet_access import TailnetListener, router as tailnet_router
+    app.state.tailnet = TailnetListener(app)
 
     @app.exception_handler(ConnectionError)
     async def handle_connection_error(_request, error: ConnectionError) -> JSONResponse:
@@ -483,6 +490,7 @@ def build_app(dist_dir: Path | None = None, *, instance_id: str | None = None) -
     app.include_router(local_ws)
     app.include_router(local_uploads)
     app.include_router(collab_router)
+    app.include_router(tailnet_router)
     from viewer_server.collab_borrow_routes import local_router as borrow_router
     app.include_router(borrow_router)
     from viewer_server.collab_guest_run_routes import collab_guest_local_router

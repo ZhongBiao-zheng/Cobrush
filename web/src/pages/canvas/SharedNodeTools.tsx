@@ -20,6 +20,7 @@ import { errorText } from '@/lib/errorText';
 import { shakeOnError } from '@/lib/motion';
 import type { AnnotationElement, CanvasDocument, CanvasImageNode, CanvasLayerStackNode, CanvasMediaVersion, CanvasNode, CanvasTextVersion } from '@/schema/canvas';
 import type { CollabRoom } from './useCollabRoom';
+import { sha256Hex } from '@/lib/sha256';
 
 export function SharedNodeEdit({open, node, doc, room, close}: {
   open: boolean; node: CanvasNode; doc: CanvasDocument; room: Pick<CollabRoom, 'submitAndWait' | 'connected'>; close: () => void;
@@ -69,10 +70,10 @@ export function SharedNodeEdit({open, node, doc, room, close}: {
       const versions: CanvasTextVersion[] = [];
       if (snapshot.title !== initial.title && snapshot.title.trim() !== initial.title) patch.title = snapshot.title.trim();
       if (node.type === 'text' && snapshot.content !== initial.content) {
-        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(snapshot.content));
+        const digest = await sha256Hex(new TextEncoder().encode(snapshot.content));
         const version: CanvasTextVersion = {
           version_id: 'version-' + crypto.randomUUID(), created_at: new Date().toISOString(),
-          origin: {kind:'user_edit'}, sha256: Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2,'0')).join(''),
+          origin: {kind:'user_edit'}, sha256: digest,
           kind:'text', text:snapshot.content,
         };
         versions.push(version);

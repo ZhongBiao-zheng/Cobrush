@@ -7,6 +7,7 @@
 import { request } from '@/api/http';
 import type { PluginPackageLock } from '@/schema/plugins';
 import type { PluginFontSlice, PluginTheme } from '../../../plugins/sdk/protocol';
+import { sha256Hex } from '@/lib/sha256';
 
 /** iframe 的 sandbox 属性。只开脚本：不给同源、表单、弹窗、顶层跳转、下载。 */
 export const SANDBOX_ATTRIBUTE = 'allow-scripts';
@@ -30,10 +31,7 @@ export const SANDBOX_CSP = [
   "webrtc 'block'",
 ].join('; ');
 
-export async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-  return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
-}
+export { sha256Hex };
 
 /** 握手证明的全局名：前缀脚本把本次实例的 nonce 放在这里，SDK 读出后在 port 上回报。 */
 export const NONCE_GLOBAL = '__atelierPluginNonce';

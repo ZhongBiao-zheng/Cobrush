@@ -12,7 +12,7 @@ from viewer_server.connection_auth import ConnectionError, ConnectionStore, cook
 from viewer_server.connection_capabilities import (
     is_canvas_tool_path, is_media_route, local_capability,
 )
-from viewer_server.request_boundary import _authority, _header
+from viewer_server.request_boundary import _authority, _header, _tailnet
 from viewer_server.shell_control import ACTIVE_WORK_PATH, ShellControl
 
 _CONTROL_ROUTES = {
@@ -70,10 +70,14 @@ class ConnectionMiddleware:
         path, method = scope["path"], scope["method"]
         state = scope.setdefault("state", {})
         try:
-            authority = _authority(scope)
+            # Agent 配置里写的地址：经 Tailscale 远程访问打开时仍写本机回环地址（MCP 适配器只连回环）。
+            authority = _authority(scope) or f"127.0.0.1:{scope['server'][1]}"
             state["connection_base_url"] = f"http://{authority}"
             origin = _header(scope, b"origin")
             site = _header(scope, b"sec-fetch-site")
+            # Tailscale 远程访问是 http，非安全上下文里浏览器不发 Fetch Metadata（ADR-0050）：
+            # 缺这个头按同源处理；Origin 校验、Host 白名单与 SameSite=Strict cookie 照旧。
+            same_origin = site == "same-origin" or (site is None and _tailnet(scope))
             authorization = _header(scope, b"authorization")
             cookie = _cookie(scope)
             if cookie and authorization:
@@ -82,7 +86,7 @@ class ConnectionMiddleware:
             bootstrap = method == "POST" and path == "/api/connection/local-session"
             agent_bootstrap = method == "POST" and path == "/api/connection/agent-sessions"
             if bootstrap:
-                if origin is None or site != "same-origin" or authorization:
+                if origin is None or not same_origin or authorization:
                     raise ConnectionError("ORIGIN_DENIED", "请从本地页面建立连接")
             elif agent_bootstrap:
                 if origin or site or cookie or authorization:
@@ -103,7 +107,7 @@ class ConnectionMiddleware:
                 elif cookie:
                     # 浏览器发往本机私有入口的请求（fetch / EventSource / <img> / <video> / 同页点开的链接）
                     # 都带 same-origin；拿着 cookie 却没有这个标记的，是浏览器之外的客户端在重放会话值。
-                    if site != "same-origin":
+                    if not same_origin:
                         raise ConnectionError("ORIGIN_DENIED", "请从本机页面访问")
                     session = self.store.authenticate(cookie, kind="local", origin=origin)
                 else:

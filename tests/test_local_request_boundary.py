@@ -241,3 +241,137 @@ def test_localhost_document_navigation_redirects_to_loopback_address(client):
     fetch = client.get("/", headers={"Host": "localhost:5174", "Sec-Fetch-Mode": "cors",
                                      "Sec-Fetch-Dest": "empty"})
     assert fetch.status_code == 421
+
+
+# Tailscale 远程访问（ADR-0050）：监听器只绑 tailnet 地址，边界把它当本机地址，但 Host / Origin /
+# Fetch Metadata 校验照旧。
+TAILNET_HOST = "100.101.102.103:5174"
+TAILNET_ORIGIN = f"http://{TAILNET_HOST}"
+MAGIC_DNS = "mac.tail0000.ts.net:5174"
+PHONE = ("100.88.1.2", 50123)
+
+
+@pytest.fixture
+def tailnet_client(tmp_path):
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<html>Atelier</html>", encoding="utf-8")
+    return TestClient(build_app(dist_dir=dist), base_url=TAILNET_ORIGIN, client=PHONE)
+
+
+@pytest.mark.parametrize("host", [TAILNET_HOST, MAGIC_DNS])
+def test_tailnet_listener_accepts_its_own_address_and_magic_dns(tailnet_client, host):
+    response = tailnet_client.get("/api/connection/status", headers={"Host": host})
+    assert response.status_code == 200
+    page = tailnet_client.get("/", headers={
+        "Host": host, "Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document",
+    })
+    assert page.status_code == 200
+
+
+@pytest.mark.parametrize("host", [
+    "100.101.102.104:5174", "100.101.102.103:5175", "100.101.102.103", "127.0.0.1:5174",
+    "localhost:5174", "attacker.example:5174", "mac.tail0000.ts.net", "mac.tail0000.ts.net:5175",
+    "mac.tail0000.ts.net.attacker.example:5174", "ts.net:5174", "MAC.tail0000.ts.net:5174",
+    "mac_1.tail0000.ts.net:5174", "192.168.1.10:5174",
+])
+def test_tailnet_listener_rejects_foreign_hosts(tailnet_client, host):
+    response = tailnet_client.get("/api/connection/status", headers={"Host": host})
+    assert response.status_code == 421
+    assert response.json()["error"]["code"] == "HOST_DENIED"
+
+
+def test_tailnet_localhost_navigation_is_not_redirected(tailnet_client):
+    response = tailnet_client.get("/", headers={
+        "Host": "localhost:5174", "Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Dest": "document",
+    }, follow_redirects=False)
+    assert response.status_code == 421
+
+
+@pytest.mark.parametrize("host, origin", [
+    (TAILNET_HOST, "http://127.0.0.1:5174"),
+    (TAILNET_HOST, f"http://{MAGIC_DNS}"),
+    (MAGIC_DNS, TAILNET_ORIGIN),
+    (TAILNET_HOST, "https://100.101.102.103:5174"),
+    (TAILNET_HOST, "https://attacker.example"),
+    (TAILNET_HOST, "null"),
+])
+def test_tailnet_origin_must_match_the_host_used(tailnet_client, host, origin):
+    response = tailnet_client.post("/api/connection/local-session", json={}, headers={
+        "Host": host, "Origin": origin, "Sec-Fetch-Site": "same-origin",
+    })
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "ORIGIN_DENIED"
+    assert "set-cookie" not in response.headers
+
+
+@pytest.mark.parametrize("site", ["cross-site", "same-site", "none"])
+def test_tailnet_fetch_metadata_still_blocks_cross_site_requests(tailnet_client, site):
+    response = tailnet_client.get("/api/config", headers={"Sec-Fetch-Site": site})
+    assert response.status_code == 403
+
+
+@pytest.mark.parametrize("host", [TAILNET_HOST, MAGIC_DNS])
+def test_tailnet_browser_gets_a_full_local_session(tailnet_client, host):
+    headers = {"Host": host, "Origin": f"http://{host}", "Sec-Fetch-Site": "same-origin"}
+    tailnet_client.headers.update(headers)
+    session = tailnet_client.post("/api/connection/local-session", json={})
+    assert session.status_code == 200, session.text
+    assert "set-cookie" in session.headers
+    assert tailnet_client.post("/api/connection/editor-lease", json={"client_id": "phone"}).status_code == 200
+    tailnet_client.headers["X-Atelier-Client"] = "phone"
+    assert tailnet_client.get("/api/config").status_code == 200
+    created = tailnet_client.post("/api/canvas/projects", json={"name": "手机"})
+    assert created.status_code in {200, 201}, created.text
+
+
+def test_tailnet_session_cannot_be_replayed_from_another_origin(tailnet_client):
+    tailnet_client.headers.update({"Origin": TAILNET_ORIGIN, "Sec-Fetch-Site": "same-origin"})
+    assert tailnet_client.post("/api/connection/local-session", json={}).status_code == 200
+    replay = tailnet_client.post("/api/canvas/projects", json={"name": "x"}, headers={
+        "Host": MAGIC_DNS, "Origin": f"http://{MAGIC_DNS}",
+    })
+    assert replay.status_code == 403
+
+
+@pytest.mark.parametrize("peer", [("192.168.1.20", 50000), ("8.8.8.8", 50000), ("testclient", 50000)])
+def test_tailnet_listener_rejects_peers_outside_the_tailnet(tmp_path, peer):
+    client = TestClient(build_app(dist_dir=tmp_path), base_url=TAILNET_ORIGIN, client=peer)
+    response = client.get("/api/connection/status")
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "NON_LOOPBACK_DENIED"
+
+
+def test_tailnet_peer_cannot_use_the_loopback_listener_or_a_lan_address(tmp_path):
+    for base_url in ("http://127.0.0.1:5174", "http://192.168.1.10:5174"):
+        client = TestClient(build_app(dist_dir=tmp_path), base_url=base_url, client=PHONE)
+        assert client.get("/api/connection/status").status_code == 403
+
+
+def test_tailnet_browser_without_fetch_metadata_still_connects(tailnet_client):
+    # http 的 tailnet 地址不是安全上下文，Safari / Chrome 都不发 Sec-Fetch-*。
+    tailnet_client.headers.update({"Origin": TAILNET_ORIGIN})
+    assert tailnet_client.post("/api/connection/local-session", json={}).status_code == 200
+    assert tailnet_client.post("/api/connection/editor-lease", json={"client_id": "phone"}).status_code == 200
+    del tailnet_client.headers["Origin"]
+    assert tailnet_client.get("/api/config").status_code == 200  # 同源 GET 不带 Origin
+
+
+def test_tailnet_bootstrap_without_metadata_still_requires_matching_origin(tailnet_client):
+    assert tailnet_client.post("/api/connection/local-session", json={}).status_code == 403
+    denied = tailnet_client.post("/api/connection/local-session", json={},
+                                 headers={"Origin": "http://127.0.0.1:5174"})
+    assert denied.status_code == 403
+
+
+def test_tailnet_writes_without_origin_are_rejected(tailnet_client):
+    tailnet_client.headers.update({"Origin": TAILNET_ORIGIN})
+    assert tailnet_client.post("/api/connection/local-session", json={}).status_code == 200
+    assert tailnet_client.post("/api/canvas/projects", json={"name": "x"},
+                               headers={"Origin": ""}).status_code == 403
+
+
+def test_loopback_still_requires_fetch_metadata_for_bootstrap(client):
+    response = client.post("/api/connection/local-session", json={}, headers={"Origin": "http://127.0.0.1:5174"})
+    assert response.status_code == 403

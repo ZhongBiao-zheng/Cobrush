@@ -205,6 +205,8 @@ GET /api/canvas/ui-preferences
 PUT /api/canvas/ui-preferences
 GET /api/accent-themes
 PUT /api/accent-themes
+GET /api/remote-access
+PUT /api/remote-access
 POST /api/canvas/projects
 PATCH /api/canvas/projects/{project_id}
 POST /api/canvas/projects/export
@@ -389,6 +391,8 @@ LOCAL_MANAGEMENT = frozenset({
     "/api/gateway/keys/{key_id}/token",
     "/api/gateway/keys/{key_id}/revoke", "/api/usage", "/api/usage/tasks", "/api/usage/key-last-used",
     "/api/gateway/check",
+    # Tailscale 远程访问：开关让本机对 tailnet 开端口（ADR-0050）。
+    "/api/remote-access",
     "/api/gateway/providers/{alias}/sync", "/api/gateway/options",
     "/api/gateway/tasks", "/api/gateway/tasks/{task_id}/outputs/{index}",
     "/api/gateway/providers/{alias}/me",

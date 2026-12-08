@@ -7,6 +7,7 @@ import { changeDataRoot, fetchDataRoot, type DataRootMove } from '@/api/onboardi
 import { errorText } from '@/lib/errorText';
 import { moveLabel } from '@/lib/dataRootMove';
 import { ProfileSection } from './ProfileSection';
+import { RemoteAccessSection } from './RemoteAccessSection';
 import { DiagnosticsExport } from './DiagnosticsExport';
 import { SwapLabel } from '@/components/ui/swap-label';
 import { Switch } from '@/components/ui/switch';
@@ -156,6 +157,7 @@ export function PreferencesPage() {
         </div>
       </div>
     </section>
+    <RemoteAccessSection />
     <ProfileSection />
     <UpdateSettings />
     <section id="troubleshooting" aria-labelledby="troubleshooting-title" className="scroll-mt-6 space-y-2">

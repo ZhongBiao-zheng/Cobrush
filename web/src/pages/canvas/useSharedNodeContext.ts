@@ -36,6 +36,7 @@ import {
   isCanvasVideoFrameSlot,
 } from '../canvasEditorModel';
 import type { CollabRoom, RoomActivity } from './useCollabRoom';
+import { sha256Hex } from '@/lib/sha256';
 
 /** 房主开放借用的模型（`borrowable-models`）。 */
 export interface BorrowableModel {
@@ -99,10 +100,10 @@ function publicDraft(draft: CanvasGenerationDraft) {
 }
 
 async function textVersion(text: string): Promise<CanvasTextVersion> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  const digest = await sha256Hex(new TextEncoder().encode(text));
   return {
     version_id: 'version-' + crypto.randomUUID(), created_at: new Date().toISOString(), origin: {kind: 'user_edit'},
-    sha256: Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join(''), kind: 'text', text,
+    sha256: digest, kind: 'text', text,
   };
 }
 

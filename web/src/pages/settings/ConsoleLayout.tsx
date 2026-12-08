@@ -87,7 +87,7 @@ function LocalGatewayStatus() {
 }
 
 const PREFERENCE_SECTIONS = [
-  ['appearance', '外观'], ['storage', '存储'], ['home', '首页'], ['profile', '个人'], ['updates', '更新'], ['troubleshooting', '故障排查'],
+  ['appearance', '外观'], ['storage', '存储'], ['home', '首页'], ['remote', '远程访问'], ['profile', '个人'], ['updates', '更新'], ['troubleshooting', '故障排查'],
 ] as const;
 function PreferenceLinks() {
   const [active, setActive] = useState(() => window.location.hash);

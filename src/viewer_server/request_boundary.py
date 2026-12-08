@@ -15,6 +15,7 @@ from starlette.responses import JSONResponse, RedirectResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from character_workflow.lib.agent_permissions import record_security_event
+from viewer_server.tailnet_access import is_tailnet_ip
 
 DEV_ORIGIN_ENV = "GAME_ATELIER_DEV_ORIGIN"
 
@@ -56,6 +57,26 @@ def _authority(scope: Scope) -> str | None:
     return host if server[1] == 80 else f"{host}:{server[1]}"
 
 
+_TS_NET_HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+ts\.net")
+
+
+def _tailnet(scope: Scope) -> bool:
+    """Tailscale 远程访问监听器上的连接：服务端与对端地址都在 tailnet 里（ADR-0050）。"""
+    server, client = scope.get("server"), scope.get("client")
+    return bool(server and client and is_tailnet_ip(server[0]) and is_tailnet_ip(client[0]))
+
+
+def _tailnet_authority(scope: Scope, host: str | None) -> str | None:
+    """tailnet 连接认可的 Host：监听地址本身，或同端口的 MagicDNS 名（*.ts.net）。"""
+    server = scope["server"]
+    if not isinstance(server[1], int) or not 1 <= server[1] <= 65535 or host is None:
+        return None
+    name, _, port = host.rpartition(":")
+    if port != str(server[1]):
+        return None
+    return host if name == server[0] or _TS_NET_HOST.fullmatch(name) else None
+
+
 def _public_navigation(scope: Scope, mode: str | None, dest: str | None) -> bool:
     path = scope.get("path", "")
     private = (
@@ -85,17 +106,19 @@ class LocalRequestBoundary:
             await self._deny(scope, receive, send, "PROXY_HEADER_DENIED", "本机连接禁止代理转发")
             return
         server, client = scope.get("server"), scope.get("client")
-        if ((server and server[0] not in {"127.0.0.1", "::1"})
+        tailnet = _tailnet(scope)
+        if not tailnet and (
+                (server and server[0] not in {"127.0.0.1", "::1"})
                 or (client and client[0] not in {"127.0.0.1", "::1", "::ffff:127.0.0.1", "testclient"})):
             await self._deny(scope, receive, send, "NON_LOOPBACK_DENIED", "此连接需要本机环回地址")
             return
         try:
-            authority = _authority(scope)
             host = _header(scope, b"host")
+            authority = _tailnet_authority(scope, host) if tailnet else _authority(scope)
             ws = scope["type"] == "websocket"
             navigation = not ws and _public_navigation(
                 scope, _header(scope, b"sec-fetch-mode"), _header(scope, b"sec-fetch-dest"))
-            redirect = (authority and host != authority and navigation
+            redirect = (not tailnet and authority and host != authority and navigation
                         and host == authority.replace("127.0.0.1", "localhost"))
             if authority is None or (host != authority and not redirect):
                 await self._deny(scope, receive, send, "HOST_DENIED", "本机服务地址不匹配", 421)
