@@ -135,3 +135,22 @@ def test_canvas_saves_whole_page_result_group(monkeypatch):
     assert done.status == JobStatus.DONE and len(done.output_paths) == 2
     assert len(done.canvas_run.candidates) == 2
     assert all(candidate.version_id for candidate in done.canvas_run.candidates)
+
+
+def test_video_dispatch_uses_declared_capability_and_file_header(monkeypatch, tmp_path):
+    from contextlib import nullcontext
+    from character_workflow.lib import callers
+
+    site, _, key = local_account(monkeypatch)
+    model = sites.SiteModel(id="fake-video", name="测试视频", modality="video", input_modalities=["text"])
+    site.capabilities.append("video")
+    site.models.append(model)
+    key.models.append(keys.ModelSpec(**model.model_dump(), protocol="web_account"))
+    keys.write_keys_db(keys.KeysDB(keys=[key]))
+    body = bytes.fromhex("1a45dfa3") + b"synthetic"
+    monkeypatch.setattr(sites, "driver_for", lambda _: SimpleNamespace(video=lambda *args: body))
+    monkeypatch.setattr(accounts, "visit", lambda *args: nullcontext(SimpleNamespace(guard=lambda: None)))
+    params = {}
+    paths = callers.dispatch_video(alias=key.alias, model=model.id, prompt="测试", output_dir=tmp_path, params=params)
+    assert params["web_site"] == site.site
+    assert len(paths) == 1 and Path(paths[0]).suffix == ".webm" and Path(paths[0]).read_bytes() == body
