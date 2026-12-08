@@ -142,3 +142,36 @@ it('网关运行时左下角直接写局域网地址，排在「通用」下面'
   const general = screen.getByRole('link', { name: '通用' });
   expect(general.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
+
+it('通用子项展开在「通用」上方，支持再次点击手动折叠与切回自动展开', async () => {
+  const { hook } = memoryLocation({ path: '/settings/providers' });
+  render(<Router hook={hook}><ConsoleLayout /></Router>);
+  const general = screen.getByRole('link', { name: '通用' });
+  expect(general).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('link', { name: '外观' })).not.toBeInTheDocument();
+
+  // 从其他页点击「通用」：跳到通用页并在「通用」上方展开子项列表
+  fireEvent.click(general);
+  const appearance = await screen.findByRole('link', { name: '外观' });
+  expect(general).toHaveAttribute('aria-current', 'page');
+  expect(general).toHaveAttribute('aria-expanded', 'true');
+  expect(appearance.compareDocumentPosition(general) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  // 停留在通用页再次点击「通用」：手动折叠子项列表，保持在通用页
+  fireEvent.click(general);
+  expect(general).toHaveAttribute('aria-current', 'page');
+  expect(general).toHaveAttribute('aria-expanded', 'false');
+  await waitFor(() => expect(screen.queryByRole('link', { name: '外观' })).not.toBeInTheDocument());
+
+  // 第三次点击「通用」：重新展开子项列表
+  fireEvent.click(general);
+  expect(general).toHaveAttribute('aria-expanded', 'true');
+  expect(await screen.findByRole('link', { name: '外观' })).toBeInTheDocument();
+
+  // 切到其他页收起，再点回「通用」自动展开
+  fireEvent.click(screen.getByRole('link', { name: '供应商' }));
+  await waitFor(() => expect(screen.queryByRole('link', { name: '外观' })).not.toBeInTheDocument());
+  fireEvent.click(general);
+  expect(general).toHaveAttribute('aria-expanded', 'true');
+  expect(await screen.findByRole('link', { name: '外观' })).toBeInTheDocument();
+});

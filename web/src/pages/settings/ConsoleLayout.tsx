@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { Link, Redirect, useLocation } from 'wouter';
-import { AgentIcon, BackIcon, DeleteIcon, ExternalToolIcon, FolderIcon, HelpIcon, KeyIcon, LibraryIcon, ParamsIcon, PluginIcon, ServerIcon, ShareIcon, UsageIcon, type AppIcon } from '@/components/ui/icons';
+import { AgentIcon, BackIcon, ChevronUpIcon, DeleteIcon, ExternalToolIcon, FolderIcon, HelpIcon, KeyIcon, LibraryIcon, ParamsIcon, PluginIcon, ServerIcon, ShareIcon, UsageIcon, type AppIcon } from '@/components/ui/icons';
 import { listKeys, type KeyView } from '@/api/keys';
 import { fetchGateway, fetchGatewayProviderMe, type GatewayState } from '@/api/gateway';
 import { subscribeGatewayEvents } from '@/api/gatewayEvents';
@@ -89,9 +89,9 @@ const PREFERENCE_SECTIONS = [
 ] as const;
 function PreferenceLinks() {
   const [active, setActive] = useState(() => window.location.hash);
-  // 「版本更新」只在安装包版本出现，「存储」只在浏览器与旧外壳里出现（客户端有独立的存储页）：页面里有这一节才给锚点。
+  // 「存储」只在浏览器与旧外壳里出现（客户端有独立的存储页）；「关于」默认包含以保证首帧展开高度准确，若页内无 #updates 再剔除。
   const [sections, setSections] = useState<readonly (typeof PREFERENCE_SECTIONS)[number][]>(
-    () => PREFERENCE_SECTIONS.filter(([id]) => id !== 'updates' && (id !== 'storage' || shellStorage() === null)));
+    () => PREFERENCE_SECTIONS.filter(([id]) => id !== 'storage' || shellStorage() === null));
   // 点锚点跳过去的那段滚动不改高亮（末尾几节矮，滚到底时会落到最后一节）；用户自己滚轮、触摸或按键后恢复跟随。
   const pinned = useRef(false);
   useEffect(() => {
@@ -124,7 +124,7 @@ function PreferenceLinks() {
   }, [sections]);
   const selected = sections.some(([id]) => active === `#${id}`) ? active : '#appearance';
   // 当前子项用左侧竖条 + 文字高亮，不用底色：底色留给父项「通用」，两者不同时铺底。
-  return <div aria-label="通用分组" className="flex shrink-0 gap-1 md:ml-5 md:flex-col md:border-l md:border-border">
+  return <div aria-label="通用分组" className="flex shrink-0 gap-1 md:mb-1 md:ml-5 md:flex-col md:border-l md:border-border">
     {sections.map(([id, label]) => <a key={id} href={`#${id}`}
       aria-current={selected === `#${id}` ? 'location' : undefined}
       onClick={() => { pinned.current = true; setActive(`#${id}`); }}
@@ -170,7 +170,15 @@ export function ConsoleLayout() {
   // 供应商详情页 /settings/providers/<alias> 是供应商的子页面：侧栏仍高亮「供应商」。
   const detailAlias = location.startsWith('/settings/providers/') ? location.slice('/settings/providers/'.length) : null;
   const current = nav.flatMap(group => group.items).find(item => location === item.path || (detailAlias && item.path === '/settings/providers'));
+  const isPreferences = current?.path === '/settings/preferences';
+  const [prefsExpanded, setPrefsExpanded] = useState(true);
+  const prefsNavRef = useRef<HTMLDivElement>(null);
+  // 从其他设置页切回「通用」时自动展开；留在「通用」页时再点一次可手动折叠或重展。
+  useEffect(() => {
+    if (isPreferences) setPrefsExpanded(true);
+  }, [isPreferences]);
   if (!current) return <Redirect to="/settings/providers" replace />;
+  const prefsOpen = isPreferences && prefsExpanded;
   const Page = current.page;
   const groupLabel = nav.find(group => group.items.includes(current))?.group;
   return <div className="flex min-h-full min-w-0 flex-col bg-sidebar md:flex-row">
@@ -179,29 +187,56 @@ export function ConsoleLayout() {
         <BackIcon aria-hidden />返回创作
       </Link>
       {/* 选中底色是一个跟着当前项滑动的独立层（SelectionHighlight 认 aria-current="page"），各项只换文字与图标颜色。 */}
-      <nav aria-label="控制台" className="relative isolate flex gap-2 overflow-x-auto md:flex-1 md:flex-col md:gap-4.5">
+      <nav aria-label="控制台" className="thin-scrollbar relative isolate flex gap-2 overflow-x-auto md:min-h-0 md:flex-1 md:flex-col md:gap-4.5 md:overflow-y-auto">
         <SelectionHighlight className="bg-popover ring-0" />
-        {nav.map(group => <div key={group.group} className={group.group ? 'shrink-0' : 'flex shrink-0 gap-1 md:mt-auto md:block'}>
+        {nav.map(group => <div key={group.group} ref={!group.group ? prefsNavRef : undefined} className={group.group ? 'shrink-0' : 'flex shrink-0 gap-1 md:mt-auto md:block'}>
           {group.group && <p className="mb-2 hidden px-3 text-xs text-subtle-foreground md:block">{group.group}</p>}
           <div className="flex gap-1 md:flex-col">
+            {/* 桌面端「通用」锚定在下方，点击后子项列表从上方动态长出；再点一次可手动收起。移动端横排时子项顺排在右侧。 */}
+            {!group.group && (
+              <Collapse
+                open={prefsOpen}
+                className="shrink-0 max-md:order-2"
+                onFocusEscape={() => prefsNavRef.current?.querySelector<HTMLAnchorElement>('a[href="/settings/preferences"]')?.focus()}
+              >
+                <PreferenceLinks />
+              </Collapse>
+            )}
             {group.items.map(item => {
+              const isPrefsItem = item.path === '/settings/preferences';
               const link = <Link key={item.path} href={item.path}
                 aria-current={current.path === item.path ? 'page' : undefined}
+                aria-expanded={isPrefsItem ? prefsOpen : undefined}
+                onClick={isPrefsItem ? (event) => {
+                  if (isPreferences) {
+                    event.preventDefault();
+                    setPrefsExpanded(open => !open);
+                  } else {
+                    setPrefsExpanded(true);
+                  }
+                } : undefined}
                 className={`flex h-[34px] shrink-0 items-center gap-2 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors ${
                   current.path === item.path ? 'text-foreground'
                     : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground'}`}>
                 <span className={`flex size-6 shrink-0 items-center justify-center rounded-sm transition-colors ${current.path === item.path ? 'bg-primary text-primary-foreground' : 'text-muted-foreground'}`}>
                   <item.icon size="sm" aria-hidden />
-                </span>{item.label}
+                </span>
+                <span>{item.label}</span>
+                {isPrefsItem && (
+                  <ChevronUpIcon
+                    size="sm"
+                    aria-hidden
+                    className={`ml-auto hidden text-muted-foreground transition-transform duration-200 md:block ${prefsOpen ? 'rotate-180' : ''}`}
+                  />
+                )}
               </Link>;
               // 团队网关管理要等身份查回来才知道显不显示：展开着长出来，不把下面的项一下顶开。
               return item.path === '/settings/relay-admin'
                 ? <Collapse key={item.path} open={adminAliases.length > 0} appear className="shrink-0">{link}</Collapse>
                 : link;
             })}
-            {!group.group && current.path === '/settings/preferences' && <PreferenceLinks />}
           </div>
-          {/* 通用在上，网关状态压在左下角。 */}
+          {/* 通用锚在下方，网关状态压在左下角。 */}
           {!group.group && <><GatewayConnection /><LocalGatewayStatus /></>}
         </div>)}
       </nav>

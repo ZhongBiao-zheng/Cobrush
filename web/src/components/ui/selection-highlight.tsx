@@ -61,6 +61,11 @@ export function SelectionHighlight({ className, variant = 'fill' }: { className?
         height: underline ? UNDERLINE_HEIGHT : target.offsetHeight,
       };
       const targetChanged = lastTarget !== null && target !== lastTarget;
+      const sameRect = lastRect !== null
+        && vars.x === lastRect.x && vars.y === lastRect.y
+        && vars.width === lastRect.width && vars.height === lastRect.height;
+      // 兄弟分组展开/收起触发 ResizeObserver 时，若当前选中项位置未变，不打断正在滑向它的弹簧过渡。
+      if (!allowGlide && sameRect && running) return;
       const shouldGlide = placed && allowGlide && targetChanged && !prefersReducedMotion();
 
       if (!shouldGlide) {
