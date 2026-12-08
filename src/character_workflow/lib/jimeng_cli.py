@@ -9,9 +9,11 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import dataclass
+from contextvars import copy_context
+from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import jimeng_edition as editions
 from . import jimeng_cli_contract as contract
 from . import jimeng_cli_errors as errors
 from .cli_process import run_json
@@ -22,18 +24,25 @@ def _windows():
     return sys.platform == "win32"
 
 
-def executable() -> str | None:
-    if found := shutil.which("dreamina-canvas"):
-        return found
+def executable(edition=None) -> str | None:
+    edition = edition or editions.current.get()
     win = _windows()
     name = "dreamina-canvas.exe" if win else "dreamina-canvas"
+    overseas = editions.INTL.install_dir.resolve()
+    if edition == editions.INTL:
+        binary = overseas / name
+        return str(binary) if binary.is_file() and os.access(binary, os.X_OK) else None
+    if found := shutil.which("dreamina-canvas"):
+        if not Path(found).resolve().is_relative_to(overseas):
+            return found
     candidates = []
     if install := os.environ.get("DREAMINA_CANVAS_INSTALL_DIR"):
         candidates.append(Path(install) / name)
     # UNVERIFIED: 真机 schema 核对：Windows 安装器的默认目录未公布。
     home = Path(os.environ.get("USERPROFILE") or Path.home()) if win else Path.home()
     candidates.append(home / ".local" / "bin" / name)
-    return next((str(p) for p in candidates if p.is_file() and os.access(p, os.X_OK)), None)
+    return next((str(p) for p in candidates if p.is_file() and os.access(p, os.X_OK)
+                 and not p.resolve().is_relative_to(overseas)), None)
 
 
 @dataclass(frozen=True)
@@ -67,9 +76,12 @@ def _command():
 def _once(args, deadline, should_cancel):
     if should_cancel and should_cancel():
         raise contract.CliError(errors.CANCELED)
-    configure_proxy_bypass(("jimeng.jianying.com", ".jianying.com", ".vlabstatic.com"))
+    edition = editions.current.get()
+    if edition.direct_hosts:
+        configure_proxy_bypass(edition.direct_hosts)
+    profile = ["--profile", edition.profile] if edition.profile else []
     try:
-        result = run_json([*_command(), *args, "--format", "json", "--non-interactive"],
+        result = run_json([*_command(), *args, *profile, "--format", "json", "--non-interactive"],
                           deadline=deadline, should_cancel=should_cancel,
                           cancel_error=lambda: contract.CliError(errors.CANCELED),
                           keep_stderr=args[0] != "auth",
@@ -96,14 +108,22 @@ def run(args, *, timeout, should_cancel=None) -> CliResult:
         time.sleep(min(delay, max(0, deadline - time.monotonic())))
 
 
-_cache_lock = threading.Lock()
-_cache = None
+@dataclass
+class AccountState:
+    cache_lock: threading.Lock = field(default_factory=threading.Lock)
+    cache: tuple | None = None
+    login_lock: threading.Lock = field(default_factory=threading.Lock)
+    login: dict = field(default_factory=lambda: {"state": "idle"})
+    cancel: threading.Event | None = None
+
+
+_states = {edition: AccountState() for edition in (editions.CN, editions.INTL)}
 
 
 def invalidate():
-    global _cache
-    with _cache_lock:
-        _cache = None
+    state = _states[editions.current.get()]
+    with state.cache_lock:
+        state.cache = None
 
 
 def query_account(*, timeout):
@@ -114,10 +134,10 @@ def query_account(*, timeout):
 
 
 def status(refresh=False):
-    global _cache
-    with _cache_lock:
-        if not refresh and _cache and time.monotonic() < _cache[0]:
-            return _cache[1].copy()
+    account_state = _states[editions.current.get()]
+    with account_state.cache_lock:
+        if not refresh and account_state.cache and time.monotonic() < account_state.cache[0]:
+            return account_state.cache[1].copy()
         exe = executable()
         value = dict(installed=bool(exe), executable=exe, version=None, logged_in=False,
                      account=None, space=None, error=None, error_action=None)
@@ -135,35 +155,34 @@ def status(refresh=False):
                     value["error"] = f"{message}（CLI 版本 {value['version']}）"
                 else:
                     value["error"] = message or "检测即梦 CLI 超时"
-        _cache = time.monotonic() + 300, value
+        if value["error"]:
+            value["error"] = editions.localize(value["error"])
+        account_state.cache = time.monotonic() + 300, value
         return value.copy()
 
 
 def cached_account():
     """状态缓存里的账号（不发 CLI 请求）；缓存过期或未登录返回 None。"""
-    with _cache_lock:
-        if _cache and time.monotonic() < _cache[0] and _cache[1].get("logged_in"):
-            return dict(_cache[1]["account"] or {})
+    account_state = _states[editions.current.get()]
+    with account_state.cache_lock:
+        if account_state.cache and time.monotonic() < account_state.cache[0] and account_state.cache[1].get("logged_in"):
+            return dict(account_state.cache[1]["account"] or {})
     return None
 
 
-_login_lock = threading.Lock()
-_login = {"state": "idle"}
-_cancel = None
-
-
 def login_state():
-    with _login_lock:
-        return _login.copy()
+    account_state = _states[editions.current.get()]
+    with account_state.login_lock:
+        return account_state.login.copy()
 
 
 def cancel_login():
-    global _login
-    with _login_lock:
-        if _cancel:
-            _cancel.set()
-        _login = {"state": "idle"}
-        return _login.copy()
+    account_state = _states[editions.current.get()]
+    with account_state.login_lock:
+        if account_state.cancel:
+            account_state.cancel.set()
+        account_state.login = {"state": "idle"}
+        return account_state.login.copy()
 
 
 def _wait(code, stop):
@@ -190,33 +209,33 @@ def _wait(code, stop):
     except TimeoutError:
         pass
     except contract.CliError as error:
-        state = {"state": "failed", "error": str(error)}
+        state = {"state": "failed", "error": editions.localize(str(error))}
     if "error" in state:
-        state["error"] = state["error"].replace(code, "[redacted]")
-    global _login
-    with _login_lock:
-        if _cancel is stop and not stop.is_set():
-            _login = state
+        state["error"] = editions.localize(state["error"].replace(code, "[redacted]"))
+    account_state = _states[editions.current.get()]
+    with account_state.login_lock:
+        if account_state.cancel is stop and not stop.is_set():
+            account_state.login = state
 
 
 def login():
-    global _login, _cancel
-    with _login_lock:
-        if _login["state"] == "pending":
-            return _login.copy()
+    account_state = _states[editions.current.get()]
+    with account_state.login_lock:
+        if account_state.login["state"] == "pending":
+            return account_state.login.copy()
         try:
             payload = run(["auth", "login"], timeout=30).checked()
             state = contract.login_status(payload)
             if state in ("reused", "logged_in"):
                 invalidate()
-                _login = {"state": "logged_in"}
+                account_state.login = {"state": "logged_in"}
             elif state == "authorization_required":
                 code, url, user_code = contract.challenge(payload)
-                _cancel = threading.Event()
-                _login = dict(state="pending", verification_url=url, user_code=user_code)
-                threading.Thread(target=_wait, args=(code, _cancel), daemon=True).start()
+                account_state.cancel = threading.Event()
+                account_state.login = dict(state="pending", verification_url=url, user_code=user_code)
+                threading.Thread(target=copy_context().run, args=(_wait, code, account_state.cancel), daemon=True).start()
             else:
                 raise contract.unreadable("auth login: 未知 status")
         except (contract.CliError, TimeoutError) as error:
-            _login = {"state": "failed", "error": str(error)}
-        return _login.copy()
+            account_state.login = {"state": "failed", "error": editions.localize(str(error))}
+        return account_state.login.copy()

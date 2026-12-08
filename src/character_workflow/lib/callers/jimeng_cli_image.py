@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
+from .. import jimeng_edition as editions
 from .. import jimeng_cli as cli, jimeng_cli_contract as contract, jimeng_cli_errors as errors
 from .. import jimeng_quotes as quotes
 from .image_output import image_extension
@@ -95,6 +96,11 @@ def _wait(row, submit_id, kind, cancel):
 def _render(kind, *, job_id, params, output_dir, on_task_id=None, on_params_changed=None,
             should_cancel=None, **_):
     row = quotes.claimed(params.get("jimeng_quote_id"), job_id)
+    with editions.using(editions.from_id(row.get("cli_edition"))):
+        return _run_claimed(kind, row, job_id, params, output_dir, on_task_id, on_params_changed, should_cancel)
+
+
+def _run_claimed(kind, row, job_id, params, output_dir, on_task_id, on_params_changed, should_cancel):
     ids = params.get("provider_task_ids")
     try:
         if ids:
