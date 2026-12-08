@@ -32,6 +32,17 @@ export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = {
 
 /** 新版在前，最新日志必须覆盖插件当前版本。 */
 export const CHANGELOG: ChangelogEntry[] = [
+  { version: '5.155.0', date: '2026-12-08', headline: '新增网页账号和九个平台，即梦每日积分在 Cobrush 里登录后自动领取', changes: [
+    { kind: 'feat', text: '网页账号：用已登录的 ChatGPT、Gemini、Grok、豆包、DeepSeek、Muse 网页版对话和出图；豆包网页能出视频，Google Flow 支持图片编辑和参考图生成视频。' },
+    { kind: 'feat', text: '新接入 Gemini 官方（Nano Banana 图片、Omni 视频）、xAI、MiniMax H3、阿里百炼、魔搭（含 LoRA）、Agnes、RunningHub 工作流与 AI 应用、豆包语音和本机 Ollama。' },
+    { kind: 'feat', text: '新增小云雀、Dreamina 海外版、Antigravity 三个 CLI 供应商；ChatGPT 订阅可作为画布和创作台 Agent 的对话模型；支持 WorkBuddy。' },
+    { kind: 'feat', text: '即梦 CLI 视频支持视频和音频参考，新增 Vidu Q4、Seedance 2.5 样片模式和 HappyWan。' },
+    { kind: 'feat', text: '即梦每日积分：在 Cobrush 弹窗里登录一次即梦网页，之后每天检测余额时在后台自动领取。' },
+    { kind: 'feat', text: '「智能路由」改名「全部模型」；认不出品牌的模型显示所属供应商的图标；设置顶栏收成图标，添加供应商的目录重新整理。' },
+    { kind: 'feat', text: '资产库侧栏可以从五个方向自由拖动缩放。' },
+    { kind: 'feat', text: '可以通过 Tailscale 在其他设备上访问本机 Cobrush（设置 → 通用 → 远程访问，默认关闭）。' },
+    { kind: 'fix', text: '没有价格的生成在 Auto 模式下也先请你确认；供应商服务故障时提示「服务暂时不可用」，同步模型失败可以展开查看技术详情。' },
+  ] },
   { version: '5.154.1', date: '2026-12-07', headline: 'Tuzi 上 Seedream 出图更不容易超时，令牌额度用完时提示更准确', changes: [
     { kind: 'fix', text: 'Tuzi 上的 Seedream 带多张参考图时出图较慢，等待时间从 5 分钟延长到 10 分钟，减少扣了费却没收到图的情况。' },
     { kind: 'fix', text: '供应商令牌自身的额度用完时，改为提示到供应商后台调高令牌额度，不再误报余额不足、引导去充值。' },
