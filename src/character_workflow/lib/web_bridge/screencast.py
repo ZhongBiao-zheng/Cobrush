@@ -68,7 +68,7 @@ class ScreencastSession:
             result = self._client.send("Page.navigate", {"url": url}, session_id=session,
                                        timeout=60, cancel=self._stop)
             if result.get("errorText"):
-                raise WebBridgeError(CDP_ERROR)
+                raise WebBridgeError(CDP_ERROR, "Page.navigate", result["errorText"])
         except WebBridgeError as error:
             if not self._stop.is_set():
                 self.error = error
@@ -167,7 +167,7 @@ class ScreencastSession:
                     if not self._stop.is_set():
                         self._handle(event)
         except Exception as exc:
-            self.error = exc if isinstance(exc, WebBridgeError) else WebBridgeError(CDP_ERROR)
+            self.error = exc if isinstance(exc, WebBridgeError) else WebBridgeError(CDP_ERROR, type(exc).__name__)
         finally:
             self._stop.set()
 

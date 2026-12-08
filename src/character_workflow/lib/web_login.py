@@ -121,9 +121,12 @@ class Session:
     def fail(self, error):
         with self.changed:
             self.phase = "error"
-            safe_error = error if isinstance(error, WebBridgeError) else WebBridgeError(CDP_ERROR)
+            safe_error = error if isinstance(error, WebBridgeError) else WebBridgeError(CDP_ERROR, type(error).__name__)
             self.error = friendly(safe_error)
-            _log.warning("网页登录 site=%s phase=error code=%s", self.name, safe_error.code)
+            # step 是出错的 CDP 方法或异常类型，detail 是浏览器回的错误原文；都不含页面内容和输入。
+            detail = str(safe_error) if str(safe_error) != safe_error.code else ""
+            _log.warning("网页登录 site=%s phase=error code=%s step=%s detail=%s",
+                         self.name, safe_error.code, safe_error.step or "", detail[:200])
             self._notify_status()
 
     def expired(self, now):
