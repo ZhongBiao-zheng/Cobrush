@@ -559,7 +559,7 @@ Agent 对话请求的缓存（`llm_protocols/agent_cache.py`，能力按供应�
 `GET / PUT /api/canvas/agent/settings`（仅本机页面）读写 `{ confirm_above_cny }`（0–10000，默认 10，存 `.config/canvas-agent.json`）：
 Agent 本次生成估价加上本轮已提交的估价超过它时，Auto 下也停在待确认；估价与界面模型菜单同源。单项未计价或批次含未计价项时，Auto 也先请用户确认。
 `run_generation` 待确认摘要第二行为「模型 · 预计 X¥」或「模型 · 未计价」，超过时第三行写「超过确认金额 X¥」。
-`run_generations`（批量，1–20 项、每项 1–4 张）在 Auto 下按本轮累计估价判断，未计价的项不计入合计、也不单独拦；
+`run_generations`（批量，1–20 项、每项 1–4 张）在 Auto 下按本轮累计估价判断，未计价的项不计入金额合计，整批需先确认。已报价项在执行时变为未计价，需重新确认；
 待确认摘要首行「批量生成 N 项，共 M 张」，每项一行「序号. 节点标题 · 模型 · 张数 · 预计 X¥ / 未计价」，
 末行「合计预计 X¥（K 项未计价）」或「合计未计价」，超过时再加「超过确认金额 X¥」。这段文字只在逐项数据拿不到时整段显示（只能整条执行或拒绝），并作为待确认的摘要落盘。
 `GET .../agent/sessions/{session_id}/approvals/{call_id}/items`（仅本机页面）返回 `{ confirm_above_cny, turn_estimate_cny?, items: [{ index, node_id, title, model | null, count, estimate_cny | null }] }`，只对会话当前待确认里的 `run_generations` 调用有效，否则 404；不落盘，每次请求按当时的 draft 与价格现算（同一批待确认的 set_draft 计入），等待期间 draft 改过时以现算为准。面板按勾选重算合计、未计价项数与是否超过确认金额。执行后面板的记录每项一行标「已提交 / 已拒绝 / 失败：原因」，末行「已提交项合计」用执行那一刻现算的估价，不复用卡片上的数。
