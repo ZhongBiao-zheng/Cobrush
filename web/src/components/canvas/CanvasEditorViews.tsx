@@ -1,3 +1,4 @@
+import { PippitParameters } from '@/components/PippitParameters';
 import { isRunningHubMedia, runningHubBilling } from '@/lib/runninghub';
 import { WorkflowParameters } from '@/components/studio/WorkflowParameters';
 import { Popover, PopoverAnchor } from '@/components/ui/popover';
@@ -2543,6 +2544,7 @@ export function CanvasGenerationComposer({
     : null;
   const channelModelId = channel?.model.id ?? draft.model;
   const channelProtocol = channel?.model.protocol;
+  const cliEdition = channel?.key.cli_edition;
   const loraEditor = channelProtocol === 'modelscope-image' || channelProtocol === 'modelscope-video'
     ? <LoraList value={draft.params.loras} onChange={loras => updateDraftWithHistory(current => ({
       ...current, params: { ...current.params, loras },
@@ -2562,9 +2564,9 @@ export function CanvasGenerationComposer({
   // 首尾帧连接。selectedModel 取自 context.keys 里的元素，引用本身是稳的。
   const rawVideoCaps = useMemo(
     () => draft.mode === 'video' && selectedModel
-      ? canvasVideoEditCaps(channelModelId, channelProtocol)
+      ? canvasVideoEditCaps(channelModelId, channelProtocol, cliEdition)
       : null,
-    [draft.mode, channelModelId, channelProtocol, selectedModel],
+    [draft.mode, channelModelId, channelProtocol, selectedModel, cliEdition],
   );
   const videoCaps = useMemo(
     () => rawVideoCaps && editingExistingVideo
@@ -2985,6 +2987,8 @@ export function CanvasGenerationComposer({
         />
           {draft.mode === 'text' && selectedModel && (
           <CanvasTextSettings
+            antigravity={selectedModel?.protocol === 'agy_cli'}
+            reasoningLevels={channel?.model.reasoning_levels}
             supportsReasoning={supportsCanvasTextReasoning(selectedModel?.protocol)}
             params={draft.params}
             onPatch={patch => updateDraftWithHistory(current => ({
@@ -2996,6 +3000,10 @@ export function CanvasGenerationComposer({
             }))}
           />
         )}
+          {channelProtocol === 'pippit_cli' && channel && (draft.mode === 'image' || draft.mode === 'video') &&
+            <PippitParameters key={channel.key.alias + channelModelId} alias={channel.key.alias} model={channel.model.id} kind={draft.mode}
+              value={draft.params.pippit_options} onChange={pippit_options => updateDraftWithHistory(current =>
+                ({ ...current, params: { ...current.params, pippit_options } }))} />}
           {draft.mode === 'image' && imageCaps && (
           <CanvasImageSettings
             extraControls={loraEditor}

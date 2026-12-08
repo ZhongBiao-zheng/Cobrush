@@ -51,6 +51,7 @@ POST /api/provider-icons
 POST /api/provider-icons/fetch
 GET /api/subscriptions/chatgpt
 POST /api/subscriptions/chatgpt/test
+POST /api/subscriptions/chatgpt/{alias}/models
 POST /api/runninghub/connections
 POST /api/runninghub/{alias}/inspect
 POST /api/runninghub/{alias}/models
@@ -77,6 +78,11 @@ DELETE /api/keys/{alias}
 POST /api/jimeng-cli/quotes
 POST /api/jimeng-cli/quotes/{quote_id}/refresh
 DELETE /api/jimeng-cli/quotes/{quote_id}
+GET /api/agy-cli/status
+POST /api/agy-cli/{alias}/test
+GET /api/pippit-cli/{alias}/status
+POST /api/pippit-cli/{alias}/models
+GET /api/pippit-cli/{alias}/describe
 GET /api/jimeng-cli/status
 POST /api/jimeng-cli/login
 GET /api/jimeng-cli/login
@@ -376,8 +382,10 @@ LOCAL_MANAGEMENT = frozenset({
     # 上传供应商图标往数据目录写文件，属于供应商管理，只给本机页面。
     "/api/provider-icons", "/api/provider-icons/fetch",
     "/api/subscriptions/chatgpt",
-    "/api/subscriptions/chatgpt/test",
+    "/api/subscriptions/chatgpt/test", "/api/subscriptions/chatgpt/{alias}/models",
     "/api/jimeng-cli/quotes", "/api/jimeng-cli/quotes/{quote_id}/refresh", "/api/jimeng-cli/quotes/{quote_id}",
+    "/api/agy-cli/status", "/api/agy-cli/{alias}/test",
+    "/api/pippit-cli/{alias}/status", "/api/pippit-cli/{alias}/models", "/api/pippit-cli/{alias}/describe",
     "/api/jimeng-cli/status", "/api/jimeng-cli/login", "/api/jimeng-cli/models",
     "/api/runninghub/connections", "/api/runninghub/{alias}/inspect", "/api/runninghub/{alias}/models",
     "/api/comfyui/connection", "/api/comfyui/{alias}/workflows",

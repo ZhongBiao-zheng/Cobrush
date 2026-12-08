@@ -210,7 +210,7 @@ export function CanvasGenerationPreferencesDialog({
     : null;
   // 生成方式不是偏好（新节点一律全能参考），这里只留模型支持的那一种，不显示切换。
   const rawVideoCaps = activeMode === 'video' && effectiveChannel
-    ? canvasVideoEditCaps(effectiveChannel.model.id, effectiveChannel.model.protocol)
+    ? canvasVideoEditCaps(effectiveChannel.model.id, effectiveChannel.model.protocol, effectiveChannel.key.cli_edition)
     : null;
   const videoMode: VideoMode = rawVideoCaps?.modes.includes('omni') ? 'omni' : 'firstlast';
   const videoCaps = rawVideoCaps ? { ...rawVideoCaps, modes: [videoMode] } : null;
@@ -306,6 +306,8 @@ export function CanvasGenerationPreferencesDialog({
               <div className="flex flex-wrap items-center gap-2">
                 {activeMode === 'text' && (
                   <CanvasTextSettings
+                    antigravity={effectiveChoice.model.protocol === 'agy_cli'}
+                    reasoningLevels={effectiveChannel?.model.reasoning_levels}
                     supportsReasoning={supportsCanvasTextReasoning(effectiveChoice.model.protocol)}
                     params={params}
                     menuDirection="up"

@@ -73,7 +73,7 @@ export function VideoControls({
 }: Props) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
-  const isVip = useJimengVip(Boolean(caps.vipResolutions?.length));
+  const isVip = useJimengVip(Boolean(caps.vipResolutions?.length), caps.cliEdition);
   // 非会员停在会员清晰度上：换到第一个不需要会员的档。
   const fallbackResolution = vipLocked(isVip, caps.vipResolutions, resolution)
     ? firstUnlocked(isVip, caps.resolutions, caps.vipResolutions) : undefined;

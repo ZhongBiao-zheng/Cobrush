@@ -563,7 +563,7 @@ function StudioFull() {
   const reEditSequence = useRef(0);
   const channel = resolveChannel(keys, providers.find((k) => k.alias === providerAlias), model);
   const selectedModelObj = channel.key?.models.find((m) => m.id === channel.modelId);
-  const videoCaps = videoControlCaps(channel.modelId, selectedModelObj?.protocol);
+  const videoCaps = videoControlCaps(channel.modelId, selectedModelObj?.protocol, channel.key?.cli_edition);
   const audioCaps = kind === 'audio' && channel.key
     ? audioCapsOf(channel.modelId, channel.key.provider, selectedModelObj?.protocol)
     : null;
@@ -610,7 +610,7 @@ function StudioFull() {
     if (kind !== 'video' || !model) return;
     const selected = resolveChannel(keys, providers.find((k) => k.alias === providerAlias), model);
     const selModel = selected.key?.models.find((m) => m.id === selected.modelId);
-    const caps = videoControlCaps(selected.modelId, selModel?.protocol);
+    const caps = videoControlCaps(selected.modelId, selModel?.protocol, selected.key?.cli_edition);
     if (!caps.modes.includes(videoMode)) setVideoMode(caps.modes[0]);
     if (caps.ratios.length > 0 && !caps.ratios.includes(videoRatio)) setVideoRatio(caps.ratios[0]);
     if (caps.durations.length > 0 && !caps.durations.includes(duration)) setDuration(nearestDuration(caps.durations, duration));
@@ -1041,7 +1041,7 @@ function StudioFull() {
       ? MJ_IMAGES_PER_TASK
       : Math.max(caps.minCount ?? 1, Math.min(caps.maxCount ?? 4, clampImageCount(overrideConfig?.n ?? count, caps.maxCount)));
     const rawSizeParams: JobParams = overrideConfig
-      ? { workflow_inputs: overrideConfig.workflowInputs, size_mode: overrideConfig.sizeMode ?? 'ratio', size: overrideConfig.size, ratio: overrideConfig.ratio, resolution: overrideConfig.resolution }
+      ? { workflow_inputs: overrideConfig.workflowInputs, pippit_options: overrideConfig.pippitOptions, size_mode: overrideConfig.sizeMode ?? 'ratio', size: overrideConfig.size, ratio: overrideConfig.ratio, resolution: overrideConfig.resolution }
       : sizeParams;
     const preparedSize = prepareImageSizeSubmission(size.modelId, effectiveProvider, size.baseUrl, rawSizeParams, caps);
     if (preparedSize.error) {
@@ -1144,6 +1144,7 @@ function StudioFull() {
       quality: effectiveQuality,
       ...gptImage26JobParams(caps, overrideConfig ?? effectiveSizeParams, refPaths.length > 0),
       referenceImages: refPaths,
+      pippitOptions: effectiveSizeParams.pippit_options,
       workflowInputs: effectiveSizeParams.workflow_inputs,
       ...(effectiveSourceAssetTitle ? { sourceAssetTitle: effectiveSourceAssetTitle } : {}),
       ...(caps.family === 'midjourney'
@@ -1155,6 +1156,7 @@ function StudioFull() {
     const jobParams: JobParams = {
       ...(channel.key?.models.find(m => m.id === channel.modelId)?.protocol === "modelscope-image"
         ? { loras: overrideConfig ? overrideConfig.loras : loras } : {}),
+      ...(effectiveProvider === 'pippit_cli' ? { pippit_options: effectiveSizeParams.pippit_options } : {}),
       ...(selectedModel?.workflow_inputs != null ? { workflow_inputs: effectiveSizeParams.workflow_inputs } : {}),
       ...(caps.ratios.length || caps.showCustomSize || caps.showAutoSize ? { size_mode: effectiveMode } : {}),
       ...(effectiveSize ? { size: effectiveSize } : {}),
@@ -1248,7 +1250,7 @@ function StudioFull() {
     const effectiveProvider = channel.key?.provider ?? overrideConfig?.provider;
     const selectedModel = selectedKey?.models.find((item) => item.id === effectiveModel);
     // 协议由后端按模型 id/供应商自动判定（read_keys_db 回填）；前端只在已知时用它精化 caps。
-    const effectiveCaps = videoControlCaps(channel.modelId, selectedModel?.protocol);
+    const effectiveCaps = videoControlCaps(channel.modelId, selectedModel?.protocol, channel.key?.cli_edition);
     const bothFrames = overrideConfig ? overrideConfig.frameMode === 'firstlast'
       : videoMode === 'firstlast' && !!videoFrames.first && !!videoFrames.last;
     const frameError = videoFrameDurationError(selectedModel?.protocol, bothFrames, overrideConfig?.duration ?? duration);
@@ -1301,6 +1303,7 @@ function StudioFull() {
     const upload = (list: File[]) => list.length > 0 ? Promise.all(list.map(uploadReferenceImage)) : Promise.resolve([]);
     const baseConfig: RoundConfig = {
       prompt, kind: 'video', alias: effectiveAlias, provider: effectiveProvider, model: effectiveModel,
+      ...(selectedModel?.protocol === 'pippit_cli' ? { pippitOptions: overrideConfig ? overrideConfig.pippitOptions : sizeParams.pippit_options } : {}),
       ...(selectedModel?.workflow_inputs != null ? { workflowInputs: overrideConfig ? overrideConfig.workflowInputs : sizeParams.workflow_inputs } : {}),
       modelName: selectedModel?.name ?? overrideConfig?.modelName,
       ...(selectedModel?.protocol === "modelscope-video" ? { loras: overrideConfig ? overrideConfig.loras : loras } : {}),
@@ -1365,6 +1368,7 @@ function StudioFull() {
     const videoParams: JobParams = {
       ...(channel.key?.models.find(m => m.id === channel.modelId)?.protocol === "modelscope-video"
         ? { loras: overrideConfig ? overrideConfig.loras : loras } : {}),
+      ...(selectedModel?.protocol === 'pippit_cli' ? { pippit_options: overrideConfig ? overrideConfig.pippitOptions : sizeParams.pippit_options } : {}),
       ...(selectedModel?.workflow_inputs != null ? { workflow_inputs: overrideConfig ? overrideConfig.workflowInputs : sizeParams.workflow_inputs } : {}),
       ...(baseConfig.videoSeed != null ? { seed: baseConfig.videoSeed } : {}),
       ...(effectiveCaps.durations.length > 0 ? { duration: effectiveDuration } : {}),
@@ -2293,7 +2297,7 @@ function StudioFull() {
     } else if (targetKind === 'audio') {
       setAudioParams(config.audioParams ?? {});
     } else {
-      setSizeParams({ workflow_inputs: config.workflowInputs, size_mode: config.sizeMode ?? 'ratio', size: config.size, ratio: config.ratio, resolution: config.resolution, ...(config.sizeMode === 'custom' ? { custom_size: config.size } : {}), complexity: config.complexity, output_format: config.output_format, frame_count: config.frame_count, frame_duration_ms: config.frame_duration_ms, background: config.background });
+      setSizeParams({ pippit_options: config.pippitOptions, workflow_inputs: config.workflowInputs, size_mode: config.sizeMode ?? 'ratio', size: config.size, ratio: config.ratio, resolution: config.resolution, ...(config.sizeMode === 'custom' ? { custom_size: config.size } : {}), complexity: config.complexity, output_format: config.output_format, frame_count: config.frame_count, frame_duration_ms: config.frame_duration_ms, background: config.background });
       if (config.n) setCount(clampImageCount(config.n, 6));
       if (config.quality) setQuality(config.quality);
       if (config.mjParams) setMjParams(config.mjParams);

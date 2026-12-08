@@ -98,11 +98,14 @@ def test_video_total_needs_approval_and_rejection_survives_reload(studio):
 
 
 @pytest.mark.parametrize("price", [None, 10])
-def test_unknown_or_threshold_price_auto_submits(studio, monkeypatch, price):
+def test_auto_submits_only_known_price_within_threshold(studio, monkeypatch, price):
     api, url, vendor, _ = studio
     monkeypatch.setattr(cost, "_estimate", lambda *args: price)
     send(api, url, vendor, "run_generation", IMAGE)
     row = settle(api, url)
+    if price is None:
+        assert row["status"] == "awaiting_approval" and not list_jobs()
+        return
     assert row["status"] == "idle" and len(list_jobs()) == 1
     assert row["turns"][0]["steps"][0]["status"] == "completed"
 
@@ -229,6 +232,7 @@ def test_batch_limit_through_sdk(studio, count):
 
 
 def test_real_studio_runner_returns_image_to_followup_model(studio, monkeypatch):
+    monkeypatch.setattr(cost, "_estimate", lambda *args: 1.0)
     api, url, vendor, _ = studio
     monkeypatch.setattr(
         studio_agent_routes, "_start_studio_job_task", routes._start_studio_job_task
@@ -266,7 +270,8 @@ def test_real_studio_runner_returns_image_to_followup_model(studio, monkeypatch)
 
 
 @pytest.mark.parametrize("review", [False, True])
-def test_reply_timestamps_follow_each_model_response_and_submission(studio, review):
+def test_reply_timestamps_follow_each_model_response_and_submission(studio, review, monkeypatch):
+    monkeypatch.setattr(cost, "_estimate", lambda *args: 1.0)
     api, url, vendor, _ = studio
     if review:
         api.patch(url, json={"permission_mode": "review"})

@@ -817,7 +817,8 @@ def run_canvas_call(project_id, session_id, call_id, name, args, scope, created,
             items = _generation_items(args) if name == "run_generations" else [args]
             selected = {item["surface_node_id"]: i for i, item in enumerate(items)
                         if i not in rejected and item["surface_node_id"] not in blocked}
-            card = sum(prices[i] or 0 for i in selected.values())
+            priced_on_card = {i for i in selected.values() if prices[i] is not None}
+            card = sum(prices[i] for i in priced_on_card)
             if len(selected) > 1:
                 document = read_canvas_document(project_id)
                 nodes = {node.id: node for node in document.nodes}
@@ -828,6 +829,8 @@ def run_canvas_call(project_id, session_id, call_id, name, args, scope, created,
                     prices[i] = _node_estimate(project_id, document, nodes.get(nid), _count(items[i]))
 
             def reserve():
+                if any(prices[i] is None for i in priced_on_card):
+                    raise ValueError("执行时已无法报价，请重新调用生成并确认")
                 spend.check_execution(call_id, card, sum(prices[i] or 0 for i in selected.values()))
 
             if len(selected) > 1 and not saved:
@@ -1333,7 +1336,7 @@ def build_tools(skill_catalog=None) -> list:
                     return True
                 if plan["blocked"]:
                     return False
-                if review or any(step.get("jimeng_cli") for step in plan["steps"]):
+                if review or plan["unpriced"] or any(step.get("jimeng_cli") for step in plan["steps"]):
                     return True
                 prices = [plan["total_cny"]]
             elif review:
@@ -1821,6 +1824,13 @@ def _agent_client(key: keys.KeySpec, protocol: str | None,
     from character_workflow.lib import llm_protocols
     # 局域网网关：直连不读本机代理；SDK 自带重试关掉（读超时也会重发，可能重复计费），
     # 只保留「主机确定没收下才重发」（gateway_text_wait，第 5 批 5-4）。
+    if key.provider == "chatgpt":
+        import httpx
+        from character_workflow.lib import chatgpt_auth
+        from character_workflow.lib.callers.chatgpt_text import SubscriptionAuth
+
+        return AsyncOpenAI(base_url=chatgpt_auth.BASE_URL, api_key="subscription", max_retries=0,
+                           http_client=httpx.AsyncClient(auth=SubscriptionAuth(), follow_redirects=False))
     if key.provider == "atelier":
         from character_workflow.lib.gateway_text_wait import UpdatingAwareTransport
         transport = UpdatingAwareTransport(on_wait=on_gateway_wait)
@@ -1885,6 +1895,8 @@ def build_agent(session: CanvasAgentSession, on_gateway_wait: Callable[[], None]
         raise CanvasToolError("MODEL_UNAVAILABLE", SOCKS_PROXY_MESSAGE, 422) from None
     settings = ModelSettings(reasoning=Reasoning(effort=session.effort)) if session.effort \
         else ModelSettings()
+    if key.provider == "chatgpt":
+        settings.store = False
     if cache_policy.capabilities.parallel:
         settings.parallel_tool_calls = True
     settings.preserve_raw_usage = True

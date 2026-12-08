@@ -52,6 +52,8 @@ Provider = Literal[
     "comfyui",
     "chatgpt",
     "jimeng_cli",
+    "pippit_cli",
+    "agy_cli",
     "openai",
     "midjourney",
     "nano_banana",
@@ -113,6 +115,7 @@ class ModelSpec(BaseModel):
     input_modalities: list[ModelInputModality] = Field(default_factory=list)
     # 只有局域网 Atelier 供应商有：网关那边的成员快照，能力取交集、估价取第一个（ADR-0025）。
     via: list[ViaMember] | None = None
+    reasoning_levels: list[str] | None = Field(default=None, exclude_if=lambda v: v is None)
     workflow_inputs: list[WorkflowInput] | None = None
     retired_interface: bool | None = Field(default=None, exclude_if=lambda value: not value)
     # 只在内存保存旧行，写其他供应商或全局设置时原样带回。
@@ -152,6 +155,13 @@ def usable_models(models: list[ModelSpec]) -> list[ModelSpec]:
 
 
 class KeySpec(BaseModel):
+    cli_edition: Literal["cn", "intl"] | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @field_validator("cli_edition", mode="before")
+    @classmethod
+    def _known_edition(cls, value):
+        return value if value in ("cn", "intl") else None
+
     alias: str
     provider: Provider
     enabled: bool = True
@@ -202,7 +212,7 @@ class KeySpec(BaseModel):
         if self.auth_source != "codex-cli":
             raise ValueError("ChatGPT 订阅必须使用 Codex 登录")
         if any(model.id != "gpt-image-2" for model in self.models):
-            raise ValueError("ChatGPT 订阅只支持 GPT Image")
+            raise ValueError("ChatGPT 订阅的文字模型须从 Codex 刷新")
         self.models = [ModelSpec(id="gpt-image-2", name="GPT Image", modality="image",
                                  input_modalities=["text", "image"])]
         self.modalities = ["image"]
@@ -361,53 +371,69 @@ def read_keys_db() -> KeysDB:
                 model.retired_interface = True
                 model.protocol = None
                 model.via = None
-    _merge_jimeng_cli_provider(db)
+    _merge_side_records(db)
     _backfill_model_protocols(db)
+    for key in db.keys:
+        if key.provider == "chatgpt":
+            from .chatgpt_models import merge_snapshot
+            merge_snapshot(key)
     return db
 
 
-# 即梦 CLI 供应商不写进 keys.json：5.150.2 及更早版本的 Provider 枚举不认 jimeng_cli，
-# 读到会让整份 keys.json 校验失败、所有供应商消失（客户端起不来会自动回到上一版）。
-# 它单独存在这个文件里，旧版本根本不读；新版本读 keys.json 后把它合并回列表。
+# ADR-0050: providers unknown to older releases must stay out of keys.json.
+SIDE_RECORDS = {
+    ("agy_cli", None): "agy-cli-provider.json",
+    ("pippit_cli", None): "pippit-cli-provider.json",
+    ("jimeng_cli", None): "jimeng-cli-provider.json",
+    ("jimeng_cli", "intl"): "dreamina-intl-cli-provider.json",
+}
+
+
+def _side_key(spec: KeySpec):
+    return spec.provider, "intl" if spec.provider == "jimeng_cli" and spec.cli_edition == "intl" else None
+
+
 def jimeng_cli_provider_file() -> Path:
-    return data_root.config_dir() / "jimeng-cli-provider.json"
+    return data_root.config_dir() / SIDE_RECORDS[("jimeng_cli", None)]
 
 
-def _merge_jimeng_cli_provider(db: KeysDB) -> None:
-    path = jimeng_cli_provider_file()
+def _read_side_record(path: Path):
     if not path.is_file():
-        return
+        return None
     try:
         raw = json.loads(read_text_with_retry(path))
     except FileNotFoundError:
-        return
+        return None
     except (OSError, ValueError):
-        logging.getLogger(__name__).warning("即梦 CLI 供应商记录无法读取，已忽略")
-        return
-    row = raw.get("provider") if isinstance(raw, dict) else None
-    holder = {"keys": [row]}
+        logging.getLogger(__name__).warning("CLI 供应商记录无法读取，已忽略：%s", path.name)
+        return None
+    holder = {"keys": [raw.get("provider") if isinstance(raw, dict) else None]}
     _migrate_legacy_providers(holder)
-    if not holder["keys"]:
-        return
     try:
         spec = KeySpec.model_validate(holder["keys"][0])
-    except ValidationError:
-        logging.getLogger(__name__).warning("即梦 CLI 供应商记录无法识别，已忽略")
-        return
-    if spec.provider != "jimeng_cli" or any(
-            k.provider == "jimeng_cli" or k.alias == spec.alias for k in db.keys):
-        return
+    except (IndexError, ValidationError):
+        logging.getLogger(__name__).warning("CLI 供应商记录无法识别，已忽略：%s", path.name)
+        return None
     index = raw.get("index")
-    position = index if isinstance(index, int) and 0 <= index <= len(db.keys) else len(db.keys)
-    db.keys.insert(position, spec)
+    return (index if type(index) is int and index >= 0 else float("inf")), spec
 
 
-def _write_jimeng_cli_provider(spec: KeySpec | None, index: int) -> None:
-    path = jimeng_cli_provider_file()
-    if spec is None:
-        path.unlink(missing_ok=True)
-        return
-    atomic_write_json(path, {"provider": spec.model_dump(), "index": index})
+def _merge_side_records(db: KeysDB) -> None:
+    present = {_side_key(k) for k in db.keys}
+    aliases = {k.alias for k in db.keys}
+    records = []
+    for key, filename in SIDE_RECORDS.items():
+        record = _read_side_record(data_root.config_dir() / filename)
+        if record is None:
+            continue
+        index, spec = record
+        if _side_key(spec) != key or key in present or spec.alias in aliases:
+            continue
+        present.add(key)
+        aliases.add(spec.alias)
+        records.append((index, spec))
+    for index, spec in sorted(records, key=lambda record: record[0]):
+        db.keys.insert(min(index, len(db.keys)), spec)
 
 
 def _migrate_legacy_providers(raw: object) -> None:
@@ -502,9 +528,29 @@ def keys_lock():
 def write_keys_db(db: KeysDB) -> None:
     path = data_root.keys_file()
     path.parent.mkdir(parents=True, exist_ok=True)
-    cli = next(((i, k) for i, k in enumerate(db.keys) if k.provider == "jimeng_cli"), None)
-    _write_jimeng_cli_provider(cli[1] if cli else None, cli[0] if cli else 0)
-    stored = db.model_copy(update={"keys": [k for k in db.keys if k.provider != "jimeng_cli"]})
+    side = {}
+    ordinary = []
+    for index, spec in enumerate(db.keys):
+        key = _side_key(spec)
+        if key not in SIDE_RECORDS:
+            ordinary.append(spec)
+        elif key in side:
+            message = "本机已添加即梦 CLI" if spec.provider == "jimeng_cli" else "本机已添加此 CLI"
+            raise DuplicateJimengCliError("本机已添加 Dreamina 海外 CLI" if key[1] == "intl" else message)
+        else:
+            side[key] = {"provider": spec.model_dump(), "index": index}
+    for key, filename in SIDE_RECORDS.items():
+        record_path = path.parent / filename
+        if key in side:
+            # Reading can normalize legacy fields. Preserve an unrelated CLI account byte-for-byte.
+            existing = _read_side_record(record_path)
+            record = side[key]
+            if existing and existing[0] == record["index"] and existing[1].model_dump() == record["provider"]:
+                continue
+            atomic_write_json(record_path, record)
+        else:
+            record_path.unlink(missing_ok=True)
+    stored = db.model_copy(update={"keys": ordinary})
     payload = stored.model_dump()
     for key, row in zip(stored.keys, payload["keys"]):
         models = []
@@ -513,6 +559,10 @@ def write_keys_db(db: KeysDB) -> None:
                 models.append(model._stored_retired_row)
             elif not model.uses_retired_interface:
                 models.append(serialized)
+        if key.provider == "chatgpt":
+            # Text models are a derived view. Older clients validate the image-only record on read.
+            models = [m for m in models if m["id"] == "gpt-image-2"]
+            row["modalities"] = ["image"]
         row["models"] = models
     # mkstemp 创建时即为 0600，原子替换让不持锁的模型目录读取也只看到完整配置。
     fd, temporary = tempfile.mkstemp(prefix="keys.", suffix=".tmp", dir=path.parent)
@@ -603,8 +653,6 @@ def add_key(spec: KeySpec) -> None:
         db = read_keys_db()
         if any(k.alias == spec.alias for k in db.keys):
             raise DuplicateAliasError(spec.alias)
-        if spec.provider == "jimeng_cli" and any(k.provider == spec.provider for k in db.keys):
-            raise DuplicateJimengCliError("本机已添加即梦 CLI")
         db.keys.append(spec)
         write_keys_db(db)
 
@@ -614,9 +662,12 @@ def patch_key(alias: str, patch: dict) -> None:
         db = read_keys_db()
         for i, k in enumerate(db.keys):
             if k.alias == alias:
-                updated = KeySpec.model_validate({**k.model_dump(), **patch})
+                values = k.model_dump()
+                if k.provider == "chatgpt":
+                    values["models"] = [m for m in values["models"] if m["id"] == "gpt-image-2"]
+                updated = KeySpec.model_validate({**values, **patch})
                 if ("access_key" in patch or (updated.provider == "custom" and "base_url" in patch)):
-                    if not updated.access_key.strip() and not (
+                    if not updated.access_key.strip() and updated.provider != "pippit_cli" and not (
                         updated.provider == "custom" and is_local_network_url(updated.base_url)
                     ):
                         raise MissingAccessKeyError("供应商密钥不能为空")
@@ -656,6 +707,8 @@ def delete_key(alias: str) -> None:
                                       if (modality, identifier) in active})}
         provider_health.remove(alias)
         write_keys_db(db)
+        from .chatgpt_models import snapshot_path
+        snapshot_path(alias).unlink(missing_ok=True)
 
 
 def set_default_alias(alias: str) -> None:

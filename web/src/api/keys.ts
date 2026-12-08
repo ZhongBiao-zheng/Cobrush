@@ -10,6 +10,7 @@ export interface KeyView {
   enabled?: boolean;
   is_default?: boolean;
   provider: string;
+  cli_edition?: 'cn' | 'intl' | null;
   auth_source?: 'codex-cli' | 'dreamina-cli' | null;
   base_url: string | null;
   billing_group?: string | null;
@@ -35,6 +36,7 @@ export interface KeyCreatePayload {
   alias: string;
   enabled?: boolean;
   provider: string;
+  cli_edition?: 'cn' | 'intl' | null;
   auth_source?: 'codex-cli' | 'dreamina-cli' | null;
   base_url?: string | null;
   billing_group?: string | null;
@@ -56,6 +58,7 @@ export interface KeyCreatePayload {
 }
 
 export interface KeyModel {
+  reasoning_levels?: string[];
   workflow_inputs?: WorkflowInput[] | null;
   name: string;
   id: string;
@@ -126,8 +129,16 @@ export async function listKeys(): Promise<{ keys: KeyView[] }> {
   return data;
 }
 
-export function createJimengProvider() {
-  return createKey({ alias: '即梦 CLI', provider: 'jimeng_cli', auth_source: 'dreamina-cli',
+export function createAgyProvider() {
+  return createKey({ alias: 'Gemini CLI（Antigravity）', provider: 'agy_cli', access_key: '', capabilities: [], modalities: ['llm'] });
+}
+
+export function createPippitProvider() {
+  return createKey({ alias: '小云雀 CLI', provider: 'pippit_cli', access_key: '', capabilities: [], modalities: ['image', 'video'] });
+}
+
+export function createJimengProvider(intl = false) {
+  return createKey({ alias: intl ? 'Dreamina 海外 CLI' : '即梦 CLI', ...(intl ? { cli_edition: 'intl' as const } : {}), provider: 'jimeng_cli', auth_source: 'dreamina-cli',
     access_key: '', capabilities: [], modalities: ['image', 'video'] });
 }
 
@@ -262,6 +273,12 @@ export function getChatGPTSubscription(): Promise<ChatGPTSubscriptionStatus> {
   return requestJson<ChatGPTSubscriptionStatus>('/api/subscriptions/chatgpt', '读取 Codex 登录状态', {
     cache: 'no-store',
   });
+}
+
+export function refreshChatGPTModels(alias: string) {
+  return requestJson<{ count: number; hint: string | null }>(
+    `/api/subscriptions/chatgpt/${encodeURIComponent(alias)}/models`, '刷新模型', { method: 'POST' },
+  );
 }
 
 export function testChatGPTSubscription(): Promise<ChatGPTSubscriptionTestResult> {

@@ -47,7 +47,7 @@ export function agentUsageLabel(usage: CanvasAgentSessionUsage | null): { text: 
 
 function summary(usage: Totals): string {
   // 经网关：主机结算额查回来之前显示「主机结算」，查回来后显示金额（成员端不自己算）。
-  const money = usage.cost_cny !== null ? formatGenerationCost(usage.cost_cny)
+  const money = usage.subscription ? '订阅' : usage.cost_cny !== null ? formatGenerationCost(usage.cost_cny)
     : usage.source === 'lan' ? '主机结算' : '未计价';
   return `${formatTokens(usage.input_tokens + usage.output_tokens)} token · ${money}`;
 }

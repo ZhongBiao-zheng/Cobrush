@@ -122,7 +122,7 @@ export function TaskTable(filters: Filters) {
       <td className={`${cell} whitespace-nowrap`}>{tag('kind', ['image_edit', 'layer_split'].includes(task.kind) ? 'image' : task.kind,
         kindLabels[['image_edit', 'layer_split'].includes(task.kind) ? 'image' : task.kind] ?? task.kind, <KindBadge kind={task.kind} />)}</td>
       <td className={`${cell} whitespace-nowrap text-right tabular-nums ${slow ? warning : 'text-muted-foreground'}`}>{duration(task.duration_s)}</td>
-      <td className={`${cell} whitespace-nowrap text-right tabular-nums ${task.cost_cny === null && !('jimeng_credits' in task) ? warning : ''}`}>{runningHubCharge(task.runninghub_money, task.runninghub_coins) || ('jimeng_credits' in task
+      <td className={`${cell} whitespace-nowrap text-right tabular-nums ${task.cost_cny === null && !('jimeng_credits' in task) ? warning : ''}`}>{task.subscription ? '订阅' : runningHubCharge(task.runninghub_money, task.runninghub_coins) || ('jimeng_credits' in task
         ? (task.jimeng_credits == null ? null : `${task.jimeng_credits} 积分`)
         : task.cost_cny === null
         ? (scope !== 'team' && !gatewayAlias && task.alias && task.model

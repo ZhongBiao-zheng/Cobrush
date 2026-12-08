@@ -42,7 +42,7 @@ from character_workflow.lib.job_runner import (
 from character_workflow.lib.media_probe import video_dimensions
 from character_workflow.lib.jobs import (
     _load_job,
-    has_resumable_comfyui_task, has_resumable_jimeng_task, has_resumable_runninghub_task,
+    has_resumable_comfyui_task, has_resumable_jimeng_task, has_resumable_pippit_task, has_resumable_runninghub_task,
     job_lock,
     list_jobs,
     new_job_id,
@@ -517,8 +517,8 @@ def _supports_canvas_image_generation(key: KeySpec, model: ModelSpec) -> bool:
 
     if model_modality(model, key) != "image" or key.provider == "nano_banana":
         return False
-    if key.provider == "jimeng_cli":
-        return model.protocol == "jimeng_cli"
+    if key.provider in {"jimeng_cli", "pippit_cli"}:
+        return model.protocol == key.provider
     if key.provider == "comfyui":
         return model.workflow_inputs is not None
     if key.provider == "evolink":
@@ -1171,6 +1171,10 @@ def _validate_input_capabilities(
         from .callers.agnes_media import video_options
         video_options(model.id, params.model_dump(), counts["image"], counts["audio"], counts["video"])
         return
+    if protocol == "pippit_cli":
+        if params.frame_mode == "last":
+            raise ValueError("小云雀只设尾帧时无法生成，请添加首帧")
+        return
     if protocol == "modelscope-video":
         from .callers.modelscope import validate_video
         validate_video(model.id, params.model_dump(), counts["image"], counts["audio"], counts["video"])
@@ -1313,6 +1317,10 @@ def _normalized_params(
             and draft.params.reasoning_effort != "auto"
         ):
             text_params["reasoning_effort"] = draft.params.reasoning_effort
+        if key.provider == "agy_cli":
+            text_params = {"n": effective_count}
+            if draft.params.agy_effort:
+                text_params["agy_effort"] = draft.params.agy_effort
         normalized = text_params
     elif draft.mode == "audio":
         from character_workflow.lib.audio_caps import (
@@ -4049,7 +4057,7 @@ def reconcile_canvas_jobs(
                 _fail_pending_canvas_candidates(job.canvas_project_id, job.job_id,
                                                 "共享画布连接已中断，请回到画布重新生成")
             elif (has_resumable_comfyui_task(job) or has_resumable_jimeng_task(job) or has_resumable_mj_task(job) or has_resumable_gateway_task(job)
-                  or has_resumable_music_task(job) or has_resumable_xai_video(job) or has_resumable_minimax_video(job) or has_resumable_agnes_video(job) or has_resumable_modelscope_task(job) or has_resumable_runninghub_task(job)):
+                  or has_resumable_music_task(job) or has_resumable_xai_video(job) or has_resumable_minimax_video(job) or has_resumable_agnes_video(job) or has_resumable_modelscope_task(job) or has_resumable_pippit_task(job) or has_resumable_runninghub_task(job)):
                 # Only resume a known order. The caller reuses its durable task ID.
                 reconciled.append(job.job_id)
                 continue

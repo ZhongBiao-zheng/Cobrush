@@ -557,9 +557,9 @@ Agent 每次调对话模型都在 `.runtime/agent-usage/YYYY-MM.jsonl` 追加一
 Agent 对话请求的缓存（`llm_protocols/agent_cache.py`，能力按供应商 × 地址 × 模型 × 协议登记）：Anthropic 原生协议在 system 与最后一条消息各放一个 `cache_control: {type: ephemeral}` 断点；OpenRouter 上的 Claude / Gemini（Chat 协议）在 system 与末条消息内容块上放 `cache_control`，连同已有断点不超过 4 个；OpenAI 官方与 OpenRouter 的 `openai/*` 发 `prompt_cache_key = 会话 ID`；TokenDance 的 `seed-*`（Chat 协议）也发这个字段：上游只有隐式缓存，2026-12-01 按一段真实对话的 18 步逐步追加重放（共 13 万输入 token），不带时命中 24%，带上后 75%；方舟的显式缓存在 Responses 接口上，TokenDance 没有给 `seed-*` 开这个协议；其他聚合商不发。上游以 400/422 明确指向本次插入的字段拒绝时，去掉标记重发一次（与直连退避共用发送次数），并在本进程内对该供应商 × 地址 × 模型停发。局域网网关按主机侧 KEY 的能力在转发时加标记，成员端不加。回放：用户附图与工具附图在同一用户轮次内只追加，首次投递的图片字节或缺图决定本轮固定；附图按张数与编码后字节限额，超额的写成可 `read_media` 读回的引用；进入下一轮时上一轮的工具附图换成引用。
 上下文预算（`agent_context_budget.py`）：每次请求前按确定性口径估算输入 token（紧凑 JSON 的 UTF-8 字节 ÷3，图片按 宽×高÷750），预算窗口统一 128k。超过约 60% 时在下一个用户轮次开始做一次可还原压缩（更早轮次的工具输出与附图换成可读回的引用），仍超约 80% 时把最早若干轮合成一条程序生成的事实摘要；压缩进度存会话旁的 context-budget 文件，之后的请求按同一形状重放。当前轮与上一轮完整保留，已加载 Skill 正文常驻（每个 ≤5k、合计 ≤25k token）。压缩后仍放不下时本轮不发请求，会话记失败，结论「对话太长，开一个新对话继续」。
 `GET / PUT /api/canvas/agent/settings`（仅本机页面）读写 `{ confirm_above_cny }`（0–10000，默认 10，存 `.config/canvas-agent.json`）：
-Agent 本次生成估价加上本轮已提交的估价超过它时，Auto 下也停在待确认；估价与界面模型菜单同源，未计价不拦。
+Agent 本次生成估价加上本轮已提交的估价超过它时，Auto 下也停在待确认；估价与界面模型菜单同源。单项未计价或批次含未计价项时，Auto 也先请用户确认。
 `run_generation` 待确认摘要第二行为「模型 · 预计 X¥」或「模型 · 未计价」，超过时第三行写「超过确认金额 X¥」。
-`run_generations`（批量，1–20 项、每项 1–4 张）在 Auto 下按本轮累计估价判断，未计价的项不计入合计、也不单独拦；
+`run_generations`（批量，1–20 项、每项 1–4 张）在 Auto 下按本轮累计估价判断，未计价的项不计入金额合计，整批需先确认。已报价项在执行时变为未计价，需重新确认；
 待确认摘要首行「批量生成 N 项，共 M 张」，每项一行「序号. 节点标题 · 模型 · 张数 · 预计 X¥ / 未计价」，
 末行「合计预计 X¥（K 项未计价）」或「合计未计价」，超过时再加「超过确认金额 X¥」。这段文字只在逐项数据拿不到时整段显示（只能整条执行或拒绝），并作为待确认的摘要落盘。
 `GET .../agent/sessions/{session_id}/approvals/{call_id}/items`（仅本机页面）返回 `{ confirm_above_cny, turn_estimate_cny?, items: [{ index, node_id, title, model | null, count, estimate_cny | null }] }`，只对会话当前待确认里的 `run_generations` 调用有效，否则 404；不落盘，每次请求按当时的 draft 与价格现算（同一批待确认的 set_draft 计入），等待期间 draft 改过时以现算为准。面板按勾选重算合计、未计价项数与是否超过确认金额。执行后面板的记录每项一行标「已提交 / 已拒绝 / 失败：原因」，末行「已提交项合计」用执行那一刻现算的估价，不复用卡片上的数。
@@ -1795,3 +1795,17 @@ ModelScope 的中国站和 Global 分别保存根地址。对话走 OpenAI Chat�
 `modelscope-image` 和 `modelscope-video`。两种任务均持久化订单号，重启后续查。
 两端提交可带 `params.loras` 数组，每条含 `id` 和 `weight`。厂商实际收到的单个 ID
 或归一化权重字典记录在 `params.loras_sent`。LoRA 仅随本次草稿和历史记录保存。
+
+
+### 小云雀 CLI
+
+本机供应商和任务协议均为 `pippit_cli`。账号保存在 `.config/pippit-cli-provider.json`。AK 可空，使用已登录的本机 CLI 账号。读取供应商时 AK 遵循已有掩码规则。
+
+- `GET /api/pippit-cli/{alias}/status` 返回 installed、logged_in。
+- `POST /api/pippit-cli/{alias}/models` 分别枚举图片与视频，返回 models。
+- `GET /api/pippit-cli/{alias}/describe?kind=image&model=…` 返回该模型各参数的 value、label 选项。图片比例展示文字，提交数字。
+- JobParams 的可选 pippit_options 只存用户明确选择的参数。确认后单次提交，服务端先记录尝试，再保存 provider_task_ids 的 thread_id、run_id 以及 web_thread_link。重启后按原订单续查。积分无法折算为人民币，未计价的 Agent 生成即使在 Auto 下也先确认。
+
+### Antigravity CLI
+
+协议和供应商为 `agy_cli`。本机 `GET /api/agy-cli/status` 只检查程序路径。`POST /api/agy-cli/{alias}/test` 执行一次固定文字提示。终端登录，供应商保存在 `.config/agy-cli-provider.json`。模型 `agy-default` 使用 CLI 自带的默认值，其他 ID 原样传给 `--model`。任务可选 agy_effort，成功回执中的各项 token 数量累计在 agy_usage，金额为零。

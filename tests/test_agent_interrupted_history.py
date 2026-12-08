@@ -17,6 +17,7 @@ from viewer_server import studio_agent_routes
 
 @pytest.fixture
 def harness(monkeypatch):
+    monkeypatch.setattr("character_workflow.lib.generation_pricing.estimate_submission", lambda *args: 1.0)
     chat = keys.KeySpec(alias="chat", provider="custom", base_url="http://fixture.invalid/v1",
                         access_key="fixture", created_at="test", models=[keys.ModelSpec(
                             id="gpt-test", name="Chat", modality="text", protocol="openai-chat")])

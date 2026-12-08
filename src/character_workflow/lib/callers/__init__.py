@@ -109,6 +109,8 @@ def dispatch(
         protocol != "modelscope-image" or key.provider == "atelier"
     ):
         raise WrongProviderError("原 ModelScope 图片订单需要使用原协议续查")
+    if resume.get("provider_task_protocol") == "pippit_cli" and (key.provider != "pippit_cli" or protocol != "pippit_cli"):
+        raise WrongProviderError("请恢复原小云雀任务后续查")
     adapter = IMAGE_ADAPTERS.get(protocol) if protocol else None
     fn = adapter.render if adapter else _provider_render(key, model)
     if fn is None:
@@ -154,6 +156,10 @@ def dispatch_video(
     from .video_registry import VIDEO_ADAPTERS
 
     key = _dispatch_key(alias, model)
+    if params and params.get("provider_task_protocol") == "pippit_cli" and (
+        key.provider != "pippit_cli" or _effective_protocol(key, model) != "pippit_cli"
+    ):
+        raise WrongProviderError("请恢复原小云雀任务后续查")
     if (params and params.get("provider_task_protocol") == "xai-video" and params.get("provider_task_ids")
             and (key.provider == "atelier" or _effective_protocol(key, model) != "xai-video")):
         raise WrongProviderError("原 xAI 视频订单需要使用原协议续查")
@@ -197,7 +203,11 @@ def dispatch_text(
     params: dict[str, Any] | None = None,
     **kwargs: Any,
 ) -> list[str]:
-    from .openai_text import generate
+    key = _keys.find_by_alias(alias)
+    if key and key.provider == "agy_cli":
+        from ..agy_cli import generate
+    else:
+        from .openai_text import generate
 
     return generate(
         prompt=prompt, model=model, alias=alias, n=n, params=params, **kwargs

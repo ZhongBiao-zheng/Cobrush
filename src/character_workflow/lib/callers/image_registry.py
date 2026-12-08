@@ -50,6 +50,11 @@ def _modelscope_render(**kwargs):
     return render(**kwargs)
 
 
+def _pippit_render(**kwargs):
+    from .pippit_media import render
+    return render(**kwargs)
+
+
 def _runninghub_render(**kwargs):
     from .runninghub import render
     return render(**kwargs)
@@ -61,6 +66,7 @@ IMAGE_ADAPTERS: dict[str, ImageAdapter] = {
     "dashscope-image": ImageAdapter("dashscope-image", "阿里云百炼", _dashscope_render),
     "agnes-image": ImageAdapter("agnes-image", "Agnes 图片", _agnes_render),
     "modelscope-image": ImageAdapter("modelscope-image", "ModelScope 图片", _modelscope_render),
+    "pippit_cli": ImageAdapter("pippit_cli", "小云雀 CLI", _pippit_render),
     "runninghub-workflow": ImageAdapter("runninghub-workflow", "RunningHub 工作流", _runninghub_render),
     "runninghub-app": ImageAdapter("runninghub-app", "RunningHub AI 应用", _runninghub_render),
     "gemini-interactions": ImageAdapter("gemini-interactions", "Gemini Interactions", _gemini_render),

@@ -33,7 +33,7 @@ import { cachedPreview, rememberPreview, storedFromRemote, useModelSaver } from 
 const EMPTY: KeyModel[] = [];
 const EMPTY_REMOTE: RemoteModel[] = [];
 // 模型由网关、订阅或即梦 CLI 决定，这里只列出来（团队网关在连接卡片里重新连接后更新）。
-const READ_ONLY_PROVIDERS = new Set(['atelier', 'chatgpt', 'jimeng_cli']);
+const READ_ONLY_PROVIDERS = new Set(['atelier', 'chatgpt', 'jimeng_cli', 'pippit_cli']);
 const MODALITY_TABS = new Set<ModelTab>(['image', 'video', 'audio', 'text']);
 /** 批量里勾中的系列：启用时只加默认变体，停用时关掉它已启用的全部变体（同系列开关）。 */
 interface BatchSeries { defaultId: string; ids: readonly string[] }
@@ -96,6 +96,7 @@ function VideoRateTable({ rate }: { rate: VideoRate }) {
 
 function EditableModels({ provider, focusModel, previewTick, onModelsChange }: Props) {
   const alias = provider.alias;
+  const manualOnly = provider.provider === 'agy_cli';
   const saver = useModelSaver(alias, provider.models ?? EMPTY, onModelsChange);
   const { reset } = saver;
   useEffect(() => { reset(provider.models ?? EMPTY); }, [provider.models, reset]);
@@ -124,7 +125,7 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
     }
   }, [alias, provider.provider, provider.base_url, provider.text_protocol]);
   // 进详情页没有缓存才拉一次；之后由「同步模型」刷新。
-  useEffect(() => { if (!cachedPreview(alias)) void sync(false); }, [alias, sync]);
+  useEffect(() => { if (!manualOnly && !cachedPreview(alias)) void sync(false); }, [alias, sync, manualOnly]);
 
   const [tab, setTab] = useState<ModelTab | null>(null);
   const [query, setQuery] = useState('');
@@ -138,14 +139,14 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
   const [edit, setEdit] = useState<{ target: ModelEditTarget; session: number } | null>(null);
   const [editOpen, setEditOpen] = useState(false);
 
-  const remote = cache?.preview.models ?? EMPTY_REMOTE;
+  const remote = manualOnly ? EMPTY_REMOTE : cache?.preview.models ?? EMPTY_REMOTE;
   const entries = useMemo(() => modelEntries(saver.models, remote, showUnsupported), [saver.models, remote, showUnsupported]);
   const entryOf = useMemo(() => new Map(entries.map(entry => [entry.id, entry])), [entries]);
   const counts = tabCounts(entries);
   const tabs = TAB_ORDER.filter(item => counts[item] > 0);
   const current: ModelTab = tab && counts[tab] > 0 ? tab : defaultTab(entries);
   // 上游列表到了（或拉失败）就把默认页签定下来：之后停用完一类模型，页签也不跟着跳走。
-  const settled = Boolean(cache) || syncError !== null;
+  const settled = manualOnly || Boolean(cache) || syncError !== null;
   useEffect(() => { if (settled && tab === null) setTab(current); }, [settled, tab, current]);
   const locked = current === '3d';
   const searching = query.trim() !== '';
@@ -183,6 +184,7 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
   const priceOf = (id: string): ReactNode => {
     const entry = entryOf.get(id);
     const model = entry?.enabled;
+    if (provider.provider === 'chatgpt') return <span className="text-muted-foreground">订阅</span>;
     if (entry?.tab === 'text') {
       if (providerPresetId(provider) === 'ollama') return <span className="text-muted-foreground">本地</span>;
       if (model?.input_cny_per_m != null && model.output_cny_per_m != null) {
@@ -209,7 +211,7 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
     const model = saver.models.find(item => item.id === id);
     if (!model) return null;
     const upstream = entryOf.get(id)?.remote;
-    return { model, manual: !upstream, typeLocked: Boolean(upstream?.modality), defaultModality: model.modality ?? 'image', focusPrice };
+    return { model, manual: !upstream, typeLocked: manualOnly || Boolean(upstream?.modality), defaultModality: model.modality ?? 'image', focusPrice };
   };
   const openEdit = (target: ModelEditTarget | null) => {
     if (!target) return;
@@ -243,6 +245,7 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
   };
 
   const saveModel = (model: KeyModel, previousId: string | null) => {
+    if (manualOnly) model = { ...model, modality: 'text', protocol: 'agy_cli', input_modalities: ['text'] };
     if (provider.base_url === 'https://llm.runninghub.ai/v1') model = { ...model, modality: 'text', protocol: 'openai-chat' };
     setEditOpen(false);
     void saver.commit(list => previousId !== null && list.some(item => item.id === previousId)
@@ -323,7 +326,7 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
 
   const hidden = hiddenCount(remote, cache?.preview.excluded ?? 0, showUnsupported);
   const syncHint = cache ? `上次同步 ${formatClock(cache.at)} · 已隐藏 ${hidden} 个不支持的模型` : undefined;
-  const addTarget = (): ModelEditTarget => provider.base_url === 'https://llm.runninghub.ai/v1'
+  const addTarget = (): ModelEditTarget => manualOnly || provider.base_url === 'https://llm.runninghub.ai/v1'
     ? { model: null, manual: true, typeLocked: true, defaultModality: 'text' } : ({ model: null, manual: true, typeLocked: false,
     defaultModality: MODALITY_TABS.has(current) ? current as ModelModality : 'image' });
   const setOpen = (key: string, open: boolean) => setExpanded(previous => {
@@ -381,21 +384,21 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
         <Label htmlFor="models-only-enabled" className="text-xs text-muted-foreground">仅看已启用</Label>
       </div>
       <div className="ml-auto flex items-center gap-1">
-        <Hint label={syncHint}>
+        {!manualOnly && <Hint label={syncHint}>
           <Button variant="outline" size="sm" type="button" disabled={syncing} onClick={() => { void sync(showUnsupported); }}>
             <SwapLabel active={syncing} on="同步中…" off="同步模型" />
           </Button>
-        </Hint>
+        </Hint>}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="icon" aria-label="模型操作" className="size-8"><MoreIcon size="sm" /></Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuCheckboxItem checked={showUnsupported} onCheckedChange={next => {
+            {!manualOnly && <DropdownMenuCheckboxItem checked={showUnsupported} onCheckedChange={next => {
               setShowUnsupported(next);
               // 服务端过滤掉的那些要带 include_all 重新拉一次才有。
               if (next && !cache?.includeAll) void sync(true);
-            }}>显示不支持的模型</DropdownMenuCheckboxItem>
+            }}>显示不支持的模型</DropdownMenuCheckboxItem>}
             <DropdownMenuItem onSelect={() => openEdit(addTarget())}>手动添加</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setBatch(true)}>批量管理</DropdownMenuItem>
           </DropdownMenuContent>
@@ -428,6 +431,6 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
     </div>}
 
     {edit && <ModelEditDialog key={edit.session} target={edit.target} open={editOpen}
-      existingIds={enabledIds} onClose={() => setEditOpen(false)} onSave={saveModel} onDelete={deleteModel} />}
+      fixedPrice={manualOnly} existingIds={enabledIds} onClose={() => setEditOpen(false)} onSave={saveModel} onDelete={deleteModel} />}
   </section>;
 }

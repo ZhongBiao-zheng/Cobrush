@@ -5,7 +5,7 @@ import { defaultIconUrl, fetchProviderIcon } from '@/api/providerIcons';
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent } from 'react';
 import { CheckIcon, CloseIcon, ErrorIcon, HelpIcon, HideIcon, LoadingIcon, ShowIcon } from '@/components/ui/icons';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { createJimengProvider, getChatGPTSubscription, testChatGPTSubscription, reportKeyHealth, type ChatGPTSubscriptionStatus, createKey, patchKey, modelModality, previewModels, revealKey, type KeyCreatePayload, type KeyModel, type ModelCategory, type ModelInputModality, type ModelModality, type ModelsPreview, type RemoteModel } from '@/api/keys';
+import { createAgyProvider, createJimengProvider, createPippitProvider, getChatGPTSubscription, testChatGPTSubscription, reportKeyHealth, type ChatGPTSubscriptionStatus, createKey, patchKey, modelModality, previewModels, revealKey, type KeyCreatePayload, type KeyModel, type ModelCategory, type ModelInputModality, type ModelModality, type ModelsPreview, type RemoteModel } from '@/api/keys';
 import { SwapIcon } from '@/components/ui/swap-icon';
 import { SwapLabel } from '@/components/ui/swap-label';
 import { Collapse } from '@/components/ui/collapse';
@@ -444,9 +444,9 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
   };
   const changeProvider = (nextProvider: string) => {
     if (editing || saving) return;
-    if (nextProvider === 'jimeng_cli') {
+    if (nextProvider === 'agy_cli' || nextProvider === 'pippit_cli' || nextProvider === 'jimeng_cli' || nextProvider === 'dreamina-intl') {
       setSaving(true);
-      void createJimengProvider().then(row => onCreated(row.alias))
+      void (nextProvider === 'agy_cli' ? createAgyProvider() : nextProvider === 'pippit_cli' ? createPippitProvider() : createJimengProvider(nextProvider === 'dreamina-intl')).then(row => onCreated(row.alias))
         .catch(e => setError(toIssue(e))).finally(() => setSaving(false));
       return;
     }

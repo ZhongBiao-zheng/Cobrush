@@ -1172,7 +1172,17 @@ def _run_text_job(job: Job, *, should_cancel: Callable[[], bool] | None = None,
 
     params = _params(job)
     usage_options = {}
-    if is_borrowed(job) or staged_canvas_name(job):
+    if job.provider == "agy_cli":
+        def record_agy_usage(_key, usage):
+            total = params.setdefault("agy_usage", {}) or {}
+            for field in ("input_tokens", "output_tokens", "thinking_tokens", "cache_read_tokens", "total_tokens"):
+                value = usage.get(field)
+                if type(value) is int and value >= 0:
+                    total[field] = total.get(field, 0) + value
+            params.update(agy_usage=total, actual_cost_cny=0.0)
+            update_job_params(job.job_id, params)
+        usage_options.update(on_text_usage=record_agy_usage, should_cancel=should_cancel)
+    elif is_borrowed(job) or staged_canvas_name(job):
         usage_options["on_text_usage"] = lambda key, usage: record_text_cost(job, params, key, usage)
     # 画布文本节点能显示「等待网关」：经局域网 Atelier 时主机更新期间等待重发（第 5 批 5-4）。
     gateway_wait = (Waiting(on_phase=on_phase, should_cancel=should_cancel, resume_phase="sent")
@@ -1315,7 +1325,7 @@ def _run_video_job(job: Job, *, park_gateway_wait: bool = False) -> Job:
         _raise_if_canceled(should_cancel)
         with tempfile.TemporaryDirectory(prefix=f"{job.job_id}-{job.provider or 'video'}-") as tmp:
             paths = dispatch_video(
-                **({"job_id": job.job_id} if job.provider == "jimeng_cli" else {}),
+                **({"job_id": job.job_id} if job.provider in {"jimeng_cli", "pippit_cli"} else {}),
                 prompt=job.prompt,
                 model=job.model,
                 alias=job.alias,
@@ -1338,7 +1348,7 @@ def _run_video_job(job: Job, *, park_gateway_wait: bool = False) -> Job:
             output_paths: list[str] = []
             with asset_output_lock(output_dir):
                 for src in valid:
-                    extension = src.suffix if params.get("provider_task_protocol") in {"runninghub-workflow", "runninghub-app"} else "mp4"
+                    extension = src.suffix if params.get("provider_task_protocol") in {"runninghub-workflow", "runninghub-app", "pippit_cli"} else "mp4"
                     target = next_asset_path(output_dir, extension)
                     shutil.move(str(src), target)
                     output_paths.append(str(target))

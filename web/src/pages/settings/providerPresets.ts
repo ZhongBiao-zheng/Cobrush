@@ -15,7 +15,8 @@ export const PROVIDER_KIND_LABELS: Record<ProviderKind, string> = {
 };
 
 /** One identity rule for presets, settings and generation controls. */
-export function providerPresetId(key?: { provider?: string; base_url?: string | null; homepage_url?: string | null } | null): string {
+export function providerPresetId(key?: { provider?: string; cli_edition?: string | null; base_url?: string | null; homepage_url?: string | null } | null): string {
+  if (key?.provider === 'jimeng_cli' && key.cli_edition === 'intl') return 'dreamina-intl';
   if (key?.provider && key.provider !== 'custom') return key.provider;
   try {
     const url = new URL(key?.base_url || '');
@@ -149,7 +150,10 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: 'kie', value: 'custom', label: 'Kie.ai', kind: 'relay', modalities: ['image', 'video', 'audio', 'llm'], executable: false, homepageUrl: 'https://kie.ai', docsUrl: 'https://docs.kie.ai', apiKeyUrl: 'https://kie.ai/api-key', defaultBaseUrl: 'https://api.kie.ai', defaultModels: [] },
   { id: 'piapi', value: 'custom', label: 'PiAPI', kind: 'relay', modalities: ['image', 'video', 'audio', 'llm'], executable: false, homepageUrl: 'https://piapi.ai', docsUrl: 'https://piapi.ai/docs', apiKeyUrl: 'https://app.piapi.ai', defaultBaseUrl: 'https://api.piapi.ai', defaultModels: [] },
   { id: 'jimeng_cli', value: 'jimeng_cli', label: '即梦 CLI', kind: 'local', modalities: ['image', 'video'], defaultModels: [] },
-  { id: 'chatgpt', value: 'chatgpt', label: 'ChatGPT（Codex 登录）', kind: 'subscription', modalities: ['image'], defaultModels: [{ name: 'GPT Image', id: 'gpt-image-2', modality: 'image' }] },
+  { id: 'agy_cli', value: 'agy_cli', label: 'Gemini CLI（Antigravity）', kind: 'local', modalities: ['llm'], defaultModels: [] },
+  { id: 'pippit_cli', value: 'pippit_cli', label: '小云雀 CLI', kind: 'local', modalities: ['image', 'video'], defaultModels: [] },
+  { id: 'dreamina-intl', value: 'jimeng_cli', label: 'Dreamina 海外 CLI', kind: 'local', modalities: ['image', 'video'], defaultModels: [] },
+  { id: 'chatgpt', value: 'chatgpt', label: 'ChatGPT（Codex 登录）', kind: 'subscription', modalities: ['image', 'llm'], defaultModels: [{ name: 'GPT Image', id: 'gpt-image-2', modality: 'image' }] },
   { id: 'custom', value: 'custom', label: '自定义', kind: 'custom', modalities: ['image'], defaultBaseUrl: '', defaultModels: [{ name: '', id: '' }] },
   // 局域网里另一台开了团队网关的 Atelier（ADR-0025）：模型由网关决定，连接后自动带回。
   { id: 'atelier', value: 'atelier', label: '团队网关', kind: 'team', modalities: ['image'], defaultBaseUrl: '', defaultModels: [] },

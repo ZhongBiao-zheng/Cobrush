@@ -4,6 +4,7 @@ import { keyName, providerLabel } from '@/lib/providerLabels';
 import { Button } from '@/components/ui/button';
 
 export interface KeyRow {
+  cli_edition?: 'cn' | 'intl' | null;
   alias: string;
   enabled?: boolean;
   provider: string;

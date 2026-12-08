@@ -1331,7 +1331,7 @@ function isTuziBaseUrl(baseUrl: string | null | undefined) {
 
 function canvasImageModelIsRoutable(key: KeyView, model: KeyView['models'][number]) {
   if (key.provider === 'comfyui') return model.workflow_inputs != null;
-  if (key.provider === 'jimeng_cli') return model.protocol === 'jimeng_cli';
+  if (key.provider === 'jimeng_cli' || key.provider === 'pippit_cli') return model.protocol === key.provider;
   if (key.provider === 'chatgpt') return model.id === 'gpt-image-2';
   if (key.provider === 'evolink') return isEvolinkMidjourney(model.id, key.provider)
     && (!model.protocol || model.protocol === 'evolink');
@@ -1345,7 +1345,7 @@ function canvasImageModelIsRoutable(key: KeyView, model: KeyView['models'][numbe
 }
 
 function canvasVideoModelIsRoutable(key: KeyView, model: KeyView['models'][number]) {
-  if (key.provider === 'jimeng_cli') return model.protocol === 'jimeng_cli';
+  if (key.provider === 'jimeng_cli' || key.provider === 'pippit_cli') return model.protocol === key.provider;
   const protocol = model.protocol ?? (() => {
     const id = model.id.toLowerCase();
     if (key.provider === 'seedance') return 'seedance';
@@ -1711,7 +1711,7 @@ export function normalizeCanvasImageParams(
 }
 
 export function supportsCanvasTextReasoning(protocol: string | null | undefined) {
-  return protocol === 'openai-responses';
+  return protocol === 'openai-responses' || protocol === 'agy_cli';
 }
 
 /** 能不能调用由服务端判（`text_unsupported`，openai_text.text_callable），这里不另抄协议表（ADR-0044）。 */
@@ -1726,6 +1726,10 @@ export function normalizeCanvasTextParams(
   const params: JobParams = {
     n: Math.max(1, Math.min(4, Number(current.n) || 1)),
   };
+  if (protocol === 'agy_cli') {
+    if (current.agy_effort) params.agy_effort = current.agy_effort;
+    return params;
+  }
   if (typeof current.temperature === 'number' && protocol !== 'openai-responses') {
     params.temperature = current.temperature;
   }
@@ -1763,8 +1767,9 @@ export function normalizeCanvasAudioParams(
 export function canvasVideoEditCaps(
   model: string,
   protocol: string | null | undefined,
+  cliEdition?: KeyView["cli_edition"],
 ): VideoControlCaps {
-  return videoControlCaps(model, protocol);
+  return videoControlCaps(model, protocol, cliEdition);
 }
 
 /** 视频生成配置当前是不是首尾帧模式，及最多几个帧槽位。判据与生成面板（CanvasGenerationComposer）一致：

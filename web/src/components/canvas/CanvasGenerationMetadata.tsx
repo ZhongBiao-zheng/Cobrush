@@ -189,6 +189,7 @@ export function CanvasGenerationMetadata({ snapshot, job, nodes }: {
         </p>
       </div>
 
+      {job.params.web_thread_link?.startsWith('https://') && <a className="underline" href={job.params.web_thread_link} target="_blank" rel="noreferrer">小云雀网页任务</a>}
       <dl className="grid gap-3 text-sm sm:grid-cols-2">
         <RecordItem label="模型" value={snapshot.model} />
         <RecordItem label="厂商" value={snapshot.provider} />

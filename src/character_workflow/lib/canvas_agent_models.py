@@ -62,6 +62,9 @@ _workers = ThreadPoolExecutor(max_workers=8, thread_name_prefix="chat-models")
 
 
 def chat_base_url(key: keys.KeySpec) -> str:
+    if key.provider == "chatgpt":
+        from .chatgpt_auth import BASE_URL
+        return BASE_URL
     return key_api_root(key)
 
 
@@ -229,15 +232,20 @@ def list_chat_models(*, wait: bool = True) -> dict:
     """
     candidates = [
         key for key in keys.read_keys_db().keys
-        if key.enabled and key.provider in CHAT_PROVIDERS and (key.base_url or key.provider == "openai")
+        if key.enabled and (key.provider == "chatgpt" or
+                            (key.provider in CHAT_PROVIDERS and (key.base_url or key.provider == "openai")))
         and any(agent_can_use(model) for model in enabled_text_models(key))
     ]
     # 先提交所有供应商，再按需等待。前端用 wait=True 跟进快照时，与后台共用同一次探测。
-    probes = [_probe_for(key) for key in candidates]
+    probes = [None if key.provider == "chatgpt" else _probe_for(key) for key in candidates]
     pending = False
     models: list[dict] = []
     errors: list[dict] = []
     for key, probe in zip(candidates, probes):
+        if probe is None:
+            models.extend(_models_for(key, {m.id: {"agent": True, "reasoning": bool(m.reasoning_levels)}
+                                            for m in enabled_text_models(key)}))
+            continue
         if wait or probe.result.done():
             capabilities = probe.result.result()
         else:

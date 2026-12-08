@@ -236,7 +236,7 @@ def post_prompt(job_id: str, patch: WebEditableJobPatch) -> dict:
                 # or make the runner submit a second order after losing its recovery handle.
                 # mask_image / markup_image 同理只由服务端写。
                 for owned in (
-                    "provider_task_protocol", "provider_task_ids", "video_submission_attempts",
+                    "provider_task_protocol", "provider_task_ids", "video_submission_attempts", "web_thread_link",
                     "output_roles", "audio_tracks", "billed_duration_ms", "runninghub_money", "runninghub_coins",
                     "mask_image", "markup_image", "image_edit", "mj_protocol", "mj_submission_ids", "mj_submit_uncertain",
                     "jimeng_quote_id", "jimeng_cli", "jimeng_credits", "comfyui_resume", "evolink_state", "jimeng_state", "edit_inputs", "edit_prompt",
@@ -1073,6 +1073,7 @@ def onboarding_key_probe(payload: _KeyProbePayload) -> dict:
 
 
 class _KeyCreatePayload(BaseModel):
+    cli_edition: Literal["cn", "intl"] | None = None
     enabled: bool = True
     alias: str
     provider: str
@@ -1104,6 +1105,7 @@ class _KeyCreatePayload(BaseModel):
 
 
 class _KeyPatchPayload(BaseModel):
+    cli_edition: Literal["cn", "intl"] | None = None
     enabled: bool | None = None
     base_url: str | None = None
     billing_group: str | None = None
@@ -1330,6 +1332,19 @@ def _provider_config_io(*, read_only: bool = False):
 def create_key(payload: _KeyCreatePayload) -> dict:
     from datetime import datetime, timezone
     _reject_3d_models(payload.models)
+    if payload.provider == "agy_cli":
+        from character_workflow.lib import agy_cli
+        if any((payload.access_key, payload.secret_key, payload.base_url, payload.auth_source, payload.billing_group)):
+            raise HTTPException(422, "Antigravity 使用终端登录")
+        payload.modalities = ["llm"]
+        payload.models = [agy_cli.model_spec(m.id, m.name) for m in payload.models] or [
+            agy_cli.model_spec(agy_cli.DEFAULT_MODEL, "Antigravity 默认")]
+    if payload.provider == "pippit_cli":
+        if payload.models or payload.secret_key or payload.base_url or payload.auth_source or payload.billing_group:
+            raise HTTPException(422, "小云雀 CLI 仅支持 AK，模型通过刷新获取")
+        payload.modalities = ["image", "video"]
+    if payload.cli_edition and payload.provider != "jimeng_cli":
+        raise HTTPException(422, "只有即梦 CLI 可指定版本")
     if payload.provider == "jimeng_cli":
         if (payload.auth_source != "dreamina-cli" or payload.access_key or payload.secret_key
                 or payload.base_url or payload.billing_group or payload.models):
@@ -1338,7 +1353,7 @@ def create_key(payload: _KeyCreatePayload) -> dict:
     elif payload.auth_source == "dreamina-cli":
         raise HTTPException(422, "只有即梦 CLI 可使用即梦登录")
     local_custom = payload.provider == "custom" and keys.is_local_network_url(payload.base_url)
-    if (not local_custom and payload.provider not in {"chatgpt", "comfyui", "jimeng_cli"}
+    if (not local_custom and payload.provider not in {"chatgpt", "comfyui", "jimeng_cli", "pippit_cli", "agy_cli"}
             and not payload.access_key.strip()):
         raise HTTPException(422, "供应商密钥不能为空")
     if payload.provider == "comfyui" and payload.models:
@@ -1353,7 +1368,7 @@ def create_key(payload: _KeyCreatePayload) -> dict:
             base_url=payload.base_url,
             billing_group=payload.billing_group,
             access_key=payload.access_key, secret_key=payload.secret_key,
-            auth_source=payload.auth_source,
+            auth_source=payload.auth_source, cli_edition=payload.cli_edition,
             capabilities=payload.capabilities, models=payload.models,
             homepage_url=payload.homepage_url,
             docs_url=payload.docs_url,
@@ -1419,10 +1434,22 @@ def patch_key_endpoint(alias: str, payload: _KeyPatchPayload) -> dict:
     patch_data = {k: v for k, v in payload.model_dump().items() if v is not None}
     with _provider_config_io():
         stored = keys.find_by_alias(alias)
+    if "cli_edition" in payload.model_fields_set:
+        raise HTTPException(422, "CLI 版本在添加供应商时确定")
     if stored and stored.provider == "jimeng_cli" and payload.model_fields_set.intersection(
         {"access_key", "secret_key", "base_url", "billing_group", "models"}
     ):
         raise HTTPException(422, "即梦 CLI 读取本机登录，模型通过刷新获取")
+    if stored and stored.provider == "agy_cli":
+        from character_workflow.lib import agy_cli
+        if payload.model_fields_set.intersection({"access_key", "secret_key", "base_url", "billing_group", "text_protocol"}):
+            raise HTTPException(422, "Antigravity 使用终端登录")
+        if payload.models is not None:
+            payload.models = [agy_cli.model_spec(m.id, m.name) for m in payload.models]
+    if stored and stored.provider == "pippit_cli" and payload.model_fields_set.intersection(
+        {"secret_key", "base_url", "billing_group", "models"}
+    ):
+        raise HTTPException(422, "小云雀 CLI 仅支持 AK，模型通过刷新获取")
     if stored and stored.provider == "comfyui" and "models" in patch_data:
         raise HTTPException(422, "请通过工作流编辑修改 ComfyUI 模型")
     if payload.models is not None:
@@ -1491,49 +1518,113 @@ def _jimeng_key_status() -> dict:
     return {"configured": True, "access_key_id_hint": hint}
 
 
+@router.get("/agy-cli/status")
+def agy_status():
+    from character_workflow.lib import agy_cli
+    return {"installed": bool(agy_cli.executable())}
+
+
+@router.post("/agy-cli/{alias}/test")
+def test_agy_connection(alias: str):
+    from character_workflow.lib import agy_cli
+    key = keys.find_by_alias(alias)
+    if not key or key.provider != "agy_cli" or not key.active_models:
+        raise HTTPException(422, "请先添加 Antigravity 文字模型")
+    try:
+        agy_cli.generate(prompt="请只回复 OK", model=key.active_models[0].id, alias=alias)
+    except (ValueError, OSError, TimeoutError) as error:
+        raise HTTPException(422, str(error)) from None
+    return {"ok": True}
+
+
+@router.get("/pippit-cli/{alias}/status")
+def pippit_status(alias: str):
+    from character_workflow.lib import pippit_cli
+    try:
+        return pippit_cli.status(pippit_cli.member(alias).access_key)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+
+
+@router.post("/pippit-cli/{alias}/models")
+def refresh_pippit_models(alias: str):
+    from character_workflow.lib import pippit_cli
+    try:
+        key = pippit_cli.member(alias)
+        models = [m for kind in ("image", "video") for m in pippit_cli.list_models(kind, key.access_key)]
+    except (ValueError, KeyError, TypeError) as error:
+        raise HTTPException(422, str(error)) from None
+    with keys.keys_lock():
+        db = keys.read_keys_db()
+        current = next((k for k in db.keys if k.alias == alias and k.provider == "pippit_cli"), None)
+        if not current or current.created_at != key.created_at or current.access_key != key.access_key:
+            raise HTTPException(409, "供应商已变更，请重试")
+        current.models = models
+        keys.write_keys_db(db)
+    return {"models": models}
+
+
+@router.get("/pippit-cli/{alias}/describe")
+def describe_pippit_model(alias: str, kind: Literal["image", "video"], model: str):
+    from character_workflow.lib import pippit_cli
+    try:
+        key = pippit_cli.member(alias)
+        if not any(m.id == model and m.modality == kind for m in key.models):
+            raise ValueError("请先刷新小云雀模型列表")
+        return pippit_cli.describe(kind, model, key.access_key)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+
+
 @router.get("/jimeng-cli/status")
-def jimeng_cli_status(refresh: bool = False):
-    from character_workflow.lib import jimeng_cli
-    return jimeng_cli.status(refresh)
+def jimeng_cli_status(refresh: bool = False, edition: Literal["cn", "intl"] = "cn"):
+    from character_workflow.lib import jimeng_cli, jimeng_edition
+    with jimeng_edition.using(jimeng_edition.from_id(edition)):
+        return jimeng_cli.status(refresh)
 
 
 @router.post("/jimeng-cli/login")
-def start_jimeng_login():
-    from character_workflow.lib import jimeng_cli
-    return jimeng_cli.login()
+def start_jimeng_login(edition: Literal["cn", "intl"] = "cn"):
+    from character_workflow.lib import jimeng_cli, jimeng_edition
+    with jimeng_edition.using(jimeng_edition.from_id(edition)):
+        return jimeng_cli.login()
 
 
 @router.get("/jimeng-cli/login")
-def get_jimeng_login():
-    from character_workflow.lib import jimeng_cli
-    return jimeng_cli.login_state()
+def get_jimeng_login(edition: Literal["cn", "intl"] = "cn"):
+    from character_workflow.lib import jimeng_cli, jimeng_edition
+    with jimeng_edition.using(jimeng_edition.from_id(edition)):
+        return jimeng_cli.login_state()
 
 
 @router.delete("/jimeng-cli/login")
-def cancel_jimeng_login():
-    from character_workflow.lib import jimeng_cli
-    return jimeng_cli.cancel_login()
+def cancel_jimeng_login(edition: Literal["cn", "intl"] = "cn"):
+    from character_workflow.lib import jimeng_cli, jimeng_edition
+    with jimeng_edition.using(jimeng_edition.from_id(edition)):
+        return jimeng_cli.cancel_login()
 
 
 @router.get("/jimeng-cli/models")
-def get_jimeng_models(refresh: bool = False):
-    from character_workflow.lib import jimeng_cli, jimeng_cli_contract as contract
-    key = next((k for k in keys.read_keys_db().keys if k.provider == "jimeng_cli"), None)
+def get_jimeng_models(refresh: bool = False, edition: Literal["cn", "intl"] = "cn"):
+    from character_workflow.lib import jimeng_cli, jimeng_cli_contract as contract, jimeng_edition
+    key = next((k for k in keys.read_keys_db().keys if k.provider == "jimeng_cli"
+                and (k.cli_edition or "cn") == edition), None)
     if not key:
-        raise HTTPException(404, "请先添加即梦 CLI 供应商")
+        raise HTTPException(404, f"请先添加{jimeng_edition.from_id(edition).label} 供应商")
     if refresh:
         models = []
         try:
-            for kind in ("image", "video"):
-                payload = jimeng_cli.run(["model", "ls", "--type", kind], timeout=30).checked()
-                models.extend(keys.ModelSpec(**m, protocol="jimeng_cli")
-                              for m in contract.models(payload, kind))
+            with jimeng_edition.using(jimeng_edition.from_id(edition)):
+                for kind in ("image", "video"):
+                    payload = jimeng_cli.run(["model", "ls", "--type", kind], timeout=30).checked()
+                    models.extend(keys.ModelSpec(**m, protocol="jimeng_cli")
+                                  for m in contract.models(payload, kind))
         except (ValueError, TimeoutError) as error:
             raise HTTPException(502, str(error)) from None
         with keys.keys_lock():
             db = keys.read_keys_db()
             current = next((k for k in db.keys if k.provider == "jimeng_cli" and
-                            (k.alias, k.created_at) == (key.alias, key.created_at)), None)
+                            (k.cli_edition or "cn") == edition and (k.alias, k.created_at) == (key.alias, key.created_at)), None)
             if not current:
                 raise HTTPException(409, "供应商已变更，请重试")
             current.models = models
@@ -1581,6 +1672,15 @@ def chatgpt_subscription_status(response: Response) -> dict:
 
     response.headers["Cache-Control"] = "no-store"
     return get_auth_status()
+
+
+@router.post("/subscriptions/chatgpt/{alias}/models")
+def refresh_chatgpt_models(alias: str) -> dict:
+    from character_workflow.lib.chatgpt_models import refresh
+    try:
+        return refresh(alias)
+    except keys.NoSuchAliasError:
+        raise HTTPException(404, "找不到 ChatGPT 订阅") from None
 
 
 @router.post("/subscriptions/chatgpt/test")
@@ -2592,6 +2692,7 @@ def _prepare_user_job(
     params.provider_task_protocol = None
     params.runninghub_money = None
     params.runninghub_coins = None
+    params.web_thread_link = None
     params.provider_task_ids = None
     params.video_submission_attempts = None
     params.mask_image = None

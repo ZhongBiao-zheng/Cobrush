@@ -10,6 +10,7 @@ from PIL import Image
 
 from character_workflow.lib import agent_waits, canvas_agent_sessions, canvas_agent_vision as vision
 from character_workflow.lib import canvas_agent_runtime as runtime, jobs, keys, model_routes, studio_agent as studio
+from character_workflow.lib import canvas_agent_cost as cost
 from character_workflow.lib.canvas_projects import create_canvas_project
 from character_workflow.lib.canvas_tool_common import CanvasToolError
 from character_workflow.lib.schemas import (
@@ -26,6 +27,7 @@ IMAGE = {"kind": "image", "model": "gpt-image-2", "alias": "img", "prompt": "猫
 
 @pytest.fixture
 def catalog(monkeypatch):
+    monkeypatch.setattr(cost, "_estimate", lambda *args: 1.0)
     chat = keys.KeySpec(alias="chat", provider="custom", base_url="http://fixture.invalid/v1",
                         access_key="fixture", created_at="test", models=[keys.ModelSpec(
                             id="gpt-test", name="Chat", modality="text", protocol="openai-chat")])
