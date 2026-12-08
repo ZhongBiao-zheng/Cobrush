@@ -8,7 +8,7 @@ import { AssetPanelProvider, useGlobalAssetPanel } from '@/components/assets/Ass
 import { SidePanelMotion } from '@/components/ui/side-panel-motion';
 import { notify } from '@/lib/notify';
 
-import { ChangelogButton } from '@/components/ChangelogButton';
+import { useChangelogUnread } from '@/components/Changelog';
 import { AtelierMark } from '@/components/AtelierMark';
 import { TeamShareReminder, type TeamShareReminderHandle } from '@/components/team/TeamShareReminder';
 import { DesktopDownloadNotice } from '@/components/DesktopDownloadNotice';
@@ -143,6 +143,7 @@ function AppShellContent() {
     };
   }, []);
   const onSettings = loc.startsWith('/settings');
+  const changelogUnread = useChangelogUnread();
   const immersiveCanvas = /^\/canvas\/(?:shared\/[^/]+\/)?[^/]+$/.test(loc);
   // 这些页面自带滚动容器；外层再留一条滚动槽会让内容右侧多出 10px 空白。
   const pageOwnsScroll = loc === '/studio' || loc === '/canvas';
@@ -205,27 +206,27 @@ function AppShellContent() {
                   aria-expanded={assetPanel.open}
                   onClick={assetPanel.toggle}
                   className={[
-                    'h-10 gap-1.5 rounded-full bg-glass px-3 backdrop-blur-glass transition-[color,background-color,box-shadow] hover:bg-secondary/60 hover:text-foreground',
+                    'h-10 w-10 rounded-full bg-glass p-0 backdrop-blur-glass transition-[color,background-color,box-shadow] hover:bg-secondary/60 hover:text-foreground',
                     assetPanel.open ? 'text-foreground ring-1 ring-border' : 'text-muted-foreground',
                   ].join(' ')}
                 >
                   <LibraryIcon size="lg" aria-hidden />
-                  <span className="hidden text-sm font-medium sm:inline">资产库</span>
                 </Button>
               </Hint>
             )}
             <UpdateButton />
-            <ChangelogButton />
             <ThemeToggle />
-            <Hint label="设置"><Link
-              href="/settings/providers"
-              aria-label="设置"
+            <Hint label={changelogUnread ? '设置 · 有新的更新日志' : '设置'}><Link
+              href={changelogUnread ? '/settings/preferences#updates' : '/settings/providers'}
+              aria-label={changelogUnread ? '设置（有未读更新日志）' : '设置'}
               className={[
-                'inline-flex h-10 w-10 items-center justify-center rounded-full bg-glass backdrop-blur-glass transition-[color,background-color,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                'relative inline-flex h-10 w-10 items-center justify-center rounded-full bg-glass backdrop-blur-glass transition-[color,background-color,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
                 onSettings ? 'text-foreground ring-1 ring-border' : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
               ].join(' ')}
             >
               <SettingsIcon size="lg" aria-hidden />
+              {/* 升级后有没读过的更新日志：齿轮亮点，日志在「通用 → 关于」 */}
+              {changelogUnread && <span aria-hidden data-testid="changelog-unread-dot" className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-primary ring-2 ring-background" />}
             </Link></Hint>
           </div>
         </div>

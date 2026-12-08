@@ -11,7 +11,8 @@ import { Hint } from '@/components/ui/tooltip';
 import { useRetained } from '@/components/ui/retained';
 import { useScrollFade } from '@/components/ui/scroll-fade';
 import { SwapLabel } from '@/components/ui/swap-label';
-import { CHANGE_KIND_LABEL, type ChangeKind } from '@/lib/changelog';
+import { CHANGE_KIND_LABEL, CURRENT_VERSION, type ChangeKind } from '@/lib/changelog';
+import { ChangelogRow, GitHubRow } from '@/components/Changelog';
 import { MOTION_DURATION, MOTION_EASE, motionAvailable } from '@/lib/motion';
 
 const reason = (error: unknown) => error instanceof ApiError ? error.reason ?? error.message : error instanceof Error ? error.message : '更新失败，请重试';
@@ -295,29 +296,41 @@ export function UpdateButton({ mobile = false }: { mobile?: boolean }) {
   return <span className={wrapper}><a href={releaseUrl(latest)} target="_blank" rel="noopener noreferrer" className="shrink-0 rounded-full px-3 py-2 text-xs text-primary hover:bg-secondary/60">有新版本 {latest}</a></span>;
 }
 
-export function UpdateSettings() {
+/** 设置 → 通用 → 关于：版本与更新、更新日志、项目仓库。非安装包运行时只显示版本号，不给更新按钮。 */
+export function AboutSection() {
   const update = useContext(UpdateContext);
   // 顶栏下载胶囊链到 #updates：这一节挂上时滚到它（站内导航不会自己跳锚点）。
   const reveal = useCallback((node: HTMLElement | null) => {
     if (node && window.location.hash === '#updates') node.scrollIntoView({ block: 'start' });
   }, []);
-  if (!update || update.mode !== 'bundle') return null;
-  const { state, checking } = update;
+  const bundle = update?.mode === 'bundle' ? update : null;
+  const state = bundle?.state;
+  const checking = bundle?.checking ?? false;
   const status = state?.status;
-  const progress = downloadProgress(state);
+  const progress = downloadProgress(state ?? null);
   const downloading = progress && [`正在下载 ${progress.version}`, progress.percent !== null && `${progress.percent}%`, progress.remaining]
     .filter(Boolean).join(' · ');
   // 只追最新版：已就绪的就是最新版，有它时不会同时在下载别的版本。
   const ready = state?.ready;
   const label = ready ? `${ready} 已就绪`
     : downloading || (status === 'checking' || checking ? '检查中…' : state?.reason || '已是最新版本');
-  return <section ref={reveal} id="updates" aria-labelledby="updates-title" className="space-y-2">
-    <h2 id="updates-title" className="px-1 text-xs font-normal text-muted-foreground">版本更新</h2>
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4.5 py-3.5">
-      <div className="space-y-1"><p className="text-sm tabular-nums">当前 {state?.current}</p><p className={`text-xs tabular-nums ${!ready && !progress && (status === 'blocked' || status === 'error') ? 'text-destructive' : 'text-muted-foreground'}`}>{label}</p></div>
-      {ready
-        ? <Button size="sm" disabled={state?.maintenance} onClick={update.requestApply}>更新到 {ready}</Button>
-        : <Button variant="outline" size="sm" disabled={checking || status === 'checking' || status === 'downloading' || state?.maintenance} onClick={() => void update.check()}>重新检查</Button>}
+  return <section ref={reveal} id="updates" aria-labelledby="about-title" className="scroll-mt-6 space-y-2">
+    <h2 id="about-title" className="px-1 text-xs font-normal text-muted-foreground">关于</h2>
+    <div className="divide-y divide-border rounded-xl border border-border bg-card">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4.5 py-3.5">
+        <div className="space-y-1">
+          <p className="text-sm">版本</p>
+          {bundle && <p className={`text-xs tabular-nums ${!ready && !progress && (status === 'blocked' || status === 'error') ? 'text-destructive' : 'text-muted-foreground'}`}>{label}</p>}
+        </div>
+        <div className="flex items-center gap-3">
+          <span className="font-mono text-sm tabular-nums text-muted-foreground">{state?.current ?? CURRENT_VERSION}</span>
+          {bundle && (ready
+            ? <Button size="sm" disabled={state?.maintenance} onClick={bundle.requestApply}>更新到 {ready}</Button>
+            : <Button variant="outline" size="sm" disabled={checking || status === 'checking' || status === 'downloading' || state?.maintenance} onClick={() => void bundle.check()}>检查</Button>)}
+        </div>
+      </div>
+      <ChangelogRow />
+      <GitHubRow />
     </div>
   </section>;
 }

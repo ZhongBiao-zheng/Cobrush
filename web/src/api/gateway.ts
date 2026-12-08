@@ -176,11 +176,6 @@ export function gatewayOutputUrl(id: string, index: number) {
 export function fetchGatewayMembers() {
   return requestJson<GatewayMembers>('/api/model-routes/member-status', '读取供应商状态');
 }
-export function restoreGatewayMember(modality: string, alias: string) {
-  return requestJson<GatewayMembers>('/api/model-routes/member-status/restore', '恢复供应商', {
-    method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ modality, alias }),
-  });
-}
 export async function fetchGatewayProviderMe(alias: string): Promise<GatewayMe | null> {
   try { return await requestJson<GatewayMe | null>(`/api/gateway/providers/${encodeURIComponent(alias)}/me`, '读取额度'); }
   catch { return null; }

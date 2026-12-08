@@ -11,7 +11,7 @@ import { RemoteAccessSection } from './RemoteAccessSection';
 import { DiagnosticsExport } from './DiagnosticsExport';
 import { SwapLabel } from '@/components/ui/swap-label';
 import { Switch } from '@/components/ui/switch';
-import { UpdateSettings } from '@/components/UpdateControl';
+import { AboutSection } from '@/components/UpdateControl';
 import { shellStorage } from '@/lib/desktopShell';
 
 import { AppearanceSection } from './appearance/AppearanceSection';
@@ -159,7 +159,6 @@ export function PreferencesPage() {
     </section>
     <RemoteAccessSection />
     <ProfileSection />
-    <UpdateSettings />
     <section id="troubleshooting" aria-labelledby="troubleshooting-title" className="scroll-mt-6 space-y-2">
       <h2 id="troubleshooting-title" className="px-1 text-xs font-normal text-muted-foreground">故障排查</h2>
       <div className="rounded-xl border border-border bg-card">
@@ -169,5 +168,6 @@ export function PreferencesPage() {
         </div>
       </div>
     </section>
+    <AboutSection />
   </div>;
 }

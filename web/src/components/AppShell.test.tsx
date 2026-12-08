@@ -238,9 +238,9 @@ describe('in-app update controls', () => {
     return network;
   }
   async function renderUpdater(mode: 'source' | 'bundle' = 'bundle', latest: string | null = null) {
-    const { UpdateProvider, UpdateButton, UpdateSettings } = await import('./UpdateControl');
+    const { UpdateProvider, UpdateButton, AboutSection } = await import('./UpdateControl');
     let view!: ReturnType<typeof render>;
-    await act(async () => { view = render(<UpdateProvider runtimeMode={mode} latestRelease={latest}><UpdateButton /><UpdateSettings /></UpdateProvider>); });
+    await act(async () => { view = render(<UpdateProvider runtimeMode={mode} latestRelease={latest}><UpdateButton /><AboutSection /></UpdateProvider>); });
     return view;
   }
   async function startUpdate() {
@@ -269,7 +269,7 @@ describe('in-app update controls', () => {
     updateServer();
     await renderUpdater();
     expect(await hoverHint(screen.getByRole('button', { name: '更新' }))).toHaveTextContent('更新到 5.130.0');
-    expect(screen.getByText('当前 5.129.0')).toBeInTheDocument();
+    expect(screen.getByText('5.129.0')).toBeInTheDocument();
     expect(screen.getByText('5.130.0 已就绪')).toBeInTheDocument();
     expect(screen.queryByText(/正在下载/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '更新到 5.130.0' })).toBeEnabled();
@@ -409,7 +409,7 @@ describe('in-app update controls', () => {
     await renderUpdater();
     expect(screen.queryByRole('button', { name: '更新' })).not.toBeInTheDocument();
     expect(screen.getByText('系统拒绝运行新版')).toBeInTheDocument();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重新检查' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '检查' })); });
     expect(network.mock.calls.some(([path, init]) => path === '/api/update/check' && init?.method === 'POST')).toBe(true);
     expect(screen.getByText('检查中…')).toBeInTheDocument();
   });

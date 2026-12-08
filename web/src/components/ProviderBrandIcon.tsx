@@ -23,7 +23,7 @@ SOFTWARE.
 */
 import { useState } from 'react';
 import { providerIconUrl } from '@/api/providerIcons';
-import { ICON_PX, ProviderIcon, RouteIcon, WorkflowIcon, type IconSize } from '@/components/ui/icons';
+import { ICON_PX, ProviderIcon, RouteIcon, type IconSize } from '@/components/ui/icons';
 import { providerPresetId } from '@/pages/settings/providerPresets';
 import { BrandGlyph, brandOfIcon, type ProviderBrand } from './providerBrands';
 import tokendance from '@/assets/providers/tokendance.svg';
@@ -36,9 +36,18 @@ const masks: Record<string, string> = { tokendance, tuzi, 'openai-hk': openaiHk,
 const PRESET_BRANDS: Record<string, ProviderBrand> = {
   openai: 'openai', chatgpt: 'openai', anthropic: 'anthropic', seedream: 'volcengine', openrouter: 'openrouter',
   gemini: 'gemini', deepseek: 'deepseek', kimi: 'moonshot', zhipu: 'zhipu', qwen: 'alibaba', siliconflow: 'siliconcloud',
-  // 即梦是字节跳动的产品；同 Seedream 用厂商品牌（火山引擎）的做法。
-  jimeng_cli: 'bytedance',
-  'dreamina-intl': 'bytedance',
+  jimeng_cli: 'jimeng',
+  'dreamina-intl': 'jimeng',
+  // 小云雀是字节跳动的产品，lobe-icons 没有它的图标。
+  pippit_cli: 'bytedance',
+  agy_cli: 'antigravity',
+  'workbuddy-key': 'tencent', 'workbuddy-account': 'tencent',
+  agnes: 'agnesai', 'doubao-speech': 'doubao', ollama: 'ollama', comfyui: 'comfyui',
+  modelscope: 'modelscope', 'modelscope-global': 'modelscope', '302ai': 'ai302', together: 'together',
+  ppio: 'ppio', giteeai: 'giteeai', 'dashscope-intl': 'alibaba',
+  // 网页账号按站点出品方。
+  'web-chatgpt': 'openai', 'web-gemini': 'gemini', 'web-grok': 'xai', 'web-deepseek': 'deepseek',
+  'web-doubao': 'doubao', 'web-meta': 'meta', 'web-google_flow': 'google',
   // 12-03 扩充的预置：模型品牌里已有的图标直接复用（Black Forest Labs 用 FLUX）。
   kling: 'kling', vidu: 'vidu', minimax: 'minimax', xai: 'xai', hunyuan: 'hunyuan', runway: 'runway', luma: 'luma',
   pixverse: 'pixverse', ideogram: 'ideogram', recraft: 'recraft', bfl: 'flux', fal: 'fal', replicate: 'replicate',
@@ -53,7 +62,7 @@ export function providerInitial(alias: string | undefined): string {
 /** 显示优先级：上传的图片 → 用户选的内置品牌 → 预置 / 域名规则 → 名称首字母 → 通用图标。
  * 图片按原色显示；文件不在（拷贝了 keys.json、清理竞态）时退回后面的规则。 */
 export function ProviderBrandIcon({ provider, size = 'lg' }: {
-  provider?: { provider?: string; base_url?: string | null; alias?: string; icon?: string | null } | null;
+  provider?: { provider?: string; base_url?: string | null; alias?: string; icon?: string | null; web_site?: string | null } | null;
   size?: IconSize;
 }) {
   const px = ICON_PX[size];
@@ -66,7 +75,6 @@ export function ProviderBrandIcon({ provider, size = 'lg' }: {
   const chosen = brandOfIcon(provider?.icon);
   if (chosen) return <BrandGlyph brand={chosen} size={size} />;
   const id = providerPresetId(provider);
-  if (id === 'comfyui') return <WorkflowIcon size={size} aria-hidden="true" />;
   const brand = PRESET_BRANDS[id];
   if (brand) return <BrandGlyph brand={brand} size={size} />;
   if (masks[id]) return <span aria-hidden="true" className="shrink-0 bg-current" style={{ width: px, height: px, maskImage: `url("${masks[id]}")`, maskSize: 'contain', maskRepeat: 'no-repeat' }} />;

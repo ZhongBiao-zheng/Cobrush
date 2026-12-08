@@ -16,7 +16,6 @@ afterEach(() => { window.history.replaceState({}, '', '/'); });
 
 vi.mock('@/api/keys', () => ({ listKeys: vi.fn().mockResolvedValue({ keys: [] }) }));
 vi.mock('./ProvidersPage', () => ({ ProvidersPage: () => <><h1>供应商</h1><p>providers-content</p></> }));
-vi.mock('./RoutesPage', () => ({ RoutesPage: () => <><h1>智能路由</h1><p>routes-content</p></> }));
 vi.mock('./GatewayPage', () => ({ GatewayPage: () => <p>gateway-content</p> }));
 vi.mock('./usage/UsagePage', () => ({ UsagePage: () => <p>usage-content</p> }));
 vi.mock('./LibrariesPage', () => ({ LibrariesPage: () => <p>libraries-content</p> }));

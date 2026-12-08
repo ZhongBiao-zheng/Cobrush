@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { getChatGPTSubscription, type ChatGPTSubscriptionStatus } from '@/api/keys';
 import { WebAccountsGroup } from './providers/WebAccounts';
 import { ProviderBrandIcon } from '@/components/ProviderBrandIcon';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { CloseIcon, HelpIcon, SearchIcon } from '@/components/ui/icons';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
@@ -136,7 +135,8 @@ export function ProviderCatalogSection({ keys, onSelect }: ProviderCatalogSectio
   const keyword = query.trim().toLowerCase();
   const visible = useMemo(
     () => PROVIDER_PRESETS.filter(preset => {
-      if (preset.id === 'custom') return false;
+      // 还没接入调用的（未支持 / 待接入）不进目录：加了也不能生成。
+      if (preset.id === 'custom' || preset.executable === false) return false;
       if (channel !== 'all' && preset.kind !== channel) return false;
       if (capabilities.length > 0 && !capabilities.some(cap => preset.modalities.includes(cap))) {
         return false;
@@ -157,132 +157,99 @@ export function ProviderCatalogSection({ keys, onSelect }: ProviderCatalogSectio
 
   const reduced = prefersReducedMotion();
 
-  return (
-    <section aria-label="添加供应商" className="flex h-[min(32rem,70dvh)] min-h-0 flex-col">
-      <div className="shrink-0 space-y-3 pb-3">
-        <InputGroup>
-          <InputGroupAddon><SearchIcon aria-hidden /></InputGroupAddon>
-          <InputGroupInput
-            ref={searchRef}
-            aria-label="搜索供应商"
-            placeholder="搜索供应商"
-            value={query}
-            onChange={event => setQuery(event.target.value)}
-            {...ime.compositionProps}
-            onKeyDown={event => {
-              if (event.key !== 'Escape' || ime.isComposing(event) || !query) return;
-              event.preventDefault();
-              event.stopPropagation();
-              setQuery('');
-            }}
-          />
-          <AnimatePresence>
-            {query.length > 0 && (
-              <InputGroupAddon align="inline-end" className="px-1.5">
-                <motion.span
-                  initial={motionAvailable() ? (reduced ? { opacity: 0 } : { opacity: 0, scale: 0.75 }) : false}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.75 }}
-                  transition={{ duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle }}
-                  className="inline-flex"
-                >
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    type="button"
-                    aria-label="清空搜索"
-                    onClick={() => { setQuery(''); searchRef.current?.focus(); }}
-                    className="size-6 rounded-sm border-0 text-muted-foreground hover:border-transparent hover:bg-secondary/70 hover:text-foreground hover:backdrop-blur-none"
-                  >
-                    <CloseIcon size="sm" aria-hidden />
-                  </Button>
-                </motion.span>
-              </InputGroupAddon>
-            )}
-          </AnimatePresence>
-        </InputGroup>
-
-        <Tabs value={channel} onValueChange={value => setChannel(value as ChannelTab)}>
-          <TabsList variant="line" aria-label="渠道" className="h-9 gap-3.5 sm:gap-5">
-            {CHANNEL_TABS.map(tab => (
-              <TabsTrigger
-                key={tab.value}
-                value={tab.value}
-                variant="line"
+  const searchBox = (
+    <InputGroup className="h-9">
+      <InputGroupAddon><SearchIcon aria-hidden /></InputGroupAddon>
+      <InputGroupInput
+        ref={searchRef}
+        aria-label="搜索供应商"
+        placeholder="搜索供应商"
+        value={query}
+        onChange={event => setQuery(event.target.value)}
+        {...ime.compositionProps}
+        onKeyDown={event => {
+          if (event.key !== 'Escape' || ime.isComposing(event) || !query) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setQuery('');
+        }}
+      />
+      <AnimatePresence>
+        {query.length > 0 && (
+          <InputGroupAddon align="inline-end" className="px-1.5">
+            <motion.span
+              initial={motionAvailable() ? (reduced ? { opacity: 0 } : { opacity: 0, scale: 0.75 }) : false}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.75 }}
+              transition={{ duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle }}
+              className="inline-flex"
+            >
+              <Button
+                variant="ghost"
+                size="icon"
+                type="button"
+                aria-label="清空搜索"
+                onClick={() => { setQuery(''); searchRef.current?.focus(); }}
+                className="size-6 rounded-sm border-0 text-muted-foreground hover:border-transparent hover:bg-secondary/70 hover:text-foreground hover:backdrop-blur-none"
               >
-                {tab.label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
+                <CloseIcon size="sm" aria-hidden />
+              </Button>
+            </motion.span>
+          </InputGroupAddon>
+        )}
+      </AnimatePresence>
+    </InputGroup>
+  );
 
-        <ToggleGroup
-          type="multiple"
-          size="sm"
-          variant="outline"
-          aria-label="能力筛选"
-          value={capabilities}
-          onValueChange={values => setCapabilities(values as CapabilityKey[])}
-          className="flex-wrap gap-1.5"
-        >
-          {CAPABILITY_FILTERS.map(cap => (
-            <ToggleGroupItem key={cap.value} value={cap.value} className="px-2.5">
-              {cap.label}
-            </ToggleGroupItem>
+  return (
+    <section aria-label="添加供应商" className="flex h-[min(34rem,72dvh)] min-h-0 gap-4">
+      {/* 渠道竖排在左：七个页签横排会挤成一行小字，竖排后右侧整块留给目录。 */}
+      <Tabs value={channel} onValueChange={value => setChannel(value as ChannelTab)} orientation="vertical" className="w-28 shrink-0">
+        <TabsList aria-label="渠道" className="h-auto w-full flex-col items-stretch gap-0.5 bg-transparent p-0">
+          {CHANNEL_TABS.map(tab => (
+            <TabsTrigger key={tab.value} value={tab.value} className="h-8 flex-none justify-start px-2.5 font-normal data-[state=active]:bg-secondary">
+              {tab.label}
+            </TabsTrigger>
           ))}
-        </ToggleGroup>
-      </div>
+        </TabsList>
+      </Tabs>
 
-      <div ref={scrollFadeRef} className="scroll-fade-y stable-scroll -mx-1 min-h-0 flex-1 overflow-y-auto px-1 py-1">
-        {channel === 'web' ? <WebAccountsGroup onSelect={onSelect} keyword={keyword} capabilities={capabilities} settings /> : visible.length === 0 ? (
-          <div className="flex h-full min-h-24 items-center justify-center">
-            <p className="content-swap-in text-sm text-muted-foreground">没有匹配的供应商</p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {visible.map(preset => {
-              const isAdded = configuredIds.has(preset.id);
-              const isUnsupported = preset.executable === false;
-              const isChatGPT = preset.id === 'chatgpt';
-              const awaitingAuthorization = preset.id === 'workbuddy-account';
-              return (
-                <Button
-                  key={preset.id}
-                  variant="ghost"
-                  type="button"
-                  data-press="none"
-                  disabled={awaitingAuthorization}
-                  onClick={() => onSelect(preset)}
-                  className="group/item flex h-auto w-full flex-col items-stretch justify-start gap-0 rounded-lg border border-border bg-transparent px-3 py-2.5 text-left font-normal text-foreground transition-colors duration-150 hover:border-border hover:bg-secondary/60 hover:text-foreground hover:backdrop-blur-none active:bg-secondary/90"
-                >
-                  <span className="flex min-w-0 items-start justify-between gap-2">
-                    <span
-                      aria-hidden
-                      className="flex size-7 shrink-0 items-center justify-center rounded-md bg-secondary/60 text-muted-foreground transition-colors duration-150 group-hover/item:bg-secondary group-hover/item:text-foreground"
-                    >
-                      <ProviderBrandIcon
-                        size="md"
-                        provider={{ provider: preset.value, base_url: preset.defaultBaseUrl, alias: preset.label }}
-                      />
-                    </span>
-                    {(isAdded || isUnsupported) && (
-                      <span className="flex flex-wrap items-center justify-end gap-1">
-                        {isAdded && (
-                          <Badge variant="secondary" className="px-1.5 py-0 font-normal">
-                            已添加
-                          </Badge>
-                        )}
-                        {isUnsupported && (
-                          <Badge variant="outline" className="border-border px-1.5 py-0 font-normal text-muted-foreground">
-                            {awaitingAuthorization ? '待接入' : '未支持'}
-                          </Badge>
-                        )}
-                      </span>
-                    )}
-                  </span>
-                  <span className="mt-2.5 flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
-                    <span className="truncate">{preset.label}</span>
-                    {isChatGPT && (
+      <div className="flex min-w-0 flex-1 flex-col border-l border-border pl-4">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 pb-3">
+          <div className="min-w-48 flex-1">{searchBox}</div>
+          <ToggleGroup
+            type="multiple"
+            size="sm"
+            variant="outline"
+            aria-label="能力筛选"
+            value={capabilities}
+            onValueChange={values => setCapabilities(values as CapabilityKey[])}
+            className="gap-1"
+          >
+            {CAPABILITY_FILTERS.map(cap => (
+              <ToggleGroupItem key={cap.value} value={cap.value} className="px-2.5">
+                {cap.label}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        </div>
+
+        <div ref={scrollFadeRef} className="scroll-fade-y stable-scroll -mx-1 min-h-0 flex-1 overflow-y-auto px-1 py-1">
+          {channel === 'web' ? <WebAccountsGroup onSelect={onSelect} keyword={keyword} capabilities={capabilities} settings /> : visible.length === 0 ? (
+            <div className="flex h-full min-h-24 items-center justify-center">
+              <p className="content-swap-in text-sm text-muted-foreground">没有匹配的供应商</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              {visible.map(preset => {
+                const isChatGPT = preset.id === 'chatgpt';
+                return (
+                  <ProviderTile
+                    key={preset.id}
+                    preset={preset}
+                    added={configuredIds.has(preset.id)}
+                    onSelect={onSelect}
+                    dot={isChatGPT && (
                       <AnimatePresence>
                         {subscription?.available && (
                           <motion.span
@@ -299,40 +266,81 @@ export function ProviderCatalogSection({ keys, onSelect }: ProviderCatalogSectio
                         )}
                       </AnimatePresence>
                     )}
-                  </span>
-                  <span className="mt-0.5 block min-h-4 truncate text-xs text-muted-foreground">
-                    {isChatGPT
+                    detail={isChatGPT
                       ? (subscriptionText && <span key={subscriptionText} className="content-swap-in">{subscriptionText}</span>)
-                      : awaitingAuthorization ? null : modalitySummary(preset)}
-                  </span>
-                </Button>
-              );
-            })}
-          </div>
-        )}
-        {channel === 'all' && <WebAccountsGroup onSelect={onSelect} keyword={keyword} capabilities={capabilities} settings={false} />}
-      </div>
+                      : undefined}
+                  />
+                );
+              })}
+            </div>
+          )}
+          {channel === 'all' && <WebAccountsGroup onSelect={onSelect} keyword={keyword} capabilities={capabilities} settings={false} />}
+        </div>
 
-      <div className="flex shrink-0 items-center gap-1.5 border-t border-border pt-3">
-        <Button
-          variant="outline"
-          size="sm"
-          type="button"
-          onClick={() => { if (customPreset) onSelect(customPreset); }}
-        >
-          其他中转
-        </Button>
-        <Hint label="兼容 New API 的中转站">
-          <span
-            tabIndex={0}
-            role="img"
-            aria-label="兼容 New API 的中转站"
-            className="inline-flex size-7 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        <div className="flex shrink-0 items-center gap-1.5 border-t border-border pt-3">
+          <Button
+            variant="outline"
+            size="sm"
+            type="button"
+            onClick={() => { if (customPreset) onSelect(customPreset); }}
           >
-            <HelpIcon size="sm" aria-hidden />
-          </span>
-        </Hint>
+            其他中转
+          </Button>
+          <Hint label="兼容 New API 的中转站">
+            <span
+              tabIndex={0}
+              role="img"
+              aria-label="兼容 New API 的中转站"
+              className="inline-flex size-7 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              <HelpIcon size="sm" aria-hidden />
+            </span>
+          </Hint>
+        </div>
       </div>
     </section>
+  );
+}
+
+/** 目录里的一家供应商：品牌图标、名称与能力同列，「已添加」跟在名称后。网页账号目录共用。 */
+export function ProviderTile({ preset, added, onSelect, dot, detail, badge, disabled }: {
+  preset: ProviderPreset;
+  added: boolean;
+  onSelect: (preset: ProviderPreset) => void;
+  dot?: ReactNode;
+  detail?: ReactNode;
+  badge?: ReactNode;
+  disabled?: boolean;
+}) {
+  return (
+    <Button
+      variant="ghost"
+      type="button"
+      data-press="none"
+      disabled={disabled}
+      onClick={() => onSelect(preset)}
+      className="group/item flex h-auto w-full items-center justify-start gap-3 rounded-lg border border-transparent bg-transparent px-2.5 py-2 text-left font-normal text-foreground transition-colors duration-150 hover:border-border hover:bg-secondary/50 hover:text-foreground hover:backdrop-blur-none active:bg-secondary/80"
+    >
+      <span
+        aria-hidden
+        className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-secondary/40 text-foreground"
+      >
+        <ProviderBrandIcon
+          size="md"
+          provider={{ provider: preset.value, base_url: preset.defaultBaseUrl, alias: preset.label, web_site: preset.webSite }}
+        />
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
+          <span className="truncate">{preset.label}</span>
+          {dot}
+          {badge}
+          {added && <span className="shrink-0 text-xs font-normal text-muted-foreground">已添加</span>}
+        </span>
+        <span className="block min-h-4 truncate text-xs text-muted-foreground">
+          {detail ?? modalitySummary(preset)}
+        </span>
+      </span>
+    </Button>
   );
 }

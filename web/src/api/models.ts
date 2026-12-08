@@ -32,25 +32,8 @@ export interface ModelRoute {
   members: ModelRouteMember[];
 }
 
-export async function setModelRouteMode(modality: ModelModality, id: string, mode: RouteMode): Promise<ModelRoute> {
-  return requestJson<ModelRoute>('/api/models/mode', `调整「${id}」的路由方式`, {
-    method: 'PUT', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ modality, id, mode }),
-  });
-}
-
 export async function listModelRoutes(): Promise<ModelRoute[]> {
   const body = await requestJson<{ models?: ModelRoute[] }>('/api/models', '读取模型列表');
   if (!Array.isArray(body.models)) throw new Error('读取模型列表失败：返回格式不对');
   return body.models;
-}
-
-export async function setModelRouteOrder(
-  modality: ModelModality, id: string, aliases: string[],
-): Promise<ModelRoute> {
-  return requestJson<ModelRoute>('/api/models/order', `调整「${id}」的供应商顺序`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ modality, id, aliases }),
-  });
 }

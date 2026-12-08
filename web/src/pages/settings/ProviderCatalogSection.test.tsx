@@ -62,7 +62,7 @@ describe('ProviderCatalogSection', () => {
 
     await user.click(screen.getByRole('tab', { name: '中转' }));
 
-    const relayPresets = PROVIDER_PRESETS.filter(preset => preset.kind === 'relay');
+    const relayPresets = PROVIDER_PRESETS.filter(preset => preset.kind === 'relay' && preset.executable !== false);
     const filterGroup = screen.getByRole('toolbar', { name: '能力筛选' });
     const cards = screen
       .getAllByRole('button')
@@ -127,22 +127,9 @@ describe('ProviderCatalogSection', () => {
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'zhenzhen' }));
   });
 
-  it('executable 为 false 的预置显示「未支持」，与「已添加」可同时展示', async () => {
-    const user = userEvent.setup();
-    const onSelect = vi.fn();
-    render(
-      <ProviderCatalogSection
-        keys={[{ provider: 'mock-unsupported' }]}
-        onSelect={onSelect}
-      />,
-    );
-
-    const card = screen.getByRole('button', { name: /实验供应商/ });
-    expect(within(card).getByText('未支持')).toBeInTheDocument();
-    expect(within(card).getByText('已添加')).toBeInTheDocument();
-
-    await user.click(card);
-    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'mock-unsupported' }));
+  it('executable 为 false 的预置不进目录', () => {
+    render(<ProviderCatalogSection keys={[]} onSelect={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: /实验供应商/ })).not.toBeInTheDocument();
   });
 
   it('点击底部「其他中转」调用 onSelect 并传入 id 为 custom 的预置', async () => {
@@ -183,16 +170,12 @@ describe('ProviderCatalogSection', () => {
 });
 
 
-it('shows both WorkBuddy connections under subscriptions and keeps personal sign-in unavailable', async () => {
+it('shows WorkBuddy Key under subscriptions and hides the personal sign-in that is not wired yet', async () => {
   const user = userEvent.setup();
   const onSelect = vi.fn();
   render(<ProviderCatalogSection keys={[]} onSelect={onSelect} />);
   await user.click(screen.getByRole('tab', { name: '订阅' }));
-  const personal = screen.getByRole('button', { name: /WorkBuddy 个人账号/ });
-  expect(personal).toBeDisabled();
-  expect(personal).toHaveTextContent('待接入');
-  await user.click(personal);
-  expect(onSelect).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: /WorkBuddy 个人账号/ })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: /WorkBuddy（Key \/ Token）/ }));
   expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'workbuddy-key' }));
 });

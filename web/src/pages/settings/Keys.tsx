@@ -398,7 +398,7 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
 
       {embedded && (
         <Dialog open={showAdd} onOpenChange={open => { setShowAdd(open); if (!open) setAdding(null); }}>
-          <DialogContent className="max-w-2xl">
+          <DialogContent className={adding ? 'max-w-2xl' : 'max-w-3xl'}>
             <DialogHeader><DialogTitle>添加供应商</DialogTitle></DialogHeader>
             {adding
               ? <AddProviderForm key={adding.id} preset={adding} onBack={() => setAdding(null)}

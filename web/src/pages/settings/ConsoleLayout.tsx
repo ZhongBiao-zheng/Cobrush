@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { Link, Redirect, useLocation } from 'wouter';
-import { AgentIcon, BackIcon, DeleteIcon, ExternalToolIcon, FolderIcon, HelpIcon, KeyIcon, LibraryIcon, ParamsIcon, PluginIcon, RouteIcon, ServerIcon, ShareIcon, UsageIcon, type AppIcon } from '@/components/ui/icons';
+import { AgentIcon, BackIcon, DeleteIcon, ExternalToolIcon, FolderIcon, HelpIcon, KeyIcon, LibraryIcon, ParamsIcon, PluginIcon, ServerIcon, ShareIcon, UsageIcon, type AppIcon } from '@/components/ui/icons';
 import { listKeys, type KeyView } from '@/api/keys';
 import { fetchGateway, fetchGatewayProviderMe, type GatewayState } from '@/api/gateway';
 import { subscribeGatewayEvents } from '@/api/gatewayEvents';
 import { RelayAdminPage, useAdminGateways } from './RelayAdminPage';
 import { ProvidersPage } from './ProvidersPage';
 import { ProviderDetailPage } from './providers/ProviderDetailPage';
-import { RoutesPage } from './RoutesPage';
 import { GatewayPage } from './GatewayPage';
 import { GATEWAY_HINT } from './LanSharingSection';
 import { SYNC_HINT } from './TeamLibrariesSection';
@@ -33,7 +32,6 @@ export const CONSOLE_NAV: {
   { group: '模型', items: [
     { path: '/settings/providers', label: '供应商', page: ProvidersPage, icon: KeyIcon },
     { path: '/settings/relay-admin', label: '团队网关管理', page: RelayAdminPage, icon: ServerIcon },
-    { path: '/settings/routes', label: '智能路由', page: RoutesPage, icon: RouteIcon },
     { path: '/settings/gateway', label: '团队网关', page: GatewayPage, icon: ShareIcon, hint: GATEWAY_HINT },
   ] },
   { group: '观测', items: [{ path: '/settings/usage', label: '用量', page: UsagePage, icon: UsageIcon }] },
@@ -87,7 +85,7 @@ function LocalGatewayStatus() {
 }
 
 const PREFERENCE_SECTIONS = [
-  ['appearance', '外观'], ['storage', '存储'], ['home', '首页'], ['remote', '远程访问'], ['profile', '个人'], ['updates', '更新'], ['troubleshooting', '故障排查'],
+  ['appearance', '外观'], ['storage', '存储'], ['home', '首页'], ['remote', '远程访问'], ['profile', '个人'], ['troubleshooting', '故障排查'], ['updates', '关于'],
 ] as const;
 function PreferenceLinks() {
   const [active, setActive] = useState(() => window.location.hash);
@@ -211,7 +209,7 @@ export function ConsoleLayout() {
     <main className="console-panel m-2 min-w-0 flex-1 rounded-2xl border border-border bg-panel p-4 md:p-6">
       {/* 换页时正文 150ms 淡入；侧栏的选中滑块交代方向，正文不位移。 */}
       <div key={location} className="content-swap-in space-y-6">
-      {!['/settings/providers', '/settings/routes'].includes(current.path) && <div aria-label="面包屑" className="flex items-center gap-1.5 text-sm">
+      {current.path !== '/settings/providers' && <div aria-label="面包屑" className="flex items-center gap-1.5 text-sm">
         {groupLabel && <span className="text-subtle-foreground">{groupLabel} /</span>}
         <h1 className="text-sm font-semibold">{current.label}</h1>
         {current.hint && <Hint label={current.hint}><Button variant="bare" type="button" aria-label={current.hint}

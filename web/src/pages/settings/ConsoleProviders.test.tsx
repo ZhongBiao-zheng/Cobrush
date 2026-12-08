@@ -1,13 +1,11 @@
-import { beforeEach, describe, it, expect, vi } from 'vitest';
+import { beforeEach, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { ProviderRow } from '@/components/keys/ProviderRow';
 import { providerStatus } from '@/lib/providerStatus';
 import { Router } from 'wouter';
 import { memoryLocation } from 'wouter/memory-location';
 import { KeysPage } from './Keys';
-import { ModelRoutesSection } from './ModelRoutesSection';
 import * as keys from '@/api/keys';
-import * as gateway from '@/api/gateway';
 import * as comfyui from '@/api/comfyui';
 vi.mock('@/api/comfyui', async original => ({
   ...await original<typeof import('@/api/comfyui')>(),
@@ -32,14 +30,13 @@ vi.mock('@/api/usage', () => ({
 vi.mock('@/api/models', () => ({
   listModelRoutes: async () => [{ id: 'gpt', name: 'GPT', modality: 'image', mode: 'order', candidate_alias: 'B', members: [
     { alias: 'A', provider: 'custom' }, { alias: 'B', provider: 'custom' },
-  ] }], setModelRouteOrder: vi.fn(), setModelRouteMode: vi.fn(),
+  ] }],
 }));
 vi.mock('@/api/gateway', () => ({
   fetchGatewayMembers: async () => ({
     members: [{ modality: 'image', alias: 'A', since: '2026-10-24T00:00:00Z', route_ids: ['gpt'] }],
     unavailable_routes: [{ id: 'gpt', name: 'GPT', modality: 'image' }],
   }),
-  restoreGatewayMember: vi.fn().mockResolvedValue({ members: [], unavailable_routes: [] }),
 }));
 const card = (catalog: HTMLElement, label: string) =>
   within(catalog).getAllByRole('button').find(button => button.querySelector('.truncate')?.textContent === label);
@@ -97,16 +94,6 @@ it('未知自定义供应商不影响下方预置目录', async () => {
   expect(within(catalog).getByRole('button', { name: /OpenAI-HK/ })).toBeInTheDocument();
   expect(card(catalog, 'Tuzi')).not.toHaveTextContent('已添加');
   expect(within(catalog).getByRole('button', { name: '其他中转' })).toBeInTheDocument();
-});
-describe('路由成员', () => {
-  it('显示欠费时间与全部欠费，恢复后移除状态', async () => {
-    render(<ModelRoutesSection reloadToken={0} />);
-    expect(await screen.findByText('全部成员欠费')).toBeInTheDocument();
-    expect(screen.getByText(/欠费已摘除/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '恢复' }));
-    await waitFor(() => expect(gateway.restoreGatewayMember).toHaveBeenCalledWith('image', 'A'));
-    await waitFor(() => expect(screen.queryByText('全部成员欠费')).not.toBeInTheDocument());
-  });
 });
 
 beforeEach(() => { vi.mocked(keys.patchKey).mockReset().mockResolvedValue(undefined); });
