@@ -10,6 +10,7 @@ export interface KeyView {
   enabled?: boolean;
   is_default?: boolean;
   provider: string;
+  cli_edition?: 'cn' | 'intl' | null;
   auth_source?: 'codex-cli' | 'dreamina-cli' | null;
   base_url: string | null;
   billing_group?: string | null;
@@ -35,6 +36,7 @@ export interface KeyCreatePayload {
   alias: string;
   enabled?: boolean;
   provider: string;
+  cli_edition?: 'cn' | 'intl' | null;
   auth_source?: 'codex-cli' | 'dreamina-cli' | null;
   base_url?: string | null;
   billing_group?: string | null;
@@ -126,8 +128,8 @@ export async function listKeys(): Promise<{ keys: KeyView[] }> {
   return data;
 }
 
-export function createJimengProvider() {
-  return createKey({ alias: '即梦 CLI', provider: 'jimeng_cli', auth_source: 'dreamina-cli',
+export function createJimengProvider(intl = false) {
+  return createKey({ alias: intl ? 'Dreamina 海外 CLI' : '即梦 CLI', ...(intl ? { cli_edition: 'intl' as const } : {}), provider: 'jimeng_cli', auth_source: 'dreamina-cli',
     access_key: '', capabilities: [], modalities: ['image', 'video'] });
 }
 

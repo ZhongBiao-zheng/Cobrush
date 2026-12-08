@@ -1763,8 +1763,9 @@ export function normalizeCanvasAudioParams(
 export function canvasVideoEditCaps(
   model: string,
   protocol: string | null | undefined,
+  cliEdition?: KeyView["cli_edition"],
 ): VideoControlCaps {
-  return videoControlCaps(model, protocol);
+  return videoControlCaps(model, protocol, cliEdition);
 }
 
 /** 视频生成配置当前是不是首尾帧模式，及最多几个帧槽位。判据与生成面板（CanvasGenerationComposer）一致：

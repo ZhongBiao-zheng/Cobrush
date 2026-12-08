@@ -48,6 +48,7 @@ export function supportsTransparentBackground(modelId?: string | null): boolean 
 export interface ImageControlCaps {
   family: ImageFamily;
   /** 即梦 CLI：需要会员的分辨率；非会员时选择器置灰。 */
+  cliEdition?: 'cn' | 'intl';
   vipResolutions?: readonly string[];
   minCount?: number;
   known?: boolean;
@@ -120,6 +121,7 @@ export function imageControlCaps(
   provider?: string | null,
   baseUrl?: string | null,
   _billingGroup?: string | null,
+  cliEdition?: 'cn' | 'intl' | null,
 ): ImageControlCaps {
   const family = imageFamily(modelId);
   const gpt26 = supportsGptImage26(modelId);
@@ -130,12 +132,12 @@ export function imageControlCaps(
     complexities: null, gifOutput: false, transparentBackground: false,
   };
   if (provider === 'jimeng_cli') {
-    const spec = jimengCaps('image', modelId);
+    const spec = jimengCaps('image', modelId, cliEdition);
     return { family: 'standard', minCount: spec?.min_count ?? 1, maxCount: spec?.max_count ?? 4, known: !!spec,
       ratios: spec ? (spec.ratios ?? ['1:1', '3:4', '16:9', '4:3', '9:16', '2:3', '3:2', '21:9']) : ['1:1'],
       resolutions: (spec?.resolutions ?? ['2K']) as Resolution[], showResolution: true,
       showCustomSize: false, showAutoSize: false, qualities: null, sizeKind: 'ratio',
-      complexities: null, gifOutput: false, transparentBackground: false, vipResolutions: spec?.vip_resolutions };
+      complexities: null, gifOutput: false, transparentBackground: false, cliEdition: cliEdition ?? undefined, vipResolutions: spec?.vip_resolutions };
   }
   if (provider === 'chatgpt' || (provider === 'custom' && /^grok-imagine-image(?:-2\.0)?$/.test(modelId ?? ''))) return {
     family, maxCount: 1, maxRefImages: 1, ratios: [], resolutions: [], showResolution: false,

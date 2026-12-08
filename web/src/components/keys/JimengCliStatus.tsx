@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { cliLogin, cliStatus, refreshModels, type CliStatus, type LoginState } from '@/api/jimengCli';
+import { cliLogin, cliStatus, refreshModels, type Edition, type CliStatus, type LoginState } from '@/api/jimengCli';
 import type { KeyModel } from '@/api/keys';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -8,7 +8,7 @@ import { KEYS_CHANGED_EVENT } from '@/lib/announcements';
 import { errorText } from '@/lib/errorText';
 import { rememberJimengVip } from '@/lib/jimengVip';
 
-const installCommands = navigator.userAgent.includes('Windows') ? [
+const cnCommands = navigator.userAgent.includes('Windows') ? [
   ['PowerShell', 'irm https://jimeng.jianying.com/canvas-cli/install.ps1 | iex'],
   ['CMD', 'curl.exe -fsSLO https://jimeng.jianying.com/canvas-cli/install.bat && install.bat'],
 ] : [['', 'curl -fsSL https://jimeng.jianying.com/canvas-cli/install.sh | bash']];
@@ -19,7 +19,9 @@ function Copy({ value }: { value: string }) {
   </Button>;
 }
 
-export function JimengCliStatus({ onModels }: { onModels?: (models: KeyModel[]) => void }) {
+export function JimengCliStatus({ edition = 'cn', onModels }: { edition?: Edition; onModels?: (models: KeyModel[]) => void }) {
+  const installCommands = edition === 'cn' ? cnCommands : navigator.userAgent.includes('Windows') ? []
+    : [['', `DREAMINA_CANVAS_INSTALL_DIR="$HOME/.local/share/cobrush/dreamina-intl/bin" DREAMINA_CANVAS_SKILL_DIR="$HOME/.local/share/cobrush/dreamina-intl/skills" bash -c 'curl -fsSL https://dreamina.capcut.com/canvas-cli/install.sh | bash'`]];
   const [status, setStatus] = useState<CliStatus>();
   const [login, setLogin] = useState<LoginState>({ state: 'idle' });
   const [error, setError] = useState('');
@@ -30,25 +32,25 @@ export function JimengCliStatus({ onModels }: { onModels?: (models: KeyModel[]) 
     setBusy(true);
     setError('');
     try {
-      const next = await cliStatus(true);
+      const next = await cliStatus(true, edition);
       setStatus(next);
-      rememberJimengVip(next.logged_in ? next.account?.is_vip : null);
+      rememberJimengVip(next.logged_in ? next.account?.is_vip : null, edition);
       if (authorized || next.logged_in) {
-        const { models } = await refreshModels();
+        const { models } = await refreshModels(edition);
         onModels?.(models);
         window.dispatchEvent(new Event(KEYS_CHANGED_EVENT));
       }
     } catch (e) { setError(errorText(e)); }
     finally { setBusy(false); }
-  }, [onModels]);
+  }, [onModels, edition]);
 
   useEffect(() => {
     let active = true;
-    void Promise.all([cliStatus(), cliLogin()]).then(([next, current]) => {
-      if (active) { setStatus(next); setLogin(current); rememberJimengVip(next.logged_in ? next.account?.is_vip : null); }
+    void Promise.all([cliStatus(false, edition), cliLogin('GET', edition)]).then(([next, current]) => {
+      if (active) { setStatus(next); setLogin(current); rememberJimengVip(next.logged_in ? next.account?.is_vip : null, edition); }
     }).catch(e => { if (active) setError(errorText(e)); });
     return () => { active = false; };
-  }, []);
+  }, [edition]);
 
   useEffect(() => {
     if (login.state !== 'pending') return;
@@ -56,7 +58,7 @@ export function JimengCliStatus({ onModels }: { onModels?: (models: KeyModel[]) 
     let timer: number;
     const poll = async () => {
       try {
-        const current = await cliLogin();
+        const current = await cliLogin('GET', edition);
         if (!active) return;
         setLogin(current);
         if (current.state === 'logged_in') await refresh(true);
@@ -65,13 +67,13 @@ export function JimengCliStatus({ onModels }: { onModels?: (models: KeyModel[]) 
     };
     timer = window.setTimeout(poll, 700);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [login.state, refresh]);
+  }, [login.state, refresh, edition]);
 
   async function changeLogin(method: string) {
     setBusy(true);
     setError('');
     try {
-      const next = await cliLogin(method);
+      const next = await cliLogin(method, edition);
       setLogin(next);
       if (next.state === 'logged_in') await refresh(true);
     } catch (e) { setError(errorText(e)); }
@@ -102,6 +104,7 @@ export function JimengCliStatus({ onModels }: { onModels?: (models: KeyModel[]) 
     }}>{action}</Button>}
     <Dialog open={install} onOpenChange={setInstall}><DialogContent>
       <DialogHeader><DialogTitle>安装方法</DialogTitle></DialogHeader>
+      {!installCommands.length && <p>暂不支持 Windows</p>}
       {installCommands.map(([platform, cmd]) => <div key={platform}>
         {platform && <p>{platform}</p>}
         <div className="flex items-center gap-2"><code className="min-w-0 flex-1 break-all">{cmd}</code><Copy value={cmd} /></div>

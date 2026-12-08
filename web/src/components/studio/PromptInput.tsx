@@ -703,7 +703,7 @@ export function PromptInput({
   const size = sizeContext(providers, provider, selectedModel?.id ?? '');
   const caps = size.caps;
   useVipResolutionFallback(isVideo || isAudio ? undefined : caps.vipResolutions, caps.resolutions.map(String),
-    sizeParams.resolution, resolution => onSizeParamsChange?.({ resolution, size: undefined }));
+    sizeParams.resolution, resolution => onSizeParamsChange?.({ resolution, size: undefined }), caps.cliEdition);
   const sizeModelRef = useRef<string | null>(null);
   useEffect(() => {
     if (isVideo || isAudio || !selectedModel || !provider) {

@@ -107,7 +107,7 @@ export function selectionImageCaps(key: KeyView | undefined, modelId: string): I
   const workflow = selected?.workflow_inputs;
   if (workflow != null) return { ...imageControlCaps(modelId, 'comfyui'), ...(selected?.protocol?.startsWith('runninghub-') ? { minCount: 1, maxCount: 1 } : {}), maxRefImages: workflow.filter(input => input.type === 'image').length };
   const members = selectionMembers(key, key?.models.find(model => model.id === modelId));
-  if (!members?.length) return imageControlCaps(modelId, key?.provider, key?.base_url, key?.billing_group);
+  if (!members?.length) return imageControlCaps(modelId, key?.provider, key?.base_url, key?.billing_group, key?.cli_edition);
   return intersectImageCaps(members.map(memberCaps));
 }
 

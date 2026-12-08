@@ -7,41 +7,43 @@ import { jimengCaps } from '@/lib/jimengModelCaps';
 export const VIP_ONLY_HINT = '需要即梦会员';
 
 // 会员状态：null = 未知（没登录、还没查到或查询失败）。服务端状态接口本身缓存 5 分钟。
-let vip: boolean | null = null;
-let loading = false;
-let checkedAt = 0;
+type Edition = 'cn' | 'intl';
+function accountState() {
+  return { vip: null as boolean | null, loading: false, checkedAt: 0, listeners: new Set<() => void>() };
+}
+const accounts = { cn: accountState(), intl: accountState() };
 const RECHECK_MS = 5 * 60_000;
-const listeners = new Set<() => void>();
 
-function set(next: boolean | null) {
-  if (next === vip) return;
-  vip = next;
-  listeners.forEach(listener => listener());
+function set(edition: Edition, next: boolean | null) {
+  const state = accounts[edition];
+  if (next === state.vip) return;
+  state.vip = next;
+  state.listeners.forEach(listener => listener());
 }
 
-function check() {
-  if (loading || Date.now() - checkedAt < RECHECK_MS) return;
-  loading = true;
-  checkedAt = Date.now();
-  cliStatus()
-    .then(status => set(status.logged_in && typeof status.account?.is_vip === 'boolean' ? status.account.is_vip : null))
-    .catch(() => set(null))
-    .finally(() => { loading = false; });
+function check(edition: Edition) {
+  const state = accounts[edition];
+  if (state.loading || Date.now() - state.checkedAt < RECHECK_MS) return;
+  state.loading = true;
+  state.checkedAt = Date.now();
+  cliStatus(false, edition)
+    .then(status => set(edition, status.logged_in ? status.account?.is_vip ?? null : null))
+    .catch(() => set(edition, null))
+    .finally(() => { state.loading = false; });
 }
 
-/** 设置页刷新状态后同步一份，选择器不用再查一次。 */
-export function rememberJimengVip(next: boolean | null | undefined) {
-  checkedAt = Date.now();
-  set(typeof next === 'boolean' ? next : null);
+export function rememberJimengVip(next: boolean | null | undefined, edition: Edition = 'cn') {
+  accounts[edition].checkedAt = Date.now();
+  set(edition, next ?? null);
 }
 
-/** 选项里有会员限制时才去查会员状态（非即梦模型不发请求）。 */
-export function useJimengVip(relevant: boolean): boolean | null {
+export function useJimengVip(relevant: boolean, edition: Edition = 'cn'): boolean | null {
+  const state = accounts[edition];
   const current = useSyncExternalStore(
-    listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    () => vip,
+    listener => { state.listeners.add(listener); return () => { state.listeners.delete(listener); }; },
+    () => state.vip,
   );
-  useEffect(() => { if (relevant) check(); }, [relevant]);
+  useEffect(() => { if (relevant) check(edition); }, [relevant, edition]);
   return relevant ? current : null;
 }
 
@@ -51,9 +53,9 @@ export function vipLocked(isVip: boolean | null, vipValues: readonly string[] | 
 }
 
 /** 模型本身对非会员不可用：目录里它的每一档分辨率都需要会员（model ls 的 vipResolutions）。 */
-export function jimengModelVipOnly(isVip: boolean | null, kind: string, modelId: string) {
+export function jimengModelVipOnly(isVip: boolean | null, kind: string, modelId: string, edition?: Edition | null) {
   if (isVip !== false || (kind !== 'image' && kind !== 'video')) return false;
-  const spec = jimengCaps(kind, modelId);
+  const spec = jimengCaps(kind, modelId, edition);
   return Boolean(spec?.vip_resolutions?.length) && spec!.resolutions.every(value => spec!.vip_resolutions!.includes(value));
 }
 
@@ -67,16 +69,14 @@ export function firstUnlocked(isVip: boolean | null, values: readonly string[], 
  * 底栏摘要、面板选中项与提交值保持一致。apply 每次渲染可换引用，换档后 current 变化，effect 不会再触发。
  */
 export function useVipResolutionFallback(vipValues: readonly string[] | undefined, values: readonly string[],
-  current: string | null | undefined, apply: (value: string) => void) {
-  const isVip = useJimengVip(Boolean(vipValues?.length));
+  current: string | null | undefined, apply: (value: string) => void, edition?: Edition) {
+  const isVip = useJimengVip(Boolean(vipValues?.length), edition);
   const next = current && vipLocked(isVip, vipValues, current) ? firstUnlocked(isVip, values, vipValues) : undefined;
   useEffect(() => { if (next) apply(next); }, [next, apply]);
 }
 
 /** 测试用：重置模块状态。 */
 export function resetJimengVipForTest() {
-  vip = null;
-  loading = false;
-  checkedAt = 0;
-  listeners.clear();
+  accounts.cn = accountState();
+  accounts.intl = accountState();
 }

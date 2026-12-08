@@ -29,7 +29,7 @@ export function ImageSizeFields({ caps, model, baseUrl, params, onPatch }: {
   const [width = '', height = ''] = size.split('x');
   const error = imageSizeError(params, model);
   const options = [...(caps.showAutoSize ? ['auto'] : []), ...caps.ratios, ...(caps.showCustomSize ? ['custom'] : [])];
-  const isVip = useJimengVip(Boolean(caps.vipResolutions?.length));
+  const isVip = useJimengVip(Boolean(caps.vipResolutions?.length), caps.cliEdition);
   // 非会员还停在会员分辨率上（例如默认档或之前选过）：换到第一个不需要会员的档。
   const fallbackResolution = params.resolution != null && vipLocked(isVip, caps.vipResolutions, String(params.resolution))
     ? firstUnlocked(isVip, caps.resolutions.map(String), caps.vipResolutions) : undefined;

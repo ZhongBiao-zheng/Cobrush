@@ -38,6 +38,7 @@ const PRESET_BRANDS: Record<string, ProviderBrand> = {
   gemini: 'gemini', deepseek: 'deepseek', kimi: 'moonshot', zhipu: 'zhipu', qwen: 'alibaba', siliconflow: 'siliconcloud',
   // 即梦是字节跳动的产品；同 Seedream 用厂商品牌（火山引擎）的做法。
   jimeng_cli: 'bytedance',
+  'dreamina-intl': 'bytedance',
   // 12-03 扩充的预置：模型品牌里已有的图标直接复用（Black Forest Labs 用 FLUX）。
   kling: 'kling', vidu: 'vidu', minimax: 'minimax', xai: 'xai', hunyuan: 'hunyuan', runway: 'runway', luma: 'luma',
   pixverse: 'pixverse', ideogram: 'ideogram', recraft: 'recraft', bfl: 'flux', fal: 'fal', replicate: 'replicate',
