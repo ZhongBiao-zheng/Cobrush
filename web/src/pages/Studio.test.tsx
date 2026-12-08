@@ -2788,7 +2788,7 @@ describe('Studio 生成结果保存为创作资产', () => {
 
     fireEvent.keyDown(await screen.findByRole('button', { name: '生成结果 1 的更多操作' }), { key: 'Enter' });
     fireEvent.click(await screen.findByLabelText('保存生成结果 1 到资产'));
-    expect(await screen.findByText('选择文件夹')).toBeVisible();
+    expect(await screen.findByText('保存到文件夹')).toBeVisible();
     expect(assetPanelProps.current!.saveRequest).toMatchObject({ kind: 'media', sourcePath: '/tmp/studio/job-s/v1.png' });
     expect(assetPanelProps.current!.saveRequest.source).toBeUndefined();
   });
