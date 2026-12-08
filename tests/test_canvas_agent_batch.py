@@ -118,11 +118,11 @@ def test_auto_mode_judges_the_batch_by_its_total(client, fake_estimate):
                                          {"surface_node_id": "a"}, "auto") is False
     assert confirmation_required(project_id, "run_generations",
                                          _batch(("a", 1), ("b", 1)), "auto") is True
-    # 未计价的项不计入合计，也不单独拦。
+    # 含未计价项的批次需确认，即使可估价部分低于阈值。
     assert confirmation_required(project_id, "run_generations",
-                                         _batch(("a", 1), ("c", 4)), "auto") is False
+                                         _batch(("a", 1), ("c", 4)), "auto") is True
     assert confirmation_required(project_id, "run_generations",
-                                         _batch(("c", 4)), "auto") is False
+                                         _batch(("c", 4)), "auto") is True
     assert confirmation_required(project_id, "run_generations",
                                          _batch(("c", 1)), "review") is True
 
@@ -518,7 +518,8 @@ def _set_model(project_id: str, node_id: str, model: str) -> None:
 
 
 @pytest.mark.parametrize("batch", [False, True])
-async def test_auto_quote_refuses_draft_changed_before_transaction(client, scheduled, monkeypatch, batch):
+async def test_auto_quote_refuses_draft_changed_before_transaction(client, scheduled, monkeypatch, batch, fake_estimate):
+    fake_estimate["gpt-image-2"] = 1
     from character_workflow.lib import canvas_runs
     project = _project(client)
     _surfaces(project, {"a": "gpt-image-2"})
