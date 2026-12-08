@@ -1693,20 +1693,28 @@ def describe_pippit_model(alias: str, kind: Literal["image", "video"], model: st
 
 @router.get("/jimeng-cli/status")
 def jimeng_cli_status(refresh: bool = False, edition: Literal["cn", "intl"] = "cn"):
-    from character_workflow.lib import jimeng_cli, jimeng_daily_credits, jimeng_edition
+    from character_workflow.lib import jimeng_cli, jimeng_edition
     if edition == "cn":
-        # 检测余额时顺带领当天的免费积分（只在用户开启后，后台进行）；领到后让下次检测重新读余额。
-        def refresh_balance():
-            with jimeng_edition.using(jimeng_edition.CN):
-                jimeng_cli.invalidate()
-        jimeng_daily_credits.claim_in_background(refresh_balance)
+        _claim_jimeng_daily_credits()
     with jimeng_edition.using(jimeng_edition.from_id(edition)):
         return jimeng_cli.status(refresh)
+
+
+def _claim_jimeng_daily_credits():
+    """到期时后台领当天的免费积分（只在用户开启后）；领到后让下次检测重新读余额。"""
+    from character_workflow.lib import jimeng_cli, jimeng_daily_credits, jimeng_edition
+
+    def refresh_balance():
+        with jimeng_edition.using(jimeng_edition.CN):
+            jimeng_cli.invalidate()
+    jimeng_daily_credits.claim_in_background(refresh_balance)
 
 
 @router.get("/jimeng-cli/daily-credits")
 def get_jimeng_daily_credits():
     from character_workflow.lib import jimeng_daily_credits
+    # 用户登录完回到设置页时会读这里：到期就立刻领，不用等下次检测余额。
+    _claim_jimeng_daily_credits()
     return jimeng_daily_credits.status()
 
 

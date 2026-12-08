@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { cliLogin, cliStatus, dailyCredits, forgetDailyCredits, openDailyCreditsWindow, refreshModels, type DailyCredits, type DailyOutcome, type Edition, type CliStatus, type LoginState } from '@/api/jimengCli';
 import type { KeyModel } from '@/api/keys';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { CopyIcon } from '@/components/ui/icons';
@@ -128,12 +129,22 @@ export function JimengDailyCredits() {
   const [state, setState] = useState<DailyCredits>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [confirmLogout, setConfirmLogout] = useState(false);
 
+  // 登录完回到这个页面时重新读：到期会立刻开始领取；领取中每 2 秒看一次结果。
   useEffect(() => {
     let active = true;
-    void dailyCredits().then(next => { if (active) setState(next); }).catch(e => { if (active) setError(errorText(e)); });
-    return () => { active = false; };
+    const load = () => void dailyCredits().then(next => { if (active) setState(next); }).catch(e => { if (active) setError(errorText(e)); });
+    load();
+    window.addEventListener('focus', load);
+    return () => { active = false; window.removeEventListener('focus', load); };
   }, []);
+  const running = state?.running ?? false;
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(() => void dailyCredits().then(setState).catch(() => {}), 2000);
+    return () => window.clearInterval(timer);
+  }, [running]);
 
   async function act(call: () => Promise<DailyCredits>) {
     setBusy(true);
@@ -152,7 +163,11 @@ export function JimengDailyCredits() {
       ? <Button size="sm" variant="outline" disabled={busy} onClick={() => void act(openDailyCreditsWindow)}>登录网页开启</Button>
       : <>
         <Button size="sm" variant={needsUser ? 'outline' : 'ghost'} disabled={busy} onClick={() => void act(openDailyCreditsWindow)}>打开网页</Button>
-        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(forgetDailyCredits)}>关闭</Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmLogout(true)}>退出登录</Button>
       </>}
+    <ConfirmDialog open={confirmLogout} variant="destructive" title="退出即梦网页登录？"
+      message="不再自动领取每日积分。重新开启需要再登录一次。" confirmText="退出登录"
+      onCancel={() => setConfirmLogout(false)}
+      onConfirm={() => { setConfirmLogout(false); void act(forgetDailyCredits); }} />
   </div>;
 }

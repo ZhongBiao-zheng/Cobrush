@@ -48,4 +48,4 @@ export interface DailyCredits {
 }
 export const dailyCredits = () => requestJson<DailyCredits>(ROOT + '/daily-credits', '读取每日积分', { cache: 'no-store' });
 export const openDailyCreditsWindow = () => requestJson<DailyCredits>(ROOT + '/daily-credits/window', '打开即梦网页', { method: 'POST' });
-export const forgetDailyCredits = () => requestJson<DailyCredits>(ROOT + '/daily-credits', '关闭每日领取', { method: 'DELETE' });
+export const forgetDailyCredits = () => requestJson<DailyCredits>(ROOT + '/daily-credits', '退出即梦网页登录', { method: 'DELETE' });

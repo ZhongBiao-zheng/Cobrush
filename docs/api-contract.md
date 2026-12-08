@@ -1755,7 +1755,7 @@ params.subjects 记录本次主体的 id、名称、revision 和实际选中的 
 |---|---|
 | GET `/api/jimeng-cli/status` | 返回 `installed, executable, version, logged_in, account, space, error`。登录后 account 包含 `membership, credits, credits_expiring`。缓存 5 分钟，`?refresh=1` 强制检测。 |
 | POST / GET / DELETE `/api/jimeng-cli/login` | 发起或复用授权、读取进度、取消本机等待。响应 `state` 取 idle、pending、logged_in、expired、denied、failed。pending 可带 `verification_url, user_code`，失败可带 `error`。设备登录凭据仅在进程内使用。 |
-| GET / DELETE `/api/jimeng-cli/daily-credits`，POST `/api/jimeng-cli/daily-credits/window` | 每日免费积分：在专用浏览器配置（`web-profiles/jimeng-daily-credits`）里打开即梦网页，由页面自己领取，结果记在 `.runtime/jimeng-daily-credits.json`（`date`、`at`、`outcome`、`detail`，北京时间；不存 cookie）。`outcome` 取 claimed、already、not_seen、login_required、captcha、failed。POST window 前台打开网页供登录并开启；DELETE 关闭并删除该浏览器配置。GET `/api/jimeng-cli/status`（国内版）在到期时后台触发一次领取，失败一小时后重试，login_required / captcha 等用户打开窗口处理。 |
+| GET / DELETE `/api/jimeng-cli/daily-credits`，POST `/api/jimeng-cli/daily-credits/window` | 每日免费积分：在专用浏览器配置（`web-profiles/jimeng-daily-credits`）里打开即梦网页，由页面自己领取，结果记在 `.runtime/jimeng-daily-credits.json`（`date`、`at`、`outcome`、`detail`，北京时间；不存 cookie）。`outcome` 取 claimed、already、not_seen、login_required、captcha、failed。POST window 前台打开网页供登录并开启；DELETE 退出登录：关闭窗口并删除该浏览器配置。GET `/api/jimeng-cli/daily-credits` 与 GET `/api/jimeng-cli/status`（国内版）在到期时后台触发一次领取，失败一小时后重试，login_required / captcha 等用户打开窗口处理。 |
 | GET `/api/jimeng-cli/models` | 返回 `{models: [...]}`。`?refresh=1` 同时刷新图片和视频目录，成功后写入供应商记录。 |
 | POST `/api/jimeng-cli/quotes` | 创作台沿用创建任务请求体。画布传 `project_id, surface_node_id, expected_revision, requested_count`。响应 `{quote_id, credits, quoted_at, balance}`。时间为 Unix 秒，积分为非负整数，余额读取失败时为 null。 |
 | POST `/api/jimeng-cli/quotes/{quote_id}/refresh` | 对原节点重新报价，响应与创建报价相同。 |
