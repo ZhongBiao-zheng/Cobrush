@@ -242,12 +242,14 @@ export function ProviderCatalogSection({ keys, onSelect }: ProviderCatalogSectio
               const isAdded = configuredIds.has(preset.id);
               const isUnsupported = preset.executable === false;
               const isChatGPT = preset.id === 'chatgpt';
+              const awaitingAuthorization = preset.id === 'workbuddy-account';
               return (
                 <Button
                   key={preset.id}
                   variant="ghost"
                   type="button"
                   data-press="none"
+                  disabled={awaitingAuthorization}
                   onClick={() => onSelect(preset)}
                   className="group/item flex h-auto w-full flex-col items-stretch justify-start gap-0 rounded-lg border border-border bg-transparent px-3 py-2.5 text-left font-normal text-foreground transition-colors duration-150 hover:border-border hover:bg-secondary/60 hover:text-foreground hover:backdrop-blur-none active:bg-secondary/90"
                 >
@@ -270,7 +272,7 @@ export function ProviderCatalogSection({ keys, onSelect }: ProviderCatalogSectio
                         )}
                         {isUnsupported && (
                           <Badge variant="outline" className="border-border px-1.5 py-0 font-normal text-muted-foreground">
-                            未支持
+                            {awaitingAuthorization ? '待接入' : '未支持'}
                           </Badge>
                         )}
                       </span>
@@ -299,7 +301,7 @@ export function ProviderCatalogSection({ keys, onSelect }: ProviderCatalogSectio
                   <span className="mt-0.5 block min-h-4 truncate text-xs text-muted-foreground">
                     {isChatGPT
                       ? (subscriptionText && <span key={subscriptionText} className="content-swap-in">{subscriptionText}</span>)
-                      : modalitySummary(preset)}
+                      : awaitingAuthorization ? null : modalitySummary(preset)}
                   </span>
                 </Button>
               );

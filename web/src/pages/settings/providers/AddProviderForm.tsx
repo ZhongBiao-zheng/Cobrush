@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { getChatGPTSubscription } from '@/api/keys';
+import { getChatGPTSubscription, previewModels } from '@/api/keys';
 import { ProviderBrandIcon } from '@/components/ProviderBrandIcon';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
@@ -34,6 +34,7 @@ interface Props {
 export function AddProviderForm({ preset, taken, onBack, onCreated }: Props) {
   const custom = preset.id === 'custom';
   const subscription = preset.value === 'chatgpt';
+  const workbuddy = preset.id === 'workbuddy-key';
   const comfy = preset.value === 'comfyui';
   const [baseUrl, setBaseUrl] = useState(preset.defaultBaseUrl ?? '');
   const [accessKey, setAccessKey] = useState('');
@@ -43,6 +44,7 @@ export function AddProviderForm({ preset, taken, onBack, onCreated }: Props) {
   const shownError = useRetained(error);
   const [note, setNote] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [testing, setTesting] = useState(false);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
@@ -68,13 +70,13 @@ export function AddProviderForm({ preset, taken, onBack, onCreated }: Props) {
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- 打开时探测一次
 
-  const needsUrl = !subscription;
+  const needsUrl = !subscription && !workbuddy;
   const needsKey = !subscription && !comfy && !(preset.id === 'ollama' && isLocalNetworkUrl(baseUrl));
   const ready = (!needsUrl || baseUrl.trim()) && (!needsKey || accessKey.trim());
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!ready || verifying) return;
+    if (!ready || verifying || testing) return;
     setVerifying(true);
     setError(null);
     try {
@@ -93,6 +95,19 @@ export function AddProviderForm({ preset, taken, onBack, onCreated }: Props) {
   if (preset.id === 'runninghub' || preset.id === 'runninghub-cn') {
     return <RunningHubConnection domestic={preset.id === 'runninghub-cn'} onBack={onBack} onCreated={onCreated} />;
   }
+  const testWorkBuddy = async () => {
+    setTesting(true);
+    setNote(null);
+    setError(null);
+    try {
+      const preview = await previewModels({ provider: 'workbuddy', access_key: accessKey.trim() });
+      if (alive.current) setNote(`已找到 ${preview.total} 个模型`);
+    } catch (error) {
+      if (alive.current) setError(toIssue(error));
+    } finally {
+      if (alive.current) setTesting(false);
+    }
+  };
   const label = custom ? '其他中转' : preset.label;
   const urlField = <>
     <Label htmlFor="add-provider-url" className={fieldLabel}>请求地址</Label>
@@ -111,17 +126,17 @@ export function AddProviderForm({ preset, taken, onBack, onCreated }: Props) {
     {(needsUrl || needsKey) && <div className={fieldGrid}>
       {(custom || comfy) && urlField}
       {needsKey && <>
-        <Label htmlFor="add-provider-key" className={fieldLabel}>密钥</Label>
+        <Label htmlFor="add-provider-key" className={fieldLabel}>{workbuddy ? 'Key / Token' : '密钥'}</Label>
         <div className="relative">
           <SecretInput id="add-provider-key" revealed={showKey} value={accessKey} autoFocus={!custom}
-            onChange={event => setAccessKey(event.target.value)} className="pr-10 font-mono" />
+            disabled={testing || verifying} onChange={event => { setAccessKey(event.target.value); if (workbuddy) { setNote(null); setError(null); } }} className="pr-10 font-mono" />
           <Button variant="ghost" size="icon" type="button" aria-label={showKey ? '隐藏密钥' : '显示密钥'} onClick={() => setShowKey(value => !value)}
             className="absolute inset-y-0 right-0 h-full w-10 text-muted-foreground">
             <SwapIcon swapKey={showKey}>{showKey ? <HideIcon /> : <ShowIcon />}</SwapIcon>
           </Button>
         </div>
       </>}
-      {!custom && !comfy && urlField}
+      {needsUrl && !custom && !comfy && urlField}
     </div>}
 
     {subscription ? (
@@ -134,12 +149,15 @@ export function AddProviderForm({ preset, taken, onBack, onCreated }: Props) {
         </div>
         <p className="text-xs text-muted-foreground">读取本机 Codex 登录，换号请在 Codex 重新登录后刷新。</p>
       </div>
-    ) : note ? <p className="text-xs text-muted-foreground">{note}</p> : null}
+    ) : note ? <p role="status" className="text-xs text-muted-foreground">{note}</p> : null}
     <Collapse open={Boolean(error)}><IssueText issue={shownError} /></Collapse>
 
     <div className="flex items-center justify-end gap-2">
-      <Button variant="ghost" type="button" onClick={onBack} disabled={verifying}>返回</Button>
-      <Button type="submit" disabled={!ready || verifying}>
+      <Button variant="ghost" type="button" onClick={onBack} disabled={verifying || testing}>返回</Button>
+      {workbuddy && <Button variant="outline" type="button" disabled={!ready || verifying || testing} onClick={() => { void testWorkBuddy(); }}>
+        <SwapLabel active={testing} on="检测中…" off="测试连接" />
+      </Button>}
+      <Button type="submit" disabled={!ready || verifying || testing}>
         <SwapLabel active={verifying} on="验证中…" off="验证并添加" />
       </Button>
     </div>

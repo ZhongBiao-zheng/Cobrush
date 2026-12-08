@@ -181,3 +181,18 @@ describe('ProviderCatalogSection', () => {
     expect(within(card).queryByText('图片')).not.toBeInTheDocument();
   });
 });
+
+
+it('shows both WorkBuddy connections under subscriptions and keeps personal sign-in unavailable', async () => {
+  const user = userEvent.setup();
+  const onSelect = vi.fn();
+  render(<ProviderCatalogSection keys={[]} onSelect={onSelect} />);
+  await user.click(screen.getByRole('tab', { name: '订阅' }));
+  const personal = screen.getByRole('button', { name: /WorkBuddy 个人账号/ });
+  expect(personal).toBeDisabled();
+  expect(personal).toHaveTextContent('待接入');
+  await user.click(personal);
+  expect(onSelect).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: /WorkBuddy（Key \/ Token）/ }));
+  expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'workbuddy-key' }));
+});

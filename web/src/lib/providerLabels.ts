@@ -5,6 +5,7 @@ export const PROVIDER_LABELS: Record<string, string> = {
   agy_cli: 'Gemini CLI（Antigravity）',
   pippit_cli: '小云雀 CLI',
   jimeng_cli: '即梦 CLI',
+  workbuddy: 'WorkBuddy',
   chatgpt: 'ChatGPT（Codex 登录）',
   seedream: 'Volcengine Ark',
   tokendance: 'TokenDance',

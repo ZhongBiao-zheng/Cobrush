@@ -309,6 +309,7 @@ function SpecChips({ config, reuseParameter, testId, children }: {
       {config.webThreadLink?.startsWith('https://') && <a className="underline" href={config.webThreadLink} target="_blank" rel="noreferrer">小云雀网页任务</a>}
       {Boolean(config.loras?.length) && <MetaTag>LoRA ×{config.loras?.length}</MetaTag>}
       {config.provider === 'chatgpt' && <MetaTag>ChatGPT 订阅</MetaTag>}
+      {config.provider === 'workbuddy' && <MetaTag>WorkBuddy 订阅</MetaTag>}
       {values.map(({ parameter, label }) => {
         const result = reuseParameter?.(config, parameter);
         const apply = typeof result === 'function' ? result : undefined;
