@@ -36,10 +36,16 @@ class PageSession:
         self.session = client.send("Target.attachToTarget", {"targetId": target_id, "flatten": True},
                                    cancel=cancel)["sessionId"]
         self._children = {}
+        self._child_lock = threading.Lock()
+        self._stop = threading.Event()
+        self._watch_error = None
+        self._watcher = None
         self._events_ctx = client.subscribe(["Target.attachedToTarget", "Target.detachedFromTarget", "Page.frameNavigated"])
         self._events = self._events_ctx.__enter__()
         try:
             self._enable(self.session)
+            self._watcher = threading.Thread(target=self._watch, name="cdp-frames", daemon=True)
+            self._watcher.start()
         except BaseException:
             self.close()
             raise
@@ -68,37 +74,54 @@ class PageSession:
                                            "waitForDebuggerOnStart": False}, session=sid)
 
     def close(self):
+        self._stop.set()
+        if self._watcher:
+            self._watcher.join(2)
         self._events_ctx.__exit__(None, None, None)
         try:
             self.client.send("Target.detachFromTarget", {"sessionId": self.session}, timeout=1)
         except WebBridgeError:
             pass
 
-    def _sessions(self):
-        while True:
-            try:
-                event = self._events.get_nowait()
-            except queue.Empty:
-                break
-            if event is END:
-                raise WebBridgeError(DISCONNECTED)
-            if event.session_id != self.session and event.session_id not in self._children:
-                continue
-            p = event.params
-            if event.method == "Target.detachedFromTarget":
-                self._children.pop(p["sessionId"], None)
-            elif event.method == "Target.attachedToTarget" and p["targetInfo"]["type"] == "iframe":
-                sid = p["sessionId"]
+    def _watch(self):
+        token = _cancel.set(self._stop)
+        try:
+            while not self._stop.is_set():
                 try:
-                    self._enable(sid)
-                except WebBridgeError as error:
-                    if not stale(error):
-                        raise
-                else:
-                    self._children[sid] = p["targetInfo"]["url"]
-            elif event.method == "Page.frameNavigated" and event.session_id in self._children:
-                self._children[event.session_id] = p["frame"]["url"]
-        return [self.session, *self._children]
+                    event = self._events.get(timeout=.1)
+                except queue.Empty:
+                    continue
+                if event is END:
+                    raise WebBridgeError(DISCONNECTED)
+                if event.session_id != self.session and event.session_id not in self._children:
+                    continue
+                p = event.params
+                if event.method == "Target.attachedToTarget" and p["targetInfo"]["type"] == "iframe":
+                    sid = p["sessionId"]
+                    try:
+                        self._enable(sid)
+                    except WebBridgeError as error:
+                        if not stale(error):
+                            raise
+                    else:
+                        with self._child_lock:
+                            self._children[sid] = p["targetInfo"]["url"]
+                elif event.method == "Target.detachedFromTarget":
+                    with self._child_lock:
+                        self._children.pop(p["sessionId"], None)
+                elif event.method == "Page.frameNavigated" and event.session_id in self._children:
+                    with self._child_lock:
+                        self._children[event.session_id] = p["frame"]["url"]
+        except WebBridgeError as error:
+            self._watch_error = error
+        finally:
+            _cancel.reset(token)
+
+    def _sessions(self):
+        if self._watch_error:
+            raise self._watch_error
+        with self._child_lock:
+            return [self.session, *self._children]
 
     def frame_urls(self):
         self._sessions()
@@ -107,7 +130,8 @@ class PageSession:
             yield item["frame"]["url"]
             for child in item.get("childFrames", []):
                 yield from urls(child)
-        return [*urls(tree), *self._children.values()]
+        with self._child_lock:
+            return [*urls(tree), *self._children.values()]
 
     def wait_until(self, predicate, *, timeout, cancel=None, guard=None):
         end = min(time.monotonic() + timeout, _deadline.get() or float("inf"))
@@ -158,8 +182,8 @@ class PageSession:
                         raise
         return None
 
-    def exists(self, rule):
-        return self._find(rule, True) is not None
+    def exists(self, rule, *, visible=True):
+        return self._find(rule, visible) is not None
 
     def wait_absent(self, rule, *, timeout=10, cancel=None):
         misses = 0

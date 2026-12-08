@@ -19,6 +19,7 @@ class _Slot:
     browser: LaunchedBrowser | None = None
     released: float | None = None
     foreground: bool = False
+    retired: bool = False
     idle_timer: threading.Timer | None = None
 
 
@@ -39,6 +40,8 @@ class BrowserPool:
     def _page(self, slot, browser, profile_dir, start_url, host_match, cancel=None):
         from .page import PageSession
         with slot.state:
+            if slot.retired:
+                raise WebBridgeError(CANCELED)
             if slot.idle_timer:
                 slot.idle_timer.cancel()
                 slot.idle_timer = None
@@ -128,6 +131,7 @@ class BrowserPool:
         with self._lock:
             if slot := self._slots.pop(key, None):
                 with slot.state:
+                    slot.retired = True
                     self._stop(slot)
 
     def close_all(self):
