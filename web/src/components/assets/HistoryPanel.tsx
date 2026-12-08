@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { deleteHistoryOutputs, HISTORY_CHANGED, HISTORY_JOB_FINISHED, HISTORY_RECONNECTED, downloadHistory, historyKey, type HistoryItem, type HistoryReference } from '@/api/history';
+import { deleteHistoryOutputs, HISTORY_CHANGED, HISTORY_JOB_FINISHED, HISTORY_RECONNECTED, downloadHistory, historyKey, type HistoryItem, type HistoryKind, type HistoryReference } from '@/api/history';
 import { downloadLibrary, libraryWrite, LIBRARY_CHANGED, OPEN_FOLDER, type LibraryFolder } from '@/api/library';
-import { CanvasIcon, EditIcon, MoveIcon, CopyIcon } from '@/components/ui/icons';
+import { AudioIcon, CanvasIcon, ChevronRightIcon, EditIcon, ImageIcon, MoveIcon, CopyIcon, TextIcon, VideoIcon } from '@/components/ui/icons';
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { FolderPicker } from './FolderPicker';
 import { request } from '@/api/http';
@@ -21,15 +21,20 @@ import { MOTION_DURATION, MOTION_EASE, motionAvailable, prefersReducedMotion } f
 import { notify } from '@/lib/notify';
 import { loadUiPrefs, saveUiPref } from '@/lib/uiPrefs';
 import { AssetMasonry } from './AssetMasonry';
-import { HistoryCard, HistoryListRow, historyActions, historyRatio, type HistoryAction } from './HistoryCard';
+import { ASSET_FILTER_ORDER, ASSET_KIND_LABELS, SUBTYPE_GRID_LAYOUT, groupItemsByKind, type AssetKindFilter } from './assetKinds';
+import { FolderAudioRow, FolderTextCard, HistoryCard, HistoryListRow, historyActions, historyRatio, type HistoryAction } from './HistoryCard';
 import { readTeamMedia } from './teamAssetUse';
 import { useHistoryPages } from './useHistoryPages';
 import { useDelayedFlag } from '@/pages/settings/usage/useDelayedFlag';
 import { cn } from '@/lib/utils';
 
-const labels = { all: '全部', image: '图片', video: '视频', audio: '音频', text: '文本' } as const;
-type Kind = keyof typeof labels;
+type Kind = AssetKindFilter;
 type Position = { kind: Kind; q: string; top: number };
+
+function KindSectionIcon({ kind }: { kind: HistoryKind }) {
+  const Icon = kind === 'text' ? TextIcon : kind === 'video' ? VideoIcon : kind === 'audio' ? AudioIcon : ImageIcon;
+  return <Icon size="sm" className="text-muted-foreground" />;
+}
 type Reference = (items: HistoryReference[]) => Promise<void>;
 const positionKey = 'asset-panel-position';
 let lastWrite = Promise.resolve();
@@ -69,7 +74,7 @@ export function HistoryPanel({
       if (!active) return;
       const saved = prefs?.[positionKey] as Partial<Position> | null;
       const value = {
-        kind: saved?.kind && Object.hasOwn(labels, saved.kind) ? saved.kind : 'all' as const,
+        kind: saved?.kind && Object.hasOwn(ASSET_KIND_LABELS, saved.kind) ? saved.kind : 'all' as const,
         q: typeof saved?.q === 'string' ? saved.q : '',
         top: Math.max(0, Number(saved?.top) || 0),
       };
@@ -105,7 +110,8 @@ export function HistoryPanel({
         <div className="flex items-center justify-between gap-2">
           <div role="radiogroup" aria-label="类型筛选" className="relative isolate flex min-w-0 items-center gap-0.5 overflow-x-auto no-scrollbar">
             <SelectionHighlight className="rounded-full bg-secondary ring-0" />
-            {(Object.entries(labels) as [Kind, string][]).map(([value, label]) => {
+            {ASSET_FILTER_ORDER.map(value => {
+              const label = ASSET_KIND_LABELS[value];
               const active = position.kind === value;
               return (
                 <Button
@@ -118,7 +124,7 @@ export function HistoryPanel({
                   size="sm"
                   onClick={() => update(value, position.q)}
                   className={cn(
-                    'relative h-7 shrink-0 rounded-full px-2.5 text-xs font-medium hover:bg-transparent',
+                    'relative h-7 shrink-0 rounded-full border-0 px-2.5 text-xs font-medium hover:border-transparent hover:bg-transparent hover:backdrop-blur-none',
                     active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
@@ -222,6 +228,7 @@ type AssetPages = Omit<ReturnType<typeof useHistoryPages>, 'refreshHead' | 'refr
 export function AssetItemList({
   pages, position, onReference, onScrollTop, onCanvas, library = false,
   columns = 2, viewMode = 'grid', selectMode = false, onSelectModeChange,
+  onSelectKind, hasSubfolders = false,
 }: {
   pages: AssetPages;
   position: Position;
@@ -233,6 +240,8 @@ export function AssetItemList({
   viewMode?: 'grid' | 'list';
   selectMode?: boolean;
   onSelectModeChange?: (next: boolean) => void;
+  onSelectKind?: (kind: HistoryKind) => void;
+  hasSubfolders?: boolean;
 }) {
   const { items, more, reload, refreshHead, removeOutputs, loading, error, hasMore } = pages;
   const stale = useDelayedFlag(Boolean(pages.refreshing));
@@ -250,10 +259,60 @@ export function AssetItemList({
   const [removing, setRemoving] = useState(new Set<string>());
   const [lightboxDeleting, setLightboxDeleting] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [playingAudioKey, setPlayingAudioKey] = useState<string | null>(null);
+  const [audioProgress, setAudioProgress] = useState(0);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const anchor = useRef<string>();
   const list = useRef<HTMLDivElement>(null);
 
   const selecting = selectMode || selection.size > 0;
+
+  function stopAudio() {
+    const audio = audioRef.current;
+    if (audio) {
+      audio.pause();
+      audio.ontimeupdate = null;
+      audio.onended = null;
+      audio.onerror = null;
+    }
+    setPlayingAudioKey(null);
+    setAudioProgress(0);
+  }
+
+  function toggleAudio(item: HistoryItem) {
+    const key = historyKey(item);
+    if (playingAudioKey === key) {
+      stopAudio();
+      return;
+    }
+    if (!audioRef.current) audioRef.current = new Audio();
+    const audio = audioRef.current;
+    stopAudio();
+    audio.src = item.url;
+    audio.ontimeupdate = () => {
+      if (audio.duration > 0) setAudioProgress(Math.min(1, audio.currentTime / audio.duration));
+    };
+    audio.onended = () => {
+      setPlayingAudioKey(null);
+      setAudioProgress(0);
+    };
+    audio.onerror = () => {
+      setPlayingAudioKey(null);
+      setAudioProgress(0);
+      notify.error('音频播放失败');
+    };
+    setPlayingAudioKey(key);
+    setAudioProgress(0);
+    void audio.play().catch(() => {
+      setPlayingAudioKey(null);
+      setAudioProgress(0);
+      notify.error('音频播放失败');
+    });
+  }
+
+  useEffect(() => () => {
+    audioRef.current?.pause();
+  }, []);
 
   useEffect(() => {
     if (!selectMode && selection.size > 0) {
@@ -288,8 +347,17 @@ export function AssetItemList({
     const row = selectedRecords.current.get(key);
     return row ? [row] : [];
   });
+  const kindSections = useMemo(
+    () => (library && position.kind === 'all' ? groupItemsByKind(items) : []),
+    [items, library, position.kind],
+  );
+  const visibleItems = useMemo(() => {
+    if (!library) return items;
+    if (position.kind === 'all') return kindSections.flatMap(([, rows]) => rows);
+    return items.filter(item => item.kind === position.kind);
+  }, [items, kindSections, library, position.kind]);
   const groups = useMemo(() => {
-    if (library) return [['', items]] as [string, HistoryItem[]][];
+    if (library) return [];
     const days = new Map<string, HistoryItem[]>();
     for (const item of items) {
       const label = dayLabel(item.submitted_at);
@@ -301,6 +369,7 @@ export function AssetItemList({
 
   useEffect(() => {
     clear();
+    stopAudio();
     restore.current = position.top;
     if (list.current) list.current.scrollTop = 0;
   }, [position]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -386,13 +455,13 @@ export function AssetItemList({
     if (busy) return;
     selectRequest.current++;
     const key = historyKey(item);
-    const start = items.findIndex(row => historyKey(row) === anchor.current);
-    const end = items.indexOf(item);
-    remember(range && start >= 0 ? items.slice(Math.min(start, end), Math.max(start, end) + 1) : [item]);
+    const start = visibleItems.findIndex(row => historyKey(row) === anchor.current);
+    const end = visibleItems.indexOf(item);
+    remember(range && start >= 0 ? visibleItems.slice(Math.min(start, end), Math.max(start, end) + 1) : [item]);
     setSelection(current => {
       const next = new Set(current);
       if (range && start >= 0) {
-        for (const row of items.slice(Math.min(start, end), Math.max(start, end) + 1)) next.add(historyKey(row));
+        for (const row of visibleItems.slice(Math.min(start, end), Math.max(start, end) + 1)) next.add(historyKey(row));
       } else if (next.has(key)) next.delete(key);
       else next.add(key);
       return next;
@@ -494,6 +563,52 @@ export function AssetItemList({
     };
   }
 
+  function renderSubtypeGrid(kind: HistoryKind, rows: HistoryItem[], sectionKey: string) {
+    const layout = SUBTYPE_GRID_LAYOUT[kind];
+    if (layout === 'text-cards') {
+      const textCols = columns >= 5 ? 'grid-cols-3 gap-2.5' : columns >= 3 ? 'grid-cols-2 gap-2.5' : 'grid-cols-1 gap-2';
+      return (
+        <div data-subtype-layout="text-cards" className={cn('grid', textCols)}>
+          {rows.map(row => <FolderTextCard key={historyKey(row)} {...cardProps(row)} />)}
+        </div>
+      );
+    }
+    if (layout === 'video-grid') {
+      const videoCols = columns >= 4 ? 'grid-cols-4' : columns === 3 ? 'grid-cols-3' : 'grid-cols-2';
+      return (
+        <div data-subtype-layout="video-grid" className={cn('grid gap-2', videoCols)}>
+          {rows.map(row => <HistoryCard key={historyKey(row)} {...cardProps(row)} aspectRatio={16 / 9} />)}
+        </div>
+      );
+    }
+    if (layout === 'audio-rows') {
+      const audioCols = columns >= 3 ? 'grid-cols-2' : 'grid-cols-1';
+      return (
+        <div data-subtype-layout="audio-rows" className={cn('grid gap-2', audioCols)}>
+          {rows.map(row => {
+            const key = historyKey(row);
+            return (
+              <FolderAudioRow
+                key={key}
+                {...cardProps(row)}
+                playing={playingAudioKey === key}
+                progress={playingAudioKey === key ? audioProgress : 0}
+                onPlayToggle={() => toggleAudio(row)}
+              />
+            );
+          })}
+        </div>
+      );
+    }
+    return (
+      <div data-subtype-layout="image-masonry">
+        <AssetMasonry compact columns={columns} layoutKey={`${layoutFilter.current.filter}\0${sectionKey}`} items={rows} itemKey={historyKey} ratio={historyRatio}>
+          {row => <HistoryCard {...cardProps(row)} />}
+        </AssetMasonry>
+      </div>
+    );
+  }
+
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <motion.div
@@ -511,6 +626,11 @@ export function AssetItemList({
         onKeyDown={event => {
           if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'a' || busy) return;
           event.preventDefault(); event.stopPropagation();
+          if (library) {
+            remember(visibleItems);
+            setSelection(new Set(visibleItems.map(historyKey)));
+            return;
+          }
           const id = ++selectRequest.current;
           void more(true).then(rows => {
             if (id !== selectRequest.current) return;
@@ -519,29 +639,80 @@ export function AssetItemList({
           }).catch(() => {});
         }}
       >
-        {groups.map(([label, rows]) => (
-          <section key={label} className={cn('mb-3 transition-opacity', stale && 'opacity-60')}>
-            {label && (
-              <h3 className="sticky top-0 z-10 bg-panel py-2 text-xs font-medium text-muted-foreground tabular-nums">
-                {label}
-              </h3>
-            )}
-            {viewMode === 'list' ? (
-              <div className="space-y-1">
-                {rows.map(row => <HistoryListRow key={historyKey(row)} {...cardProps(row)} />)}
-              </div>
-            ) : (
-              <AssetMasonry compact columns={columns} layoutKey={layoutFilter.current.filter} items={rows} itemKey={historyKey} ratio={historyRatio}>
-                {row => <HistoryCard {...cardProps(row)} />}
-              </AssetMasonry>
-            )}
-          </section>
-        ))}
+        {library ? (
+          position.kind === 'all' ? (
+            kindSections.map(([kind, rows]) => (
+              <section key={kind} aria-label={ASSET_KIND_LABELS[kind]} className={cn('mb-4 transition-opacity', stale && 'opacity-60')}>
+                <div className="sticky top-0 z-10 flex items-center justify-between gap-2 bg-panel py-2">
+                  <h3 className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                    <KindSectionIcon kind={kind} />
+                    <span>{ASSET_KIND_LABELS[kind]}</span>
+                    <span className="tabular-nums text-muted-foreground">{rows.length}</span>
+                  </h3>
+                  {kindSections.length > 1 && onSelectKind && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 gap-0.5 rounded-md border-0 px-1.5 text-xs font-normal text-muted-foreground hover:border-transparent hover:bg-transparent hover:text-foreground hover:backdrop-blur-none"
+                      onClick={() => onSelectKind(kind)}
+                    >
+                      查看全部
+                      <ChevronRightIcon size="sm" />
+                    </Button>
+                  )}
+                </div>
+                {viewMode === 'list' ? (
+                  <div className="space-y-1">
+                    {rows.map(row => <HistoryListRow key={historyKey(row)} {...cardProps(row)} />)}
+                  </div>
+                ) : (
+                  renderSubtypeGrid(kind, rows, kind)
+                )}
+              </section>
+            ))
+          ) : visibleItems.length > 0 ? (
+            <section aria-label={ASSET_KIND_LABELS[position.kind]} className={cn('mb-3 pt-2 transition-opacity', stale && 'opacity-60')}>
+              {viewMode === 'list' ? (
+                <div className="space-y-1">
+                  {visibleItems.map(row => <HistoryListRow key={historyKey(row)} {...cardProps(row)} />)}
+                </div>
+              ) : (
+                renderSubtypeGrid(position.kind, visibleItems, position.kind)
+              )}
+            </section>
+          ) : null
+        ) : (
+          groups.map(([label, rows]) => (
+            <section key={label} className={cn('mb-3 transition-opacity', stale && 'opacity-60')}>
+              {label && (
+                <h3 className="sticky top-0 z-10 bg-panel py-2 text-xs font-medium text-muted-foreground tabular-nums">
+                  {label}
+                </h3>
+              )}
+              {viewMode === 'list' ? (
+                <div className="space-y-1">
+                  {rows.map(row => <HistoryListRow key={historyKey(row)} {...cardProps(row)} />)}
+                </div>
+              ) : (
+                <AssetMasonry compact columns={columns} layoutKey={layoutFilter.current.filter} items={rows} itemKey={historyKey} ratio={historyRatio}>
+                  {row => <HistoryCard {...cardProps(row)} />}
+                </AssetMasonry>
+              )}
+            </section>
+          ))
+        )}
         {loading && <div className="delayed-reveal my-4 flex justify-center"><LoadingIcon aria-label="加载中" className="animate-spin text-muted-foreground" /></div>}
         {error && <div role="alert" className="p-3 text-sm">{error}<Button variant="ghost" size="icon" aria-label="重试" onClick={() => void more().catch(() => {})}><RetryIcon /></Button></div>}
-        {!loading && !error && !items.length && (
+        {!loading && !error && !visibleItems.length && !(library && position.kind === 'all' && hasSubfolders) && (
           <p className="py-10 text-center text-sm text-muted-foreground">
-            {library ? '还没有素材' : position.kind !== 'all' || position.q.trim() ? '没有匹配的记录' : '还没有生成记录'}
+            {library
+              ? position.kind !== 'all'
+                ? `当前文件夹还没有${ASSET_KIND_LABELS[position.kind]}素材`
+                : '还没有素材'
+              : position.kind !== 'all' || position.q.trim()
+                ? '没有匹配的记录'
+                : '还没有生成记录'}
           </p>
         )}
       </motion.div>
@@ -589,7 +760,7 @@ export function AssetItemList({
       {preview?.kind === 'image' && (
         <HistoryLightbox
           item={preview}
-          items={items}
+          items={visibleItems}
           sourceRect={() => thumbnailRect(preview)}
           onNavigate={setPreview}
           onClose={() => setPreview(null)}

@@ -94,3 +94,14 @@ it('waits for composition and keeps the previous page visible until search finis
   expect(await screen.findByRole('button', { name: '山' })).toBeVisible();
   expect(screen.queryByRole('button', { name: 'a' })).toBeNull();
 });
+
+it('renders history kind filter pills in unified order starting with 文本', async () => {
+  render(<HistoryPanel onReference={vi.fn()} />);
+  const group = await screen.findByRole('radiogroup', { name: '类型筛选' });
+  const radios = within(group).getAllByRole('radio');
+  expect(radios.map(radio => radio.textContent)).toEqual(['全部', '文本', '图片', '视频', '音频']);
+  for (const radio of radios) {
+    expect(radio.className).toContain('border-0');
+    expect(radio.className).toContain('hover:border-transparent');
+  }
+});

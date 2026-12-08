@@ -7,7 +7,7 @@ import { RevealImage } from '@/components/ui/reveal-image';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import {
   AddImageIcon, AudioIcon, DeleteIcon, DownloadIcon, FavoriteIcon, FolderIcon,
-  ImageIcon, MoreIcon, PlayIcon, TextIcon, VideoIcon,
+  ImageIcon, MoreIcon, PauseIcon, PlayIcon, TextIcon, VideoIcon,
 } from '@/components/ui/icons';
 import { useWaveform } from '@/components/canvas/CanvasAudioPlayer';
 import { prefersReducedMotion } from '@/lib/motion';
@@ -55,10 +55,56 @@ function formatDuration(seconds: number) {
   return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 }
 
+const AUDIO_FALLBACK_BARS = [28, 52, 38, 72, 86, 58, 44, 78, 64, 34, 56, 82, 68, 42, 76, 50, 62, 84, 40, 54, 70, 36, 58, 46];
+
+function HistoryItemMenu({
+  open, onOpenChange, busy, onAction, canvasMenu, extraMenu, overlay = false,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  busy: boolean;
+  onAction: (action: HistoryAction) => void;
+  canvasMenu?: React.ReactNode;
+  extraMenu?: React.ReactNode;
+  overlay?: boolean;
+}) {
+  return (
+    <DropdownMenu open={open} onOpenChange={onOpenChange}>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="更多操作"
+          className={cn(
+            overlay
+              ? 'pointer-events-auto size-6 rounded-full border-0 bg-scrim text-white hover:border-transparent hover:bg-scrim-strong hover:text-white hover:backdrop-blur-none'
+              : 'size-7 shrink-0 rounded-full opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100',
+          )}
+        >
+          <MoreIcon size="sm" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {canvasMenu}
+        {historyActions.map(({ key, label, Icon }) => (
+          <Fragment key={key}>
+            {key === 'folder' && extraMenu}
+            {key === 'delete' && <DropdownMenuSeparator />}
+            <DropdownMenuItem destructive={key === 'delete'} disabled={busy} onSelect={() => onAction(key)}>
+              <Icon />{label}
+            </DropdownMenuItem>
+          </Fragment>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 export interface HistoryCardProps {
   extraMenu?: React.ReactNode;
   canvasMenu?: React.ReactNode;
   showTitle?: boolean;
+  aspectRatio?: number;
   item: HistoryItem;
   selecting: boolean;
   checked: boolean;
@@ -74,7 +120,7 @@ export interface HistoryCardProps {
 /** arrived：任务刚出结果、出现在顶部的新卡片，挂载时淡入。highlighted：撤销删除后回到原位的卡片，描边约 1.5 秒。 */
 export function HistoryCard({
   item, selecting, checked, removing, arrived = false, highlighted = false, busy,
-  onToggle, onPreview, onAction, canvasMenu, extraMenu, showTitle,
+  onToggle, onPreview, onAction, canvasMenu, extraMenu, showTitle, aspectRatio,
 }: HistoryCardProps) {
   const [menu, setMenu] = useState(false);
   const [duration, setDuration] = useState(item.duration);
@@ -97,7 +143,7 @@ export function HistoryCard({
             checked || highlighted ? 'outline-primary' : 'outline-transparent',
           )}
           onContextMenu={e => { e.preventDefault(); if (!selecting) setMenu(true); }}
-          style={{ aspectRatio: historyRatio(item) }}
+          style={{ aspectRatio: aspectRatio ?? historyRatio(item) }}
         >
           <Button
             variant="ghost"
@@ -174,30 +220,15 @@ export function HistoryCard({
               onClick={event => onToggle(event.shiftKey)}
             />
             {!selecting && (
-              <DropdownMenu open={menu} onOpenChange={setMenu}>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label="更多操作"
-                    className="pointer-events-auto size-6 rounded-full border-0 bg-scrim text-white hover:bg-scrim-strong hover:text-white"
-                  >
-                    <MoreIcon size="sm" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  {canvasMenu}
-                  {historyActions.map(({ key, label, Icon }) => (
-                    <Fragment key={key}>
-                      {key === 'folder' && extraMenu}
-                      {key === 'delete' && <DropdownMenuSeparator />}
-                      <DropdownMenuItem destructive={key === 'delete'} disabled={busy} onSelect={() => onAction(key)}>
-                        <Icon />{label}
-                      </DropdownMenuItem>
-                    </Fragment>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <HistoryItemMenu
+                open={menu}
+                onOpenChange={setMenu}
+                busy={busy}
+                onAction={onAction}
+                canvasMenu={canvasMenu}
+                extraMenu={extraMenu}
+                overlay
+              />
             )}
           </div>
         </div>
@@ -245,7 +276,7 @@ export function HistoryListRow({
             variant="ghost"
             data-press="none"
             aria-label={title}
-            className="flex h-auto min-w-0 flex-1 items-center justify-start gap-2.5 p-0 text-left font-normal hover:bg-transparent"
+            className="flex h-auto min-w-0 flex-1 items-center justify-start gap-2.5 border-0 p-0 text-left font-normal hover:border-transparent hover:bg-transparent hover:backdrop-blur-none"
             onClick={event => selecting || event.shiftKey ? onToggle(event.shiftKey) : onPreview(event.currentTarget.getBoundingClientRect())}
           >
             <span className="relative grid size-11 shrink-0 place-items-center overflow-hidden rounded-md bg-card media-edge">
@@ -267,25 +298,221 @@ export function HistoryListRow({
             </span>
           </Button>
           {!selecting && (
-            <DropdownMenu open={menu} onOpenChange={setMenu}>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label="更多操作" className="size-7 shrink-0 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
-                  <MoreIcon size="sm" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {canvasMenu}
-                {historyActions.map(({ key, label, Icon }) => (
-                  <Fragment key={key}>
-                    {key === 'folder' && extraMenu}
-                    {key === 'delete' && <DropdownMenuSeparator />}
-                    <DropdownMenuItem destructive={key === 'delete'} disabled={busy} onSelect={() => onAction(key)}>
-                      <Icon />{label}
-                    </DropdownMenuItem>
-                  </Fragment>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <HistoryItemMenu
+              open={menu}
+              onOpenChange={setMenu}
+              busy={busy}
+              onAction={onAction}
+              canvasMenu={canvasMenu}
+              extraMenu={extraMenu}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 文件夹网格下的文本专属卡片：通栏自适应高度，左置图标/勾选同位切换，不拉成方形块。 */
+export function FolderTextCard({
+  item, selecting, checked, removing, arrived = false, highlighted = false, busy,
+  onToggle, onPreview, onAction, canvasMenu, extraMenu,
+}: HistoryCardProps) {
+  const [menu, setMenu] = useState(false);
+  const reduced = prefersReducedMotion();
+  const title = item.filename?.trim() ?? '';
+  const body = item.text_preview?.trim() || title;
+  const distinctTitle = Boolean(title && body && title !== body && !body.startsWith(title));
+
+  return (
+    <div
+      data-history-key={historyKey(item)}
+      className={cn(
+        'grid transition-[grid-template-rows,opacity] duration-300 ease-in-out',
+        arrived && 'content-swap-in',
+        removing ? 'opacity-0' : 'opacity-100',
+        removing && !reduced ? 'grid-rows-[0fr]' : 'grid-rows-[1fr]',
+      )}
+    >
+      <div className="min-h-0 overflow-hidden">
+        <div
+          className={cn(
+            'group relative flex items-start gap-2.5 rounded-lg border bg-card px-3 py-2.5 transition-colors',
+            checked || highlighted ? 'border-primary bg-secondary/40' : 'border-border hover:border-input hover:bg-secondary/30',
+          )}
+          onContextMenu={e => { e.preventDefault(); if (!selecting) setMenu(true); }}
+        >
+          <span className="relative mt-0.5 grid size-5 shrink-0 place-items-center">
+            <TextIcon
+              size="sm"
+              className={cn(
+                'text-muted-foreground transition-opacity duration-150',
+                selecting || checked ? 'opacity-0' : 'opacity-100 group-hover:opacity-0 group-focus-within:opacity-0',
+              )}
+            />
+            <Checkbox
+              aria-label={`选择 ${item.filename}`}
+              checked={checked}
+              disabled={busy}
+              className={cn(
+                'absolute size-4 transition-opacity duration-150',
+                selecting || checked ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
+              )}
+              onClick={event => onToggle(event.shiftKey)}
+            />
+          </span>
+
+          <Button
+            variant="ghost"
+            data-press="none"
+            aria-label={item.prompt || item.filename}
+            className="flex h-auto min-w-0 flex-1 flex-col items-start justify-start gap-1 whitespace-normal border-0 p-0 text-left font-normal hover:border-transparent hover:bg-transparent hover:backdrop-blur-none"
+            onClick={event => selecting || event.shiftKey ? onToggle(event.shiftKey) : onPreview(event.currentTarget.getBoundingClientRect())}
+          >
+            {distinctTitle && (
+              <span className="line-clamp-1 w-full text-xs font-medium text-foreground">
+                {title}
+              </span>
+            )}
+            <span
+              className={cn(
+                'w-full whitespace-pre-line break-words leading-relaxed',
+                distinctTitle ? 'line-clamp-2 text-xs text-muted-foreground' : 'line-clamp-3 text-sm text-foreground',
+              )}
+            >
+              {body}
+            </span>
+          </Button>
+
+          {!selecting && (
+            <div className="-mr-1 -mt-1 shrink-0">
+              <HistoryItemMenu
+                open={menu}
+                onOpenChange={setMenu}
+                busy={busy}
+                onAction={onAction}
+                canvasMenu={canvasMenu}
+                extraMenu={extraMenu}
+              />
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 文件夹网格下的音频专属横条：左置试听按钮 + 标题与迷你波形 + 时长 + 右侧操作。 */
+export function FolderAudioRow({
+  item, selecting, checked, removing, arrived = false, highlighted = false, busy,
+  onToggle, onPreview, onAction, canvasMenu, extraMenu,
+  playing = false, progress = 0, onPlayToggle,
+}: HistoryCardProps & {
+  playing?: boolean;
+  progress?: number;
+  onPlayToggle?: () => void;
+}) {
+  const [menu, setMenu] = useState(false);
+  const reduced = prefersReducedMotion();
+  const wave = useWaveform(item.url);
+  const duration = item.duration ?? (wave && wave.peaks.length > 0 ? wave.peaks.length * wave.secondsPerBar : null);
+
+  return (
+    <div
+      data-history-key={historyKey(item)}
+      className={cn(
+        'grid transition-[grid-template-rows,opacity] duration-300 ease-in-out',
+        arrived && 'content-swap-in',
+        removing ? 'opacity-0' : 'opacity-100',
+        removing && !reduced ? 'grid-rows-[0fr]' : 'grid-rows-[1fr]',
+      )}
+    >
+      <div className="min-h-0 overflow-hidden">
+        <div
+          className={cn(
+            'group flex items-center gap-2.5 rounded-lg border bg-card px-2.5 py-2 transition-colors',
+            checked || highlighted ? 'border-primary bg-secondary/40' : 'border-border hover:border-input hover:bg-secondary/30',
+          )}
+          onContextMenu={e => { e.preventDefault(); if (!selecting) setMenu(true); }}
+        >
+          {selecting && (
+            <Checkbox
+              aria-label={`选择 ${item.filename}`}
+              checked={checked}
+              disabled={busy}
+              className="size-4 shrink-0"
+              onClick={event => onToggle(event.shiftKey)}
+            />
+          )}
+
+          <Button
+            type="button"
+            variant={playing ? 'solid' : 'secondary'}
+            size="icon"
+            aria-label={playing ? `暂停 ${item.filename}` : `播放 ${item.filename}`}
+            className="size-9 shrink-0 rounded-md"
+            onClick={event => {
+              event.stopPropagation();
+              onPlayToggle?.();
+            }}
+          >
+            {playing ? <PauseIcon size="sm" /> : <PlayIcon size="sm" className="fill-current" />}
+          </Button>
+
+          <Button
+            variant="ghost"
+            data-press="none"
+            aria-label={item.prompt || item.filename}
+            className="flex h-auto min-w-0 flex-1 flex-col items-stretch justify-center gap-1 border-0 p-0 text-left font-normal hover:border-transparent hover:bg-transparent hover:backdrop-blur-none"
+            onClick={event => selecting || event.shiftKey ? onToggle(event.shiftKey) : onPreview(event.currentTarget.getBoundingClientRect())}
+          >
+            <span className="flex items-center justify-between gap-2">
+              <span className="truncate text-sm font-medium text-foreground">{item.filename}</span>
+              {duration != null && (
+                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                  {formatDuration(duration)}
+                </span>
+              )}
+            </span>
+            <span aria-hidden="true" className="flex h-3.5 w-full items-center gap-0.5">
+              {AUDIO_FALLBACK_BARS.map((fallback, idx) => {
+                const peak = wave?.peaks.length
+                  ? wave.peaks[Math.floor((idx * wave.peaks.length) / AUDIO_FALLBACK_BARS.length)] ?? 0
+                  : null;
+                const pct = peak !== null ? Math.max(18, Math.round(peak * 100)) : fallback;
+                const filled = playing && idx / AUDIO_FALLBACK_BARS.length <= progress;
+                return (
+                  <span
+                    key={idx}
+                    className={cn(
+                      'min-h-px flex-1 rounded-full transition-colors duration-150',
+                      filled ? 'bg-primary' : 'bg-muted-foreground/45',
+                    )}
+                    style={{ height: `${pct}%` }}
+                  />
+                );
+              })}
+            </span>
+          </Button>
+
+          {!selecting && (
+            <div className="flex shrink-0 items-center gap-0.5">
+              <Checkbox
+                aria-label={`选择 ${item.filename}`}
+                checked={checked}
+                disabled={busy}
+                className="size-4 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100"
+                onClick={event => onToggle(event.shiftKey)}
+              />
+              <HistoryItemMenu
+                open={menu}
+                onOpenChange={setMenu}
+                busy={busy}
+                onAction={onAction}
+                canvasMenu={canvasMenu}
+                extraMenu={extraMenu}
+              />
+            </div>
           )}
         </div>
       </div>

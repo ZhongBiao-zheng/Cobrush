@@ -33,10 +33,12 @@ import {
 } from '@/components/ui/icons';
 import { Input } from '@/components/ui/input';
 import { useRetained, useRetainedSession } from '@/components/ui/retained';
+import { SelectionHighlight } from '@/components/ui/selection-highlight';
 import { errorText } from '@/lib/errorText';
 import { MOTION_DURATION, MOTION_EASE, motionAvailable, prefersReducedMotion } from '@/lib/motion';
 import { notify } from '@/lib/notify';
 import { cn } from '@/lib/utils';
+import { ASSET_FILTER_ORDER, ASSET_KIND_LABELS, type AssetKindFilter } from './assetKinds';
 import { FolderCardGraphic } from './FolderCardGraphic';
 import { FolderPicker } from './FolderPicker';
 import { AssetItemList } from './HistoryPanel';
@@ -47,7 +49,6 @@ type Group = LibraryFolder | LibrarySubject;
 type Action = 'open' | 'edit' | 'move' | 'copy' | 'download' | 'delete';
 const SUBJECTS_VIEW = '__subjects__';
 const SHARED_VIEW = '__shared__';
-const basePosition = { top: 0, kind: 'all' as const, q: '' };
 const noop = () => {};
 
 const GRID_COLS_CLASS: Record<number, string> = {
@@ -88,6 +89,8 @@ export function LibraryPanel({
   const [name, setName] = useState('');
   const [move, setMove] = useState<LibraryFolder | null>(null);
   const [source, setSource] = useState<'history' | 'canvas' | null>(null);
+  const [folderKind, setFolderKind] = useState<AssetKindFilter>('all');
+  const [folderSelectMode, setFolderSelectMode] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const zipInput = useRef<HTMLInputElement>(null);
   const generation = useRef(0);
@@ -127,6 +130,13 @@ export function LibraryPanel({
   const group = !isSubjectsView && !isSharedView
     ? folders.find(f => f.id === target) || subjects.find(s => s.id === target)
     : undefined;
+
+  useEffect(() => {
+    setFolderKind('all');
+    setFolderSelectMode(false);
+  }, [group?.id]);
+
+  const folderPosition = useMemo(() => ({ top: 0, kind: folderKind, q: '' }), [folderKind]);
 
   const items = useMemo(
     () => (group && data ? group.item_ids.filter(id => Boolean(data.items[id])).map(id => itemCard(data.items[id])) : []),
@@ -247,7 +257,7 @@ export function LibraryPanel({
             variant="ghost"
             data-press="none"
             aria-label={subject.name}
-            className="grid size-full place-items-center overflow-hidden rounded-lg p-0 hover:bg-transparent [&_svg]:size-auto"
+            className="grid size-full place-items-center overflow-hidden rounded-lg border-0 p-0 hover:border-transparent hover:bg-transparent hover:backdrop-blur-none [&_svg]:size-auto"
             onClick={() => navigate(subject.id)}
           >
             {hasImage && subject.cover_item_id ? (
@@ -360,8 +370,45 @@ export function LibraryPanel({
                 />
               </div>
 
-              {filteredFolders.length > 0 && (
-                <div className={cn('shrink-0 px-3 pt-3', viewMode === 'list' ? 'space-y-1' : `grid gap-2.5 ${gridClass}`)}>
+              {/* 文件夹内固定 5 项类型筛选（文本 → 图片 → 视频 → 音频）+ 多选开关 */}
+              <div className="flex shrink-0 items-center justify-between gap-2 px-3 pb-1.5 pt-2">
+                <div role="radiogroup" aria-label="素材类型筛选" className="relative isolate flex min-w-0 items-center gap-0.5 overflow-x-auto no-scrollbar">
+                  <SelectionHighlight className="rounded-full bg-secondary ring-0" />
+                  {ASSET_FILTER_ORDER.map(value => {
+                    const active = folderKind === value;
+                    return (
+                      <Button
+                        key={value}
+                        type="button"
+                        role="radio"
+                        data-press="none"
+                        aria-checked={active}
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setFolderKind(value)}
+                        className={cn(
+                          'relative h-7 shrink-0 rounded-full border-0 px-2.5 text-xs font-medium hover:border-transparent hover:bg-transparent hover:backdrop-blur-none',
+                          active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                        )}
+                      >
+                        {ASSET_KIND_LABELS[value]}
+                      </Button>
+                    );
+                  })}
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className={cn('h-7 shrink-0 px-2 text-xs', folderSelectMode ? 'text-primary' : 'text-muted-foreground')}
+                  onClick={() => setFolderSelectMode(current => !current)}
+                >
+                  {folderSelectMode ? '取消' : '选择'}
+                </Button>
+              </div>
+
+              {folderKind === 'all' && filteredFolders.length > 0 && (
+                <div className={cn('shrink-0 px-3 pt-2', viewMode === 'list' ? 'space-y-1' : `grid gap-2.5 ${gridClass}`)}>
                   {filteredFolders.map(renderFolderCard)}
                 </div>
               )}
@@ -372,7 +419,11 @@ export function LibraryPanel({
                 columns={effectiveCols}
                 viewMode={viewMode}
                 pages={pages}
-                position={basePosition}
+                position={folderPosition}
+                selectMode={folderSelectMode}
+                onSelectModeChange={setFolderSelectMode}
+                onSelectKind={setFolderKind}
+                hasSubfolders={folderKind === 'all' && filteredFolders.length > 0}
                 onScrollTop={noop}
                 onReference={onReference}
               />
@@ -707,7 +758,7 @@ function FolderCardItem({
           variant="ghost"
           data-press="none"
           aria-label={folder.name}
-          className="flex h-auto min-w-0 flex-1 items-center justify-start gap-2.5 p-0 text-left font-normal hover:bg-transparent"
+          className="flex h-auto min-w-0 flex-1 items-center justify-start gap-2.5 border-0 p-0 text-left font-normal hover:border-transparent hover:bg-transparent hover:backdrop-blur-none"
           onClick={onOpen}
         >
           <FolderIcon size="md" className="shrink-0 text-muted-foreground" />
@@ -737,7 +788,7 @@ function FolderCardItem({
           variant="ghost"
           data-press="none"
           aria-label={folder.name}
-          className="grid size-full place-items-center rounded-lg p-0 hover:bg-transparent [&_svg]:size-auto"
+          className="grid size-full place-items-center rounded-lg border-0 p-0 hover:border-transparent hover:bg-transparent hover:backdrop-blur-none [&_svg]:size-auto"
           onClick={onOpen}
         >
           <FolderCardGraphic coverUrl={cover} hasItems={folder.item_ids.length > 0} />

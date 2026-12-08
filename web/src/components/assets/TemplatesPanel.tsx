@@ -502,7 +502,7 @@ export function TemplatesPanel({
                               type="button"
                               variant="ghost"
                               data-press="none"
-                              className="flex h-auto min-w-0 flex-1 items-center justify-start gap-2 p-0 text-left font-normal hover:bg-transparent"
+                              className="flex h-auto min-w-0 flex-1 items-center justify-start gap-2 border-0 p-0 text-left font-normal hover:border-transparent hover:bg-transparent hover:backdrop-blur-none"
                               onClick={() => openDetail({ kind: 'recipe', item: recipe })}
                             >
                               <ParamsIcon size="sm" className="shrink-0 text-muted-foreground" />
@@ -534,7 +534,7 @@ export function TemplatesPanel({
                                 variant="ghost"
                                 data-press="none"
                                 aria-label={recipe.name}
-                                className="grid size-full place-items-center rounded-lg p-0 hover:bg-transparent"
+                                className="grid size-full place-items-center rounded-lg border-0 p-0 hover:border-transparent hover:bg-transparent hover:backdrop-blur-none"
                                 onClick={() => openDetail({ kind: 'recipe', item: recipe })}
                               >
                                 <div className="flex flex-col items-center gap-1.5 text-muted-foreground">
@@ -658,7 +658,7 @@ function TemplateCard({
               type="button"
               variant="ghost"
               data-press="none"
-              className="flex h-auto min-w-0 flex-1 items-center justify-start gap-2.5 p-0 text-left font-normal hover:bg-transparent"
+              className="flex h-auto min-w-0 flex-1 items-center justify-start gap-2.5 border-0 p-0 text-left font-normal hover:border-transparent hover:bg-transparent hover:backdrop-blur-none"
               disabled={busy || !present}
               onClick={onOpen}
             >
@@ -698,7 +698,7 @@ function TemplateCard({
                 data-press="none"
                 aria-label={`查看模板 ${item.name}`}
                 disabled={busy || !present}
-                className="grid size-full place-items-center overflow-hidden rounded-lg p-0 hover:bg-transparent"
+                className="grid size-full place-items-center overflow-hidden rounded-lg border-0 p-0 hover:border-transparent hover:bg-transparent hover:backdrop-blur-none"
                 onClick={onOpen}
               >
                 {item.cover ? (

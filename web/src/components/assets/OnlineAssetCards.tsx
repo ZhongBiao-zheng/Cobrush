@@ -76,7 +76,7 @@ export function OnlineImageCard({
           data-press="none"
           aria-label={`预览 ${item.title}`}
           onClick={() => actions.onPreview(item)}
-          className="h-full w-full rounded-none p-0 hover:bg-transparent"
+          className="h-full w-full rounded-t-lg border-0 p-0 hover:border-transparent hover:bg-transparent hover:backdrop-blur-none"
         >
           {item.thumb_url && (
             <RevealImage
@@ -195,7 +195,7 @@ export function OnlinePoseGroupCard({
           data-press="none"
           aria-label={`预览姿势组 ${group.title}`}
           onClick={() => actions.onPreview(current, group)}
-          className="h-full w-full rounded-none p-0 hover:bg-transparent"
+          className="h-full w-full rounded-t-lg border-0 p-0 hover:border-transparent hover:bg-transparent hover:backdrop-blur-none"
         >
           {current.thumb_url && (
             <RevealImage

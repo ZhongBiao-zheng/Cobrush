@@ -291,7 +291,7 @@ export function AssetPanel(props: CreationAssetPanelProps & {
                 size="sm"
                 onClick={() => chooseSource(item.value)}
                 className={cn(
-                  'relative h-7 rounded-full text-xs font-medium hover:bg-transparent',
+                  'relative h-7 rounded-full border-0 text-xs font-medium hover:border-transparent hover:bg-transparent hover:backdrop-blur-none',
                   active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                 )}
               >
@@ -305,7 +305,7 @@ export function AssetPanel(props: CreationAssetPanelProps & {
       {/* 二级导航：我的资产下的下划线 Tab + 右侧列表/网格切换 */}
       {source === 'mine' && (
         <div className="flex shrink-0 items-center justify-between border-b border-border px-3">
-          <div role="tablist" aria-label="资产" className="relative isolate flex items-center gap-4">
+          <div role="tablist" aria-label="资产" className="relative isolate flex items-center gap-3">
             <SelectionHighlight variant="underline" className="bg-foreground" />
             {MINE_TABS.map(item => {
               const active = tab === item.value;
@@ -321,7 +321,7 @@ export function AssetPanel(props: CreationAssetPanelProps & {
                   onMouseDown={() => chooseTab(item.value)}
                   onClick={() => chooseTab(item.value)}
                   className={cn(
-                    'relative h-9 rounded-none px-0.5 text-sm font-medium hover:bg-transparent',
+                    'relative h-9 rounded-md border-0 px-1 text-sm font-medium hover:border-transparent hover:bg-transparent hover:backdrop-blur-none focus-visible:ring-2 focus-visible:ring-inset',
                     active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                   )}
                 >

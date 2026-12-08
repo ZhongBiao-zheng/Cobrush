@@ -66,3 +66,18 @@ it('clamps persisted out-of-bounds top below the global app header and keeps exp
     header.remove();
   }
 });
+
+it('styles secondary tabs with rounded focus ring and without ghost square hover borders', async () => {
+  vi.mocked(loadUiPrefs).mockResolvedValue({});
+  render(<AssetPanel {...props} openLibrary />);
+  const historyTab = await screen.findByRole('tab', { name: '生成历史' });
+  const libraryTab = screen.getByRole('tab', { name: '素材库' });
+  const templatesTab = screen.getByRole('tab', { name: '模板' });
+  for (const tab of [historyTab, libraryTab, templatesTab]) {
+    expect(tab.className).not.toContain('rounded-none');
+    expect(tab.className).toContain('rounded-md');
+    expect(tab.className).toContain('border-0');
+    expect(tab.className).toContain('hover:border-transparent');
+    expect(tab.className).toContain('hover:backdrop-blur-none');
+  }
+});
