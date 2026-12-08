@@ -517,7 +517,7 @@ def _supports_canvas_image_generation(key: KeySpec, model: ModelSpec) -> bool:
 
     if model_modality(model, key) != "image" or key.provider == "nano_banana":
         return False
-    if key.provider in {"jimeng_cli", "pippit_cli"}:
+    if key.provider in {"jimeng_cli", "pippit_cli", "web_account"}:
         return model.protocol == key.provider
     if key.provider == "comfyui":
         return model.workflow_inputs is not None
@@ -598,7 +598,7 @@ def _normalized_image_preference_params(
     family = image_family(model.id)
     options = image_size_options(key.provider, key.base_url, model.id)
     ratios = [ratio for ratio in options["ratios"] if ratio != "auto"]
-    count = 4 if family == "midjourney" else max(1, min(image_count_limit(model.id, model.protocol), int(params.get("n") or 1)))
+    count = 4 if family == "midjourney" else max(1, min(image_count_limit(model.id, model.protocol, model.max_n), int(params.get("n") or 1)))
     if not ratios:
         return JobParams(n=count)
     ratio = str(params.get("ratio") or ratios[0])
@@ -1057,6 +1057,10 @@ def _validate_input_capabilities(
 
         if kind != JobKind.IMAGE or image_family(model.id) != "midjourney":
             raise ValueError("当前模型不支持 Midjourney 参考，请更换模型或断开该参考连接")
+    if provider == "web_account":
+        if counts["audio"] or counts["video"] or not (model.min_refs or 0) <= counts["image"] <= (model.max_refs or 0):
+            raise ValueError("参考素材与网页模型的输入要求不符")
+        return
     if provider == "jimeng_cli":
         if counts["video"] or counts["audio"]:
             raise ValueError("即梦 CLI 仅支持图片参考")
@@ -1282,7 +1286,9 @@ def _normalized_params(
     # 只在模型确实支持时由下面的视频分支重新放回。
     normalized.pop("watermark", None)
     from character_workflow.lib.image_size_catalog import image_count_limit
-    maximum = image_count_limit(model.id, model.protocol) if draft.mode == "image" else 4
+    maximum = image_count_limit(model.id, model.protocol, model.max_n) if draft.mode == "image" else 4
+    if key.provider == "web_account":
+        maximum = model.max_n or 1
     if not 1 <= requested_count <= maximum:
         raise ValueError(f"当前模型一次最多生成 {maximum} 个候选")
     if model.protocol in {"modelscope-image", "modelscope-video"}:
@@ -1353,6 +1359,8 @@ def _normalized_params(
             normalized["watermark"] = draft.params.watermark
     # 「自动」记下路由 id，运行时遇到确定没执行的失败才能换下一家；不进快照 normalized_params。
     route = {"route_id": draft.model} if draft.alias is None else {}
+    if key.provider == "web_account":
+        route["web_site"] = key.web_site
     return normalized, JobParams(**normalized, **route), effective_count
 
 
@@ -1855,6 +1863,8 @@ def submit_canvas_run(
         prepared = prepare_canvas_generation(
             project_id, current, surface, requested_count, consume_route=True,
         )
+        if external and prepared.key.provider == "web_account":
+            raise ValueError("网页账号只支持在本机手动生成")
         if external and prepared.key.provider == "jimeng_cli":
             from .jimeng_cli_errors import LOCAL_ONLY
             raise ValueError(LOCAL_ONLY)
@@ -3149,7 +3159,7 @@ def _uses_incremental_candidates(job: Job) -> bool:
     from character_workflow.lib.callers.openai_image import image_family
 
     # Midjourney returns one paid four-image grid from one request.
-    return job.provider != "jimeng_cli" and image_family(job.model) != "midjourney"
+    return job.provider not in {"jimeng_cli", "web_account"} and image_family(job.model) != "midjourney"
 
 
 def _keep_group_frame(document, node, context):
@@ -3751,6 +3761,10 @@ def _finalize_canvas_run_under_locks(
     versions: list[CanvasContentVersion] = []
     candidates: list[CanvasResultCandidate] = []
     slots = list(context.candidates)
+    if job.provider == "web_account" and job.kind == JobKind.IMAGE:
+        for index in range(len(slots), len(job.output_paths)):
+            slots.append(CanvasResultCandidate(candidate_id=f"{context.run_id}-output-{index}",
+                                               index=index, status="pending"))
     for index, candidate in enumerate(slots):
         if index >= len(job.output_paths):
             candidates.append(candidate.model_copy(update={
@@ -4039,6 +4053,11 @@ def reconcile_canvas_jobs(
             continue
         if job.status in {JobStatus.PENDING, JobStatus.PENDING_CONFIRM}:
             if not fail_pending:
+                continue
+            if job.provider == "web_account":
+                from .web_bridge.errors import RESTARTED
+                _fail_pending_canvas_candidates(job.canvas_project_id, job.job_id, RESTARTED)
+                reconciled.append(job.job_id)
                 continue
             if job.runner_started_at is not None and _uses_incremental_candidates(job):
                 job = _recover_incremental_candidate_output(job)

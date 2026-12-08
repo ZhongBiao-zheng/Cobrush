@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { getChatGPTSubscription, type ChatGPTSubscriptionStatus } from '@/api/keys';
+import { WebAccountsGroup } from './providers/WebAccounts';
 import { ProviderBrandIcon } from '@/components/ProviderBrandIcon';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -36,6 +37,7 @@ const CHANNEL_TABS: readonly { value: ChannelTab; label: string }[] = [
   { value: 'local', label: '本机' },
   { value: 'subscription', label: '订阅' },
   { value: 'team', label: '团队网关' },
+  { value: 'web', label: '网页账号' },
 ];
 
 /** 「全部」页签按页签顺序排渠道（官方在前），同渠道内保持预置表顺序。 */
@@ -232,7 +234,7 @@ export function ProviderCatalogSection({ keys, onSelect }: ProviderCatalogSectio
       </div>
 
       <div ref={scrollFadeRef} className="scroll-fade-y stable-scroll -mx-1 min-h-0 flex-1 overflow-y-auto px-1 py-1">
-        {visible.length === 0 ? (
+        {channel === 'web' ? <WebAccountsGroup onSelect={onSelect} keyword={keyword} capabilities={capabilities} settings /> : visible.length === 0 ? (
           <div className="flex h-full min-h-24 items-center justify-center">
             <p className="content-swap-in text-sm text-muted-foreground">没有匹配的供应商</p>
           </div>
@@ -306,6 +308,7 @@ export function ProviderCatalogSection({ keys, onSelect }: ProviderCatalogSectio
             })}
           </div>
         )}
+        {channel === 'all' && <WebAccountsGroup onSelect={onSelect} keyword={keyword} capabilities={capabilities} settings={false} />}
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5 border-t border-border pt-3">

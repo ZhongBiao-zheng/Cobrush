@@ -49,6 +49,7 @@ def is_local_network_url(base_url: str | None) -> bool:
 
 
 Provider = Literal[
+    "web_account",
     "comfyui",
     "chatgpt",
     "jimeng_cli",
@@ -103,6 +104,10 @@ class ViaMember(BaseModel):
 
 
 class ModelSpec(BaseModel):
+    price_label: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    max_n: int | None = Field(default=None, exclude_if=lambda v: v is None)
+    min_refs: int | None = Field(default=None, exclude_if=lambda v: v is None)
+    max_refs: int | None = Field(default=None, exclude_if=lambda v: v is None)
     name: str
     id: str
     # None = 未标注：消费端按 key 级 modalities 兜底。
@@ -155,6 +160,7 @@ def usable_models(models: list[ModelSpec]) -> list[ModelSpec]:
 
 
 class KeySpec(BaseModel):
+    web_site: str | None = Field(default=None, exclude_if=lambda v: v is None)
     cli_edition: Literal["cn", "intl"] | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @field_validator("cli_edition", mode="before")
@@ -358,6 +364,8 @@ def read_keys_db() -> KeysDB:
     if not isinstance(raw, dict) or "keys" not in raw:
         raise KeysConfigError(invalid_structure)
     _migrate_legacy_providers(raw)
+    if isinstance(raw["keys"], list):
+        raw["keys"] = [row for row in raw["keys"] if not isinstance(row, dict) or row.get("provider") != "web_account"]
     try:
         db = KeysDB.model_validate(raw)
     except ValidationError:
@@ -382,6 +390,7 @@ def read_keys_db() -> KeysDB:
 
 # ADR-0050: providers unknown to older releases must stay out of keys.json.
 SIDE_RECORDS = {
+    ("web_account", "*"): "web-account-{site}.json",
     ("agy_cli", None): "agy-cli-provider.json",
     ("pippit_cli", None): "pippit-cli-provider.json",
     ("jimeng_cli", None): "jimeng-cli-provider.json",
@@ -389,7 +398,27 @@ SIDE_RECORDS = {
 }
 
 
+def _side_records():
+    from .web_bridge.sites import list_sites
+    records = SIDE_RECORDS.copy()
+    template = records.pop(("web_account", "*"))
+    for site in list_sites(True):
+        records[("web_account", site.site)] = template.format(site=site.site)
+    return records
+
+
+_WEB_RECORD_FIELDS = {"provider", "web_site", "alias", "display_name", "enabled", "created_at", "models", "modalities"}
+
+
+def _side_row(spec):
+    if spec.provider == "web_account":
+        return spec.model_dump(include=_WEB_RECORD_FIELDS)
+    return spec.model_dump()
+
+
 def _side_key(spec: KeySpec):
+    if spec.provider == "web_account":
+        return spec.provider, spec.web_site
     return spec.provider, "intl" if spec.provider == "jimeng_cli" and spec.cli_edition == "intl" else None
 
 
@@ -407,7 +436,10 @@ def _read_side_record(path: Path):
     except (OSError, ValueError):
         logging.getLogger(__name__).warning("CLI 供应商记录无法读取，已忽略：%s", path.name)
         return None
-    holder = {"keys": [raw.get("provider") if isinstance(raw, dict) else None]}
+    row = raw.get("provider") if isinstance(raw, dict) else None
+    if isinstance(row, dict) and row.get("provider") == "web_account":
+        row = {field: row[field] for field in _WEB_RECORD_FIELDS if field in row}
+    holder = {"keys": [row]}
     _migrate_legacy_providers(holder)
     try:
         spec = KeySpec.model_validate(holder["keys"][0])
@@ -422,7 +454,7 @@ def _merge_side_records(db: KeysDB) -> None:
     present = {_side_key(k) for k in db.keys}
     aliases = {k.alias for k in db.keys}
     records = []
-    for key, filename in SIDE_RECORDS.items():
+    for key, filename in _side_records().items():
         record = _read_side_record(data_root.config_dir() / filename)
         if record is None:
             continue
@@ -530,22 +562,27 @@ def write_keys_db(db: KeysDB) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     side = {}
     ordinary = []
+    records = _side_records()
     for index, spec in enumerate(db.keys):
         key = _side_key(spec)
-        if key not in SIDE_RECORDS:
+        if spec.provider == "web_account" and (key not in records or spec.access_key or spec.secret_key or spec.auth_source):
+            raise ValueError("网页账号需要已登记的站点，且不能保存凭据")
+        if key not in records:
             ordinary.append(spec)
         elif key in side:
+            if spec.provider == "web_account":
+                raise DuplicateJimengCliError("此站点已添加网页账号")
             message = "本机已添加即梦 CLI" if spec.provider == "jimeng_cli" else "本机已添加此 CLI"
             raise DuplicateJimengCliError("本机已添加 Dreamina 海外 CLI" if key[1] == "intl" else message)
         else:
-            side[key] = {"provider": spec.model_dump(), "index": index}
-    for key, filename in SIDE_RECORDS.items():
+            side[key] = {"provider": _side_row(spec), "index": index}
+    for key, filename in _side_records().items():
         record_path = path.parent / filename
         if key in side:
             # Reading can normalize legacy fields. Preserve an unrelated CLI account byte-for-byte.
             existing = _read_side_record(record_path)
             record = side[key]
-            if existing and existing[0] == record["index"] and existing[1].model_dump() == record["provider"]:
+            if existing and existing[0] == record["index"] and _side_row(existing[1]) == record["provider"]:
                 continue
             atomic_write_json(record_path, record)
         else:

@@ -1,7 +1,7 @@
 import { isLocalNetworkUrl } from '@/lib/localNetwork';
 import type { KeyCreatePayload, KeyModel } from '@/api/keys';
 
-export type ProviderKind = 'official' | 'relay' | 'custom' | 'team' | 'subscription' | 'local';
+export type ProviderKind = 'official' | 'relay' | 'custom' | 'team' | 'subscription' | 'local' | 'web';
 type ApiModality = 'image' | 'video' | 'audio' | 'llm';
 
 /** 渠道名：添加目录、编辑表单与列表第二行共用。 */
@@ -12,10 +12,12 @@ export const PROVIDER_KIND_LABELS: Record<ProviderKind, string> = {
   team: '团队网关',
   subscription: '订阅',
   local: '本机',
+  web: '网页账号',
 };
 
 /** One identity rule for presets, settings and generation controls. */
-export function providerPresetId(key?: { provider?: string; cli_edition?: string | null; base_url?: string | null; homepage_url?: string | null } | null): string {
+export function providerPresetId(key?: { provider?: string; web_site?: string | null; cli_edition?: string | null; base_url?: string | null; homepage_url?: string | null } | null): string {
+  if (key?.provider === 'web_account' && key.web_site) return 'web-' + key.web_site;
   if (key?.provider === 'jimeng_cli' && key.cli_edition === 'intl') return 'dreamina-intl';
   if (key?.provider && key.provider !== 'custom') return key.provider;
   try {
@@ -42,6 +44,7 @@ export function providerPresetId(key?: { provider?: string; cli_edition?: string
 
 
 export interface ProviderPreset {
+  webSite?: string;
   id: string;
   value: string;
   label: string;

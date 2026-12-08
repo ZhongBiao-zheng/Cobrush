@@ -9,6 +9,7 @@
 /** 视频生成方式（UI 概念，决定开放哪些上传槽）。
  * 文生视频不再是显式选项：首尾帧模式下不传任何帧 = 文生视频。
  */
+import type { KeyModel } from '@/api/keys';
 import { jimengCaps } from './jimengModelCaps';
 
 export type VideoMode = 'firstlast' | 'omni';
@@ -430,10 +431,12 @@ function viduCaps(id: string): VideoControlCaps | null {
 
 export function videoControlCaps(
   modelId?: string | null, protocol?: string | null,
-  cliEdition?: 'cn' | 'intl' | null,
+  cliEdition?: 'cn' | 'intl' | null, declared?: Pick<KeyModel, 'max_n' | 'max_refs'>,
 ): VideoControlCaps {
   const id = (modelId ?? '').toLowerCase();
   const p = protocol ?? '';
+  if (p === 'web_account') return { ...STANDARD_CAPS, known: true, modes: ['omni'],
+    resolutions: [], ratios: [], durations: [], maxFrames: 0, maxRefImages: declared?.max_refs ?? 0, maxCount: declared?.max_n ?? 1 };
   if (p === 'pippit_cli') return { ...STANDARD_CAPS, known: true, modes: ['omni', 'firstlast'],
     resolutions: [], ratios: [], durations: [], supportsAudio: false, maxFrames: 2,
     supportsReferenceVideo: true, supportsReferenceAudio: true };

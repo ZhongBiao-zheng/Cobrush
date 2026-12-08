@@ -56,6 +56,7 @@ export function studioEstimateLabel(input: {
   const { key, modelId, imageCaps, videoCaps } = input;
   if (!key || !modelId) return null;
   const configured = key.models.find(item => item.id === modelId);
+  if (key.provider === 'web_account') return configured?.price_label || '网页额度';
   if (configured && routeChannel(key, configured)?.model.protocol?.startsWith('modelscope-')) return '免费额度';
   if (isRunningHubMedia(key.models.find(model => model.id === modelId)?.protocol)) return runningHubBilling;
   if (input.kind === 'audio') {

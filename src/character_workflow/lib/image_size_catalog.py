@@ -34,7 +34,9 @@ def dashscope_image_spec(model: str) -> dict:
     return _CATALOG["dashscope"].get(model, {})
 
 
-def image_count_limit(model_id: str, protocol: str | None) -> int:
+def image_count_limit(model_id: str, protocol: str | None, web_max_n: int | None = None) -> int:
+    if protocol == "web_account":
+        return web_max_n or 1
     return dashscope_image_spec(model_id).get("count", 4) if protocol == "dashscope-image" else 4
 
 

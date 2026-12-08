@@ -2564,7 +2564,7 @@ export function CanvasGenerationComposer({
   // 首尾帧连接。selectedModel 取自 context.keys 里的元素，引用本身是稳的。
   const rawVideoCaps = useMemo(
     () => draft.mode === 'video' && selectedModel
-      ? canvasVideoEditCaps(channelModelId, channelProtocol, cliEdition)
+      ? canvasVideoEditCaps(channelModelId, channelProtocol, cliEdition, selectedModel ?? undefined)
       : null,
     [draft.mode, channelModelId, channelProtocol, selectedModel, cliEdition],
   );

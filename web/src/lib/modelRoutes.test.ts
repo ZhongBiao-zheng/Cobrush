@@ -121,3 +121,10 @@ it('retains workflow declarations through gateway and automatic channel expansio
     expect(resolveChannel(available, provider, model.id).key?.models[0].workflow_inputs).toEqual([]);
   }
 });
+
+it('网页图片控件与站点登记的候选和参考图上限一致', () => {
+  const web = key('测试站点', 'web_account', null, ['web-fake-image']);
+  expect(selectionImageCaps(web, 'web-fake-image')).toMatchObject({ minCount: 1, maxCount: 1, maxRefImages: 0 });
+  Object.assign(web.models[0], { max_n: 3, max_refs: 2 });
+  expect(selectionImageCaps(web, 'web-fake-image')).toMatchObject({ maxCount: 3, maxRefImages: 2, sizeKind: 'none' });
+});

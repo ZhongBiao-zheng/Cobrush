@@ -1,0 +1,78 @@
+{
+  "site": "fake",
+  "name": "测试站点",
+  "home_url": "http://127.0.0.1:0/",
+  "hosts": [
+    "127.0.0.1"
+  ],
+  "verified": false,
+  "capabilities": [
+    "text",
+    "image"
+  ],
+  "models": [
+    {
+      "id": "web-fake-chat",
+      "name": "测试站点 对话",
+      "modality": "text",
+      "input_modalities": [
+        "text"
+      ]
+    },
+    {
+      "id": "web-fake-image",
+      "name": "测试站点 出图",
+      "modality": "image",
+      "input_modalities": [
+        "text"
+      ]
+    }
+  ],
+  "locators": {
+    "prompt": [
+      {
+        "role": "textbox",
+        "name": "输入"
+      },
+      {
+        "placeholder": "输入"
+      }
+    ],
+    "send": [
+      {
+        "role": "button",
+        "name": "发送"
+      }
+    ],
+    "image": [
+      {
+        "role": "button",
+        "name": "出图"
+      }
+    ],
+    "upload": [
+      {
+        "css": "input[type=file]"
+      }
+    ]
+  },
+  "network": {
+    "text_stream": "/api/chat",
+    "image_result": "/api/image"
+  },
+  "login_markers": [
+    {
+      "url_part": "/login"
+    }
+  ],
+  "captcha_markers": [
+    {
+      "url_part": "/captcha"
+    }
+  ],
+  "risk_markers": [
+    {
+      "text": "操作过于频繁"
+    }
+  ]
+}

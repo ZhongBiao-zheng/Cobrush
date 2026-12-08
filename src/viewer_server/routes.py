@@ -1073,6 +1073,7 @@ def onboarding_key_probe(payload: _KeyProbePayload) -> dict:
 
 
 class _KeyCreatePayload(BaseModel):
+    web_site: str | None = None
     cli_edition: Literal["cn", "intl"] | None = None
     enabled: bool = True
     alias: str
@@ -1105,6 +1106,7 @@ class _KeyCreatePayload(BaseModel):
 
 
 class _KeyPatchPayload(BaseModel):
+    web_site: str | None = None
     cli_edition: Literal["cn", "intl"] | None = None
     enabled: bool | None = None
     base_url: str | None = None
@@ -1332,6 +1334,18 @@ def _provider_config_io(*, read_only: bool = False):
 def create_key(payload: _KeyCreatePayload) -> dict:
     from datetime import datetime, timezone
     _reject_3d_models(payload.models)
+    if payload.provider == "web_account":
+        from character_workflow.lib.web_bridge.sites import get_site
+        if payload.model_fields_set - {"provider", "web_site", "alias", "enabled"}:
+            raise HTTPException(422, "网页账号仅接受站点与显示名")
+        try:
+            site = get_site(payload.web_site)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+        payload.models = [keys.ModelSpec(**m.model_dump(), protocol="web_account") for m in site.models]
+        payload.modalities = ["llm" if m == "text" else m for m in site.capabilities]
+    elif payload.web_site is not None:
+        raise HTTPException(422, "只有网页账号可指定站点")
     if payload.provider == "agy_cli":
         from character_workflow.lib import agy_cli
         if any((payload.access_key, payload.secret_key, payload.base_url, payload.auth_source, payload.billing_group)):
@@ -1353,7 +1367,7 @@ def create_key(payload: _KeyCreatePayload) -> dict:
     elif payload.auth_source == "dreamina-cli":
         raise HTTPException(422, "只有即梦 CLI 可使用即梦登录")
     local_custom = payload.provider == "custom" and keys.is_local_network_url(payload.base_url)
-    if (not local_custom and payload.provider not in {"chatgpt", "comfyui", "jimeng_cli", "pippit_cli", "agy_cli"}
+    if (not local_custom and payload.provider not in {"chatgpt", "comfyui", "jimeng_cli", "pippit_cli", "agy_cli", "web_account"}
             and not payload.access_key.strip()):
         raise HTTPException(422, "供应商密钥不能为空")
     if payload.provider == "comfyui" and payload.models:
@@ -1368,7 +1382,7 @@ def create_key(payload: _KeyCreatePayload) -> dict:
             base_url=payload.base_url,
             billing_group=payload.billing_group,
             access_key=payload.access_key, secret_key=payload.secret_key,
-            auth_source=payload.auth_source, cli_edition=payload.cli_edition,
+            auth_source=payload.auth_source, cli_edition=payload.cli_edition, web_site=payload.web_site,
             capabilities=payload.capabilities, models=payload.models,
             homepage_url=payload.homepage_url,
             docs_url=payload.docs_url,
@@ -1434,6 +1448,10 @@ def patch_key_endpoint(alias: str, payload: _KeyPatchPayload) -> dict:
     patch_data = {k: v for k, v in payload.model_dump().items() if v is not None}
     with _provider_config_io():
         stored = keys.find_by_alias(alias)
+    if "web_site" in payload.model_fields_set:
+        raise HTTPException(422, "站点在添加网页账号时确定")
+    if stored and stored.provider == "web_account" and payload.model_fields_set - {"enabled", "display_name"}:
+        raise HTTPException(422, "网页账号仅支持修改名称和启用状态")
     if "cli_edition" in payload.model_fields_set:
         raise HTTPException(422, "CLI 版本在添加供应商时确定")
     if stored and stored.provider == "jimeng_cli" and payload.model_fields_set.intersection(
@@ -1489,9 +1507,65 @@ def delete_key_endpoint(alias: str) -> None:
     from character_workflow.lib import gateway_keys
 
     with _provider_config_io():
-        keys.delete_key(alias)
+        key = keys.find_by_alias(alias)
+        if key and key.provider == "web_account":
+            from character_workflow.lib.web_bridge import accounts, sites
+            accounts.remove(sites.get_site(key.web_site))
+        else:
+            keys.delete_key(alias)
     gateway_keys.drop_alias_from_scopes(alias)  # 网关密钥范围里去掉它（第 7 批）
     return None
+
+
+class _BrowserPath(BaseModel):
+    model_config = {"extra": "forbid"}
+    path: str | None
+
+
+@router.get("/web-accounts")
+def list_web_accounts():
+    from character_workflow.lib.web_bridge.accounts import catalog_status
+    return catalog_status()
+
+
+@router.put("/web-accounts/browser")
+def set_web_browser(payload: _BrowserPath):
+    from character_workflow.lib.web_bridge import profiles
+    try:
+        profiles.set_browser(payload.path)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+    return list_web_accounts()
+
+
+def _web_action(site, action):
+    from character_workflow.lib.web_bridge import sites
+    from character_workflow.lib.web_bridge.errors import WebBridgeError, friendly
+    try:
+        return action(sites.get_site(site))
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+    except WebBridgeError as error:
+        raise HTTPException(409, friendly(error)) from None
+
+
+@router.post("/web-accounts/{site}/window")
+def web_account_window(site: str):
+    from character_workflow.lib.web_bridge.accounts import window
+    _web_action(site, window)
+    return {"ok": True}
+
+
+@router.post("/web-accounts/{site}/check")
+def web_account_check(site: str):
+    from character_workflow.lib.web_bridge.accounts import check
+    return {"items": _web_action(site, check)}
+
+
+@router.delete("/web-accounts/{site}", status_code=204)
+def delete_web_account(site: str):
+    from character_workflow.lib.web_bridge.accounts import remove
+    _web_action(site, remove)
 
 
 class JimengKeyUpdate(BaseModel):
@@ -2692,6 +2766,8 @@ def _prepare_user_job(
     params.provider_task_protocol = None
     params.runninghub_money = None
     params.runninghub_coins = None
+    params.web_sent = None
+    params.web_site = None
     params.web_thread_link = None
     params.provider_task_ids = None
     params.video_submission_attempts = None
@@ -2736,6 +2812,16 @@ def _prepare_user_job(
             raise HTTPException(status_code=422, detail=str(error)) from None
         model_id = model_spec.id
     alias = key_row.alias
+    if key_row.provider == "web_account":
+        if studio_agent_session_id or body.studio_agent_session_id:
+            raise HTTPException(422, "网页账号只支持在本机手动生成")
+        params.web_site = key_row.web_site
+        model = next((m for m in key_row.active_models if m.id == model_id and m.modality == body.kind.value), None)
+        if not model:
+            raise HTTPException(422, "网页账号没有这个模型")
+        if (not (model.min_refs or 0) <= len(params.reference_images or []) <= (model.max_refs or 0)
+                or params.reference_videos or params.reference_audios):
+            raise HTTPException(422, "参考素材与网页模型的输入要求不符")
     if body.kind == JobKind.AUDIO:
         from character_workflow.lib.audio_caps import audio_caps, audio_submission_params
 
@@ -2796,7 +2882,7 @@ def _prepare_user_job(
             raise HTTPException(status_code=422, detail=str(error)) from error
         image_count = params.n if params.n is not None else 1
         from character_workflow.lib.image_size_catalog import image_count_limit
-        maximum = image_count_limit(model_id, model_spec.protocol if model_spec else None)
+        maximum = image_count_limit(model_id, model_spec.protocol if model_spec else None, model_spec.max_n if model_spec else None)
         if image_count < 1 or image_count > maximum:
             raise HTTPException(status_code=422, detail=f"params.n must be between 1 and {maximum}")
         params.n = image_count

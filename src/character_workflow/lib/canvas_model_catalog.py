@@ -26,7 +26,7 @@ def model_configuration(alias: str, model_id: str, kind: str):
         raise CanvasToolError("MODEL_UNAVAILABLE", "供应商已停用", 422)
     model = next((m for m in key.active_models if m.id == model_id), None) if key else None
     local_custom = key and key.provider == "custom" and keys.is_local_network_url(key.base_url)
-    if key is None or model is None or (not key.access_key and key.provider not in {"jimeng_cli", "pippit_cli"} and not local_custom):
+    if key is None or model is None or (not key.access_key and key.provider not in {"jimeng_cli", "pippit_cli", "web_account"} and not local_custom):
         raise CanvasToolError("MODEL_UNAVAILABLE", "模型没有在本机配置，请先在设置中配置", 422)
     modalities = key.modalities or (["image"] if key.capabilities else [])
     if (model.modality is not None and model.modality != kind) or (
@@ -54,7 +54,7 @@ def model_configuration(alias: str, model_id: str, kind: str):
 def model_rows(kind: str, *, external: bool = False) -> list[dict]:
     rows = []
     for key in keys.read_keys_db().keys:
-        if external and key.provider == "jimeng_cli":
+        if external and key.provider in {"jimeng_cli", "web_account"}:
             continue
         for model in key.active_models:
             try:
@@ -164,6 +164,10 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
                 limits.update(image=6)
                 duration = {"min": 3, "max": 15}
                 ratios, resolutions = ["16:9", "9:16"], ["360p", "720p", "1080p", "4k"]
+            if key.provider == "web_account":
+                limits = {"image": model.max_refs or 0, "video": 0, "audio": 0}
+                count = {"min": 1, "max": model.max_n or 1}
+                quality = complexity = ratios = resolutions = duration = price = None
             if key.provider == "jimeng_cli":
                 from .jimeng_model_caps import caps_for
                 caps = caps_for(key.alias, model.id, kind)

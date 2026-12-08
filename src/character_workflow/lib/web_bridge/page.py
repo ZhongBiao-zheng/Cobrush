@@ -356,3 +356,4 @@ class PageSession:
         pause(1, self.cancel)
         self._send("Target.activateTarget", {"targetId": self.target_id}, browser=True)
         self._send("Page.bringToFront")
+        self.eval('if (!document.title.startsWith("Cobrush 连接")) document.title = "Cobrush 连接 · " + document.title')

@@ -563,7 +563,7 @@ function StudioFull() {
   const reEditSequence = useRef(0);
   const channel = resolveChannel(keys, providers.find((k) => k.alias === providerAlias), model);
   const selectedModelObj = channel.key?.models.find((m) => m.id === channel.modelId);
-  const videoCaps = videoControlCaps(channel.modelId, selectedModelObj?.protocol, channel.key?.cli_edition);
+  const videoCaps = videoControlCaps(channel.modelId, selectedModelObj?.protocol, channel.key?.cli_edition, selectedModelObj);
   const audioCaps = kind === 'audio' && channel.key
     ? audioCapsOf(channel.modelId, channel.key.provider, selectedModelObj?.protocol)
     : null;
@@ -610,7 +610,7 @@ function StudioFull() {
     if (kind !== 'video' || !model) return;
     const selected = resolveChannel(keys, providers.find((k) => k.alias === providerAlias), model);
     const selModel = selected.key?.models.find((m) => m.id === selected.modelId);
-    const caps = videoControlCaps(selected.modelId, selModel?.protocol, selected.key?.cli_edition);
+    const caps = videoControlCaps(selected.modelId, selModel?.protocol, selected.key?.cli_edition, selModel);
     if (!caps.modes.includes(videoMode)) setVideoMode(caps.modes[0]);
     if (caps.ratios.length > 0 && !caps.ratios.includes(videoRatio)) setVideoRatio(caps.ratios[0]);
     if (caps.durations.length > 0 && !caps.durations.includes(duration)) setDuration(nearestDuration(caps.durations, duration));
@@ -1250,7 +1250,7 @@ function StudioFull() {
     const effectiveProvider = channel.key?.provider ?? overrideConfig?.provider;
     const selectedModel = selectedKey?.models.find((item) => item.id === effectiveModel);
     // 协议由后端按模型 id/供应商自动判定（read_keys_db 回填）；前端只在已知时用它精化 caps。
-    const effectiveCaps = videoControlCaps(channel.modelId, selectedModel?.protocol, channel.key?.cli_edition);
+    const effectiveCaps = videoControlCaps(channel.modelId, selectedModel?.protocol, channel.key?.cli_edition, selectedModel);
     const bothFrames = overrideConfig ? overrideConfig.frameMode === 'firstlast'
       : videoMode === 'firstlast' && !!videoFrames.first && !!videoFrames.last;
     const frameError = videoFrameDurationError(selectedModel?.protocol, bothFrames, overrideConfig?.duration ?? duration);

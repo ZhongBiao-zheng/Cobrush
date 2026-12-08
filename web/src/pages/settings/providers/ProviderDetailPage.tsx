@@ -209,7 +209,7 @@ export function ProviderDetailPage({ alias }: { alias: string }) {
             <Button variant="ghost" size="icon" aria-label="更多操作" className="size-8"><MoreIcon size="sm" /></Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem disabled={checking} onSelect={() => { void retest(); }}>重新检测</DropdownMenuItem>
+            {key.provider !== 'web_account' && <DropdownMenuItem disabled={checking} onSelect={() => { void retest(); }}>重新检测</DropdownMenuItem>}
             {homepage && <DropdownMenuItem onSelect={() => window.open(homepage, '_blank', 'noopener,noreferrer')}>官网</DropdownMenuItem>}
             <DropdownMenuSeparator />
             <DropdownMenuItem destructive onSelect={() => setDeleting(key)}>删除</DropdownMenuItem>
@@ -220,7 +220,7 @@ export function ProviderDetailPage({ alias }: { alias: string }) {
 
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
-    <ConnectionCard provider={key} status={status} checking={checking} onRetest={() => { void retest(); }}
+    <ConnectionCard provider={key} onDelete={() => setDeleting(key)} status={status} checking={checking} onRetest={() => { void retest(); }}
       onSaved={() => { void load(); refreshBalance(); }} onHealth={setHealth} onPreview={(preview: ModelsPreview) => { rememberPreview(alias, preview); setPreviewTick(tick => tick + 1); }} />
 
     <ProviderModels provider={key} focusModel={focusModel} previewTick={previewTick} onModelsChange={models => replaceKey({ models })} />

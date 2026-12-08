@@ -1,4 +1,5 @@
 import { useEffect, useState, type ClipboardEvent as ReactClipboardEvent } from 'react';
+import { WebAccountCard } from './WebAccounts';
 import { checkGateway } from '@/api/gateway';
 import { getChatGPTSubscription, refreshChatGPTModels, patchKey, reportKeyHealth, revealKey, type ChatGPTSubscriptionStatus, type KeyCreatePayload, type KeyView, type ModelsPreview, type ProviderHealth } from '@/api/keys';
 import { AgyStatus } from '@/components/keys/AgyStatus';
@@ -48,6 +49,7 @@ interface Props {
   status: ProviderStatus;
   checking: boolean;
   onRetest: () => void;
+  onDelete?: () => void;
   /** 保存成功：调用方重新读取 KEY。 */
   onSaved: () => void;
   /** 保存后自动测试连接的结果（已上报健康记录）。 */
@@ -80,6 +82,7 @@ export function ConnectionCard(props: Props) {
     {editable && !open && <Button variant="ghost" size="sm" type="button" onClick={() => setOpen(true)}>编辑</Button>}
   </div>;
 
+  if (key.provider === 'web_account' && key.web_site && props.onDelete) return <WebAccountCard key={key.web_site} site={key.web_site} onDelete={props.onDelete} />;
   if (key.provider === 'agy_cli') return <section aria-label="连接" className="rounded-lg border border-border bg-card p-4">
     <AgyStatus key={key.alias} alias={key.alias} />
   </section>;

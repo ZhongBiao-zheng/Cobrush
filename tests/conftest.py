@@ -101,3 +101,9 @@ def _gateway_cancel_outbox_stopped(isolated_data_root):
     if thread is not None:
         thread.join(10)
         assert not thread.is_alive(), "停止补发线程 10 秒内没有退出"
+
+
+@pytest.fixture(autouse=True)
+def isolated_web_profiles(tmp_path, monkeypatch):
+    from character_workflow.lib.web_bridge import profiles
+    monkeypatch.setattr(profiles, "profiles_root", lambda: tmp_path / "os-app-data" / "web-profiles")

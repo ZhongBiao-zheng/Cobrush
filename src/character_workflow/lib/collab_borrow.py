@@ -57,7 +57,7 @@ def _safe_label(value: str, key: KeySpec) -> bool:
 
 
 def eligible(key: KeySpec, model: ModelSpec) -> bool:
-    return (key.enabled and _direct_preset(key) is not None and _safe_label(model.id, key)
+    return (key.enabled and key.provider != "web_account" and _direct_preset(key) is not None and _safe_label(model.id, key)
             and bool(_MODEL_ID.fullmatch(model.id)) and ".." not in model.id.split("/")
             and model.protocol not in {"comfyui", "atelier_gateway"}
             and (model.protocol is None or (_safe_label(model.protocol, key)

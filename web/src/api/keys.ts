@@ -6,6 +6,7 @@ export type ModelModality = 'text' | 'image' | 'video' | 'audio';
 export type ModelInputModality = 'text' | 'image' | 'video' | 'audio';
 
 export interface KeyView {
+  web_site?: string | null;
   alias: string;
   enabled?: boolean;
   is_default?: boolean;
@@ -58,6 +59,10 @@ export interface KeyCreatePayload {
 }
 
 export interface KeyModel {
+  max_n?: number;
+  min_refs?: number;
+  max_refs?: number;
+  price_label?: string;
   reasoning_levels?: string[];
   workflow_inputs?: WorkflowInput[] | null;
   name: string;

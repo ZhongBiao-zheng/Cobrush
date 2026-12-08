@@ -105,7 +105,7 @@ class ModelScope:
         if kind not in self.kinds():
             return []
         from character_workflow.lib.canvas_model_catalog import model_rows
-        rows = model_rows(kind)
+        rows = [row for row in model_rows(kind) if row.get("provider") != "web_account"]
         if self.preferred is None:
             return rows
         return [row for row in rows if (row["alias"], row["model"]) in self.preferred]

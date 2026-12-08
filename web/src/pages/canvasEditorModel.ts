@@ -1331,7 +1331,7 @@ function isTuziBaseUrl(baseUrl: string | null | undefined) {
 
 function canvasImageModelIsRoutable(key: KeyView, model: KeyView['models'][number]) {
   if (key.provider === 'comfyui') return model.workflow_inputs != null;
-  if (key.provider === 'jimeng_cli' || key.provider === 'pippit_cli') return model.protocol === key.provider;
+  if (key.provider === 'jimeng_cli' || key.provider === 'pippit_cli' || key.provider === 'web_account') return model.protocol === key.provider;
   if (key.provider === 'chatgpt') return model.id === 'gpt-image-2';
   if (key.provider === 'evolink') return isEvolinkMidjourney(model.id, key.provider)
     && (!model.protocol || model.protocol === 'evolink');
@@ -1345,7 +1345,7 @@ function canvasImageModelIsRoutable(key: KeyView, model: KeyView['models'][numbe
 }
 
 function canvasVideoModelIsRoutable(key: KeyView, model: KeyView['models'][number]) {
-  if (key.provider === 'jimeng_cli' || key.provider === 'pippit_cli') return model.protocol === key.provider;
+  if (key.provider === 'jimeng_cli' || key.provider === 'pippit_cli' || key.provider === 'web_account') return model.protocol === key.provider;
   const protocol = model.protocol ?? (() => {
     const id = model.id.toLowerCase();
     if (key.provider === 'seedance') return 'seedance';
@@ -1767,9 +1767,9 @@ export function normalizeCanvasAudioParams(
 export function canvasVideoEditCaps(
   model: string,
   protocol: string | null | undefined,
-  cliEdition?: KeyView["cli_edition"],
+  cliEdition?: KeyView["cli_edition"], declared?: KeyView["models"][number],
 ): VideoControlCaps {
-  return videoControlCaps(model, protocol, cliEdition);
+  return videoControlCaps(model, protocol, cliEdition, declared);
 }
 
 /** 视频生成配置当前是不是首尾帧模式，及最多几个帧槽位。判据与生成面板（CanvasGenerationComposer）一致：
@@ -1787,7 +1787,7 @@ export function canvasVideoFrameSlotMode(
     return { usesFrameSlots: slots, maxFrames: slots ? 2 : 0 };
   }
   const channel = routeChannel(key, model);
-  const caps = canvasVideoEditCaps(channel.model.id, channel.model.protocol);
+  const caps = canvasVideoEditCaps(channel.model.id, channel.model.protocol, channel.key.cli_edition, channel.model);
   const modes = editingExistingVideo ? caps.modes.filter(mode => mode === 'omni') : caps.modes;
   const omni = modes.includes('omni') && (editingExistingVideo || draft.params.frame_mode === 'auto');
   const usesFrameSlots = !omni && (modes[0] ?? 'firstlast') === 'firstlast';

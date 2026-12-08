@@ -52,8 +52,8 @@ def text_callable(provider: str, protocol: str | None) -> bool:
     """文本模型能不能调用的唯一判据（前端读 `text_unsupported`，不另抄一份）。
 
     协议未标注时只认已知会讲 OpenAI 格式的供应商；明确标注了已实现协议的，任何供应商都可以。"""
-    if provider == "agy_cli":
-        return protocol == "agy_cli"
+    if provider in {"agy_cli", "web_account"}:
+        return protocol == provider
     return protocol in llm_protocols.TEXT_PROTOCOLS and (
         protocol is not None or provider in _UNDECLARED_PROVIDERS)
 
