@@ -5,6 +5,7 @@ requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.115",
   "uvicorn[standard]>=0.32",
+  "websockets>=16.0",
   "watchdog>=5.0",
   "pydantic>=2.11",
   "python-multipart>=0.0.9",
