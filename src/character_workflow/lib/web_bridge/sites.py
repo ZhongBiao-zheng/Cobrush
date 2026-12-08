@@ -34,13 +34,16 @@ class Rule(BaseModel):
 
 class Marker(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    locator: str | None = None
+    unless_locator: str | None = None
+    detail: str | None = None
     url_part: str | None = None
     css: str | None = None
     text: str | None = None
 
     @model_validator(mode="after")
     def one_marker(self):
-        if sum(bool(value) for value in (self.url_part, self.css, self.text)) != 1:
+        if sum(bool(value) for value in (self.url_part, self.css, self.text, self.locator)) != 1:
             raise ValueError("网页状态规则需要一个匹配条件")
         return self
 
@@ -121,10 +124,13 @@ def guard_for(site):
         for code, markers in (("web_captcha", site.captcha_markers), ("web_risk", site.risk_markers),
                               ("web_login_required", site.login_markers)):
             for marker in markers:
-                if ((marker.url_part and any(marker.url_part in u for u in urls))
+                if marker.unless_locator and page.exists(site.rule(marker.unless_locator)):
+                    continue
+                if ((marker.locator and page.exists(site.rule(marker.locator)))
+                        or (marker.url_part and any(marker.url_part in u for u in urls))
                         or (marker.css and page.exists([{"css": marker.css}]))
                         or (marker.text and page.eval("document.body?.innerText.includes(" + json.dumps(marker.text) + ")"))):
-                    raise WebBridgeError(code, "check")
+                    raise WebBridgeError(code, marker.detail or "check")
         if not urls or not site.matches(urls[0]):
             raise WebBridgeError("web_login_required", "站点地址")
     return guard

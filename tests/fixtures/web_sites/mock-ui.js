@@ -1,0 +1,43 @@
+const byId = id => document.getElementById(id);
+const main = document.querySelector('main');
+const input = byId('prompt');
+let mode = 'text';
+const fresh = byId('fresh');
+if (fresh) fresh.onclick = event => {
+  event.preventDefault();
+  mode = 'text'; byId('results').replaceChildren();
+  if (byId('thumb')) byId('thumb').replaceChildren();
+  if (byId('upload')) byId('upload').value = '';
+};
+if (byId('tools')) byId('tools').onclick = () => byId('imageMode').hidden = false;
+byId('imageMode').onclick = () => { mode = 'image'; };
+const send = byId('send');
+input.oninput = () => {
+  const empty = !(input.value || input.textContent);
+  if (input.isContentEditable) send.hidden = empty;
+  else send.disabled = empty;
+};
+input.oninput();
+send.onclick = async () => {
+  byId('halt').hidden = false;
+  const article = document.createElement('article');
+  article.setAttribute('aria-label','助手回复'); byId('results').append(article);
+  const choose = document.createElement('button');
+  choose.textContent = '选择第一个回复';
+  const selected = new Promise(resolve => choose.onclick = () => {choose.remove(); resolve();});
+  if (main.dataset.compare === 'true') {
+    article.append(choose); await selected;
+  }
+  await (await fetch(main.dataset.stream)).text();
+  if (mode === 'text') article.textContent = '本机回复';
+  else {
+    const preview = new Image(); preview.src = '/placeholder.png'; article.append(preview);
+    byId('halt').hidden = true;
+    await new Promise(resolve => setTimeout(resolve, 1050));
+    preview.remove();
+    for (let i=0; i<Number(main.dataset.count); i++) {
+      const img = new Image(); img.src = '/final-'+i+'.png'; article.append(img);
+    }
+  }
+  byId('halt').hidden = true;
+};

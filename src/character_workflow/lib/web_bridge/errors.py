@@ -20,6 +20,8 @@ SENT_CANCELED = "已取消，网站可能已经开始生成"
 
 
 def friendly(error):
+    if error.code == "web_login_required" and error.step == "google_login_refused":
+        return "需要登录：Google 拒绝了此浏览器登录"
     if error.code in {LOCATOR, INPUT_MISMATCH}:
         return f"页面结构变了（{error.step or '定位'}），请在设置里运行自检"
     return {

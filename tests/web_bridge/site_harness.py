@@ -37,8 +37,10 @@ def local_site(monkeypatch, name):
                     sleep(.06)
                 return
             mime, body = "text/html; charset=utf-8", html
+            if path == "/mock-ui.js":
+                mime, body = "text/javascript", (FIXTURES / "mock-ui.js").read_bytes()
             if path.endswith(".png"):
-                mime, body = "image/png", PNG
+                mime, body = "image/png", PNG + (b"preview" if "placeholder" in path else path.encode())
             self.send_response(200)
             self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(len(body)))

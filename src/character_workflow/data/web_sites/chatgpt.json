@@ -1,0 +1,174 @@
+{
+  "site": "chatgpt",
+  "name": "ChatGPT 网页",
+  "home_url": "https://chatgpt.com/",
+  "hosts": [
+    "chatgpt.com"
+  ],
+  "verified": false,
+  "capabilities": [
+    "text",
+    "image"
+  ],
+  "models": [
+    {
+      "id": "web-chatgpt-chat",
+      "name": "ChatGPT 网页",
+      "modality": "text",
+      "input_modalities": [
+        "text"
+      ],
+      "max_refs": 0
+    },
+    {
+      "id": "web-chatgpt-image",
+      "name": "ChatGPT 网页 出图",
+      "modality": "image",
+      "input_modalities": [
+        "text"
+      ],
+      "max_refs": 0,
+      "max_n": 4
+    }
+  ],
+  "locators": {
+    "assistant_message": [
+      {
+        "role": "article",
+        "names": [
+          "助手回复",
+          "Assistant response"
+        ]
+      },
+      {
+        "css": "[data-message-author-role=\"assistant\"]"
+      }
+    ],
+    "result_image": [
+      {
+        "css": "img:not([aria-hidden=true])"
+      }
+    ],
+    "stop": [
+      {
+        "role": "button",
+        "names": [
+          "停止生成",
+          "Stop generating",
+          "停止"
+        ]
+      }
+    ],
+    "choose_first": [
+      {
+        "role": "button",
+        "names": [
+          "选择第一个回复",
+          "我更喜欢这个回复",
+          "I prefer this response"
+        ]
+      }
+    ],
+    "login": [
+      {
+        "role": "button",
+        "names": [
+          "登录",
+          "Log in"
+        ]
+      }
+    ],
+    "prompt": [
+      {
+        "role": "textbox",
+        "names": [
+          "与 ChatGPT 聊天",
+          "Message ChatGPT"
+        ]
+      },
+      {
+        "css": "#prompt-textarea"
+      }
+    ],
+    "send": [
+      {
+        "role": "button",
+        "names": [
+          "发送消息",
+          "Send message"
+        ]
+      },
+      {
+        "css": "button[data-testid=\"send-button\"]"
+      }
+    ],
+    "new_chat": [
+      {
+        "role": "link",
+        "names": [
+          "新聊天",
+          "New chat"
+        ]
+      },
+      {
+        "css": "a[data-testid=\"create-new-chat-button\"]"
+      }
+    ],
+    "tools": [
+      {
+        "role": "button",
+        "names": [
+          "添加文件等",
+          "Add files and more"
+        ]
+      }
+    ],
+    "image_entry": [
+      {
+        "role": "menuitem",
+        "names": [
+          "创建图像",
+          "Create image"
+        ]
+      },
+      {
+        "role": "link",
+        "names": [
+          "图像",
+          "Images"
+        ]
+      },
+      {
+        "css": "a[href=\"/images\"]"
+      }
+    ]
+  },
+  "optional_checks": [
+    "assistant_message",
+    "result_image",
+    "stop",
+    "choose_first",
+    "login",
+    "send",
+    "new_chat",
+    "tools",
+    "image_entry"
+  ],
+  "login_markers": [
+    {
+      "locator": "login",
+      "unless_locator": "prompt"
+    }
+  ],
+  "captcha_markers": [
+    {
+      "url_part": "challenges.cloudflare.com"
+    },
+    {
+      "url_part": "arkoselabs.com"
+    }
+  ],
+  "network": {
+    "text_stream": "/backend-api/conversation"
+  }
+}
