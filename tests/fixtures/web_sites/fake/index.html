@@ -1,0 +1,28 @@
+<!doctype html><meta charset="utf-8"><title>Cobrush fake site</title>
+<label>输入<textarea placeholder="输入">旧的内容</textarea></label>
+<button id="send" disabled>发送</button><button id="image">出图</button><output id="answer"></output>
+<div id="editor" role="textbox" aria-label="多行" contenteditable="true"></div>
+<div id="host"></div><input id="files" type="file" multiple hidden><button id="choose">上传文件</button>
+<div id="uploaded"></div><iframe title="子页面"></iframe>
+<script>
+const promptEl=document.querySelector('textarea'), send=document.querySelector('#send');
+promptEl.addEventListener('input',()=>{send.disabled=true;setTimeout(()=>send.disabled=false,100)});
+const editor=document.querySelector('#editor');
+editor.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();editor.dataset.sent='1'}};
+const outer=document.querySelector('#host').attachShadow({mode:'open'});
+outer.innerHTML='<div></div>';
+const inner=outer.firstChild.attachShadow({mode:'open'});
+inner.innerHTML='<button>内部按钮</button>';
+inner.firstChild.onclick=()=>document.body.dataset.shadow='yes';
+document.querySelector('#files').onchange=e=>document.querySelector('#uploaded').textContent=[...e.target.files].map(f=>f.name).join(',');
+document.querySelector('#choose').onclick=()=>document.querySelector('#files').click();
+send.onclick=async()=>{
+ const response=await fetch('/api/chat',{method:'POST',body:promptEl.value});
+ document.querySelector('#answer').textContent=await response.text()
+};
+document.querySelector('#image').onclick=async()=>{
+ const data=await (await fetch('/api/image')).json();
+ const img=new Image();img.id='result';img.src=data.url;document.body.append(img)
+};
+document.querySelector('iframe').src='CROSS_URL/child';
+</script>
