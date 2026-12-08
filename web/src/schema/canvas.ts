@@ -634,6 +634,7 @@ export interface CanvasAgentTurnUsage {
   generation_jobs: number;
   jimeng_credits: number;
   unpriced: number;
+  subscription?: boolean;
   source: 'local' | 'lan' | 'mixed';
 }
 
@@ -645,6 +646,7 @@ export interface CanvasAgentSessionUsage {
   cost_cny: number | null;
   /** 没有价格的请求数；经局域网网关的请求由主机结算，本机都算这里。 */
   unpriced: number;
+  subscription?: boolean;
   source: 'local' | 'lan' | 'mixed';
   /** 缓存读取 / 写入 token（已含在 input_tokens 里）。 */
   cached_tokens?: number;

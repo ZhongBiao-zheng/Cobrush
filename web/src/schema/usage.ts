@@ -4,6 +4,7 @@ export type UsageSource = 'all' | 'local' | 'lan';
 export type UsageTaskFilter = 'all' | 'done' | 'failed' | 'unpriced';
 export type UsageTaskFields = Partial<Record<'project' | 'model' | 'alias' | 'kind', string>>;
 export interface UsageTask {
+  subscription?: boolean;
   runninghub_money?: number | null;
   runninghub_coins?: number | null;
   jimeng_credits?: number | null;

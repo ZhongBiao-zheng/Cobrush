@@ -79,7 +79,7 @@ def record_request(*, project_id: str | None, session_id: str, key: Any, alias: 
         **({"cacheable_tokens": cacheable_tokens} if cacheable_tokens is not None else {}),
         "cost_cny": cost,
         "cost_source": "host" if provider == GATEWAY_PROVIDER
-        else "price_table" if cost is not None else None,
+        else "subscription" if provider == "chatgpt" else "price_table" if cost is not None else None,
     }
     path = usage_file(moment.strftime("%Y-%m"))
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -396,6 +396,7 @@ def _totals(found: list[dict]) -> dict:
     sources = {row.get("source") for row in found}
     measured = [row for row in rows if _cache_reported(row) and "cacheable_tokens" in row]
     return {
+        **({"subscription": True} if rows and all(r.get("cost_source") == "subscription" for r in rows) else {}),
         "requests": len(rows),
         "cached_tokens": sum(_number(row.get("cached_tokens")) for row in rows),
         "cache_write_tokens": sum(_number(row.get("cache_write_tokens")) for row in rows),
@@ -442,6 +443,7 @@ def usage_records(rows: list[dict], session_titles: dict[tuple[str | None, str],
             "cost_cny": cost, "at": max(item["time"] for item in items), "alias": alias,
             "status": "done", "duration_s": None, "project_label": label, "member_label": None,
             "kind": "text", "model": model or "", "label": label,
+            **({"subscription": True} if all(i.get("cost_source") == "subscription" for i in items) else {}),
             "project": "studio" if studio else f"canvas:{project_id}",
             "source": "lan" if items[0].get("source") == "lan" else "local",
             "failed": False, "prompt": f"Agent 对话：{title}"[:120], "thumb_url": None,
