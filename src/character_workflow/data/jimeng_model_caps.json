@@ -297,6 +297,30 @@
     }
   },
   "video": {
+    "HappyWan": {
+      "resolutions": [
+        "480P",
+        "720P",
+        "1080P"
+      ],
+      "ratios": [
+        "21:9",
+        "16:9",
+        "4:3",
+        "1:1",
+        "3:4",
+        "9:16"
+      ],
+      "min_duration": 4,
+      "max_duration": 45,
+      "max_frames": 2,
+      "multimodal": true,
+      "vip_resolutions": [
+        "480P",
+        "720P",
+        "1080P"
+      ]
+    },
     "即梦 Seedance 2.5": {
       "resolutions": [
         "480p",
