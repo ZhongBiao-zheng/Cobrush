@@ -557,7 +557,7 @@ Agent 每次调对话模型都在 `.runtime/agent-usage/YYYY-MM.jsonl` 追加一
 Agent 对话请求的缓存（`llm_protocols/agent_cache.py`，能力按供应商 × 地址 × 模型 × 协议登记）：Anthropic 原生协议在 system 与最后一条消息各放一个 `cache_control: {type: ephemeral}` 断点；OpenRouter 上的 Claude / Gemini（Chat 协议）在 system 与末条消息内容块上放 `cache_control`，连同已有断点不超过 4 个；OpenAI 官方与 OpenRouter 的 `openai/*` 发 `prompt_cache_key = 会话 ID`；TokenDance 的 `seed-*`（Chat 协议）也发这个字段：上游只有隐式缓存，2026-12-01 按一段真实对话的 18 步逐步追加重放（共 13 万输入 token），不带时命中 24%，带上后 75%；方舟的显式缓存在 Responses 接口上，TokenDance 没有给 `seed-*` 开这个协议；其他聚合商不发。上游以 400/422 明确指向本次插入的字段拒绝时，去掉标记重发一次（与直连退避共用发送次数），并在本进程内对该供应商 × 地址 × 模型停发。局域网网关按主机侧 KEY 的能力在转发时加标记，成员端不加。回放：用户附图与工具附图在同一用户轮次内只追加，首次投递的图片字节或缺图决定本轮固定；附图按张数与编码后字节限额，超额的写成可 `read_media` 读回的引用；进入下一轮时上一轮的工具附图换成引用。
 上下文预算（`agent_context_budget.py`）：每次请求前按确定性口径估算输入 token（紧凑 JSON 的 UTF-8 字节 ÷3，图片按 宽×高÷750），预算窗口统一 128k。超过约 60% 时在下一个用户轮次开始做一次可还原压缩（更早轮次的工具输出与附图换成可读回的引用），仍超约 80% 时把最早若干轮合成一条程序生成的事实摘要；压缩进度存会话旁的 context-budget 文件，之后的请求按同一形状重放。当前轮与上一轮完整保留，已加载 Skill 正文常驻（每个 ≤5k、合计 ≤25k token）。压缩后仍放不下时本轮不发请求，会话记失败，结论「对话太长，开一个新对话继续」。
 `GET / PUT /api/canvas/agent/settings`（仅本机页面）读写 `{ confirm_above_cny }`（0–10000，默认 10，存 `.config/canvas-agent.json`）：
-Agent 本次生成估价加上本轮已提交的估价超过它时，Auto 下也停在待确认；估价与界面模型菜单同源，未计价不拦。
+Agent 本次生成估价加上本轮已提交的估价超过它时，Auto 下也停在待确认；估价与界面模型菜单同源。单项未计价或批次含未计价项时，Auto 也先请用户确认。
 `run_generation` 待确认摘要第二行为「模型 · 预计 X¥」或「模型 · 未计价」，超过时第三行写「超过确认金额 X¥」。
 `run_generations`（批量，1–20 项、每项 1–4 张）在 Auto 下按本轮累计估价判断，未计价的项不计入合计、也不单独拦；
 待确认摘要首行「批量生成 N 项，共 M 张」，每项一行「序号. 节点标题 · 模型 · 张数 · 预计 X¥ / 未计价」，
