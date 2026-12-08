@@ -4,6 +4,7 @@ import { checkWebAccount, createWebAccount, listWebAccounts, openWindow, saveBro
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { errorText } from '@/lib/errorText';
 import type { ProviderPreset } from '../providerPresets';
@@ -40,10 +41,10 @@ export function WebAccountsGroup({ onSelect, keyword, capabilities, settings }: 
   return <section aria-label="网页账号目录" className="space-y-3 py-2">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="text-sm font-medium">网页账号</h3>
-      {settings && <label className="flex items-center gap-2 text-xs text-muted-foreground">显示未核对的网站
+      {settings && <Label className="flex items-center gap-2 text-xs text-muted-foreground">显示未核对的网站
         <Switch size="sm" disabled={busy || !catalog} checked={catalog?.show_unverified ?? false}
           onCheckedChange={value => { void act(() => showUnverified(value)); }} />
-      </label>}
+      </Label>}
     </div>
     {rows.map(s => <Button key={s.site} variant="outline" disabled={Boolean(s.alias)} onClick={() =>
       onSelect({ id: 'web-' + s.site, value: 'web_account', webSite: s.site, kind: 'web', label: s.name,
