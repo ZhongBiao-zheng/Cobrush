@@ -53,6 +53,7 @@ Provider = Literal[
     "chatgpt",
     "jimeng_cli",
     "pippit_cli",
+    "agy_cli",
     "openai",
     "midjourney",
     "nano_banana",
@@ -376,6 +377,7 @@ def read_keys_db() -> KeysDB:
 
 # ADR-0050: providers unknown to older releases must stay out of keys.json.
 SIDE_RECORDS = {
+    ("agy_cli", None): "agy-cli-provider.json",
     ("pippit_cli", None): "pippit-cli-provider.json",
     ("jimeng_cli", None): "jimeng-cli-provider.json",
     ("jimeng_cli", "intl"): "dreamina-intl-cli-provider.json",

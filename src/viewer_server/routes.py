@@ -1332,6 +1332,13 @@ def _provider_config_io(*, read_only: bool = False):
 def create_key(payload: _KeyCreatePayload) -> dict:
     from datetime import datetime, timezone
     _reject_3d_models(payload.models)
+    if payload.provider == "agy_cli":
+        from character_workflow.lib import agy_cli
+        if any((payload.access_key, payload.secret_key, payload.base_url, payload.auth_source, payload.billing_group)):
+            raise HTTPException(422, "Antigravity 使用终端登录")
+        payload.modalities = ["llm"]
+        payload.models = [agy_cli.model_spec(m.id, m.name) for m in payload.models] or [
+            agy_cli.model_spec(agy_cli.DEFAULT_MODEL, "Antigravity 默认")]
     if payload.provider == "pippit_cli":
         if payload.models or payload.secret_key or payload.base_url or payload.auth_source or payload.billing_group:
             raise HTTPException(422, "小云雀 CLI 仅支持 AK，模型通过刷新获取")
@@ -1346,7 +1353,7 @@ def create_key(payload: _KeyCreatePayload) -> dict:
     elif payload.auth_source == "dreamina-cli":
         raise HTTPException(422, "只有即梦 CLI 可使用即梦登录")
     local_custom = payload.provider == "custom" and keys.is_local_network_url(payload.base_url)
-    if (not local_custom and payload.provider not in {"chatgpt", "comfyui", "jimeng_cli", "pippit_cli"}
+    if (not local_custom and payload.provider not in {"chatgpt", "comfyui", "jimeng_cli", "pippit_cli", "agy_cli"}
             and not payload.access_key.strip()):
         raise HTTPException(422, "供应商密钥不能为空")
     if payload.provider == "comfyui" and payload.models:
@@ -1433,6 +1440,12 @@ def patch_key_endpoint(alias: str, payload: _KeyPatchPayload) -> dict:
         {"access_key", "secret_key", "base_url", "billing_group", "models"}
     ):
         raise HTTPException(422, "即梦 CLI 读取本机登录，模型通过刷新获取")
+    if stored and stored.provider == "agy_cli":
+        from character_workflow.lib import agy_cli
+        if payload.model_fields_set.intersection({"access_key", "secret_key", "base_url", "billing_group", "text_protocol"}):
+            raise HTTPException(422, "Antigravity 使用终端登录")
+        if payload.models is not None:
+            payload.models = [agy_cli.model_spec(m.id, m.name) for m in payload.models]
     if stored and stored.provider == "pippit_cli" and payload.model_fields_set.intersection(
         {"secret_key", "base_url", "billing_group", "models"}
     ):
@@ -1503,6 +1516,25 @@ def _jimeng_key_status() -> dict:
     key_id = creds.access_key_id
     hint = f"{key_id[:4]}…{key_id[-4:]}" if len(key_id) > 10 else "已填写"
     return {"configured": True, "access_key_id_hint": hint}
+
+
+@router.get("/agy-cli/status")
+def agy_status():
+    from character_workflow.lib import agy_cli
+    return {"installed": bool(agy_cli.executable())}
+
+
+@router.post("/agy-cli/{alias}/test")
+def test_agy_connection(alias: str):
+    from character_workflow.lib import agy_cli
+    key = keys.find_by_alias(alias)
+    if not key or key.provider != "agy_cli" or not key.active_models:
+        raise HTTPException(422, "请先添加 Antigravity 文字模型")
+    try:
+        agy_cli.generate(prompt="请只回复 OK", model=key.active_models[0].id, alias=alias)
+    except (ValueError, OSError, TimeoutError) as error:
+        raise HTTPException(422, str(error)) from None
+    return {"ok": True}
 
 
 @router.get("/pippit-cli/{alias}/status")
