@@ -1693,9 +1693,39 @@ def describe_pippit_model(alias: str, kind: Literal["image", "video"], model: st
 
 @router.get("/jimeng-cli/status")
 def jimeng_cli_status(refresh: bool = False, edition: Literal["cn", "intl"] = "cn"):
-    from character_workflow.lib import jimeng_cli, jimeng_edition
+    from character_workflow.lib import jimeng_cli, jimeng_daily_credits, jimeng_edition
+    if edition == "cn":
+        # 检测余额时顺带领当天的免费积分（只在用户开启后，后台进行）；领到后让下次检测重新读余额。
+        def refresh_balance():
+            with jimeng_edition.using(jimeng_edition.CN):
+                jimeng_cli.invalidate()
+        jimeng_daily_credits.claim_in_background(refresh_balance)
     with jimeng_edition.using(jimeng_edition.from_id(edition)):
         return jimeng_cli.status(refresh)
+
+
+@router.get("/jimeng-cli/daily-credits")
+def get_jimeng_daily_credits():
+    from character_workflow.lib import jimeng_daily_credits
+    return jimeng_daily_credits.status()
+
+
+@router.post("/jimeng-cli/daily-credits/window")
+def open_jimeng_daily_credits_window():
+    from character_workflow.lib import jimeng_daily_credits
+    from character_workflow.lib.web_bridge.errors import WebBridgeError, friendly
+    try:
+        jimeng_daily_credits.open_window()
+    except WebBridgeError as error:
+        raise HTTPException(409, friendly(error)) from None
+    return jimeng_daily_credits.status()
+
+
+@router.delete("/jimeng-cli/daily-credits")
+def forget_jimeng_daily_credits():
+    from character_workflow.lib import jimeng_daily_credits
+    jimeng_daily_credits.forget()
+    return jimeng_daily_credits.status()
 
 
 @router.post("/jimeng-cli/login")

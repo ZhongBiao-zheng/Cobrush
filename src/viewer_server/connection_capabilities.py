@@ -94,6 +94,9 @@ POST /api/jimeng-cli/login
 GET /api/jimeng-cli/login
 DELETE /api/jimeng-cli/login
 GET /api/jimeng-cli/models
+GET /api/jimeng-cli/daily-credits
+POST /api/jimeng-cli/daily-credits/window
+DELETE /api/jimeng-cli/daily-credits
 GET /api/tool-keys/jimeng
 PUT /api/tool-keys/jimeng
 DELETE /api/tool-keys/jimeng
@@ -396,6 +399,7 @@ LOCAL_MANAGEMENT = frozenset({
     "/api/web-accounts/{site}/check", "/api/web-accounts/{site}",
     "/api/pippit-cli/{alias}/status", "/api/pippit-cli/{alias}/models", "/api/pippit-cli/{alias}/describe",
     "/api/jimeng-cli/status", "/api/jimeng-cli/login", "/api/jimeng-cli/models",
+    "/api/jimeng-cli/daily-credits", "/api/jimeng-cli/daily-credits/window",
     "/api/runninghub/connections", "/api/runninghub/{alias}/inspect", "/api/runninghub/{alias}/models",
     "/api/comfyui/connection", "/api/comfyui/{alias}/workflows",
     "/api/comfyui/{alias}/inspect", "/api/comfyui/{alias}/workflows/{identifier}",

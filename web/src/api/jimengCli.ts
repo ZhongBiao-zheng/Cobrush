@@ -39,3 +39,13 @@ export const quoteGeneration = (body: object) => requestJson<Quote>(ROOT + '/quo
 });
 export const refreshQuote = (id: string) => requestJson<Quote>(ROOT + '/quotes/' + id + '/refresh', '刷新即梦报价', { method: 'POST' });
 export const deleteQuote = (id: string) => request(ROOT + '/quotes/' + id, '取消报价', { method: 'DELETE' });
+export type DailyOutcome = 'claimed' | 'already' | 'not_seen' | 'login_required' | 'captcha' | 'failed';
+export interface DailyCredits {
+  enabled: boolean;
+  running: boolean;
+  today: DailyOutcome | null;
+  last: { date: string; at: string; outcome: DailyOutcome } | null;
+}
+export const dailyCredits = () => requestJson<DailyCredits>(ROOT + '/daily-credits', '读取每日积分', { cache: 'no-store' });
+export const openDailyCreditsWindow = () => requestJson<DailyCredits>(ROOT + '/daily-credits/window', '打开即梦网页', { method: 'POST' });
+export const forgetDailyCredits = () => requestJson<DailyCredits>(ROOT + '/daily-credits', '关闭每日领取', { method: 'DELETE' });

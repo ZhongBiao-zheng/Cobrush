@@ -4,7 +4,7 @@ import { checkGateway } from '@/api/gateway';
 import { getChatGPTSubscription, refreshChatGPTModels, refreshWorkBuddyModels, patchKey, reportKeyHealth, revealKey, type ChatGPTSubscriptionStatus, type KeyCreatePayload, type KeyView, type ModelsPreview, type ProviderHealth } from '@/api/keys';
 import { AgyStatus } from '@/components/keys/AgyStatus';
 import { PippitStatus } from '@/components/keys/PippitStatus';
-import { JimengCliStatus } from '@/components/keys/JimengCliStatus';
+import { JimengCliStatus, JimengDailyCredits } from '@/components/keys/JimengCliStatus';
 import { ProviderStatusCell } from '@/components/keys/ProviderRow';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
@@ -98,6 +98,7 @@ export function ConnectionCard(props: Props) {
       </div>
       {right}
     </div>
+    {kind === 'jimeng' && (key.cli_edition ?? 'cn') === 'cn' && <JimengDailyCredits />}
     {editable && <Collapse open={open}>
       <div className="border-t border-border px-4 py-4">
         {kind === 'keyed' ? <KeyedFields key={session} {...props} onDone={close} onCancel={cancel} />

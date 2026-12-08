@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { cliLogin, cliStatus, refreshModels, type Edition, type CliStatus, type LoginState } from '@/api/jimengCli';
+import { cliLogin, cliStatus, dailyCredits, forgetDailyCredits, openDailyCreditsWindow, refreshModels, type DailyCredits, type DailyOutcome, type Edition, type CliStatus, type LoginState } from '@/api/jimengCli';
 import type { KeyModel } from '@/api/keys';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -111,5 +111,48 @@ export function JimengCliStatus({ edition = 'cn', onModels }: { edition?: Editio
       </div>)}
       <DialogFooter><Button disabled={busy} onClick={async () => { await refresh(); setInstall(false); }}>重新检测</Button></DialogFooter>
     </DialogContent></Dialog>
+  </div>;
+}
+
+const DAILY_LABEL: Record<DailyOutcome, string> = {
+  claimed: '今天已领取',
+  already: '今天已领过',
+  not_seen: '没看到领取，稍后再试',
+  login_required: '需要在网页里登录',
+  captcha: '网页要求验证',
+  failed: '领取失败，稍后再试',
+};
+
+/** 每日免费积分：在专用浏览器里登录一次即梦网页，之后检测余额时后台自动领取。 */
+export function JimengDailyCredits() {
+  const [state, setState] = useState<DailyCredits>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    void dailyCredits().then(next => { if (active) setState(next); }).catch(e => { if (active) setError(errorText(e)); });
+    return () => { active = false; };
+  }, []);
+
+  async function act(call: () => Promise<DailyCredits>) {
+    setBusy(true);
+    setError('');
+    try { setState(await call()); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+
+  if (!state && !error) return null;
+  const needsUser = state?.today === 'login_required' || state?.today === 'captcha';
+  const label = error || (!state?.enabled ? '未开启' : state.running ? '领取中…'
+    : state.today ? DAILY_LABEL[state.today] : '检测余额时自动领取');
+  return <div className="flex flex-wrap items-center gap-3 border-t border-border px-4 py-3 text-sm">
+    <span className="flex-1">每日积分</span>
+    <span className={`text-xs ${error || needsUser ? 'text-destructive' : 'text-muted-foreground'}`}>{label}</span>
+    {!state?.enabled
+      ? <Button size="sm" variant="outline" disabled={busy} onClick={() => void act(openDailyCreditsWindow)}>登录网页开启</Button>
+      : <>
+        <Button size="sm" variant={needsUser ? 'outline' : 'ghost'} disabled={busy} onClick={() => void act(openDailyCreditsWindow)}>打开网页</Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => void act(forgetDailyCredits)}>关闭</Button>
+      </>}
   </div>;
 }
