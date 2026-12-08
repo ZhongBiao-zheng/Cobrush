@@ -34,15 +34,17 @@ def _stop(proc):
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        creationflags=subprocess.CREATE_NO_WINDOW, check=False)
     else:
+        # macOS returns EPERM when the group leader is already a zombie; the rest of the group
+        # is still signalled, so treat it like an already-gone group.
         try:
             os.killpg(proc.pid, signal.SIGTERM)
             proc.wait(timeout=.25)
-        except (ProcessLookupError, subprocess.TimeoutExpired):
+        except (ProcessLookupError, PermissionError, subprocess.TimeoutExpired):
             pass
         # A child may keep the pipes open even after the parent exits.
         try:
             os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             pass
     if proc.poll() is None:
         proc.kill()
