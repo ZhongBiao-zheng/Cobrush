@@ -30,9 +30,10 @@ export interface ModelEditTarget {
 const priceText = (value?: number | null) => (value != null ? String(value) : '');
 
 /** 单个模型编辑（SPEC B3）：替代原来的「模型详情」折叠区。受控 open，关闭期间沿用最后一份目标。 */
-export function ModelEditDialog({ target, open, existingIds, onClose, onSave, onDelete }: {
+export function ModelEditDialog({ target, open, fixedPrice = false, existingIds, onClose, onSave, onDelete }: {
   target: ModelEditTarget;
   open: boolean;
+  fixedPrice?: boolean;
   existingIds: ReadonlySet<string>;
   onClose: () => void;
   onSave: (model: KeyModel, previousId: string | null) => void;
@@ -97,7 +98,7 @@ export function ModelEditDialog({ target, open, existingIds, onClose, onSave, on
           <SelectTrigger id="model-edit-type"><SelectValue /></SelectTrigger>
           <SelectContent>{MODALITIES.map(item => <SelectItem key={item} value={item}>{MODALITY_LABELS[item]}</SelectItem>)}</SelectContent>
         </Select>
-        <Label htmlFor="model-edit-price" className="text-xs text-muted-foreground">单价</Label>
+        {!fixedPrice && <><Label htmlFor="model-edit-price" className="text-xs text-muted-foreground">单价</Label>
         <div className="flex items-center gap-1.5">
           {text ? <>
             <Input id="model-edit-price" ref={priceRef} aria-label="输入单价" aria-invalid={invalid(priceIn) || undefined} inputMode="decimal"
@@ -115,7 +116,7 @@ export function ModelEditDialog({ target, open, existingIds, onClose, onSave, on
             <span className="text-xs text-muted-foreground">元/次</span>
           </>}
           <Hint label={text ? TEXT_PRICE_HELP : PRICE_HELP}><span tabIndex={0} aria-label="单价说明" className="text-muted-foreground"><HelpIcon size="sm" /></span></Hint>
-        </div>
+        </div></>}
       </form>
       <Collapse open={Boolean(error)}><p role="alert" className="text-sm text-destructive">{error}</p></Collapse>
       <DialogFooter className="items-center">

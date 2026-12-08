@@ -239,21 +239,23 @@ export function CanvasImageSettings({
 }
 
 export function CanvasTextSettings({
-  supportsReasoning,
+  supportsReasoning, antigravity = false,
   params,
   onPatch,
   menuDirection = 'up',
   portalContainerRef,
 }: {
   supportsReasoning: boolean;
+  antigravity?: boolean;
   params: JobParams;
   onPatch: (patch: JobParams) => void;
 } & ToolbarPopoverMenuProps) {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
-  const reasoning = REASONING_OPTIONS.includes(params.reasoning_effort as (typeof REASONING_OPTIONS)[number])
-    ? params.reasoning_effort as (typeof REASONING_OPTIONS)[number]
-    : 'auto';
+  const efforts = antigravity ? [...REASONING_OPTIONS, 'max' as const] : REASONING_OPTIONS;
+  const labels = { ...REASONING_LABELS, max: '最高' };
+  const effort = antigravity ? params.agy_effort : params.reasoning_effort;
+  const reasoning = efforts.find(option => option === effort) ?? 'auto';
   const temperature = typeof params.temperature === 'number'
     ? String(params.temperature)
     : 'auto';
@@ -262,7 +264,7 @@ export function CanvasTextSettings({
     : 'auto';
   const count = Math.max(1, Math.min(4, Number(params.n) || 1));
   const summary = supportsReasoning
-    ? `推理 ${REASONING_LABELS[reasoning]} · ${count} 个`
+    ? `推理 ${labels[reasoning]} · ${count} 个`
     : `${TEXT_TEMPERATURE_LABELS[temperature] ?? temperature} · ${count} 个`;
   return (
     <div ref={anchorRef} className="relative min-w-0">
@@ -291,10 +293,13 @@ export function CanvasTextSettings({
             <SettingsSection title="推理强度">
               <OptionTrack
                 label="选择推理强度"
-                values={REASONING_OPTIONS}
+                values={efforts}
                 selected={reasoning}
-                getLabel={value => REASONING_LABELS[value]}
-                onSelect={value => onPatch({ reasoning_effort: value })}
+                getLabel={value => labels[value]}
+                onSelect={value => {
+                  if (antigravity) onPatch({ agy_effort: value });
+                  else if (value !== 'max') onPatch({ reasoning_effort: value });
+                }}
               />
             </SettingsSection>
           )}
@@ -311,7 +316,7 @@ export function CanvasTextSettings({
               />
             </SettingsSection>
           )}
-          <SettingsSection title="最大输出长度">
+          {!antigravity && <SettingsSection title="最大输出长度">
             <OptionTrack
               label="选择最大输出长度"
               values={TEXT_MAX_TOKEN_OPTIONS}
@@ -321,7 +326,7 @@ export function CanvasTextSettings({
                 max_tokens: value === 'auto' ? undefined : Number(value),
               })}
             />
-          </SettingsSection>
+          </SettingsSection>}
           <SettingsSection title="生成数量">
             <OptionTrack
               label="选择文本生成数量"

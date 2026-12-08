@@ -1,6 +1,7 @@
 import { useEffect, useState, type ClipboardEvent as ReactClipboardEvent } from 'react';
 import { checkGateway } from '@/api/gateway';
 import { getChatGPTSubscription, patchKey, reportKeyHealth, revealKey, type ChatGPTSubscriptionStatus, type KeyCreatePayload, type KeyView, type ModelsPreview, type ProviderHealth } from '@/api/keys';
+import { AgyStatus } from '@/components/keys/AgyStatus';
 import { PippitStatus } from '@/components/keys/PippitStatus';
 import { JimengCliStatus } from '@/components/keys/JimengCliStatus';
 import { ProviderStatusCell } from '@/components/keys/ProviderRow';
@@ -79,6 +80,9 @@ export function ConnectionCard(props: Props) {
     {editable && !open && <Button variant="ghost" size="sm" type="button" onClick={() => setOpen(true)}>编辑</Button>}
   </div>;
 
+  if (key.provider === 'agy_cli') return <section aria-label="连接" className="rounded-lg border border-border bg-card p-4">
+    <AgyStatus key={key.alias} alias={key.alias} />
+  </section>;
   if (key.provider === 'pippit_cli') return <section aria-label="连接" className="rounded-lg border border-border bg-card p-4">
     <PippitStatus key={key.alias} provider={key} onSaved={props.onSaved} />
   </section>;

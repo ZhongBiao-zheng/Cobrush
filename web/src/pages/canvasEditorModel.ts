@@ -1711,7 +1711,7 @@ export function normalizeCanvasImageParams(
 }
 
 export function supportsCanvasTextReasoning(protocol: string | null | undefined) {
-  return protocol === 'openai-responses';
+  return protocol === 'openai-responses' || protocol === 'agy_cli';
 }
 
 /** 能不能调用由服务端判（`text_unsupported`，openai_text.text_callable），这里不另抄协议表（ADR-0044）。 */
@@ -1726,6 +1726,10 @@ export function normalizeCanvasTextParams(
   const params: JobParams = {
     n: Math.max(1, Math.min(4, Number(current.n) || 1)),
   };
+  if (protocol === 'agy_cli') {
+    if (current.agy_effort) params.agy_effort = current.agy_effort;
+    return params;
+  }
   if (typeof current.temperature === 'number' && protocol !== 'openai-responses') {
     params.temperature = current.temperature;
   }

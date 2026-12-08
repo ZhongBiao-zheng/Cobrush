@@ -15,7 +15,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { KeyForm } from './KeyForm';
 import { DeleteProviderDialog } from './providers/DeleteProviderDialog';
 import { errorText } from '@/lib/errorText';
-import { createJimengProvider, createPippitProvider, listKeys, deleteKey, patchKey, fetchKeyHealth, fetchKeyBalance,
+import { createAgyProvider, createJimengProvider, createPippitProvider, listKeys, deleteKey, patchKey, fetchKeyHealth, fetchKeyBalance,
   type KeyBalance, type ProviderHealth } from '@/api/keys';
 import { probeChatgpt as probeChatgptLive, probeJimeng as probeJimengLive, retestProvider } from '@/lib/providerProbes';
 import { compareProviders, providerStatus, type LiveProbe, type ProviderStatus } from '@/lib/providerStatus';
@@ -179,8 +179,8 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
     setShowForm(true);
   };
   const openPreset = (preset: ProviderPreset) => {
-    if (preset.id === 'pippit_cli') {
-      void createPippitProvider().then(row => onSaved(row.alias)).catch(e => setError(errorText(e)));
+    if (preset.id === 'pippit_cli' || preset.id === 'agy_cli') {
+      void (preset.id === 'agy_cli' ? createAgyProvider() : createPippitProvider()).then(row => onSaved(row.alias)).catch(e => setError(errorText(e)));
       return;
     }
     if (preset.id === 'jimeng_cli' || preset.id === 'dreamina-intl') {
@@ -406,7 +406,7 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
                 onCreated={alias => { setShowAdd(false); setAdding(null); onSaved(alias); }} />
               : <ProviderCatalogSection keys={keys} onSelect={preset => {
                 // 即梦 CLI 直接建；团队网关要粘邀请、等连接，仍用完整表单。
-                if ((preset.id === 'jimeng_cli' || preset.id === 'dreamina-intl') || preset.id === 'pippit_cli' || preset.kind === 'team') { setShowAdd(false); openPreset(preset); return; }
+                if ((preset.id === 'jimeng_cli' || preset.id === 'dreamina-intl') || preset.id === 'pippit_cli' || preset.id === 'agy_cli' || preset.kind === 'team') { setShowAdd(false); openPreset(preset); return; }
                 setAdding(preset);
               }} />}
           </DialogContent>

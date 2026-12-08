@@ -2987,7 +2987,7 @@ export function CanvasGenerationComposer({
         />
           {draft.mode === 'text' && selectedModel && (
           <CanvasTextSettings
-            supportsReasoning={supportsCanvasTextReasoning(selectedModel?.protocol)}
+            antigravity={selectedModel?.protocol === 'agy_cli'} supportsReasoning={supportsCanvasTextReasoning(selectedModel?.protocol)}
             params={draft.params}
             onPatch={patch => updateDraftWithHistory(current => ({
               ...current,

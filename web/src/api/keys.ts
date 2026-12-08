@@ -128,6 +128,10 @@ export async function listKeys(): Promise<{ keys: KeyView[] }> {
   return data;
 }
 
+export function createAgyProvider() {
+  return createKey({ alias: 'Gemini CLI（Antigravity）', provider: 'agy_cli', access_key: '', capabilities: [], modalities: ['llm'] });
+}
+
 export function createPippitProvider() {
   return createKey({ alias: '小云雀 CLI', provider: 'pippit_cli', access_key: '', capabilities: [], modalities: ['image', 'video'] });
 }
