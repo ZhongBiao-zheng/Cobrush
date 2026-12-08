@@ -264,6 +264,20 @@ class PageSession:
     def attr_of(self, rule, name):
         return self._operate(rule, lambda node: self._call(node, "function(n){return this.getAttribute(n)}", name))
 
+    def select_value(self, rule, value):
+        def select(node):
+            ok = self._call(node, """function(value) {
+                if (!(this instanceof HTMLSelectElement) || this.disabled ||
+                    !Array.from(this.options).some(o => o.value === value && !o.disabled)) return false;
+                this.value = value;
+                this.dispatchEvent(new Event('input', {bubbles:true}));
+                this.dispatchEvent(new Event('change', {bubbles:true}));
+                return this.value === value;
+            }""", value)
+            if not ok:
+                raise WebBridgeError(LOCATOR, "select")
+        self._operate(rule, select)
+
     def _point(self, node):
         quads = self._send("DOM.getContentQuads", {"backendNodeId": node.backend}, session=node.session)["quads"]
         if quads:
