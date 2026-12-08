@@ -239,7 +239,7 @@ export function TemplatesPanel({
           /* 面板内展开详情态（对照参考图 4：顶部返回 + 预览大图 + 标题/标签/节点数 + 底部固定「添加到当前画布」） */
           <motion.div
             key={`detail-${resolvedDetail.kind}-${resolvedDetail.item.id}`}
-            initial={{ opacity: 0, x: reduced ? 0 : 16 }}
+            initial={animated ? { opacity: 0, x: reduced ? 0 : 16 } : false}
             animate={{ opacity: 1, x: 0, pointerEvents: 'auto' }}
             exit={{ opacity: 0, x: reduced ? 0 : 16, pointerEvents: 'none', transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } }}
             transition={{ duration: MOTION_DURATION.base, ease: MOTION_EASE.out }}
@@ -420,7 +420,7 @@ export function TemplatesPanel({
           <motion.div
             key="templates-list"
             ref={list}
-            initial={{ opacity: 0 }}
+            initial={animated ? { opacity: 0 } : false}
             animate={{ opacity: 1, pointerEvents: 'auto' }}
             exit={{ opacity: 0, pointerEvents: 'none', transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } }}
             transition={{ duration: MOTION_DURATION.base, ease: MOTION_EASE.subtle }}

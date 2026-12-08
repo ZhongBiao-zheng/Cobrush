@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { CloseIcon, CollapseIcon, ExpandIcon, ListViewIcon, TidyGridIcon } from '@/components/ui/icons';
 import { useRetained } from '@/components/ui/retained';
 import { Hint } from '@/components/ui/tooltip';
-import { MOTION_DURATION, MOTION_EASE, MOTION_SPRING } from '@/lib/motion';
+import { MOTION_DURATION, MOTION_EASE, MOTION_SPRING, motionAvailable } from '@/lib/motion';
 import { notify } from '@/lib/notify';
 import { loadUiPrefs, saveUiPref } from '@/lib/uiPrefs';
 import { cn } from '@/lib/utils';
@@ -381,7 +381,7 @@ export function AssetPanel(props: CreationAssetPanelProps & {
             <motion.div
               key="online"
               className="absolute inset-0 flex min-h-0 flex-col bg-panel"
-              initial={{ opacity: 0 }}
+              initial={motionAvailable() ? { opacity: 0 } : false}
               animate={{ opacity: 1, pointerEvents: 'auto' }}
               exit={{ opacity: 0, pointerEvents: 'none' }}
               transition={{ duration: MOTION_DURATION.base, ease: MOTION_EASE.subtle }}

@@ -16,7 +16,7 @@ import { CloseIcon, LoadingIcon, RetryIcon, SearchIcon } from '@/components/ui/i
 import { Hint } from '@/components/ui/tooltip';
 import { Input } from '@/components/ui/input';
 import { errorText } from '@/lib/errorText';
-import { MOTION_DURATION, MOTION_EASE, MOTION_SPRING, prefersReducedMotion } from '@/lib/motion';
+import { MOTION_DURATION, MOTION_EASE, MOTION_SPRING, motionAvailable, prefersReducedMotion } from '@/lib/motion';
 import { notify } from '@/lib/notify';
 import { loadUiPrefs, saveUiPref } from '@/lib/uiPrefs';
 import { AssetMasonry } from './AssetMasonry';
@@ -555,7 +555,7 @@ export function AssetItemList({
         {selection.size > 0 && (
           <motion.div
             className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center"
-            initial={{ opacity: 0, y: prefersReducedMotion() ? 0 : 8 }}
+            initial={motionAvailable() ? { opacity: 0, y: prefersReducedMotion() ? 0 : 8 } : false}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: prefersReducedMotion() ? 0 : 8, transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } }}
             transition={{ duration: MOTION_DURATION.base, ease: MOTION_EASE.out }}

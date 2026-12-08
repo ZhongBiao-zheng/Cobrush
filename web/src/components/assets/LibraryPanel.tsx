@@ -34,7 +34,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { useRetained, useRetainedSession } from '@/components/ui/retained';
 import { errorText } from '@/lib/errorText';
-import { MOTION_DURATION, MOTION_EASE, prefersReducedMotion } from '@/lib/motion';
+import { MOTION_DURATION, MOTION_EASE, motionAvailable, prefersReducedMotion } from '@/lib/motion';
 import { notify } from '@/lib/notify';
 import { cn } from '@/lib/utils';
 import { FolderCardGraphic } from './FolderCardGraphic';
@@ -283,7 +283,7 @@ export function LibraryPanel({
       <AnimatePresence initial={false}>
         <motion.div
           key={group?.id || (isSubjectsView ? SUBJECTS_VIEW : isSharedView ? SHARED_VIEW : 'home')}
-          initial={{ opacity: 0, x: reduced ? 0 : direction * 14 }}
+          initial={motionAvailable() ? { opacity: 0, x: reduced ? 0 : direction * 14 } : false}
           animate={{ opacity: 1, x: 0, pointerEvents: 'auto' }}
           exit={{ opacity: 0, pointerEvents: 'none', transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } }}
           transition={{ duration: MOTION_DURATION.base, ease: MOTION_EASE.out }}
