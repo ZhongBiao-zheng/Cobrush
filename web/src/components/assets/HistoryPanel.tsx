@@ -8,6 +8,7 @@ import { FolderPicker } from './FolderPicker';
 import { request } from '@/api/http';
 import { restoreTrash } from '@/api/trash';
 import { useRetained } from '@/components/ui/retained';
+import { SelectionHighlight } from '@/components/ui/selection-highlight';
 import { useImeGuard } from '@/lib/ime';
 import { Lightbox } from '@/components/Lightbox';
 import { Button } from '@/components/ui/button';
@@ -16,7 +17,7 @@ import { CloseIcon, LoadingIcon, RetryIcon, SearchIcon } from '@/components/ui/i
 import { Hint } from '@/components/ui/tooltip';
 import { Input } from '@/components/ui/input';
 import { errorText } from '@/lib/errorText';
-import { MOTION_DURATION, MOTION_EASE, MOTION_SPRING, motionAvailable, prefersReducedMotion } from '@/lib/motion';
+import { MOTION_DURATION, MOTION_EASE, motionAvailable, prefersReducedMotion } from '@/lib/motion';
 import { notify } from '@/lib/notify';
 import { loadUiPrefs, saveUiPref } from '@/lib/uiPrefs';
 import { AssetMasonry } from './AssetMasonry';
@@ -102,7 +103,8 @@ export function HistoryPanel({
       <div className="shrink-0 space-y-2.5 px-3 pb-2.5 pt-2">
         {/* 横向胶囊类型筛选 + 右侧「选择」开关（对照参考图 1） */}
         <div className="flex items-center justify-between gap-2">
-          <div role="radiogroup" aria-label="类型筛选" className="flex min-w-0 items-center gap-0.5 overflow-x-auto no-scrollbar">
+          <div role="radiogroup" aria-label="类型筛选" className="relative isolate flex min-w-0 items-center gap-0.5 overflow-x-auto no-scrollbar">
+            <SelectionHighlight className="rounded-full bg-secondary ring-0" />
             {(Object.entries(labels) as [Kind, string][]).map(([value, label]) => {
               const active = position.kind === value;
               return (
@@ -110,23 +112,16 @@ export function HistoryPanel({
                   key={value}
                   type="button"
                   role="radio"
+                  data-press="none"
                   aria-checked={active}
                   variant="ghost"
                   size="sm"
                   onClick={() => update(value, position.q)}
                   className={cn(
-                    'relative isolate h-7 shrink-0 rounded-full px-2.5 text-xs font-medium hover:bg-transparent',
+                    'relative h-7 shrink-0 rounded-full px-2.5 text-xs font-medium hover:bg-transparent',
                     active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
-                  {active && (
-                    <motion.span
-                      layoutId="history-kind-pill"
-                      aria-hidden="true"
-                      transition={MOTION_SPRING.snappy}
-                      className="absolute inset-0 -z-10 rounded-full bg-secondary"
-                    />
-                  )}
                   {label}
                 </Button>
               );

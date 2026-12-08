@@ -69,7 +69,7 @@ export function ProviderIconPicker({ icon, display, defaultUrl, onChange }: {
     <Popover open={open} onOpenChange={next => { setOpen(next); if (!next) settle(); }}>
       <PopoverTrigger asChild>
         <Button variant="ghost" size="icon" type="button" aria-label="更换图标"
-          className="h-8 w-8 shrink-0 bg-secondary text-xs [&_img]:size-5 [&_svg]:size-5">
+          className="h-8 w-8 shrink-0 border border-border bg-secondary text-xs hover:border-input [&_img]:size-5 [&_svg]:size-5">
           <ProviderBrandIcon provider={{ ...display, icon }} />
         </Button>
       </PopoverTrigger>

@@ -80,7 +80,6 @@ import { KEYS_CHANGED_EVENT } from '@/lib/announcements';
 
 import { reuseRoundParameter, type RoundParameter } from './studioParameterReuse';
 import { agentUsageLabel } from '@/components/agent/canvasAgentUsage';
-import { Hint } from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
 import { pathFileName } from '@/lib/pathName';
 
@@ -1676,6 +1675,14 @@ function StudioFull() {
     }
   }
 
+  const lastAgentTurnId = useMemo(() => {
+    for (let i = visibleRounds.length - 1; i >= 0; i -= 1) {
+      const item = visibleRounds[i];
+      if (item.kind === 'agent') return item.turn.turn_id;
+    }
+    return null;
+  }, [visibleRounds]);
+
   const renderRounds = (items: TimelineRound[], embedded = false): React.ReactNode => (
         <RoundList
           key={scopedId}
@@ -1684,6 +1691,7 @@ function StudioFull() {
             agent={composer.agent} messages={entry.messages} jobs={entry.jobs}
             renderJobs={jobs => renderRounds(studioJobsToRounds(jobs, keys, 'asc'), true)}
             last={!pending && !hasHistoryFilters(historyFilters) && timeline.at(-1) === entry}
+            sessionUsage={!embedded && entry.turn.turn_id === lastAgentTurnId ? usage : null}
             onRetry={() => void retryAgentTurn(entry.turn, entry.messages)}
             onPickChoice={async text => {
               try {
@@ -1785,9 +1793,6 @@ function StudioFull() {
         // 切对话读取中：旧对话留着，150ms 后才降透明度；新对话的列表挂上时淡入（RoundList 按会话换 key）。
         className={`scroll-fade-t flex h-full flex-col-reverse overflow-y-auto [scrollbar-gutter:stable_both-edges] pt-20 pb-64 transition-opacity ${switchingSession ? 'opacity-60' : ''}`}
       >
-        {usage && visibleRounds.length > 0 && <div className="mx-auto w-full max-w-[1024px] pt-4">
-          <Hint label={<span className="whitespace-pre-line">{usage.detail}</span>}><span className="text-xs text-muted-foreground">{usage.text}</span></Hint>
-        </div>}
         {!timeline.length
           ? <p className="my-auto text-center font-display text-display italic text-foreground/70">今天想一起创作什么？</p>
           : visibleRounds.length ? renderRounds(visibleRounds)

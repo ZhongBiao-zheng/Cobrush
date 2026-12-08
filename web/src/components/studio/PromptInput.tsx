@@ -148,7 +148,7 @@ interface Props {
   submitErrorKey?: string | number | null;
   /** 从记录里带进来的内容落在哪：每个新 id 让那一块闪一次主题色描边。 */
   flashRequest?: InputFlashRequest | null;
-  /** 提交按钮旁常显的估价（「4 张 · 约 1.4¥」）；null = 未计价，不显示。 */
+  /** 提交按钮悬停提示里的估价（「约 1.4¥」）；null = 未计价。 */
   estimateLabel?: string | null;
   /** 输入壳上方的状态条：一次选的参考超过上限时说明只加入了几张。 */
   onNotice?: (text: string) => void;
@@ -1801,9 +1801,6 @@ export function PromptInput({
           {kind === 'image' && referenceImages.length > 0 && caps.editPromptNotice && (
             <span role="status" className="text-xs text-muted-foreground">{caps.editPromptNotice}</span>
           )}
-          {estimateLabel && !referenceProblem && !lastFrameOnlyBlocked && !comfyStopped && (
-            <span data-testid="studio-estimate" className="content-swap-in whitespace-nowrap text-xs tabular-nums text-muted-foreground">{estimateLabel}</span>
-          )}
           {referenceProblem && <span role="status" className="content-swap-in text-xs text-muted-foreground">{referenceProblem}</span>}
           {!referenceProblem && !lastFrameOnlyBlocked && comfyStopped && (
             <Hint label="点击重新检查连接">
@@ -1834,12 +1831,17 @@ export function PromptInput({
           </div>
         </div>
       </div>
-      {/* 提交按钮：唯一一颗，锚定壳右下角，固定 40px。收起只在外层做 transform（缩到 80%、上移 2px
-          落到单行条中线），不改尺寸与位置；缩放放在外层，按下反馈的 scale 不会和它打架。 */}
+      {/* 提交按钮：唯一一颗，锚定壳右下角，固定 40px。估价收进按钮 hover 提示，保持输入壳视觉纯净。 */}
       <div className={`absolute bottom-4 right-4 origin-center transition-transform duration-300 ease-in-out ${collapsed ? '-translate-y-0.5 scale-80' : ''}`}>
-      <Hint label={isAgent ? (onStop ? '停止' : '发送 ↵') : referenceProblem ?? (lastFrameOnlyBlocked ? 'Seedance 不支持只给尾帧：请先放首帧，或首尾都放' : '生成 ⌘↵ / Ctrl+↵')}><Button variant="bare"
+      <Hint label={isAgent
+        ? (onStop ? '停止' : '发送 ↵')
+        : referenceProblem
+          ?? (lastFrameOnlyBlocked
+            ? 'Seedance 不支持只给尾帧：请先放首帧，或首尾都放'
+            : estimateLabel && !comfyStopped ? `${estimateLabel} · ⌘↵ 生成` : '生成 ⌘↵ / Ctrl+↵')}><Button variant="bare"
         ref={submitButtonRef}
         type="button"
+        data-estimate={estimateLabel && !referenceProblem && !lastFrameOnlyBlocked && !comfyStopped ? estimateLabel : undefined}
         onClick={(e) => { e.stopPropagation(); if (onStop) onStop(); else submit(); }}
         disabled={!onStop && !canSubmit}
         aria-label={isAgent ? (onStop ? "停止" : "发送") : "生成"}

@@ -6,6 +6,13 @@ import { cn } from '@/lib/utils';
 const SELECTED = '[aria-selected="true"], [aria-pressed="true"], [aria-checked="true"], [aria-current="page"], [aria-current="true"]';
 const UNDERLINE_HEIGHT = 2;
 
+interface RectVars {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 /** 单选组的选中指示。放进组容器（容器需 relative isolate），跟随带 aria-selected / pressed / checked / current
  *  的子项，换选中时从旧位置滑到新位置；子项自身不再画选中底色。
  *  variant="fill" 是铺满选中项的底色；"underline" 是贴在选中项底边的 2px 下划线（线型页签）。
@@ -18,31 +25,67 @@ export function SelectionHighlight({ className, variant = 'fill' }: { className?
     const group = highlight?.parentElement;
     if (!highlight || !group) return;
     let placed = false;
+    let lastTarget: HTMLElement | null = null;
+    let lastRect: RectVars | null = null;
     let running: AnimationPlaybackControls | null = null;
-    // 选中项变化时滑过去（弹簧，连点时带速度接上）；容器尺寸变化只是重新对齐，直接到位，不追着跑。
-    const place = (glide: boolean) => {
+
+    const applyInstant = (vars: RectVars | null) => {
+      running?.stop();
+      running = null;
+      if (!vars) {
+        highlight.style.opacity = '0';
+        return;
+      }
+      highlight.style.transform = `translate3d(${vars.x}px, ${vars.y}px, 0)`;
+      highlight.style.width = `${vars.width}px`;
+      highlight.style.height = `${vars.height}px`;
+      highlight.style.opacity = '1';
+    };
+
+    // 只有真正换到另一个选中项时才播弹簧；容器尺寸变化、断点文案变化（同一目标重排）全部同帧直接对齐，零滞后。
+    const place = (allowGlide: boolean) => {
       const target = group.querySelector<HTMLElement>(SELECTED);
       const offset = target ? offsetWithin(target, group) : null;
-      // 不先 stop：新动画接管同一组值时，motion 会沿用正在跑的速度。
       if (!target || !offset) {
-        running = animate(highlight, { opacity: 0 }, { duration: 0 });
+        applyInstant(null);
         placed = false;
+        lastTarget = null;
+        lastRect = null;
         return;
       }
       const underline = variant === 'underline';
-      const vars = {
+      const vars: RectVars = {
         x: offset.x,
         y: underline ? offset.y + target.offsetHeight - UNDERLINE_HEIGHT : offset.y,
         width: target.offsetWidth,
         height: underline ? UNDERLINE_HEIGHT : target.offsetHeight,
-        opacity: 1,
       };
-      const instant = !placed || !glide || prefersReducedMotion();
-      running = animate(highlight, vars, instant ? { duration: 0 } : MOTION_SPRING.snappy);
+      const targetChanged = lastTarget !== null && target !== lastTarget;
+      const shouldGlide = placed && allowGlide && targetChanged && !prefersReducedMotion();
+
+      if (!shouldGlide) {
+        applyInstant(vars);
+      } else {
+        const from = lastRect ?? vars;
+        running = animate(
+          highlight,
+          {
+            x: [from.x, vars.x],
+            y: [from.y, vars.y],
+            width: [from.width, vars.width],
+            height: [from.height, vars.height],
+            opacity: 1,
+          },
+          MOTION_SPRING.snappy,
+        );
+      }
       placed = true;
+      lastTarget = target;
+      lastRect = vars;
     };
+
     place(false);
-    // 组本身与直接子块的尺寸变化（分组里异步长出一项、换行）只是重新对齐，直接到位。
+    // 组本身与直接子块的尺寸变化（拖动缩放、面板展开、分组异步变化）直接同帧对齐，不追着跑。
     const resizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => place(false));
     // 只接新出现的子块：重复 observe 同一元素会立刻再报一次尺寸，把正在滑的指示打断成瞬移。
     const observed = new WeakSet<Element>();

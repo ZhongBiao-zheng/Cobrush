@@ -181,7 +181,7 @@ function AppShellContent() {
   }, { keepWhenReduced: true });
   return (
     <div className="flex flex-col h-screen bg-background text-foreground">
-      {!immersiveCanvas && <header className="sticky top-0 z-30 shrink-0">
+      {!immersiveCanvas && <header data-app-header="" className="sticky top-0 z-30 shrink-0">
         {/* 桌面版隐藏了系统标题栏：顶栏空白处拖动窗口、双击缩放（tokens.css 的 app-region）；浏览器里没有作用。
             md 起单行 80px（控制台侧栏按这个高度算）：md–lg 导航夹在品牌与右侧按钮之间，lg 起整页居中。 */}
         <div className="app-titlebar mx-auto grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 md:h-20 md:grid-cols-[auto_minmax(0,1fr)_auto] md:px-4 md:py-0 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:gap-4 lg:px-8">

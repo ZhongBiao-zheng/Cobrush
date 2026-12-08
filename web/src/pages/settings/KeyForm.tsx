@@ -856,7 +856,9 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
   const initialSnapshot = useRef(formSnapshot);
   const dirty = !saving && formSnapshot !== initialSnapshot.current;
   const typeDot = (modality?: ModelModality | null) => ({ image: 'bg-brand-2', video: 'bg-brand-3', text: 'bg-brand-4', audio: 'bg-muted-foreground' }[modality ?? 'image']);
-  const title = editing ? `编辑 ${initial?.display_name?.trim() || (initial?.alias && initial.alias !== provider ? initial.alias : (PROVIDER_PRESETS.find(p => p.value === provider)?.label ?? initial?.alias ?? ''))}` : preset.label;
+  const title = editing
+    ? `编辑 ${initial?.display_name?.trim() || (initial?.alias && initial.alias !== provider ? initial.alias : (PROVIDER_PRESETS.find(p => p.value === provider)?.label ?? initial?.alias ?? ''))}`
+    : preset.id === 'custom' ? '自定义供应商' : preset.label;
 
   return (
     <Dialog open={open} onOpenChange={next => { if (!next && !saving) onCancel(); }}>
@@ -985,7 +987,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
                     <ToggleGroupItem value="all" disabled={fetching || testing}>全部</ToggleGroupItem>
                   </ToggleGroup>
                   {!showPicker && <Input aria-label="筛选模型" placeholder="筛选模型" value={modelQuery} onChange={e => setModelQuery(e.target.value)} className="min-w-0 flex-1 basis-28" />}
-                  <Button variant="ghost" size="sm" type="button" disabled={fetching || testing || !fetchModelsBaseUrl} onClick={() => void fetchModels()}><SwapLabel active={fetching} on="获取中…" off="重新获取" /></Button>
+                  <Button variant={!preview && showInterface ? 'outline' : 'ghost'} size="sm" type="button" disabled={fetching || testing || !fetchModelsBaseUrl} onClick={() => void fetchModels()}><SwapLabel active={fetching} on="获取中…" off="重新获取" /></Button>
                 </div>
                 <Collapse open={Boolean(fetchError)}><IssueText issue={shownFetchError} /></Collapse>
                 {showPicker && preview ? <div className="min-w-0 space-y-3">

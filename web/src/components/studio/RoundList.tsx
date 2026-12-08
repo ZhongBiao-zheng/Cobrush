@@ -1914,7 +1914,7 @@ function DoneBatch({
             {onSavePromptAsset && (
               <DropdownMenuItem onSelect={() => onSavePromptAsset(round.config)}>
                 <SaveAssetIcon className="shrink-0" aria-hidden />
-                保存提示词资产
+                保存资产
               </DropdownMenuItem>
             )}
             {onSavePromptAsset && deletable && <DropdownMenuSeparator />}

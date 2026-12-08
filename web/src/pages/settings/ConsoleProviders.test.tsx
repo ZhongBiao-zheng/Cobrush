@@ -52,12 +52,12 @@ it('缺地址的团队网关排第一显示待配置，添加弹窗里已配置�
   expect(rows[1]).toHaveTextContent('local');
   expect(rows[0]).toHaveTextContent('待配置');
   expect(rows[1]).toHaveTextContent('未检测');
-  // 已配置的预置仍留在目录里（可再加一个账号），标「已添加」；「其他中转」固定在底部。
+  // 已配置的预置仍留在目录里（可再加一个账号），标「已添加」；「自定义供应商」固定在底部。
   const catalog = await openCatalog();
   expect(card(catalog, '团队网关')).toHaveTextContent('已添加');
-  expect(within(catalog).getByRole('button', { name: '其他中转' })).toBeInTheDocument();
+  expect(within(catalog).getByRole('button', { name: '自定义供应商' })).toBeInTheDocument();
 });
-it('添加弹窗按渠道页签筛选，点击其他中转打开表单，无包裹框', async () => {
+it('添加弹窗按渠道页签筛选，点击自定义供应商打开完整表单，无包裹框', async () => {
   vi.spyOn(keys, 'listKeys').mockResolvedValueOnce({ keys: [] });
   render(<KeysPage embedded />);
   await screen.findByText('还没有配置供应商');
@@ -66,7 +66,7 @@ it('添加弹窗按渠道页签筛选，点击其他中转打开表单，无包�
   const tuziBtn = within(catalog).getByRole('button', { name: /Tuzi/ });
   expect(tuziBtn).not.toHaveClass('bg-card');
   expect(within(catalog).getByRole('button', { name: /OpenAI-HK/ })).toBeInTheDocument();
-  fireEvent.click(within(catalog).getByRole('button', { name: '其他中转' }));
+  fireEvent.click(within(catalog).getByRole('button', { name: '自定义供应商' }));
   expect(await screen.findByRole('dialog')).toBeInTheDocument();
   expect(screen.getByLabelText('请求地址')).toBeInTheDocument();
 });
@@ -93,7 +93,7 @@ it('未知自定义供应商不影响下方预置目录', async () => {
   expect(within(catalog).getByRole('button', { name: /Tuzi/ })).toBeInTheDocument();
   expect(within(catalog).getByRole('button', { name: /OpenAI-HK/ })).toBeInTheDocument();
   expect(card(catalog, 'Tuzi')).not.toHaveTextContent('已添加');
-  expect(within(catalog).getByRole('button', { name: '其他中转' })).toBeInTheDocument();
+  expect(within(catalog).getByRole('button', { name: '自定义供应商' })).toBeInTheDocument();
 });
 
 beforeEach(() => { vi.mocked(keys.patchKey).mockReset().mockResolvedValue(undefined); });

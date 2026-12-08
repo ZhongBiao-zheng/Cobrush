@@ -1245,6 +1245,12 @@
     -moz-osx-font-smoothing: grayscale;
   }
   code, pre, kbd, samp { font-family: var(--font-mono); }
+  /* 全局键盘焦点环兜底：用实线 outline 取代浏览器默认蓝框，显式 solid 轮廓会自动贴合元素 border-radius；
+     包在 :where() 内权重为 0，组件自带的 focus-visible:outline-none + focus-visible:ring-* 可直接接管。 */
+  :where(a, button, summary, [tabindex], [role='button'], [role='option'], [role='tab'], [role='menuitem'], [role='radio'], [role='switch'], [role='checkbox'], input, select, textarea):focus-visible {
+    outline: 2px solid color-mix(in oklab, var(--ring) 70%, transparent);
+    outline-offset: 1px;
+  }
   /* 衬线斜体在小字号下抗锯齿优化 */
   .italic { font-synthesis-style: none; }
   /* 滚动条贴合暖暗主题 */
@@ -1255,6 +1261,16 @@
 }
 .canvas-editor-region {
   overscroll-behavior: none;
+}
+
+/* 鼠标点击后按 Shift 切换输入法等非键盘导航场景：
+   抑制非文本交互元素的 :focus-visible 轮廓与焦点环（保留文本输入与已选态自身描边）。 */
+html:not([data-kbd-nav='true']) :where(a, button, summary, [tabindex], [role='button'], [role='option'], [role='tab'], [role='menuitem'], [role='radio'], [role='switch'], [role='checkbox']):focus-visible {
+  outline: none !important;
+}
+html:not([data-kbd-nav='true']) :where(a, button, summary, [tabindex], [role='button'], [role='option'], [role='tab'], [role='menuitem'], [role='radio'], [role='switch'], [role='checkbox']):not([aria-selected='true']):not([aria-pressed='true']):not([data-state='on']):not([data-state='active']):focus-visible {
+  --tw-ring-shadow: 0 0 transparent !important;
+  --tw-ring-offset-shadow: 0 0 transparent !important;
 }
 
 /* 节点内容打码：高斯模糊 36px，外扩 1.15 倍吃掉模糊透明边；

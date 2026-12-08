@@ -4,7 +4,7 @@ import { getChatGPTSubscription, type ChatGPTSubscriptionStatus } from '@/api/ke
 import { WebAccountsGroup } from './providers/WebAccounts';
 import { ProviderBrandIcon } from '@/components/ProviderBrandIcon';
 import { Button } from '@/components/ui/button';
-import { CloseIcon, HelpIcon, SearchIcon } from '@/components/ui/icons';
+import { AddIcon, CloseIcon, HelpIcon, SearchIcon } from '@/components/ui/icons';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { useScrollFade } from '@/components/ui/scroll-fade';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -284,13 +284,14 @@ export function ProviderCatalogSection({ keys, onSelect }: ProviderCatalogSectio
             type="button"
             onClick={() => { if (customPreset) onSelect(customPreset); }}
           >
-            其他中转
+            <AddIcon size="sm" aria-hidden />
+            自定义供应商
           </Button>
-          <Hint label="兼容 New API 的中转站">
+          <Hint label="接入任意 OpenAI / Anthropic / Gemini 兼容服务或中转站">
             <span
               tabIndex={0}
               role="img"
-              aria-label="兼容 New API 的中转站"
+              aria-label="接入任意 OpenAI / Anthropic / Gemini 兼容服务或中转站"
               className="inline-flex size-7 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
               <HelpIcon size="sm" aria-hidden />

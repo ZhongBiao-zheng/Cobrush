@@ -35,25 +35,41 @@ export function WebAccountsGroup({ onSelect, keyword, capabilities, settings }: 
 }) {
   const { catalog, busy, error, act } = useCatalog();
   const [path, setPath] = useState<string | null>(null);
-  const rows = (catalog?.sites ?? []).filter(s => (s.verified || catalog?.show_unverified)
+  const showUnverifiedSites = catalog?.show_unverified ?? true;
+  const rows = (catalog?.sites ?? []).filter(s => (s.verified || Boolean(s.alias) || showUnverifiedSites)
     && (s.name.toLowerCase().includes(keyword) || s.site.includes(keyword))
     && (!capabilities.length || s.capabilities.some(c => capabilities.includes(c === 'text' ? 'llm' : c))));
   if (!settings && !rows.length) return null;
   return <section aria-label="网页账号目录" className="space-y-3 py-2">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="text-xs text-muted-foreground">网页账号</h3>
-      {settings && <Label className="flex items-center gap-2 text-xs text-muted-foreground">显示未核对的网站
-        <Switch size="sm" disabled={busy || !catalog} checked={catalog?.show_unverified ?? false}
-          onCheckedChange={value => { void act(() => showUnverified(value)); }} />
-      </Label>}
+    <div className="space-y-1">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-xs text-muted-foreground">网页账号</h3>
+        {settings && <Label className="flex items-center gap-2 text-xs text-muted-foreground">显示未核对的网站
+          <Switch size="sm" disabled={busy || !catalog} checked={catalog?.show_unverified ?? true}
+            onCheckedChange={value => { void act(() => showUnverified(value)); }} />
+        </Label>}
+      </div>
+      {settings && (
+        <p className="text-xs text-muted-foreground">
+          免 API Key，复用本机浏览器已登录的 AI 网页版额度（仅本机手动生成，建议使用小号）。
+        </p>
+      )}
     </div>
-    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-      {rows.map(s => <ProviderTile key={s.site} added={Boolean(s.alias)} disabled={Boolean(s.alias)}
-        preset={{ id: 'web-' + s.site, value: 'web_account', webSite: s.site, kind: 'web', label: s.name,
-          modalities: s.capabilities.map(c => c === 'text' ? 'llm' : c), defaultModels: [] }}
-        badge={!s.verified && <Badge variant="secondary" className="px-1.5 py-0 font-normal">实验</Badge>}
-        onSelect={onSelect} />)}
-    </div>
+    {rows.length > 0 ? (
+      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+        {rows.map(s => <ProviderTile key={s.site} added={Boolean(s.alias)} disabled={Boolean(s.alias)}
+          preset={{ id: 'web-' + s.site, value: 'web_account', webSite: s.site, kind: 'web', label: s.name,
+            modalities: s.capabilities.map(c => c === 'text' ? 'llm' : c), defaultModels: [] }}
+          badge={!s.verified && <Badge variant="secondary" className="px-1.5 py-0 font-normal">实验</Badge>}
+          onSelect={onSelect} />)}
+      </div>
+    ) : settings && catalog ? (
+      <p className="rounded-lg border border-border bg-card/50 px-3 py-2.5 text-xs text-muted-foreground">
+        {keyword || capabilities.length
+          ? '没有匹配的网页账号'
+          : '当前内置网站均为实验接入，开启右上角「显示未核对的网站」即可查看。'}
+      </p>
+    ) : null}
     {settings && catalog && <>
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         {path === null ? <>

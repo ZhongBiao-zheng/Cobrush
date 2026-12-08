@@ -74,7 +74,7 @@ function LocalGatewayStatus() {
   }, []);
   if (!state?.enabled && !state?.config_error) return null;
   return <Hint label={state.config_error ?? state.status.error}><Link href="/settings/gateway"
-    className="content-swap-in mt-2 flex min-w-0 shrink-0 items-center gap-1.5 whitespace-nowrap px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground">
+    className="content-swap-in mt-2 flex min-w-0 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground">
     <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${state.status.running
       ? 'bg-status-done' : state.status.error ? 'bg-destructive' : 'bg-status-pending'}`} />
     {/* 运行时直接写局域网地址：同事配网关就抄这一串。 */}
@@ -175,7 +175,7 @@ export function ConsoleLayout() {
   const groupLabel = nav.find(group => group.items.includes(current))?.group;
   return <div className="flex min-h-full min-w-0 flex-col bg-sidebar md:flex-row">
     <aside className="flex min-w-0 shrink-0 flex-col gap-6 border-b border-border p-4 md:sticky md:top-0 md:h-[calc(100dvh-80px)] md:w-[220px] md:border-b-0">
-      <Link href={lastCreativeLocation} className="flex items-center gap-2 px-3 text-sm text-muted-foreground">
+      <Link href={lastCreativeLocation} className="flex items-center gap-2 rounded-md px-3 py-1 text-sm text-muted-foreground hover:text-foreground">
         <BackIcon aria-hidden />返回创作
       </Link>
       {/* 选中底色是一个跟着当前项滑动的独立层（SelectionHighlight 认 aria-current="page"），各项只换文字与图标颜色。 */}

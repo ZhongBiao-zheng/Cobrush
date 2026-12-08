@@ -44,3 +44,25 @@ it('switches inline between 我的资产 and 在线素材 without opening a sepa
   await waitFor(() => expect(screen.getByText('在线参考目录')).toBeVisible());
   expect(screen.queryByRole('dialog')).toBeNull();
 });
+
+it('clamps persisted out-of-bounds top below the global app header and keeps expand below header', async () => {
+  const header = document.createElement('header');
+  header.setAttribute('data-app-header', '');
+  header.getBoundingClientRect = () => ({
+    top: 0, left: 0, right: 1440, bottom: 80, width: 1440, height: 80, x: 0, y: 0, toJSON: () => ({}),
+  });
+  document.body.appendChild(header);
+  try {
+    // 模拟历史持久化存盘里越界贴顶的 top: 16
+    vi.mocked(loadUiPrefs).mockResolvedValue({ 'asset-panel-bounds': { width: 420, top: 16, bottom: 24 } });
+    render(<AssetPanel {...props} />);
+    const aside = screen.getByRole('complementary', { name: '创作资产' });
+    await waitFor(() => expect(aside.style.top).toBe('84px'));
+
+    // 点击「展开资产库」也不越过顶栏
+    fireEvent.click(screen.getByRole('button', { name: '展开资产库' }));
+    expect(aside.style.top).toBe('84px');
+  } finally {
+    header.remove();
+  }
+});

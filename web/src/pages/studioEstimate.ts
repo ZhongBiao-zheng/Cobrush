@@ -33,7 +33,7 @@ export function referenceImageLimit({ agent, kind, videoMode, imageCaps, videoCa
   return imageCaps.family === 'midjourney' ? null : imageCaps.maxRefImages ?? maxReferenceImages(model);
 }
 
-/** 提交按钮旁常显的估价（D7）：「4 张 · 约 1.4¥」或音频单价「1¥/分钟」；未计价、自动尺寸时返回 null。 */
+/** 提交按钮 hover 提示里的估价（「约 1.4¥」或音频单价「1¥/分钟」）；未计价、自动尺寸时返回 null。 */
 export function studioEstimateLabel(input: {
   key: KeyView | undefined;
   modelId: string;
@@ -86,7 +86,7 @@ export function studioEstimateLabel(input: {
       ...(videoCaps.supportsAudio ? { generate_audio: input.generateAudio } : {}),
       ...(input.referenceVideos ? { reference_videos: Array(input.referenceVideos).fill('reference') } : {}),
     });
-    return cost != null ? `${n} 条 · ${cost === 0 && modelId.startsWith('agnes-') ? '免费' : costLabel(cost)}` : null;
+    return cost != null ? (cost === 0 && modelId.startsWith('agnes-') ? '免费' : costLabel(cost)) : null;
   }
   if (imageSizeMode(input.sizeParams) === 'auto') return null;
   const n = imageCaps.family === 'midjourney'
@@ -98,5 +98,5 @@ export function studioEstimateLabel(input: {
     quality: imageCaps.qualities?.includes(input.quality) ? input.quality : undefined,
     ...(input.referenceImages ? { reference_images: Array(input.referenceImages).fill('reference') } : {}),
   });
-  return cost != null ? `${n} 张 · ${cost === 0 && modelId.startsWith('agnes-') ? '免费' : costLabel(cost)}` : null;
+  return cost != null ? (cost === 0 && modelId.startsWith('agnes-') ? '免费' : costLabel(cost)) : null;
 }

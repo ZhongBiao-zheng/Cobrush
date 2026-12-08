@@ -14,6 +14,7 @@ const PREF_KEY = 'asset-panel-bounds';
 const MIN_WIDTH = 340;
 const MIN_HEIGHT = 360;
 const EDGE_MARGIN = 16;
+const HEADER_GAP = 4;
 
 export const DEFAULT_PANEL_BOUNDS: AssetPanelBounds = {
   width: 400,
@@ -26,15 +27,31 @@ function viewportSize() {
   return { vw: window.innerWidth || 1440, vh: window.innerHeight || 900 };
 }
 
-export function clampBounds(input: Partial<AssetPanelBounds>, vw: number, vh: number): AssetPanelBounds {
+/** 计算资产面板允许贴近的最高 top：存在全局顶栏时永远保持在其下方，不遮挡右上角操作按钮。 */
+export function getMinPanelTop(): number {
+  if (typeof document === 'undefined') return EDGE_MARGIN;
+  const header = document.querySelector<HTMLElement>('[data-app-header]');
+  if (!header) return EDGE_MARGIN;
+  const rect = header.getBoundingClientRect();
+  if (rect.height <= 0) return EDGE_MARGIN;
+  return Math.max(EDGE_MARGIN, Math.ceil(rect.bottom) + HEADER_GAP);
+}
+
+export function clampBounds(
+  input: Partial<AssetPanelBounds>,
+  vw: number,
+  vh: number,
+  minTop = EDGE_MARGIN,
+): AssetPanelBounds {
   const maxWidth = Math.max(MIN_WIDTH, Math.min(Math.floor(vw * 0.88), vw - EDGE_MARGIN * 2));
   const width = Math.round(Math.min(maxWidth, Math.max(MIN_WIDTH, Number(input.width) || DEFAULT_PANEL_BOUNDS.width)));
-  let top = Math.round(Math.max(EDGE_MARGIN, Number(input.top) || DEFAULT_PANEL_BOUNDS.top));
+  const floorTop = Math.max(EDGE_MARGIN, minTop);
+  let top = Math.round(Math.max(floorTop, Number(input.top) || Math.max(DEFAULT_PANEL_BOUNDS.top, floorTop)));
   let bottom = Math.round(Math.max(EDGE_MARGIN, Number(input.bottom) || DEFAULT_PANEL_BOUNDS.bottom));
   if (vh - top - bottom < MIN_HEIGHT) {
     const excess = MIN_HEIGHT - (vh - top - bottom);
     bottom = Math.max(EDGE_MARGIN, bottom - Math.ceil(excess / 2));
-    top = Math.max(EDGE_MARGIN, Math.min(top, vh - bottom - MIN_HEIGHT));
+    top = Math.max(floorTop, Math.min(top, vh - bottom - MIN_HEIGHT));
   }
   return { width, top, bottom };
 }
@@ -55,7 +72,7 @@ export function panelGridColsFor(width: number): number {
 export function useAssetPanelBounds(containerRef: React.RefObject<HTMLElement | null>, pinnedLeft = false) {
   const [bounds, setBounds] = useState<AssetPanelBounds>(() => {
     const { vw, vh } = viewportSize();
-    return clampBounds(DEFAULT_PANEL_BOUNDS, vw, vh);
+    return clampBounds(DEFAULT_PANEL_BOUNDS, vw, vh, getMinPanelTop());
   });
   const [measuredWidth, setMeasuredWidth] = useState(DEFAULT_PANEL_BOUNDS.width);
   const [activeEdge, setActiveEdge] = useState<ResizeEdge | null>(null);
@@ -73,7 +90,7 @@ export function useAssetPanelBounds(containerRef: React.RefObject<HTMLElement | 
       const saved = prefs?.[PREF_KEY] as Partial<AssetPanelBounds> | undefined;
       if (saved && typeof saved === 'object') {
         const { vw, vh } = viewportSize();
-        const next = clampBounds(saved, vw, vh);
+        const next = clampBounds(saved, vw, vh, getMinPanelTop());
         setBounds(next);
         setExpanded(next.width >= Math.min(780, vw * 0.62));
       }
@@ -82,12 +99,24 @@ export function useAssetPanelBounds(containerRef: React.RefObject<HTMLElement | 
   }, []);
 
   useEffect(() => {
-    const onResize = () => {
+    const reclamp = () => {
       const { vw, vh } = viewportSize();
-      setBounds(current => clampBounds(current, vw, vh));
+      const minTop = getMinPanelTop();
+      setBounds(current => {
+        const next = clampBounds(current, vw, vh, minTop);
+        if (next.width === current.width && next.top === current.top && next.bottom === current.bottom) return current;
+        return next;
+      });
     };
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    reclamp();
+    window.addEventListener('resize', reclamp);
+    const header = typeof document !== 'undefined' ? document.querySelector<HTMLElement>('[data-app-header]') : null;
+    const headerObserver = header && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(reclamp) : null;
+    if (header && headerObserver) headerObserver.observe(header);
+    return () => {
+      window.removeEventListener('resize', reclamp);
+      headerObserver?.disconnect();
+    };
   }, []);
 
   useEffect(() => {
@@ -117,6 +146,7 @@ export function useAssetPanelBounds(containerRef: React.RefObject<HTMLElement | 
     const startX = event.clientX;
     const startY = event.clientY;
     const initial = boundsRef.current;
+    const minTop = getMinPanelTop();
     setActiveEdge(edge);
 
     const onMove = (moveEvent: PointerEvent) => {
@@ -141,7 +171,7 @@ export function useAssetPanelBounds(containerRef: React.RefObject<HTMLElement | 
       const maxWidth = Math.max(MIN_WIDTH, Math.min(Math.floor(vw * 0.88), vw - EDGE_MARGIN * 2));
       width = Math.round(Math.min(maxWidth, Math.max(MIN_WIDTH, width)));
       if (edge === 'top' || edge === 'top-left') {
-        top = Math.round(Math.max(EDGE_MARGIN, Math.min(vh - bottom - MIN_HEIGHT, top)));
+        top = Math.round(Math.max(minTop, Math.min(vh - bottom - MIN_HEIGHT, top)));
       }
       if (edge === 'bottom' || edge === 'bottom-left') {
         bottom = Math.round(Math.max(EDGE_MARGIN, Math.min(vh - top - MIN_HEIGHT, bottom)));
@@ -167,8 +197,9 @@ export function useAssetPanelBounds(containerRef: React.RefObject<HTMLElement | 
 
   const toggleExpand = useCallback(() => {
     const { vw, vh } = viewportSize();
+    const minTop = getMinPanelTop();
     if (expanded) {
-      const restored = clampBounds(savedCompact.current ?? DEFAULT_PANEL_BOUNDS, vw, vh);
+      const restored = clampBounds(savedCompact.current ?? DEFAULT_PANEL_BOUNDS, vw, vh, minTop);
       setBounds(restored);
       setExpanded(false);
       persist(restored);
@@ -176,9 +207,9 @@ export function useAssetPanelBounds(containerRef: React.RefObject<HTMLElement | 
       savedCompact.current = boundsRef.current;
       const wide = clampBounds({
         width: Math.min(1120, Math.max(840, Math.floor(vw * 0.76))),
-        top: 24,
+        top: Math.max(24, minTop),
         bottom: 24,
-      }, vw, vh);
+      }, vw, vh, minTop);
       setBounds(wide);
       setExpanded(true);
       persist(wide);
@@ -187,7 +218,7 @@ export function useAssetPanelBounds(containerRef: React.RefObject<HTMLElement | 
 
   const resetBounds = useCallback(() => {
     const { vw, vh } = viewportSize();
-    const next = clampBounds(DEFAULT_PANEL_BOUNDS, vw, vh);
+    const next = clampBounds(DEFAULT_PANEL_BOUNDS, vw, vh, getMinPanelTop());
     setBounds(next);
     setExpanded(false);
     persist(next);

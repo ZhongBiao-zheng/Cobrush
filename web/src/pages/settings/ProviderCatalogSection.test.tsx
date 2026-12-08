@@ -66,7 +66,7 @@ describe('ProviderCatalogSection', () => {
     const filterGroup = screen.getByRole('toolbar', { name: '能力筛选' });
     const cards = screen
       .getAllByRole('button')
-      .filter(button => !filterGroup.contains(button) && button.textContent !== '其他中转');
+      .filter(button => !filterGroup.contains(button) && button.textContent !== '自定义供应商');
 
     expect(cards).toHaveLength(relayPresets.length);
     for (const preset of relayPresets) {
@@ -132,13 +132,13 @@ describe('ProviderCatalogSection', () => {
     expect(screen.queryByRole('button', { name: /实验供应商/ })).not.toBeInTheDocument();
   });
 
-  it('点击底部「其他中转」调用 onSelect 并传入 id 为 custom 的预置', async () => {
+  it('点击底部「自定义供应商」调用 onSelect 并传入 id 为 custom 的预置', async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();
     render(<ProviderCatalogSection keys={[]} onSelect={onSelect} />);
 
-    expect(screen.queryByRole('button', { name: /^自定义/ })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '其他中转' }));
+    expect(screen.queryByRole('button', { name: /^自定义$/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '自定义供应商' }));
 
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'custom' }));

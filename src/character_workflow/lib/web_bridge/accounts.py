@@ -24,7 +24,8 @@ def account(site):
 
 def catalog_status():
     browser = profiles.browser_path()
-    show = ui_prefs.read_prefs().get("web_accounts_show_unverified") is True
+    saved_show = ui_prefs.read_prefs().get("web_accounts_show_unverified")
+    show = True if saved_show is None else bool(saved_show)
     records = {k.web_site: k for k in keys.read_keys_db().keys if k.provider == "web_account"}
     rows = []
     for site in sites.list_sites(True):

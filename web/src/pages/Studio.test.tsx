@@ -3268,7 +3268,8 @@ it('音频模式提交 kind=audio 并对参数执行规整', async () => {
 
   renderStudio();
   await screen.findByRole('button', { name: '音频设置' });
-  expect(screen.getByTestId('studio-estimate')).toHaveTextContent('1¥/分钟');
+  expect(screen.queryByTestId('studio-estimate')).toBeNull();
+  expect(screen.getByLabelText('生成')).toHaveAttribute('data-estimate', '1¥/分钟');
 
   fireEvent.click(screen.getByRole('button', { name: '音频设置' }));
   fireEvent.click(within(screen.getByLabelText('选择音量')).getByRole('radio', { name: '2x' }));

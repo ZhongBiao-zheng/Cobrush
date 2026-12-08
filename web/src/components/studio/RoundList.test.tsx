@@ -388,7 +388,7 @@ describe('RoundList skill 出图删除门控', () => {
     const onSavePromptAsset = vi.fn();
     render(<RoundList rounds={[imageDone()]} onSavePromptAsset={onSavePromptAsset} />);
     fireEvent.keyDown(screen.getByLabelText('更多操作'), { key: 'Enter' });
-    fireEvent.click(screen.getByRole('menuitem', { name: '保存提示词资产' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '保存资产' }));
     expect(onSavePromptAsset).toHaveBeenCalledWith(imageDone().config);
   });
 

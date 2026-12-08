@@ -4,8 +4,9 @@ import { OPEN_FOLDER } from '@/api/library';
 import { Button } from '@/components/ui/button';
 import { CloseIcon, CollapseIcon, ExpandIcon, ListViewIcon, TidyGridIcon } from '@/components/ui/icons';
 import { useRetained } from '@/components/ui/retained';
+import { SelectionHighlight } from '@/components/ui/selection-highlight';
 import { Hint } from '@/components/ui/tooltip';
-import { MOTION_DURATION, MOTION_EASE, MOTION_SPRING, motionAvailable } from '@/lib/motion';
+import { MOTION_DURATION, MOTION_EASE, motionAvailable } from '@/lib/motion';
 import { notify } from '@/lib/notify';
 import { loadUiPrefs, saveUiPref } from '@/lib/uiPrefs';
 import { cn } from '@/lib/utils';
@@ -161,25 +162,25 @@ export function AssetPanel(props: CreationAssetPanelProps & {
         props.className,
       )}
     >
-      {/* 五向自由拖拽缩放热区：左缘（宽屏左侧停靠时改右缘）、上缘、下缘与两个角 */}
+      {/* 五向自由拖拽缩放热区：短居中抓手指示，避免整条横贯绿线贴在顶栏下方造成割裂 */}
       <div
         role="separator"
         aria-orientation="vertical"
         aria-label="调整资产库宽度"
         onPointerDown={e => startResize('left', e)}
         className={cn(
-          'group/resize absolute inset-y-3 z-30 w-2 cursor-ew-resize',
+          'group/resize absolute inset-y-4 z-30 w-2 cursor-ew-resize',
           pinnedLeft ? 'right-0' : 'left-0',
         )}
       >
         <span
           aria-hidden="true"
           className={cn(
-            'pointer-events-none absolute inset-y-2 w-0.5 rounded-full transition-colors duration-150',
-            pinnedLeft ? 'right-0' : 'left-0',
+            'pointer-events-none absolute top-1/2 h-12 w-0.5 -translate-y-1/2 rounded-full transition-colors duration-150',
+            pinnedLeft ? 'right-0.5' : 'left-0.5',
             activeEdge === 'left' || activeEdge === 'top-left' || activeEdge === 'bottom-left'
-              ? 'bg-primary'
-              : 'bg-transparent group-hover/resize:bg-primary/60',
+              ? 'bg-primary/70'
+              : 'bg-transparent group-hover/resize:bg-muted-foreground/45',
           )}
         />
       </div>
@@ -188,15 +189,15 @@ export function AssetPanel(props: CreationAssetPanelProps & {
         aria-orientation="horizontal"
         aria-label="调整资产库上边缘"
         onPointerDown={e => startResize('top', e)}
-        className="group/resize-t absolute inset-x-3 top-0 z-30 h-2 cursor-ns-resize"
+        className="group/resize-t absolute inset-x-4 top-0 z-30 h-2 cursor-ns-resize"
       >
         <span
           aria-hidden="true"
           className={cn(
-            'pointer-events-none absolute inset-x-2 top-0 h-0.5 rounded-full transition-colors duration-150',
+            'pointer-events-none absolute left-1/2 top-0.5 h-0.5 w-12 -translate-x-1/2 rounded-full transition-colors duration-150',
             activeEdge === 'top' || activeEdge === 'top-left'
-              ? 'bg-primary'
-              : 'bg-transparent group-hover/resize-t:bg-primary/60',
+              ? 'bg-primary/70'
+              : 'bg-transparent group-hover/resize-t:bg-muted-foreground/45',
           )}
         />
       </div>
@@ -205,15 +206,15 @@ export function AssetPanel(props: CreationAssetPanelProps & {
         aria-orientation="horizontal"
         aria-label="调整资产库下边缘"
         onPointerDown={e => startResize('bottom', e)}
-        className="group/resize-b absolute inset-x-3 bottom-0 z-30 h-2 cursor-ns-resize"
+        className="group/resize-b absolute inset-x-4 bottom-0 z-30 h-2 cursor-ns-resize"
       >
         <span
           aria-hidden="true"
           className={cn(
-            'pointer-events-none absolute inset-x-2 bottom-0 h-0.5 rounded-full transition-colors duration-150',
+            'pointer-events-none absolute bottom-0.5 left-1/2 h-0.5 w-12 -translate-x-1/2 rounded-full transition-colors duration-150',
             activeEdge === 'bottom' || activeEdge === 'bottom-left'
-              ? 'bg-primary'
-              : 'bg-transparent group-hover/resize-b:bg-primary/60',
+              ? 'bg-primary/70'
+              : 'bg-transparent group-hover/resize-b:bg-muted-foreground/45',
           )}
         />
       </div>
@@ -266,13 +267,14 @@ export function AssetPanel(props: CreationAssetPanelProps & {
         </div>
       </div>
 
-      {/* 一级来源胶囊：我的资产 | 在线素材（对照参考图 2 / 3，内置无弹窗切换） */}
+      {/* 一级来源胶囊：我的资产 | 在线素材（使用统一 SelectionHighlight，拖动改宽时同帧对齐不滞后） */}
       <div className="shrink-0 px-3 pb-2.5">
         <div
           role="tablist"
           aria-label="资产来源"
-          className="grid grid-cols-2 rounded-full border border-border bg-card p-0.5"
+          className="relative isolate grid grid-cols-2 rounded-full border border-border bg-card p-0.5"
         >
+          <SelectionHighlight className="rounded-full border border-border/70 bg-secondary ring-0" />
           {([
             { value: 'mine', label: '我的资产' },
             { value: 'online', label: '在线素材' },
@@ -289,18 +291,10 @@ export function AssetPanel(props: CreationAssetPanelProps & {
                 size="sm"
                 onClick={() => chooseSource(item.value)}
                 className={cn(
-                  'relative isolate h-7 rounded-full text-xs font-medium hover:bg-transparent',
+                  'relative h-7 rounded-full text-xs font-medium hover:bg-transparent',
                   active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                 )}
               >
-                {active && (
-                  <motion.span
-                    layoutId="asset-source-pill"
-                    aria-hidden="true"
-                    transition={MOTION_SPRING.snappy}
-                    className="absolute inset-0 -z-10 rounded-full border border-border/70 bg-secondary"
-                  />
-                )}
                 {item.label}
               </Button>
             );
@@ -308,10 +302,11 @@ export function AssetPanel(props: CreationAssetPanelProps & {
         </div>
       </div>
 
-      {/* 二级导航：我的资产下的下划线 Tab + 右侧列表/网格切换（对照参考图 1 / 2 / 3） */}
+      {/* 二级导航：我的资产下的下划线 Tab + 右侧列表/网格切换 */}
       {source === 'mine' && (
         <div className="flex shrink-0 items-center justify-between border-b border-border px-3">
-          <div role="tablist" aria-label="资产" className="flex items-center gap-4">
+          <div role="tablist" aria-label="资产" className="relative isolate flex items-center gap-4">
+            <SelectionHighlight variant="underline" className="bg-foreground" />
             {MINE_TABS.map(item => {
               const active = tab === item.value;
               return (
@@ -331,14 +326,6 @@ export function AssetPanel(props: CreationAssetPanelProps & {
                   )}
                 >
                   {item.label}
-                  {active && (
-                    <motion.span
-                      layoutId="asset-subtab-line"
-                      aria-hidden="true"
-                      transition={MOTION_SPRING.snappy}
-                      className="absolute inset-x-0 bottom-0 h-0.5 rounded-full bg-foreground"
-                    />
-                  )}
                 </Button>
               );
             })}

@@ -100,13 +100,24 @@ export function ToolbarPopover({
           className={cn('popover-in z-50', className)}
           onOpenAutoFocus={event => {
             event.preventDefault();
-            if (autoFocus) (event.currentTarget as HTMLElement).querySelector<HTMLElement>(FOCUSABLE)?.focus({ preventScroll: true });
+            if (!autoFocus) return;
+            const root = event.currentTarget as HTMLElement;
+            const target = root.querySelector<HTMLElement>('[data-autofocus]:not([disabled])')
+              ?? root.querySelector<HTMLElement>(FOCUSABLE);
+            target?.focus({ preventScroll: true });
           }}
           // 关闭后焦点去哪由调用方决定（Esc 回触发器，点外面留在被点处）
           onCloseAutoFocus={event => event.preventDefault()}
           onEscapeKeyDown={event => {
             // 输入法里按 Esc 是取消拼音，不是关弹层。
             if (isImeKeyEvent(event)) { event.preventDefault(); return; }
+            // 弹层内搜索框有字时，首次按 Esc 先清空搜索词、保持弹层打开；清空后再按才关闭。
+            const active = document.activeElement;
+            if (active instanceof HTMLInputElement && active.hasAttribute('data-clear-on-esc') && active.value) {
+              event.preventDefault();
+              active.dispatchEvent(new Event('cobrush:clear-search'));
+              return;
+            }
             onEscapeKeyDown?.(event);
             if (event.defaultPrevented) return;
             const anchor = anchorRef.current;

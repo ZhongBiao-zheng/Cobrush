@@ -405,8 +405,8 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
                 taken={new Set(keys.flatMap(key => key.display_name ? [key.alias, key.display_name] : [key.alias]))}
                 onCreated={alias => { setShowAdd(false); setAdding(null); onSaved(alias); }} />
               : <ProviderCatalogSection keys={keys} onSelect={preset => {
-                // 即梦 CLI 直接建；团队网关要粘邀请、等连接，仍用完整表单。
-                if ((preset.id === 'jimeng_cli' || preset.id === 'dreamina-intl') || preset.id === 'pippit_cli' || preset.id === 'agy_cli' || preset.kind === 'team') { setShowAdd(false); openPreset(preset); return; }
+                // 即梦 CLI 直接建；团队网关与自定义供应商进入完整配置表单（协议、图标、按类获取模型）。
+                if ((preset.id === 'jimeng_cli' || preset.id === 'dreamina-intl') || preset.id === 'pippit_cli' || preset.id === 'agy_cli' || preset.kind === 'team' || preset.id === 'custom') { setShowAdd(false); openPreset(preset); return; }
                 setAdding(preset);
               }} />}
           </DialogContent>

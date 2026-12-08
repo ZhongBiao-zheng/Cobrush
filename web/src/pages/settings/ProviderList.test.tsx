@@ -141,7 +141,20 @@ describe('供应商列表', () => {
     fireEvent.click(screen.getByRole('button', { name: '添加供应商' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('region', { name: '添加供应商' })).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: '其他中转' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: '自定义供应商' })).toBeInTheDocument();
+  });
+
+  it('点击「自定义供应商」打开完整表单（含名称、对话接口、更换图标与获取模型）', async () => {
+    vi.mocked(keys.listKeys).mockResolvedValueOnce({ keys: [key('recent')] });
+    render(<KeysPage embedded />);
+    await screen.findByRole('list', { name: '供应商列表' });
+    fireEvent.click(screen.getByRole('button', { name: '添加供应商' }));
+    const catalogDialog = await screen.findByRole('dialog');
+    fireEvent.click(within(catalogDialog).getByRole('button', { name: '自定义供应商' }));
+    expect(await screen.findByRole('heading', { name: '自定义供应商' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: '对话接口' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '更换图标' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重新获取' })).toBeInTheDocument();
   });
 
   it('选中卡片切到精简表单，「返回」回目录；已添加的再加一个，验证后进它的详情页', async () => {

@@ -13,6 +13,7 @@ import { Lightbox } from '@/components/Lightbox';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
 import { SwapLabel } from '@/components/ui/swap-label';
+import { Hint } from '@/components/ui/tooltip';
 import { CheckIcon, ChevronRightIcon, ImageIcon, LoadingIcon, SkillIcon, ToolIcon } from '@/components/ui/icons';
 import type { StudioAgentSession, StudioAgentStep, StudioAgentTurn } from '@/schema/canvas';
 import type { Job } from '@/schema/jobs';
@@ -174,7 +175,7 @@ function compareTime(a: string, b: string) {
   return fraction(a).localeCompare(fraction(b));
 }
 
-export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, renderJobs, last, onRetry, onPickSuggestion, onPickChoice }: {
+export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, renderJobs, last, sessionUsage, onRetry, onPickSuggestion, onPickChoice }: {
   turn: StudioAgentTurn;
   session: StudioAgentSession;
   agent: Controller;
@@ -182,6 +183,8 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
   messages: StudioAgentSession['messages'];
   renderJobs: (jobs: Job[]) => ReactNode;
   last: boolean;
+  /** 本次 Agent 会话累计用量：仅归属到会话最后一条 Agent 回复底部，避免混排普通直出时误贴在普通生图下。 */
+  sessionUsage?: { text: string; detail: string } | null;
   /** 最后一轮出错或被停止时显示「重试」：同一条消息和附件重发。 */
   onRetry?: () => void;
   onPickSuggestion?: (text: string) => void;
@@ -325,6 +328,13 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
       </div>
     )}
     {hasJobs && <div data-testid="agent-multi-job-batch" className="pt-1">{renderJobs(sortedJobs)}</div>}
+    {!running && sessionUsage && (
+      <div data-testid="studio-agent-session-usage" className="pt-1">
+        <Hint label={<span className="whitespace-pre-line">{sessionUsage.detail}</span>}>
+          <span className="cursor-default text-xs tabular-nums text-muted-foreground">Agent 会话 · {sessionUsage.text}</span>
+        </Hint>
+      </div>
+    )}
     {/* 选项、重试、追问：一轮结束时从 0 高度展开，发出下一条消息时收起（收起期间沿用最后一份），不当场消失。
         外层常驻：收起后不留空隙，section 的间距也不跳。 */}
     <div>
