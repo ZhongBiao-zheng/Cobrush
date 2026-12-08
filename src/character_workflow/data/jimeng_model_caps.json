@@ -368,6 +368,39 @@
         "4k"
       ]
     },
+    "即梦 Seedance 2.5 (样片模式)": {
+      "resolutions": [
+        "480p"
+      ],
+      "ratios": [
+        "21:9",
+        "16:9",
+        "4:3",
+        "1:1",
+        "3:4",
+        "9:16"
+      ],
+      "min_duration": 4,
+      "max_duration": 30,
+      "max_frames": 2,
+      "multimodal": true,
+      "m2v_refs": {
+        "image": 30,
+        "video": 10,
+        "audio": 10,
+        "total": 50
+      },
+      "m2v_requires": [
+        "image",
+        "video",
+        "audio"
+      ],
+      "vip_resolutions": [
+        "480p",
+        "1080p",
+        "4k"
+      ]
+    },
     "即梦 Seedance 2.5 Flash": {
       "resolutions": [
         "480p",
@@ -520,6 +553,39 @@
       "multimodal": false,
       "vip_resolutions": [
         "1080p"
+      ]
+    },
+    "Vidu Q4": {
+      "resolutions": [
+        "720P",
+        "1080P",
+        "2K",
+        "4K"
+      ],
+      "ratios": [
+        "16:9",
+        "4:3",
+        "1:1",
+        "3:4",
+        "9:16"
+      ],
+      "min_duration": 4,
+      "max_duration": 16,
+      "max_frames": 1,
+      "multimodal": true,
+      "m2v_refs": {
+        "image": 12,
+        "audio": 3,
+        "total": 15
+      },
+      "m2v_requires": [
+        "image"
+      ],
+      "vip_resolutions": [
+        "720P",
+        "1080P",
+        "2K",
+        "4K"
       ]
     },
     "Vidu Q3": {
