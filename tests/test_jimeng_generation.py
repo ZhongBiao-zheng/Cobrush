@@ -106,6 +106,56 @@ def test_modes(fake, supplier, kind, refs, frame, mode):
         assert argv[argv.index("--duration") + 1] == "8"
 
 
+def media_file(name, data=b"media"):
+    path = data_root.runtime_dir() / "uploads" / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(data)
+    return str(path)
+
+
+def test_video_and_audio_references(fake, supplier):
+    calls = fake(**scenario("video", **{"resource upload": [
+        {"data": {"resourceId": f"R{i}"}} for i in (1, 2, 3)]}))
+    video, audio = media_file("clip.mp4"), media_file("voice.wav")
+    request = body("video", reference_images=[media_file("a.png", base64.b64decode(PNG))],
+                   reference_videos=[video], reference_audios=[audio], duration=8)
+    quote = routes.quote_jimeng(request)
+    argv, = matching(calls, "node", "create")
+    assert argv[argv.index("--mode") + 1] == "m2v"
+    assert [argv[i + 1] for i, v in enumerate(argv) if v == "--ref"] == ["res:R1", "res:R2", "res:R3"]
+    uploads = matching(calls, "resource", "upload")
+    assert [cmd[cmd.index("--type") + 1] for cmd in uploads] == ["image", "video", "audio"]
+    # 换了参考视频，旧报价不能再认领。
+    Path(video).write_bytes(b"other")
+    with pytest.raises(HTTPException) as mismatch:
+        create_job(request, quote)
+    assert mismatch.value.detail["code"] == "jimeng_quote_mismatch"
+    Path(video).write_bytes(b"media")
+    assert job_runner.run_job(create_job(request, quote).job_id).status == "done"
+
+
+@pytest.mark.parametrize("kind,params,message", [
+    ("image", {"reference_videos": ["v"]}, "图片生成仅支持图片参考"),
+    ("video", {"reference_videos": ["v"], "frame_mode": "first"}, "首尾帧只能用图片"),
+    ("video", {"reference_videos": [f"v{i}" for i in range(11)]}, "最多支持 10 个参考视频"),
+])
+def test_media_reference_rejected_before_cli(fake, supplier, kind, params, message):
+    fake(**scenario(kind))
+    params["reference_videos"] = [media_file(f"{name}.mp4") for name in params["reference_videos"]]
+    with pytest.raises(HTTPException, match=message):
+        routes.quote_jimeng(body(kind, **params))
+    assert not (data_root.config_dir() / "jimeng-cli.json").exists()  # 没发任何 CLI 命令
+
+
+def test_m2v_limits_by_type():
+    caps = {"m2v_refs": {"image": 9, "total": 9}, "m2v_requires": ["image", "video"]}
+    with pytest.raises(ValueError, match="不支持参考音频"):
+        quotes._check_m2v(caps, [("image", "a"), ("audio", "b")])
+    with pytest.raises(ValueError, match="还需要至少一个参考图或参考视频"):
+        quotes._check_m2v({**caps, "m2v_refs": {"image": 9, "audio": 3, "total": 12}}, [("audio", "b")])
+    quotes._check_m2v({}, [("audio", "b")])  # 能力表没有的模型交给即梦校验
+
+
 def test_cancel_quote_and_unknown_price(fake, supplier):
     calls = fake(**scenario(**{"node quote": [{"data": {"totalMaxCredits": 0}}, {"data": {}}]}))
     quote = routes.quote_jimeng(body())

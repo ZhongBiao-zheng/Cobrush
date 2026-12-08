@@ -1062,8 +1062,9 @@ def _validate_input_capabilities(
             raise ValueError("参考素材与网页模型的输入要求不符")
         return
     if provider == "jimeng_cli":
-        if counts["video"] or counts["audio"]:
-            raise ValueError("即梦 CLI 仅支持图片参考")
+        # 视频的各类参考上限按模型在报价时校验（jimeng_quotes._check_m2v）。
+        if kind != JobKind.VIDEO and (counts["video"] or counts["audio"]):
+            raise ValueError("即梦 CLI 图片生成仅支持图片参考")
         return
     if kind == JobKind.TEXT:
         unsupported = [

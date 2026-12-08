@@ -315,6 +315,16 @@
       "max_duration": 45,
       "max_frames": 2,
       "multimodal": true,
+      "m2v_refs": {
+        "image": 50,
+        "video": 10,
+        "audio": 10,
+        "total": 70
+      },
+      "m2v_requires": [
+        "image",
+        "video"
+      ],
       "vip_resolutions": [
         "480P",
         "720P",
@@ -340,6 +350,17 @@
       "max_duration": 30,
       "max_frames": 2,
       "multimodal": true,
+      "m2v_refs": {
+        "image": 30,
+        "video": 10,
+        "audio": 10,
+        "total": 50
+      },
+      "m2v_requires": [
+        "image",
+        "video",
+        "audio"
+      ],
       "vip_resolutions": [
         "480p",
         "720p",
@@ -364,6 +385,17 @@
       "max_duration": 30,
       "max_frames": 2,
       "multimodal": true,
+      "m2v_refs": {
+        "image": 10,
+        "video": 5,
+        "audio": 5,
+        "total": 20
+      },
+      "m2v_requires": [
+        "image",
+        "video",
+        "audio"
+      ],
       "vip_resolutions": [
         "480p",
         "720p"
@@ -388,6 +420,16 @@
       "max_duration": 15,
       "max_frames": 2,
       "multimodal": true,
+      "m2v_refs": {
+        "image": 9,
+        "video": 3,
+        "audio": 3,
+        "total": 12
+      },
+      "m2v_requires": [
+        "image",
+        "video"
+      ],
       "vip_resolutions": [
         "480p",
         "720p",
@@ -412,6 +454,16 @@
       "max_duration": 15,
       "max_frames": 2,
       "multimodal": true,
+      "m2v_refs": {
+        "image": 9,
+        "video": 3,
+        "audio": 3,
+        "total": 12
+      },
+      "m2v_requires": [
+        "image",
+        "video"
+      ],
       "vip_resolutions": [
         "480p",
         "720p"
@@ -434,6 +486,16 @@
       "max_duration": 15,
       "max_frames": 2,
       "multimodal": true,
+      "m2v_refs": {
+        "image": 9,
+        "video": 3,
+        "audio": 3,
+        "total": 12
+      },
+      "m2v_requires": [
+        "image",
+        "video"
+      ],
       "vip_resolutions": [
         "480p",
         "720p"
@@ -476,6 +538,13 @@
       "max_duration": 16,
       "max_frames": 2,
       "multimodal": true,
+      "m2v_refs": {
+        "image": 7,
+        "total": 7
+      },
+      "m2v_requires": [
+        "image"
+      ],
       "vip_resolutions": [
         "720p",
         "1080p"
@@ -497,6 +566,13 @@
       "max_duration": 10,
       "max_frames": 2,
       "multimodal": true,
+      "m2v_refs": {
+        "image": 7,
+        "total": 7
+      },
+      "m2v_requires": [
+        "image"
+      ],
       "vip_resolutions": [
         "720p",
         "1080p"
@@ -522,6 +598,13 @@
       "max_duration": 15,
       "max_frames": 2,
       "multimodal": true,
+      "m2v_refs": {
+        "image": 9,
+        "total": 9
+      },
+      "m2v_requires": [
+        "image"
+      ],
       "vip_resolutions": [
         "720P",
         "1080P"
@@ -547,6 +630,13 @@
       "max_duration": 15,
       "max_frames": 2,
       "multimodal": true,
+      "m2v_refs": {
+        "image": 9,
+        "total": 9
+      },
+      "m2v_requires": [
+        "image"
+      ],
       "vip_resolutions": [
         "720P",
         "1080P"
@@ -569,6 +659,16 @@
       "max_duration": 15,
       "max_frames": 2,
       "multimodal": true,
+      "m2v_refs": {
+        "image": 10,
+        "video": 5,
+        "audio": 5,
+        "total": 20
+      },
+      "m2v_requires": [
+        "image",
+        "video"
+      ],
       "vip_resolutions": [
         "720P",
         "1080P"
@@ -590,6 +690,16 @@
       "max_duration": 15,
       "max_frames": 2,
       "multimodal": true,
+      "m2v_refs": {
+        "image": 10,
+        "video": 5,
+        "audio": 5,
+        "total": 20
+      },
+      "m2v_requires": [
+        "image",
+        "video"
+      ],
       "vip_resolutions": [
         "720P",
         "1080P"
