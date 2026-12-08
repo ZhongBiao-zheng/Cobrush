@@ -71,6 +71,8 @@ class Site(BaseModel):
     optional_checks: list[str] = Field(default_factory=list)
     multiline: Literal["insert", "shift_enter"] = "insert"
     network: dict[str, str] = Field(default_factory=dict)
+    region_error: Literal["web_region_login_required", "web_region_unavailable"] | None = None
+    region_markers: list[Marker] = Field(default_factory=list)
     login_markers: list[Marker] = Field(default_factory=list)
     captcha_markers: list[Marker] = Field(default_factory=list)
     risk_markers: list[Marker] = Field(default_factory=list)
@@ -81,6 +83,8 @@ class Site(BaseModel):
 
     @model_validator(mode="after")
     def valid(self):
+        if bool(self.region_markers) != bool(self.region_error):
+            raise ValueError("地区限制条件需要对应的错误码")
         if not self.matches(self.home_url) or any(m.modality not in self.capabilities or m.min_refs > m.max_refs for m in self.models):
             raise ValueError("站点地址或支持能力与模型配置不匹配")
         if len({m.id for m in self.models}) != len(self.models):
@@ -121,7 +125,7 @@ def guard_for(site):
     import json
     def guard(page):
         urls = page.frame_urls()
-        for code, markers in (("web_captcha", site.captcha_markers), ("web_risk", site.risk_markers),
+        for code, markers in ((site.region_error, site.region_markers), ("web_captcha", site.captcha_markers), ("web_risk", site.risk_markers),
                               ("web_login_required", site.login_markers)):
             for marker in markers:
                 if marker.unless_locator and page.exists(site.rule(marker.unless_locator)):

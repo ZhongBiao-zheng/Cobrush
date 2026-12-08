@@ -1,0 +1,163 @@
+{
+  "site": "doubao",
+  "name": "豆包网页",
+  "home_url": "https://www.doubao.com/chat/",
+  "hosts": [
+    "www.doubao.com"
+  ],
+  "verified": false,
+  "capabilities": [
+    "text",
+    "image"
+  ],
+  "models": [
+    {
+      "id": "web-doubao-chat",
+      "name": "豆包网页",
+      "modality": "text",
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "max_refs": 1
+    },
+    {
+      "id": "web-doubao-image",
+      "name": "豆包网页 出图",
+      "modality": "image",
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "max_refs": 1
+    }
+  ],
+  "locators": {
+    "prompt": [
+      {
+        "role": "textbox",
+        "names": [
+          "给豆包发送消息",
+          "输入消息"
+        ]
+      },
+      {
+        "css": "textarea[placeholder*=\"消息\"]"
+      }
+    ],
+    "send": [
+      {
+        "role": "button",
+        "names": [
+          "发送",
+          "发送消息"
+        ]
+      },
+      {
+        "css": "button[type=submit]"
+      }
+    ],
+    "new_chat": [
+      {
+        "role": "link",
+        "names": [
+          "新对话",
+          "开启新对话"
+        ]
+      }
+    ],
+    "image_entry": [
+      {
+        "role": "button",
+        "names": [
+          "图像生成",
+          "图片生成"
+        ]
+      }
+    ],
+    "upload": [
+      {
+        "css": "input[type=file]"
+      }
+    ],
+    "upload_ready": [
+      {
+        "role": "img",
+        "names": [
+          "附件预览",
+          "图片预览"
+        ]
+      },
+      {
+        "css": "[data-testid=\"attachment-preview\"] img"
+      }
+    ],
+    "assistant_message": [
+      {
+        "role": "article",
+        "names": [
+          "助手回复"
+        ]
+      },
+      {
+        "css": "[data-testid=\"receive_message\"]"
+      }
+    ],
+    "result_image": [
+      {
+        "css": "img:not([aria-hidden=true])"
+      }
+    ],
+    "stop": [
+      {
+        "role": "button",
+        "names": [
+          "停止生成",
+          "停止回答"
+        ]
+      }
+    ],
+    "login": [
+      {
+        "role": "dialog",
+        "names": [
+          "登录",
+          "登录豆包"
+        ]
+      }
+    ]
+  },
+  "optional_checks": [
+    "send",
+    "new_chat",
+    "image_entry",
+    "upload",
+    "upload_ready",
+    "assistant_message",
+    "result_image",
+    "stop",
+    "login"
+  ],
+  "region_error": "web_region_login_required",
+  "region_markers": [
+    {
+      "url_part": "/security/doubao-region-ban"
+    },
+    {
+      "text": "受区域限制，请先登录再使用豆包"
+    }
+  ],
+  "risk_markers": [
+    {
+      "text": "操作太频繁"
+    }
+  ],
+  "login_markers": [
+    {
+      "locator": "login"
+    }
+  ],
+  "network": {
+    "text_stream": "/chat/completion"
+  }
+}

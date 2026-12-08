@@ -1,0 +1,16 @@
+<!doctype html><meta charset="utf-8"><title>本机模拟工作页</title>
+<main data-count="4" data-stream="/chat/completion">
+
+<a id="fresh" href="#">新对话</a>
+<textarea id="prompt" aria-label="给豆包发送消息"></textarea>
+
+<button id="imageMode" >图像生成</button>
+<input id="upload" type="file" multiple hidden><span id="thumb" data-testid="attachment-preview"></span>
+<button id="send" aria-label="发送">发送</button>
+<button id="halt" hidden>停止生成</button>
+<section id="results"></section>
+</main>
+<script src="/mock-ui.js"></script>
+<script>
+if (location.pathname.includes('doubao-region-ban')) document.body.innerHTML = '<h1>受区域限制，请先登录再使用豆包。</h1><button>登录</button><button>使用 Dola</button>';
+</script>
