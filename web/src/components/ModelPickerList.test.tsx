@@ -23,6 +23,24 @@ it('shows audio unit prices per thousand characters or per song', () => {
   metrics.prices = {};
 });
 
+it('shows video prices as per-second rates while preserving free trial labels', () => {
+  const td: KeyView = { ...key('TD', [
+    { id: 'doubao-seedance-2-5-261028', name: 'Seedance 2.5', modality: 'video' },
+    { id: 'doubao-seedance-2-0-260128', name: 'Seedance 2.0', modality: 'video' },
+    { id: 'agnes-video-2.5-flash', name: 'Agnes Video 2.5 Flash', modality: 'video', protocol: 'agnes-video' },
+  ]), provider: 'tokendance' };
+  metrics.prices = {
+    'TD:doubao-seedance-2-5-261028': 7.56,
+    'TD:doubao-seedance-2-0-260128': 4.97,
+    'TD:agnes-video-2.5-flash': 0,
+  };
+  render(<ModelPickerList selected="" params={{ video: { duration: 5 } }} onSelect={vi.fn()} choices={td.models.map(model => ({ key: td, model }))} />);
+  expect(within(screen.getByRole('option', { name: 'Seedance 2.5' })).getByText('1.51¥/s')).toBeInTheDocument();
+  expect(within(screen.getByRole('option', { name: 'Seedance 2.0' })).getByText('0.99¥/s')).toBeInTheDocument();
+  expect(within(screen.getByRole('option', { name: 'Agnes Video 2.5 Flash' })).getByText('免费')).toBeInTheDocument();
+  metrics.prices = {};
+});
+
 it('lists every model a guided key preselected', () => {
   const images = ['gpt-image-2', 'gpt-image-2.5', 'gpt-image-2.6', 'nano-banana-2', 'nano-banana-pro',
     'doubao-seedream-5-0-lite-260128', 'doubao-seedream-5-0-pro-260628', 'doubao-seedream-5-5-261028',

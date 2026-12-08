@@ -447,6 +447,14 @@ export function formatGenerationCost(amount: number): string {
   return `${Number(rounded.toFixed(2))}¥`;
 }
 
+/** 视频模型列表按秒换算时使用的基准时长（默认 5 秒，覆盖全部按秒/有最小时长约束的模型）。 */
+export const DEFAULT_VIDEO_ESTIMATE_DURATION = 5;
+
+export function videoEstimateDuration(params?: { duration?: number | null }): number {
+  const raw = Number(params?.duration);
+  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_VIDEO_ESTIMATE_DURATION;
+}
+
 export interface AudioUnitPriceRequest {
   provider?: GenerationCostRequest['provider'];
   model?: GenerationCostRequest['model'];

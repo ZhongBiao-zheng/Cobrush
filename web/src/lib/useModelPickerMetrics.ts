@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { requestJson } from '@/api/http';
 import { modelModality, type KeyModel, type KeyView } from '@/api/keys';
+import { videoEstimateDuration } from './generationCost';
 import type { JobParams } from '@/schema/jobs';
 
 export interface ModelPickerChoice { key: KeyView; model: KeyModel }
@@ -15,7 +16,12 @@ const priceCache = new Map<string, { values?: Metrics; pending?: Promise<Metrics
 
 function requestKey(choices: ModelPickerChoice[], params: Params) {
   return JSON.stringify(PRICED_KINDS.map(kind => ({
-    kind, params: kind === 'audio' ? {} : { ...params[kind], n: 1 },
+    kind,
+    params: kind === 'audio'
+      ? {}
+      : kind === 'video'
+        ? { ...params.video, duration: videoEstimateDuration(params.video), n: 1 }
+        : { ...params[kind], n: 1 },
     items: choices.filter(choice => modelModality(choice.model, choice.key) === kind)
       .map(choice => ({ alias: choice.key.alias, model: choice.model.id })),
   })).filter(batch => batch.items.length));

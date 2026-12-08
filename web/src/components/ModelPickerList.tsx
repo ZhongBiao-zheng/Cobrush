@@ -10,7 +10,7 @@ import { useModelPickerMetrics, type ModelPickerChoice } from '@/lib/useModelPic
 import type { JobParams } from '@/schema/jobs';
 import { ModelLogo } from './ProviderBrandIcon';
 import { MetaTag } from './MetaTag';
-import { formatGenerationCost } from '@/lib/generationCost';
+import { formatGenerationCost, videoEstimateDuration } from '@/lib/generationCost';
 import { routeChannel } from '@/lib/modelRoutes';
 import { formatModelDuration } from '@/lib/modelMetricFormat';
 import { audioCapsOf, audioPriceUnitLabel } from '@/lib/audioCaps';
@@ -246,10 +246,16 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
           const name = modelPickerName(choice.model, (choice.key.models ?? []).map(model => model.id));
           const media = group.kind === 'image' || group.kind === 'video';
           const seconds = media ? durations[id] : null;
-          const cost = media || group.kind === 'audio' ? prices[id] : null;
-          // 音频是单价：语音按千字、音乐按首、Seed Audio 按输出时长。
-          const costUnit = group.kind !== 'audio' ? ''
-            : audioPriceUnitLabel(audioCapsOf(channelModel.id, channel.provider, channelModel.protocol));
+          const rawCost = media || group.kind === 'audio' ? prices[id] : null;
+          // 视频按每秒展示单价（如 1.51¥/s），方便跨模型横向比价；音频按各自计费单位。
+          const cost = group.kind === 'video' && rawCost != null
+            ? rawCost / videoEstimateDuration(params.video)
+            : rawCost;
+          const costUnit = group.kind === 'video'
+            ? '/s'
+            : group.kind !== 'audio'
+              ? ''
+              : audioPriceUnitLabel(audioCapsOf(channelModel.id, channel.provider, channelModel.protocol));
           const isPrimaryOption = selected === id || (!flat.some(item => `${item.key.alias}:${item.model.id}` === selected) && flat[0] === choice);
           const option = <Button variant="bare" key={id} type="button" role="option" aria-selected={selected === id}
             aria-label={name} aria-disabled={vipOnly || undefined}
