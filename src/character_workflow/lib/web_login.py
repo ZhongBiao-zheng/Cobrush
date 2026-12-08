@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from . import jimeng_daily_credits as credits
 from .web_bridge import profiles
-from .web_bridge.errors import CDP_ERROR, NO_BROWSER, WebBridgeError, friendly
+from .web_bridge.errors import CDP_ERROR, NO_BROWSER, TIMEOUT, WebBridgeError, friendly
 from .web_bridge.screencast import HEIGHT, WIDTH, ScreencastSession
 
 
@@ -36,6 +36,7 @@ profile_lease = threading.Lock()  # Held until Chrome exits and the profile is f
 _active = None
 _closed_ids = set()
 CLAIM_WAIT = 60
+CONTENT_FRAME_CHARS = 16_000
 _log = logging.getLogger(__name__)
 
 
@@ -96,14 +97,15 @@ class Session:
 
     def host_changed(self, host):
         with self.changed:
-            if self.host != host:
+            if host and self.host != host:  # about:blank 没有主机名，保留上一个。
                 self.host = host
                 self.jpeg = None
                 self._notify_status()
 
     def frame(self, jpeg):
         with self.changed:
-            if self.first_frame is None:
+            # 空白页的帧很小（1280×800 纯白约 8 KB base64）；有内容的帧才开始计时，免得把白屏当成加载完。
+            if self.first_frame is None and len(jpeg) > CONTENT_FRAME_CHARS:
                 self.first_frame = monotonic()
             self.seq += 1
             self.jpeg = jpeg
@@ -199,6 +201,8 @@ class Session:
             try:
                 cast.input(event)
             except WebBridgeError as error:
+                if error.code == TIMEOUT:
+                    return  # 页面忙时丢掉这一下输入，会话继续。
                 cast.error = error  # Publish the failure through the status stream.
 
     def request_stop(self, *, discard=False):

@@ -27,8 +27,10 @@ class Replay:
         elif method == "Target.attachToTarget":
             self.serial += 1
             result = {"sessionId": f"sid{self.serial}"}
-        elif method == "Network.getCookies":
-            result = {"cookies": [{"name": "sessionid"}]}  # No value available to inspect.
+        elif method == "Storage.getCookies":
+            # No value available to inspect; one cookie belongs to another site.
+            result = {"cookies": [{"name": "sessionid", "domain": ".other.test"},
+                                  {"name": "sessionid", "domain": ".fixture.test"}]}
         self.incoming.put(json.dumps({"id": cmd["id"], "result": result}))
 
     def recv(self, timeout):
@@ -86,7 +88,8 @@ def test_replays_frames_input_and_authorization_popup(tmp_path, monkeypatch):
             dict(type=t, key="End", code="End", modifiers=9, windowsVirtualKeyCode=35)
             for t in ("keyDown", "keyUp")]
         assert session.logged_in("sessionid", url)
-        assert replay.args_for("Network.getCookies") == [{"urls": [url]}]
+        assert not session.logged_in("sessionid", "https://third.test/")
+        assert all("sessionId" not in cmd for cmd in replay.commands if cmd["method"] == "Storage.getCookies")
 
         replay.targets["main"]["url"] = url
         popup = dict(type="page", targetId="popup", openerId="main", url="https://auth.test/?private")

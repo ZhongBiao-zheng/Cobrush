@@ -1757,7 +1757,7 @@ params.subjects 记录本次主体的 id、名称、revision 和实际选中的 
 | POST / GET / DELETE `/api/jimeng-cli/login` | 发起或复用授权、读取进度、取消本机等待。响应 `state` 取 idle、pending、logged_in、expired、denied、failed。pending 可带 `verification_url, user_code`，失败可带 `error`。设备登录凭据仅在进程内使用。 |
 | GET / DELETE `/api/jimeng-cli/daily-credits` | GET 返回 `enabled, running, today, last`。正式配置目录存在时 enabled 为真。GET 和国内版 CLI 状态查询在到期时触发无头领取，结果记入 `.runtime/jimeng-daily-credits.json`，按北京时间一天最多成功一次。失败一小时后可重试，login_required / captcha 等待用户重新登录。DELETE 结束登录会话并删除专用配置与领取记录。 |
 | POST `/api/web-login/{site}` | 本机会话。当前支持 jimeng。返回 `{id, site, host, width:1280, height:800, phase}`。同站重复开始复用会话，未知站点 404，未安装浏览器、其他站点占用或等待后台领取超过 60 秒返回 409。 |
-| GET `/api/web-login/{id}/frames` | 本机 SSE。首包及状态变化发送 `status`（`{phase,host,error?}`），画面发送 `frame`（`{seq,jpeg}`，JPEG 的 base64），每 15 秒发送注释心跳。host 为当前页面主机名。phase 为 loading、ready、logged_in 或 error。 |
+| GET `/api/web-login/{id}/frames` | 本机 SSE。首包及状态变化发送 `status`（`{phase,host,error?}`），画面发送 `frame`（`{seq,jpeg}`，JPEG 的 base64），每 15 秒发送注释心跳。host 为当前页面主机名。phase 为 loading、ready、logged_in 或 error；ready 在收到第一帧有内容的画面（base64 超过 16000 字符，白屏不算）后出现。空主机名不更新 host。 |
 | POST `/api/web-login/{id}/input` | 本机，成功 204。单个 JSON 对象，拒绝多余字段。mouse 含 action（down/up/move）、x、y、button（left/right/none）。wheel 含 x、y、dx、dy（滚动量各 ±2000）。坐标范围 x 0–1280、y 0–800。key 含 action（down/up）、key 和 code（各 ≤32 字符）、modifiers（0–15，Alt=1 Ctrl=2 Meta=4 Shift=8）。text 含 text（1–2000 字符）。每个对象的 type 为上述事件名。无效事件 422，会话不存在 404。 |
 | DELETE `/api/web-login/{id}` | 本机，204，幂等。未知 ID 返回 404。连续 60 秒没有 SSE、会话达到 15 分钟或登录成功满 2 秒时自动结束。即梦登录成功后关闭浏览器、将临时配置改名并触发后台领取。 |
 | GET `/api/jimeng-cli/models` | 返回 `{models: [...]}`。`?refresh=1` 同时刷新图片和视频目录，成功后写入供应商记录。 |

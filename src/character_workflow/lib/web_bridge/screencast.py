@@ -169,6 +169,8 @@ class ScreencastSession:
             self._stop.set()
 
     def input(self, event):
+        # 锁里只算参数、取当前页面会话；发送放到锁外：页面很忙时输入要等渲染进程，
+        # 持锁会挡住帧确认，画面跟着停住。
         with self._lock:
             if self._stop.is_set() or not self._session:
                 raise WebBridgeError(DISCONNECTED)
@@ -180,15 +182,15 @@ class ScreencastSession:
                     self._buttons |= mask
                 elif action == "up":
                     self._buttons &= ~mask
-                self._send("Input.dispatchMouseEvent", dict(
+                command = ("Input.dispatchMouseEvent", dict(
                     type={"down": "mousePressed", "up": "mouseReleased", "move": "mouseMoved"}[action],
                     x=event["x"], y=event["y"], button=button, buttons=self._buttons,
                     clickCount=0 if action == "move" else 1))
             elif kind == "wheel":
-                self._send("Input.dispatchMouseEvent", dict(type="mouseWheel", x=event["x"],
+                command = ("Input.dispatchMouseEvent", dict(type="mouseWheel", x=event["x"],
                            y=event["y"], deltaX=event["dx"], deltaY=event["dy"]))
             elif kind == "text":
-                self._send("Input.insertText", {"text": event["text"]})
+                command = ("Input.insertText", {"text": event["text"]})
             elif kind == "key":
                 key = event["key"]
                 params = dict(type="keyDown" if event["action"] == "down" else "keyUp",
@@ -199,12 +201,18 @@ class ScreencastSession:
                     params["windowsVirtualKeyCode"] = ord(event["code"][-1])
                 if key == "Enter" and event["action"] == "down" and not event["modifiers"]:
                     params["text"] = "\r"
-                self._send("Input.dispatchKeyEvent", params)
+                command = ("Input.dispatchKeyEvent", params)
+            session = self._session
+        self._client.send(*command, session_id=session, timeout=5)
 
     def logged_in(self, cookie_name, url):
-        with self._lock:
-            cookies = self._send("Network.getCookies", {"urls": [url]})["cookies"]
-            return any(c["name"] == cookie_name for c in cookies)
+        # 在浏览器层读 cookie：按页面会话读要等渲染进程，首页加载很重时会超时，还会占住锁挡住画面。
+        host = urlsplit(url).hostname or ""
+        params = {"browserContextId": self._context} if self._context else {}
+        cookies = self._client.send("Storage.getCookies", params, timeout=5, cancel=self._stop)["cookies"]
+        return any(c["name"] == cookie_name and
+                   (host == c["domain"].lstrip(".") or host.endswith("." + c["domain"].lstrip(".")))
+                   for c in cookies)
 
     def close(self):
         self._stop.set()

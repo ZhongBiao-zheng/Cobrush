@@ -96,7 +96,10 @@ def test_frame_ready_and_idle_and_lifetime(cast, monkeypatch):
     s = web_login.start("jimeng")
     wait_for(lambda: s.cast)
     with web_login.Stream(s):
-        s.frame("jpeg")
+        s.frame("blank")  # 白屏帧不开始计时
+        now[0] += 10
+        assert s.phase == "loading"
+        s.frame("x" * (web_login.CONTENT_FRAME_CHARS + 1))
         now[0] += 2
         assert s.phase == "loading"
         now[0] += 1
