@@ -361,53 +361,60 @@ def read_keys_db() -> KeysDB:
                 model.retired_interface = True
                 model.protocol = None
                 model.via = None
-    _merge_jimeng_cli_provider(db)
+    _merge_side_records(db)
     _backfill_model_protocols(db)
     return db
 
 
-# 即梦 CLI 供应商不写进 keys.json：5.150.2 及更早版本的 Provider 枚举不认 jimeng_cli，
-# 读到会让整份 keys.json 校验失败、所有供应商消失（客户端起不来会自动回到上一版）。
-# 它单独存在这个文件里，旧版本根本不读；新版本读 keys.json 后把它合并回列表。
+# ADR-0050: providers unknown to older releases must stay out of keys.json.
+SIDE_RECORDS = {("jimeng_cli", None): "jimeng-cli-provider.json"}
+
+
+def _side_key(spec: KeySpec):
+    return spec.provider, getattr(spec, "cli_edition", None)
+
+
 def jimeng_cli_provider_file() -> Path:
-    return data_root.config_dir() / "jimeng-cli-provider.json"
+    return data_root.config_dir() / SIDE_RECORDS[("jimeng_cli", None)]
 
 
-def _merge_jimeng_cli_provider(db: KeysDB) -> None:
-    path = jimeng_cli_provider_file()
+def _read_side_record(path: Path):
     if not path.is_file():
-        return
+        return None
     try:
         raw = json.loads(read_text_with_retry(path))
     except FileNotFoundError:
-        return
+        return None
     except (OSError, ValueError):
-        logging.getLogger(__name__).warning("即梦 CLI 供应商记录无法读取，已忽略")
-        return
-    row = raw.get("provider") if isinstance(raw, dict) else None
-    holder = {"keys": [row]}
+        logging.getLogger(__name__).warning("CLI 供应商记录无法读取，已忽略：%s", path.name)
+        return None
+    holder = {"keys": [raw.get("provider") if isinstance(raw, dict) else None]}
     _migrate_legacy_providers(holder)
-    if not holder["keys"]:
-        return
     try:
         spec = KeySpec.model_validate(holder["keys"][0])
-    except ValidationError:
-        logging.getLogger(__name__).warning("即梦 CLI 供应商记录无法识别，已忽略")
-        return
-    if spec.provider != "jimeng_cli" or any(
-            k.provider == "jimeng_cli" or k.alias == spec.alias for k in db.keys):
-        return
+    except (IndexError, ValidationError):
+        logging.getLogger(__name__).warning("CLI 供应商记录无法识别，已忽略：%s", path.name)
+        return None
     index = raw.get("index")
-    position = index if isinstance(index, int) and 0 <= index <= len(db.keys) else len(db.keys)
-    db.keys.insert(position, spec)
+    return (index if type(index) is int and index >= 0 else float("inf")), spec
 
 
-def _write_jimeng_cli_provider(spec: KeySpec | None, index: int) -> None:
-    path = jimeng_cli_provider_file()
-    if spec is None:
-        path.unlink(missing_ok=True)
-        return
-    atomic_write_json(path, {"provider": spec.model_dump(), "index": index})
+def _merge_side_records(db: KeysDB) -> None:
+    present = {_side_key(k) for k in db.keys}
+    aliases = {k.alias for k in db.keys}
+    records = []
+    for key, filename in SIDE_RECORDS.items():
+        record = _read_side_record(data_root.config_dir() / filename)
+        if record is None:
+            continue
+        index, spec = record
+        if _side_key(spec) != key or key in present or spec.alias in aliases:
+            continue
+        present.add(key)
+        aliases.add(spec.alias)
+        records.append((index, spec))
+    for index, spec in sorted(records, key=lambda record: record[0]):
+        db.keys.insert(min(index, len(db.keys)), spec)
 
 
 def _migrate_legacy_providers(raw: object) -> None:
@@ -502,9 +509,24 @@ def keys_lock():
 def write_keys_db(db: KeysDB) -> None:
     path = data_root.keys_file()
     path.parent.mkdir(parents=True, exist_ok=True)
-    cli = next(((i, k) for i, k in enumerate(db.keys) if k.provider == "jimeng_cli"), None)
-    _write_jimeng_cli_provider(cli[1] if cli else None, cli[0] if cli else 0)
-    stored = db.model_copy(update={"keys": [k for k in db.keys if k.provider != "jimeng_cli"]})
+    side = {}
+    ordinary = []
+    for index, spec in enumerate(db.keys):
+        key = _side_key(spec)
+        if key not in SIDE_RECORDS:
+            ordinary.append(spec)
+        elif key in side:
+            message = "本机已添加即梦 CLI" if spec.provider == "jimeng_cli" else "本机已添加此 CLI"
+            raise DuplicateJimengCliError(message)
+        else:
+            side[key] = {"provider": spec.model_dump(), "index": index}
+    for key, filename in SIDE_RECORDS.items():
+        record_path = path.parent / filename
+        if key in side:
+            atomic_write_json(record_path, side[key])
+        else:
+            record_path.unlink(missing_ok=True)
+    stored = db.model_copy(update={"keys": ordinary})
     payload = stored.model_dump()
     for key, row in zip(stored.keys, payload["keys"]):
         models = []
@@ -603,8 +625,6 @@ def add_key(spec: KeySpec) -> None:
         db = read_keys_db()
         if any(k.alias == spec.alias for k in db.keys):
             raise DuplicateAliasError(spec.alias)
-        if spec.provider == "jimeng_cli" and any(k.provider == spec.provider for k in db.keys):
-            raise DuplicateJimengCliError("本机已添加即梦 CLI")
         db.keys.append(spec)
         write_keys_db(db)
 
