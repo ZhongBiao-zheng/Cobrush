@@ -306,7 +306,7 @@ export function CanvasGenerationPreferencesDialog({
               <div className="flex flex-wrap items-center gap-2">
                 {activeMode === 'text' && (
                   <CanvasTextSettings
-                    supportsReasoning={supportsCanvasTextReasoning(effectiveChoice.model.protocol)}
+                    antigravity={effectiveChoice.model.protocol === 'agy_cli'} supportsReasoning={supportsCanvasTextReasoning(effectiveChoice.model.protocol)}
                     params={params}
                     menuDirection="up"
                     portalContainerRef={dialogContentRef}

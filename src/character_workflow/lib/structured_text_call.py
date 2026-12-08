@@ -23,7 +23,7 @@ def now() -> str:
 def text_models() -> list[tuple[keys.KeySpec, keys.ModelSpec]]:
     from character_workflow.lib.callers.openai_text import supports_model
 
-    return [(key, model) for key in keys.read_keys_db().keys if key.enabled
+    return [(key, model) for key in keys.read_keys_db().keys if key.enabled and key.provider != "agy_cli"
             for model in key.models
             if model.modality == "text" and supports_model(key, model)]
 

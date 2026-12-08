@@ -199,6 +199,8 @@ class JobParams(BaseModel):
     size_mode: Literal["auto", "ratio", "custom"] | None = None
     custom_size: str | None = Field(default=None, max_length=40)
     pippit_options: dict[str, str | int] | None = Field(default=None, exclude_if=lambda v: v is None)
+    agy_effort: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    agy_usage: dict[str, int] | None = Field(default=None, exclude_if=lambda v: v is None)
     web_thread_link: str | None = Field(default=None, exclude_if=lambda v: v is None)
     loras: list[dict[str, Any]] | None = None
     loras_sent: str | dict[str, float] | None = None
@@ -879,7 +881,7 @@ CANVAS_DRAFT_PARAM_FIELDS: dict[str, frozenset[str]] = {
         "generate_audio", "watermark", "creation_asset_source_title",
     }),
     "text": frozenset({
-        "n", "temperature", "max_tokens", "reasoning_effort",
+        "n", "temperature", "max_tokens", "reasoning_effort", "agy_effort",
         "creation_asset_source_title",
     }),
     "audio": frozenset({

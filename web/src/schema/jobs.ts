@@ -39,6 +39,8 @@ export interface JobParams {
   custom_size?: string;
   size?: string;
   pippit_options?: Record<string, string | number>;
+  agy_effort?: string;
+  agy_usage?: Record<string, number>;
   web_thread_link?: string;
   loras?: { id: string; weight: number }[];
   loras_sent?: string | Record<string, number>;

@@ -1317,6 +1317,10 @@ def _normalized_params(
             and draft.params.reasoning_effort != "auto"
         ):
             text_params["reasoning_effort"] = draft.params.reasoning_effort
+        if key.provider == "agy_cli":
+            text_params = {"n": effective_count}
+            if draft.params.agy_effort:
+                text_params["agy_effort"] = draft.params.agy_effort
         normalized = text_params
     elif draft.mode == "audio":
         from character_workflow.lib.audio_caps import (
