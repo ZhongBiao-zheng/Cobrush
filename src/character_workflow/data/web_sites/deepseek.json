@@ -114,8 +114,6 @@
   "optional_checks": [
     "send",
     "new_chat",
-    "think_toggle",
-    "search_toggle",
     "assistant_message",
     "think_block",
     "stop",

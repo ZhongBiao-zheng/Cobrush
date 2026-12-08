@@ -70,7 +70,9 @@ def visit(site, cancel=None):
 
 def window(site):
     with _site_lock(site):
-        browser_pool.bring_to_front(site.site, **options(site))
+        browser_pool.bring_to_front(site.site, host_match=site.matches,
+                                    on_open=lambda page: sites.dismiss_optional_cookies(site, page),
+                                    **options(site))
 
 
 def check(site):

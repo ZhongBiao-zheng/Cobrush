@@ -6,7 +6,6 @@ from pathlib import Path
 import random
 import threading
 import time
-from urllib.parse import urlsplit
 
 from .errors import CANCELED, WebBridgeError
 from .launcher import LaunchedBrowser, launch
@@ -102,14 +101,15 @@ class BrowserPool:
                     slot.idle_timer = timer
                     timer.start()
 
-    def bring_to_front(self, key, *, browser, profile_dir, start_url):
+    def bring_to_front(self, key, *, browser, profile_dir, start_url, host_match, on_open=None):
         slot = self._slot(key)
         with slot.state:
-            host = urlsplit(start_url).hostname
-            page = self._page(slot, browser, profile_dir, start_url, lambda url: urlsplit(url).hostname == host)
+            page = self._page(slot, browser, profile_dir, start_url, host_match)
             try:
                 page.bring_to_front()
                 slot.foreground = True
+                if on_open is not None and not slot.lease.locked():
+                    on_open(page)
             finally:
                 page.close()
 

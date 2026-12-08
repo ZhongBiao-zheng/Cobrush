@@ -150,8 +150,6 @@
     "choose_first",
     "login",
     "send",
-    "new_chat",
-    "tools",
     "image_entry"
   ],
   "login_markers": [

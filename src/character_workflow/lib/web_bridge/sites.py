@@ -140,6 +140,26 @@ def guard_for(site):
     return guard
 
 
+def dismiss_optional_cookies(site, page):
+    if "cookie" not in site.locators:
+        return
+
+    def safe_page():
+        urls = page.frame_urls()
+        if not urls or not site.matches(urls[0]):
+            return False
+        try:
+            guard_for(site)(page)
+        except WebBridgeError as error:
+            # A consent banner can cover the site's own sign-in page.
+            return error.code == "web_login_required"
+        return True
+
+    rule = site.rule("cookie")
+    if safe_page() and page.exists(rule) and safe_page():
+        page.click(rule)
+
+
 class SiteDriver:
     """Site implementations provide chat/image/video only for their declared capabilities."""
     def __init__(self, site):
