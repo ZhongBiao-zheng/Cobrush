@@ -1,0 +1,173 @@
+{
+  "site": "meta",
+  "name": "Muse（Meta AI）",
+  "home_url": "https://www.meta.ai/",
+  "hosts": [
+    "www.meta.ai"
+  ],
+  "verified": false,
+  "capabilities": [
+    "text",
+    "image"
+  ],
+  "models": [
+    {
+      "id": "web-meta-chat",
+      "name": "Meta AI 网页",
+      "modality": "text",
+      "input_modalities": [
+        "text"
+      ],
+      "max_refs": 0
+    },
+    {
+      "id": "web-meta-image",
+      "name": "Muse Image 网页",
+      "modality": "image",
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "max_refs": 1
+    }
+  ],
+  "locators": {
+    "prompt": [
+      {
+        "role": "textbox",
+        "names": [
+          "询问 Meta AI",
+          "Ask Meta AI"
+        ]
+      },
+      {
+        "css": "[contenteditable=true][role=textbox]"
+      }
+    ],
+    "send": [
+      {
+        "role": "button",
+        "names": [
+          "发送",
+          "Send"
+        ]
+      }
+    ],
+    "new_chat": [
+      {
+        "role": "link",
+        "names": [
+          "新聊天",
+          "New chat"
+        ]
+      },
+      {
+        "css": "a[data-testid=\"new-chat-button\"]"
+      }
+    ],
+    "image_entry": [
+      {
+        "role": "button",
+        "names": [
+          "创建图像",
+          "Imagine",
+          "Create image"
+        ]
+      }
+    ],
+    "video_entry": [
+      {
+        "role": "button",
+        "names": [
+          "创建视频",
+          "Create video"
+        ]
+      }
+    ],
+    "upload": [
+      {
+        "css": "input[type=file]"
+      }
+    ],
+    "upload_ready": [
+      {
+        "role": "img",
+        "names": [
+          "附件预览",
+          "Image preview"
+        ]
+      },
+      {
+        "css": "[data-testid=\"attachment-preview\"] img"
+      }
+    ],
+    "stop": [
+      {
+        "role": "button",
+        "names": [
+          "停止生成",
+          "Stop generating"
+        ]
+      }
+    ],
+    "assistant_message": [
+      {
+        "role": "article",
+        "names": [
+          "助手回复",
+          "Assistant response"
+        ]
+      },
+      {
+        "css": "[data-testid=\"assistant-message\"]"
+      }
+    ],
+    "result_image": [
+      {
+        "css": "img:not([aria-hidden=true])"
+      }
+    ],
+    "result_video": [
+      {
+        "css": "video"
+      }
+    ],
+    "login": [
+      {
+        "role": "button",
+        "names": [
+          "登录",
+          "Log in"
+        ]
+      }
+    ]
+  },
+  "optional_checks": [
+    "send",
+    "new_chat",
+    "image_entry",
+    "video_entry",
+    "upload",
+    "upload_ready",
+    "stop",
+    "assistant_message",
+    "result_image",
+    "result_video",
+    "login"
+  ],
+  "region_error": "web_region_unavailable",
+  "region_markers": [
+    {
+      "css": "[data-testid=\"geo-refusal-fallback\"]"
+    },
+    {
+      "text": "你所在的国家/地区目前无法使用 Meta AI"
+    }
+  ],
+  "login_markers": [
+    {
+      "locator": "login",
+      "unless_locator": "prompt"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+<!doctype html><meta charset="utf-8"><title>本机模拟工作页</title>
+<main data-ws="MOCK_WS_URL" data-count="4" data-stream="/stream">
+
+<a id="fresh" href="#">新聊天</a>
+<textarea id="prompt" aria-label="询问 Meta AI"></textarea>
+
+<button id="imageMode" >创建图像</button>
+<button id="videoMode" hidden>创建视频</button>
+<input id="upload" type="file" multiple hidden><span id="thumb" data-testid="attachment-preview"></span>
+<button id="send" aria-label="发送">发送</button>
+<button id="halt" hidden>停止生成</button>
+<section id="results"></section>
+</main>
+<script src="/mock-ui.js"></script>
+<script>
+if (location.pathname === '/video') videoMode.hidden = false;
+if (location.pathname === '/refusal') document.body.innerHTML = '<main data-testid="geo-refusal-fallback"><h1>你所在的国家/地区目前无法使用 Meta AI</h1></main>';
+</script>

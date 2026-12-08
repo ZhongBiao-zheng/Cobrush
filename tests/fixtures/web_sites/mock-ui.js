@@ -37,9 +37,16 @@ send.onclick = async () => {
   if (main.dataset.compare === 'true') {
     article.append(choose); await selected;
   }
-  await (await fetch(main.dataset.stream)).text();
+  let reply = '本机回复';
+  if (main.dataset.ws) {
+    reply = await new Promise((resolve,reject) => {
+      const ws = new WebSocket(main.dataset.ws), parts = [];
+      ws.onmessage = event => parts.push(event.data);
+      ws.onclose = () => resolve(parts.join('')); ws.onerror = reject;
+    });
+  } else await (await fetch(main.dataset.stream)).text();
   if (mode === 'text') article.textContent = byId('upload')?.files.length
-    ? (byId('thumb').childElementCount ? '附件已就绪' : '提前发送') : '本机回复';
+    ? (byId('thumb').childElementCount ? '附件已就绪' : '提前发送') : reply;
   else if (mode === 'video') {
     if (sessionStorage.getItem('injectRisk')) {
       const risk = document.createElement('p'); risk.textContent = '操作太频繁'; article.append(risk);

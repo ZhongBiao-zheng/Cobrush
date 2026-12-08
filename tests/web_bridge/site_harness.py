@@ -20,9 +20,9 @@ FIXTURES = Path(__file__).parents[1] / "fixtures/web_sites"
 
 
 @contextmanager
-def local_site(monkeypatch, name):
+def local_site(monkeypatch, name, *, ws_url=""):
     template = sites.get_site(name)
-    html = (FIXTURES / name / "index.html").read_bytes()
+    html = (FIXTURES / name / "index.html").read_bytes().replace(b"MOCK_WS_URL", ws_url.encode())
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
