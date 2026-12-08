@@ -1809,3 +1809,18 @@ ModelScope 的中国站和 Global 分别保存根地址。对话走 OpenAI Chat�
 ### Antigravity CLI
 
 协议和供应商为 `agy_cli`。本机 `GET /api/agy-cli/status` 只检查程序路径。`POST /api/agy-cli/{alias}/test` 执行一次固定文字提示。终端登录，供应商保存在 `.config/agy-cli-provider.json`。模型 `agy-default` 使用 CLI 自带的默认值，其他 ID 原样传给 `--model`。任务可选 agy_effort，成功回执中的各项 token 数量累计在 agy_usage，金额为零。
+
+
+### 网页账号（ADR-0051）
+
+供应商和生成协议名均为 `web_account`。本机 `POST /api/keys` 接受 `provider`、`alias`、已登记的 `web_site` 及可选的 `enabled`，模型和能力来自站点目录。同站点限一条。生成时 Job.params 的 `web_site` 和 `web_sent` 由服务端填写。每次提交可返回一个结果组，图片文件头决定落盘格式。
+
+| 本机接口 | 返回或行为 |
+| --- | --- |
+| GET `/api/web-accounts` | `{browser, show_unverified, sites}`。每个站点含标识、名称、能力、核对状态、账号别名、profile 与运行状态、自检状态及最近错误码和文案。已添加的账号可继续管理。 |
+| PUT `/api/web-accounts/browser` | 请求 `{"path": "..."}` 指定可执行文件，null 或空串清除覆盖。返回更新后的目录。 |
+| POST `/api/web-accounts/{site}/window` | 拉起或激活该站点窗口，返回 `{"ok": true}`。 |
+| POST `/api/web-accounts/{site}/check` | 逐项检查页面，返回 `{"items": [{"step": "...", "ok": true, "detail": "..."}]}`。 |
+| DELETE `/api/web-accounts/{site}` | 关闭专用浏览器并删除账号记录与该站点的 profile，成功返回 204。 |
+
+实验站点显示开关用 `PUT /api/ui-prefs/web_accounts_show_unverified` 保存。模型选项包括 `max_n`、`min_refs`、`max_refs` 与 `price_label`。网页账号仅供本机手动生成；设置与状态接口只供本机会话调用。
