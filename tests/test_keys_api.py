@@ -35,7 +35,10 @@ def test_local_network_urls(url, expected):
     assert keys.is_local_network_url(url) is expected
 
 
-def test_provider_storage_contract():
+def test_provider_storage_contract(monkeypatch):
+    from types import SimpleNamespace
+    from character_workflow.lib.web_bridge import sites
+    monkeypatch.setattr(sites, "list_sites", lambda _: [SimpleNamespace(site="fake")])
     from typing import get_args
 
     import json
@@ -50,6 +53,7 @@ def test_provider_storage_contract():
     providers = set(get_args(keys.Provider))
     assert providers - legacy <= {provider for provider, _ in keys.SIDE_RECORDS}
     records = [keys.KeySpec(alias=p, provider=p, created_at="now",
+                            web_site="fake" if p == "web_account" else None,
                             auth_source="codex-cli" if p == "chatgpt" else None)
                for p in sorted(providers)]
     keys.write_keys_db(keys.KeysDB(keys=records))

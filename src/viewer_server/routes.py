@@ -1073,6 +1073,7 @@ def onboarding_key_probe(payload: _KeyProbePayload) -> dict:
 
 
 class _KeyCreatePayload(BaseModel):
+    web_site: str | None = None
     cli_edition: Literal["cn", "intl"] | None = None
     enabled: bool = True
     alias: str
@@ -1332,6 +1333,18 @@ def _provider_config_io(*, read_only: bool = False):
 def create_key(payload: _KeyCreatePayload) -> dict:
     from datetime import datetime, timezone
     _reject_3d_models(payload.models)
+    if payload.provider == "web_account":
+        from character_workflow.lib.web_bridge.sites import get_site
+        if payload.model_fields_set - {"provider", "web_site", "alias", "enabled"}:
+            raise HTTPException(422, "网页账号仅接受站点与显示名")
+        try:
+            site = get_site(payload.web_site)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
+        payload.models = [keys.ModelSpec(**m.model_dump(), protocol="web_account") for m in site.models]
+        payload.modalities = ["llm" if m == "text" else m for m in site.capabilities]
+    elif payload.web_site is not None:
+        raise HTTPException(422, "只有网页账号可指定站点")
     if payload.provider == "agy_cli":
         from character_workflow.lib import agy_cli
         if any((payload.access_key, payload.secret_key, payload.base_url, payload.auth_source, payload.billing_group)):
@@ -1353,7 +1366,7 @@ def create_key(payload: _KeyCreatePayload) -> dict:
     elif payload.auth_source == "dreamina-cli":
         raise HTTPException(422, "只有即梦 CLI 可使用即梦登录")
     local_custom = payload.provider == "custom" and keys.is_local_network_url(payload.base_url)
-    if (not local_custom and payload.provider not in {"chatgpt", "comfyui", "jimeng_cli", "pippit_cli", "agy_cli"}
+    if (not local_custom and payload.provider not in {"chatgpt", "comfyui", "jimeng_cli", "pippit_cli", "agy_cli", "web_account"}
             and not payload.access_key.strip()):
         raise HTTPException(422, "供应商密钥不能为空")
     if payload.provider == "comfyui" and payload.models:
@@ -1368,7 +1381,7 @@ def create_key(payload: _KeyCreatePayload) -> dict:
             base_url=payload.base_url,
             billing_group=payload.billing_group,
             access_key=payload.access_key, secret_key=payload.secret_key,
-            auth_source=payload.auth_source, cli_edition=payload.cli_edition,
+            auth_source=payload.auth_source, cli_edition=payload.cli_edition, web_site=payload.web_site,
             capabilities=payload.capabilities, models=payload.models,
             homepage_url=payload.homepage_url,
             docs_url=payload.docs_url,
@@ -1434,6 +1447,8 @@ def patch_key_endpoint(alias: str, payload: _KeyPatchPayload) -> dict:
     patch_data = {k: v for k, v in payload.model_dump().items() if v is not None}
     with _provider_config_io():
         stored = keys.find_by_alias(alias)
+    if stored and stored.provider == "web_account" and payload.model_fields_set - {"enabled", "display_name"}:
+        raise HTTPException(422, "网页账号仅支持修改名称和启用状态")
     if "cli_edition" in payload.model_fields_set:
         raise HTTPException(422, "CLI 版本在添加供应商时确定")
     if stored and stored.provider == "jimeng_cli" and payload.model_fields_set.intersection(
