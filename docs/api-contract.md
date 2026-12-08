@@ -1795,3 +1795,13 @@ ModelScope 的中国站和 Global 分别保存根地址。对话走 OpenAI Chat�
 `modelscope-image` 和 `modelscope-video`。两种任务均持久化订单号，重启后续查。
 两端提交可带 `params.loras` 数组，每条含 `id` 和 `weight`。厂商实际收到的单个 ID
 或归一化权重字典记录在 `params.loras_sent`。LoRA 仅随本次草稿和历史记录保存。
+
+
+### 小云雀 CLI
+
+本机供应商和任务协议均为 `pippit_cli`。账号保存在 `.config/pippit-cli-provider.json`。AK 可空，使用已登录的本机 CLI 账号。读取供应商时 AK 遵循已有掩码规则。
+
+- `GET /api/pippit-cli/{alias}/status` 返回 installed、logged_in。
+- `POST /api/pippit-cli/{alias}/models` 分别枚举图片与视频，返回 models。
+- `GET /api/pippit-cli/{alias}/describe?kind=image&model=…` 返回该模型各参数的 value、label 选项。图片比例展示文字，提交数字。
+- JobParams 的可选 pippit_options 只存用户明确选择的参数。确认后单次提交，服务端先记录尝试，再保存 provider_task_ids 的 thread_id、run_id 以及 web_thread_link。重启后按原订单续查。积分无法折算为人民币，未计价的 Agent 生成即使在 Auto 下也先确认。

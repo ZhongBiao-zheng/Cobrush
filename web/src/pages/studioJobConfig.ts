@@ -66,6 +66,8 @@ export function configForJob(job: Job, keys: KeyView[] = []): RoundConfig {
   const p = job.params ?? {};
   return {
     prompt: p.subject_prompt ?? job.prompt ?? '',
+    ...(p.pippit_options ? { pippitOptions: p.pippit_options } : {}),
+    ...(p.web_thread_link ? { webThreadLink: p.web_thread_link } : {}),
     ...(p.loras?.length ? { loras: p.loras, lorasSent: p.loras_sent } : {}),
     ...(p.workflow_inputs != null ? { workflowInputs: p.workflow_inputs } : {}),
     kind: isVideo ? 'video' : isAudio ? 'audio' : 'image',

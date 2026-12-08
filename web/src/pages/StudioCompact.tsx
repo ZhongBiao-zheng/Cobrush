@@ -327,7 +327,7 @@ export function StudioCompact() {
       ? MJ_IMAGES_PER_TASK
       : Math.max(caps.minCount ?? 1, Math.min(caps.maxCount ?? 4, clampImageCount(overrideConfig?.n ?? count, caps.maxCount)));
     const rawSizeParams: JobParams = overrideConfig
-      ? { workflow_inputs: overrideConfig.workflowInputs, size_mode: overrideConfig.sizeMode ?? 'ratio', size: overrideConfig.size, ratio: overrideConfig.ratio, resolution: overrideConfig.resolution }
+      ? { workflow_inputs: overrideConfig.workflowInputs, pippit_options: overrideConfig.pippitOptions, size_mode: overrideConfig.sizeMode ?? 'ratio', size: overrideConfig.size, ratio: overrideConfig.ratio, resolution: overrideConfig.resolution }
       : sizeParams;
     const preparedSize = prepareImageSizeSubmission(size.modelId, effectiveProvider, size.baseUrl, rawSizeParams, caps);
     if (preparedSize.error) {
@@ -371,6 +371,7 @@ export function StudioCompact() {
     const jobParams: JobParams = {
       ...(channel.key?.models.find(m => m.id === channel.modelId)?.protocol === "modelscope-image"
         ? { loras: overrideConfig ? overrideConfig.loras : loras } : {}),
+      ...(effectiveProvider === 'pippit_cli' ? { pippit_options: effectiveSizeParams.pippit_options } : {}),
       ...(selectedKey?.models.find(item => item.id === effectiveModel)?.workflow_inputs != null ? { workflow_inputs: effectiveSizeParams.workflow_inputs } : {}),
       ...(caps.ratios.length || caps.showCustomSize || caps.showAutoSize ? { size_mode: effectiveMode } : {}),
       ...(effectiveSize ? { size: effectiveSize } : {}),
@@ -493,6 +494,7 @@ export function StudioCompact() {
     const videoParams: JobParams = {
       ...(channel.key?.models.find(m => m.id === channel.modelId)?.protocol === "modelscope-video"
         ? { loras: overrideConfig ? overrideConfig.loras : loras } : {}),
+      ...(selectedModel?.protocol === 'pippit_cli' ? { pippit_options: overrideConfig ? overrideConfig.pippitOptions : sizeParams.pippit_options } : {}),
       ...(selectedModel?.workflow_inputs != null ? { workflow_inputs: overrideConfig ? overrideConfig.workflowInputs : sizeParams.workflow_inputs } : {}),
       ...(effectiveCaps.durations.length > 0 ? { duration: effectiveDuration } : {}),
       ...(effectiveResolution ? { resolution: effectiveResolution } : {}),

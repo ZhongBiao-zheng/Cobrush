@@ -1,3 +1,4 @@
+import { PippitParameters } from '@/components/PippitParameters';
 import { ControlButton } from './ControlButton';
 import { useVipResolutionFallback } from '@/lib/jimengVip';
 import { WorkflowParameters } from './WorkflowParameters';
@@ -1698,6 +1699,9 @@ export function PromptInput({
           {workflowInputs != null && <WorkflowParameters inputs={workflowInputs} params={{ ...sizeParams, n: count }} menuDirection={menuDirection} onPatch={patch => { onSizeParamsChange?.(patch); if (patch.n != null) onCountChange?.(patch.n); }} />}
             </>
           )}
+          {selectedModel?.protocol === 'pippit_cli' && provider && <PippitParameters
+            key={provider.alias + selectedModel.id} alias={provider.alias} model={selectedModel.id} kind={isVideo ? 'video' : 'image'}
+            value={sizeParams.pippit_options} onChange={pippit_options => onSizeParamsChange?.({ pippit_options })} />}
           {isVideo && workflowInputs != null && <WorkflowParameters inputs={workflowInputs} params={sizeParams} menuDirection={menuDirection} onPatch={patch => onSizeParamsChange?.(patch)} />}
           {isVideo && videoCaps && workflowInputs == null && (
             <>

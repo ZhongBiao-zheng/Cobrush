@@ -124,6 +124,8 @@ _EXTENSIONS = {
 def submit(kind, prompt, model, params, ak, n, cancel):
     args = ["generate-" + kind, "--prompt", prompt, "--model", model]
     options = params.get("pippit_options") or {}
+    if options.get("model_id", model) != model:
+        options = {}
     fields = ("ratio", "resolution", "effort") if kind == "image" else ("ratio", "resolution", "duration")
     for field in fields:
         if field in options and options[field] not in (None, ""):

@@ -434,6 +434,9 @@ export function videoControlCaps(
 ): VideoControlCaps {
   const id = (modelId ?? '').toLowerCase();
   const p = protocol ?? '';
+  if (p === 'pippit_cli') return { ...STANDARD_CAPS, known: true, modes: ['omni', 'firstlast'],
+    resolutions: [], ratios: [], durations: [], supportsAudio: false, maxFrames: 2,
+    supportsReferenceVideo: true, supportsReferenceAudio: true };
   if (p === 'jimeng_cli') {
     const spec = jimengCaps('video', modelId, cliEdition);
     return { ...STANDARD_CAPS, known: !!spec, maxCount: 1, modes: spec?.multimodal === false ? ['firstlast'] : ['firstlast', 'omni'],

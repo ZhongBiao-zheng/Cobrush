@@ -33,7 +33,7 @@ import { cachedPreview, rememberPreview, storedFromRemote, useModelSaver } from 
 const EMPTY: KeyModel[] = [];
 const EMPTY_REMOTE: RemoteModel[] = [];
 // 模型由网关、订阅或即梦 CLI 决定，这里只列出来（团队网关在连接卡片里重新连接后更新）。
-const READ_ONLY_PROVIDERS = new Set(['atelier', 'chatgpt', 'jimeng_cli']);
+const READ_ONLY_PROVIDERS = new Set(['atelier', 'chatgpt', 'jimeng_cli', 'pippit_cli']);
 const MODALITY_TABS = new Set<ModelTab>(['image', 'video', 'audio', 'text']);
 /** 批量里勾中的系列：启用时只加默认变体，停用时关掉它已启用的全部变体（同系列开关）。 */
 interface BatchSeries { defaultId: string; ids: readonly string[] }
