@@ -201,7 +201,7 @@ import {
   isUploadedImageMaterialNode,
   restoreCanvasNodeFocus,
 } from '@/components/canvas/canvasNodePanelInteraction';
-import type { HistoryKind } from '@/api/history';
+import { HISTORY_CHANGED, type HistoryKind } from '@/api/history';
 import { applyRecipe } from '@/api/recipes';
 import { pasteTemplate, saveTemplate } from '@/api/templates';
 import { TemplateNameDialog } from '@/components/assets/TemplateNameDialog';
@@ -795,6 +795,9 @@ function CanvasEditorInner({
   const [textEditingSignal, setTextEditingSignal] = useState(0);
   const imeComposing = useRef(false);
   const serverRevision = useRef(0);
+  const savedHiddenSignature = useRef<string | null>(null);
+  const hiddenSignatureOf = (doc: CanvasDocument) =>
+    doc.nodes.filter(node => Boolean(node.hidden)).map(node => node.id).sort().join('\0');
   const saveInFlight = useRef<Promise<void> | null>(null);
   const saveQueued = useRef<CanvasDocument | null>(null);
   const editorMounted = useRef(false);
@@ -1119,6 +1122,7 @@ function CanvasEditorInner({
     autosaveObservedDirtyVersion.current = 0;
     setTextEditingSignal(0);
     serverRevision.current = 0;
+    savedHiddenSignature.current = null;
     runSubmissionInFlight.current = false;
     documentCommandInFlight.current = false;
     lockRecoveryPending.current = false;
@@ -1155,6 +1159,7 @@ function CanvasEditorInner({
         setDocument(loaded);
         serverBaseDocument.current = loaded;
         serverRevision.current = canvasDocument.revision;
+        savedHiddenSignature.current = hiddenSignatureOf(loaded);
         if (hydrated.versionIds.size) {
           dirtyVersion.current += 1;
           setDirtySignal(dirtyVersion.current);
@@ -1407,6 +1412,11 @@ function CanvasEditorInner({
           failedSnapshot = null;
           const authoritativeRevision = Math.max(serverRevision.current, saved.revision);
           serverRevision.current = authoritativeRevision;
+          const nextHiddenSignature = hiddenSignatureOf(saved);
+          if (savedHiddenSignature.current !== null && savedHiddenSignature.current !== nextHiddenSignature) {
+            window.dispatchEvent(new Event(HISTORY_CHANGED));
+          }
+          savedHiddenSignature.current = nextHiddenSignature;
           const queued = saveQueued.current as CanvasDocument | null;
           if (queued) {
             // 排队中的快照是在服务端回写之前拍下的，同样带着占位 sha256。

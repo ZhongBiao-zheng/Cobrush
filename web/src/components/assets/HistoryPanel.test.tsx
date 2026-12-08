@@ -106,3 +106,12 @@ it('renders history kind filter pills without 文本 and falls back cleanly on s
     expect(radio.className).toContain('hover:border-transparent');
   }
 });
+
+it('reloads history immediately when HISTORY_CHANGED fires after hiding content', async () => {
+  render(<HistoryPanel onReference={vi.fn()} />);
+  expect(await screen.findByRole('button', { name: 'a' })).toBeVisible();
+  vi.mocked(listHistory).mockResolvedValueOnce({ items: [row('b'), row('c')], next_cursor: null });
+  window.dispatchEvent(new Event('atelier:history-changed'));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'a' })).toBeNull());
+  expect(screen.getByRole('button', { name: 'b' })).toBeVisible();
+});

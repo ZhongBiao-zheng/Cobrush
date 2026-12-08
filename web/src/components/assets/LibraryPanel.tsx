@@ -321,7 +321,7 @@ export function LibraryPanel({
         </div>
       </Collapse>
 
-      <div className="relative min-h-0 flex-1 overflow-hidden">
+      <div aria-hidden={Boolean(move || editor || source)} className="relative min-h-0 flex-1 overflow-hidden">
       <AnimatePresence initial={false}>
         <motion.div
           key={group?.id || (isSubjectsView ? SUBJECTS_VIEW : isSharedView ? SHARED_VIEW : 'home')}

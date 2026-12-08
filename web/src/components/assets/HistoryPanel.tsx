@@ -659,6 +659,7 @@ export function AssetItemList({
         tabIndex={0}
         role="region"
         aria-label={library ? '素材' : '生成历史'}
+        aria-hidden={Boolean(moving || pickRows !== null)}
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-b-xl px-3 pb-16 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         onScroll={event => {
           const el = event.currentTarget;

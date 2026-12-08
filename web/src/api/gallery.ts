@@ -1,3 +1,4 @@
+import { HISTORY_CHANGED } from './history';
 import { requestJson } from './http';
 export interface GalleryItem {
   /** studio / canvas 来源的图无角色归属，两字段为 null。 */
@@ -49,6 +50,7 @@ export async function setGalleryHidden(path: string, hidden: boolean): Promise<s
       body: JSON.stringify({ path, hidden }),
     },
   );
+  window.dispatchEvent(new Event(HISTORY_CHANGED));
   return data.paths;
 }
 
@@ -62,6 +64,7 @@ export async function setCanvasProjectGalleryHidden(canvasProjectId: string, hid
       body: JSON.stringify({ canvas_project_id: canvasProjectId, hidden }),
     },
   );
+  window.dispatchEvent(new Event(HISTORY_CHANGED));
   return Array.isArray(data.canvas_project_ids) ? data.canvas_project_ids : [];
 }
 

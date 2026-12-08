@@ -362,7 +362,7 @@ export function AssetPanel(props: CreationAssetPanelProps & {
       )}
 
       {/* 内容区 */}
-      <div className="relative min-h-0 flex-1">
+      <div aria-hidden={Boolean(props.saveRequest)} className="relative min-h-0 flex-1">
         <AnimatePresence initial={false}>
           {source === 'online' ? (
             <motion.div

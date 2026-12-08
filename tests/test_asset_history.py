@@ -163,3 +163,135 @@ def test_history_thumbnails_reuse_disk_cache_and_invalidate_on_source_change(cli
     updated = client.get(thumb_url() + "&width=512")
     assert Image.open(BytesIO(updated.content)).size == (512, 256)
     assert client.get(thumb_url() + "&width=1025").content == path.read_bytes()
+
+
+def test_canvas_hidden_nodes_and_result_stack_excluded_from_history(client):
+    import hashlib
+    from character_workflow.lib.canvas_projects import (
+        _write_canvas_document_unlocked,
+        create_canvas_project,
+        read_canvas_document,
+        save_canvas_document,
+    )
+    from character_workflow.lib.schemas import (
+        CanvasImageNode,
+        CanvasJobOutputOrigin,
+        CanvasMediaNodeData,
+        CanvasMediaVersion,
+        CanvasPoint,
+        CanvasResultStack,
+    )
+
+    project = create_canvas_project("隐藏测试画布")
+    pid = project.project_id
+    root = data_root.resolve_data_root()
+    out_dir = root / "canvases" / pid / "outputs" / "job-canvas-hide"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    files = []
+    for idx in range(3):
+        fp = out_dir / f"{idx}.png"
+        Image.new("RGB", (32, 32), ["red", "green", "blue"][idx]).save(fp)
+        files.append(fp)
+
+    save_job(Job(
+        job_id="job-canvas-hide",
+        character_id="canvas",
+        namespace="canvas",
+        status="done",
+        canvas_project_id=pid,
+        canvas_run=dict(
+            run_id="run-hide",
+            result_node_id="node-solo",
+            candidates=[],
+            snapshot=dict(
+                surface_node_id="surface",
+                result_node_id="node-solo",
+                mode="image",
+                final_prompt="画布遮盖测试",
+                input_policy="all_connected",
+                model="test",
+                provider="local",
+                normalized_params={},
+                inputs=[],
+                submitted_at="2026-12-08",
+                submitted_by={"kind": "user"},
+                request_fingerprint="0" * 64,
+            ),
+        ),
+        submitted_at="2026-12-08T12:00:00+08:00",
+        kind="image",
+        prompt="画布遮盖测试",
+        model="test",
+        error=None,
+        params=JobParams(),
+        output_paths=[str(p) for p in files],
+    ))
+
+    doc = read_canvas_document(pid)
+    versions = {}
+    for idx, fp in enumerate(files):
+        vid = f"version-hide-{idx}"
+        versions[vid] = CanvasMediaVersion(
+            version_id=vid,
+            created_at="2026-12-08T12:00:00+08:00",
+            sha256=hashlib.sha256(fp.read_bytes()).hexdigest(),
+            origin=CanvasJobOutputOrigin(kind="job_output", job_id="job-canvas-hide", candidate_id=f"c-{idx}"),
+            kind="image",
+            path=f"outputs/job-canvas-hide/{idx}.png",
+            mime_type="image/png",
+            bytes=fp.stat().st_size,
+            width=32,
+            height=32,
+        )
+    solo = CanvasImageNode(
+        id="node-solo",
+        type="image",
+        title="单图",
+        position=CanvasPoint(x=0, y=0),
+        data=CanvasMediaNodeData(current_version_id="version-hide-0"),
+    )
+    member = CanvasImageNode(
+        id="node-member",
+        type="image",
+        title="结果组成员",
+        position=CanvasPoint(x=200, y=0),
+        data=CanvasMediaNodeData(current_version_id="version-hide-2"),
+    )
+    cover = CanvasImageNode(
+        id="node-cover",
+        type="image",
+        title="结果组封面",
+        position=CanvasPoint(x=100, y=0),
+        data=CanvasMediaNodeData(
+            current_version_id="version-hide-1",
+            result_stack=CanvasResultStack(run_id="run-stack", member_node_ids=["node-member"]),
+        ),
+    )
+    doc = doc.model_copy(update={
+        "nodes": [solo, cover, member],
+        "content_versions": versions,
+    })
+    _write_canvas_document_unlocked(pid, doc)
+
+    # 初始全部可见
+    assert [row["output_index"] for row in client.get("/api/history").json()["items"]] == [0, 1, 2]
+
+    # 遮盖单图节点：仅 0 号从历史消失，缩略图与下载均返回 404
+    doc = save_canvas_document(pid, doc.model_copy(update={
+        "nodes": [solo.model_copy(update={"hidden": True}), cover, member],
+    }), doc.revision)
+    assert [row["output_index"] for row in client.get("/api/history").json()["items"]] == [1, 2]
+    assert client.get("/api/history/job-canvas-hide/0/thumb").status_code == 404
+    assert client.post("/api/history/download", json=[{"job_id": "job-canvas-hide", "output_index": 0}]).status_code == 404
+
+    # 遮盖结果组封面：封面 1 号与成员 2 号一并从历史隐藏
+    doc = save_canvas_document(pid, doc.model_copy(update={
+        "nodes": [solo.model_copy(update={"hidden": True}), cover.model_copy(update={"hidden": True}), member],
+    }), doc.revision)
+    assert client.get("/api/history").json()["items"] == []
+
+    # 取消遮盖：历史立刻恢复可见
+    save_canvas_document(pid, doc.model_copy(update={
+        "nodes": [solo.model_copy(update={"hidden": False}), cover.model_copy(update={"hidden": False}), member],
+    }), doc.revision)
+    assert [row["output_index"] for row in client.get("/api/history").json()["items"]] == [0, 1, 2]

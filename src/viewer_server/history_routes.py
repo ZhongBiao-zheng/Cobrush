@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from character_workflow.lib import data_root, trash
+from character_workflow.lib.canvas_projects import canvas_hidden_media_paths
 from character_workflow.lib.canvas_thumbnails import cached_image_thumbnail, snap_thumbnail_width
 from character_workflow.lib.library_subjects import display_prompt
 from character_workflow.lib.jobs import list_jobs, output_slots, read_job, trash_studio_job
@@ -54,8 +55,10 @@ def _lookup(ref, hidden_paths, hidden_projects):
     except FileNotFoundError:
         raise HTTPException(404, "找不到生成记录") from None
     if _visible_job(job, hidden_projects):
+        extra = canvas_hidden_media_paths([job.canvas_project_id]) if job.canvas_project_id else set()
+        effective_hidden = hidden_paths | extra if extra else hidden_paths
         for slot, raw in output_slots(job):
-            if slot == ref.output_index and (path := _visible_file(raw, hidden_paths)):
+            if slot == ref.output_index and (path := _visible_file(raw, effective_hidden)):
                 return job, path
     raise HTTPException(404, "找不到生成结果")
 
@@ -128,6 +131,9 @@ def history(kind: Kind = "all", q: str = "", cursor: str | None = None,
                    if _visible_job(job, hidden_projects)
                    and (job.params.output_roles or (job.kind in HISTORY_MEDIA_KINDS and kind in ("all", job.kind)))
                    and query in display_prompt(job).casefold()), key=lambda row: (row[0], row[1].job_id), reverse=True)
+    canvas_ids = [job.canvas_project_id for _, job in jobs if job.canvas_project_id]
+    if canvas_ids:
+        hidden_paths |= canvas_hidden_media_paths(canvas_ids)
     items = []
     last = None
     for stamp, job in jobs:

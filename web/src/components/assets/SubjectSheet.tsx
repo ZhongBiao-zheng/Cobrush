@@ -114,7 +114,7 @@ export function SubjectSheet({ open, subject, items, onClose, onSaved }: {
       className="absolute inset-0 z-20 flex min-h-0 flex-col bg-panel"
     >
       {/* 顶部返回导航（与文件夹详情保持一致，留在资产面板内部） */}
-      <div className="flex shrink-0 items-center gap-1 border-b border-border/60 px-2 py-1.5">
+      <div aria-hidden={picker !== null} className="flex shrink-0 items-center gap-1 border-b border-border/60 px-2 py-1.5">
         <Button type="button" variant="ghost" size="icon" aria-label="返回" disabled={busy} className="size-8" onClick={onClose}>
           <BackIcon />
         </Button>
@@ -122,7 +122,7 @@ export function SubjectSheet({ open, subject, items, onClose, onSaved }: {
       </div>
 
       {/* 紧凑表单区 */}
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-3">
+      <div aria-hidden={picker !== null} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-3">
         <div className="space-y-1.5">
           <div className="grid grid-cols-2 gap-2.5">
             <Label className="grid gap-1.5 text-xs text-muted-foreground">
@@ -251,7 +251,7 @@ export function SubjectSheet({ open, subject, items, onClose, onSaved }: {
       </div>
 
       {/* 底部固定操作栏 */}
-      <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border/60 bg-panel px-3 py-2.5">
+      <div aria-hidden={picker !== null} className="flex shrink-0 items-center justify-end gap-2 border-t border-border/60 bg-panel px-3 py-2.5">
         <Button type="button" variant="ghost" size="sm" className="h-8 text-xs" disabled={busy} onClick={onClose}>
           取消
         </Button>

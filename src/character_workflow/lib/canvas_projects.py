@@ -5,7 +5,7 @@ import json
 import hashlib
 import re
 import secrets
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterable
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
@@ -976,6 +976,65 @@ def list_canvas_gallery_images() -> list[tuple[str, str, str, Path]]:
                 seen.add(version_id)
                 images.append((project_id, version.origin.job_id, node.id, target))
     return images
+
+
+def canvas_hidden_media_paths(project_ids: Iterable[str] | None = None) -> set[str]:
+    """返回画布里已遮盖内容（node.hidden）对应的媒体相对路径集合（相对 data_root）。
+
+    覆盖单节点（图片 / 视频 / 音频）、图层栈与被遮盖的结果组封面及其成员，
+    供 /api/history 列表、缩略图、下载与加入素材库统一过滤。
+    """
+    root = canvas_projects_root()
+    if not root.exists():
+        return set()
+    base = data_root.resolve_data_root().resolve()
+    if project_ids is None:
+        targets = [p.parent.name for p in root.glob("*/project.json")]
+    else:
+        targets = [pid for pid in dict.fromkeys(project_ids) if pid]
+    hidden_paths: set[str] = set()
+    for project_id in targets:
+        try:
+            with file_lock(canvas_project_lock_path(project_id)):
+                _recover_canvas_transactions_unlocked(project_id)
+                document = _read_canvas_document_unlocked(project_id)
+        except (OSError, RuntimeError, ValueError, ValidationError, json.JSONDecodeError, KeyError):
+            continue
+        nodes_by_id = {node.id: node for node in document.nodes}
+        hidden_node_ids: set[str] = set()
+        for node in document.nodes:
+            if not node.hidden:
+                continue
+            hidden_node_ids.add(node.id)
+            if node.type == "group":
+                hidden_node_ids.update(node.data.member_node_ids)
+            elif node.type == "image" and node.data.result_stack is not None:
+                hidden_node_ids.update(node.data.result_stack.member_node_ids)
+        if not hidden_node_ids:
+            continue
+        version_ids: set[str] = set()
+        for node_id in hidden_node_ids:
+            node = nodes_by_id.get(node_id)
+            if node is None:
+                continue
+            if node.type in {"image", "video", "audio"} and node.data.current_version_id:
+                version_ids.add(node.data.current_version_id)
+            elif node.type == "layer_stack":
+                if node.data.base_version_id:
+                    version_ids.add(node.data.base_version_id)
+                for layer in node.data.layers:
+                    version_ids.add(layer.version_id)
+        for version_id in version_ids:
+            version = document.content_versions.get(version_id)
+            if version is None or not isinstance(version, CanvasMediaVersion):
+                continue
+            try:
+                target, _version = _resolve_canvas_media_version(project_id, version)
+                rel = target.resolve().relative_to(base).as_posix()
+            except (KeyError, OSError, PermissionError, ValueError):
+                continue
+            hidden_paths.add(rel)
+    return hidden_paths
 
 
 def list_canvas_projects() -> list[CanvasProjectSummary]:
