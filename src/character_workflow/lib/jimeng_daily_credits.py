@@ -72,6 +72,10 @@ def _write_state(outcome, detail=None):
 
 def status():
     """设置页显示用：是否开启（有专用浏览器配置）、今天的领取结果。"""
+    from . import web_login
+    if web_login.finishing("jimeng"):
+        # 刚在网页里登录成功，马上就要领取；不再显示登录前的结果。
+        return {"enabled": True, "running": True, "today": None, "last": None}
     state = _read_state()
     return {
         "enabled": profile_dir().is_dir(),

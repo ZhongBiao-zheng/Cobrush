@@ -64,7 +64,10 @@ export function WebLoginDialog({ site, title, provider, open, onOpenChange, onLo
         const image = new Image();
         image.src = `data:image/jpeg;base64,${jpeg}`;
         try { await image.decode(); } catch { return; }
-        canvas.getContext('2d')?.drawImage(image, 0, 0, canvas.width, canvas.height);
+        // 画布按画面的实际像素走（服务端按 2 倍出图），高分屏上不再放大变糊。
+        if (canvas.width !== image.naturalWidth) canvas.width = image.naturalWidth;
+        if (canvas.height !== image.naturalHeight) canvas.height = image.naturalHeight;
+        canvas.getContext('2d')?.drawImage(image, 0, 0);
         setHasFrame(true);
       });
     });
@@ -95,12 +98,14 @@ export function WebLoginDialog({ site, title, provider, open, onOpenChange, onLo
   function send(input: WebLoginInput) {
     if (session) void sendWebLoginInput(session.id, input).catch(() => {});
   }
+  // 输入坐标按页面尺寸（session.width × height），和画面像素数无关。
   function point(e: { clientX: number; clientY: number }): [number, number] {
-    const canvas = canvasRef.current!;
-    const rect = canvas.getBoundingClientRect();
-    const x = Math.round(((e.clientX - rect.left) / rect.width) * canvas.width);
-    const y = Math.round(((e.clientY - rect.top) / rect.height) * canvas.height);
-    return [Math.min(canvas.width, Math.max(0, x)), Math.min(canvas.height, Math.max(0, y))];
+    const rect = canvasRef.current!.getBoundingClientRect();
+    const width = session?.width ?? 1280;
+    const height = session?.height ?? 800;
+    const x = Math.round(((e.clientX - rect.left) / rect.width) * width);
+    const y = Math.round(((e.clientY - rect.top) / rect.height) * height);
+    return [Math.min(width, Math.max(0, x)), Math.min(height, Math.max(0, y))];
   }
   function mouse(action: 'down' | 'up' | 'move', e: React.PointerEvent) {
     const [x, y] = point(e);
@@ -119,7 +124,7 @@ export function WebLoginDialog({ site, title, provider, open, onOpenChange, onLo
   return <EmbeddedLoginDialog open={open} onOpenChange={onOpenChange} title={title} provider={provider}
     host={status?.host ?? session?.host ?? ''} phase={shown} error={startError || status?.error}
     onReload={() => setAttempt(n => n + 1)}>
-    <canvas ref={canvasRef} width={session?.width ?? 1280} height={session?.height ?? 800}
+    <canvas ref={canvasRef}
       className="absolute inset-0 size-full cursor-default touch-none" aria-label={title}
       onContextMenu={e => e.preventDefault()}
       onPointerDown={e => { e.preventDefault(); textRef.current?.focus(); e.currentTarget.setPointerCapture(e.pointerId); mouse('down', e); }}

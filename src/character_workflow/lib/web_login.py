@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 from . import jimeng_daily_credits as credits
 from .web_bridge import profiles
 from .web_bridge.errors import CDP_ERROR, NO_BROWSER, TIMEOUT, WebBridgeError, friendly
-from .web_bridge.screencast import HEIGHT, WIDTH, ScreencastSession
+from .web_bridge.screencast import HEIGHT, SCALE, WIDTH, ScreencastSession
 
 
 @dataclass(frozen=True)
@@ -36,7 +36,8 @@ profile_lease = threading.Lock()  # Held until Chrome exits and the profile is f
 _active = None
 _closed_ids = set()
 CLAIM_WAIT = 60
-CONTENT_FRAME_CHARS = 16_000
+# 纯白画面 1 倍约 8 KB、2 倍约 32 KB（base64）；按像素数放大阈值，有内容的帧才算加载出来。
+CONTENT_FRAME_CHARS = 16_000 * SCALE * SCALE
 _log = logging.getLogger(__name__)
 
 
@@ -104,7 +105,7 @@ class Session:
 
     def frame(self, jpeg):
         with self.changed:
-            # 空白页的帧很小（1280×800 纯白约 8 KB base64）；有内容的帧才开始计时，免得把白屏当成加载完。
+            # 空白页的帧很小；有内容的帧才开始计时，免得把白屏当成加载完。
             if self.first_frame is None and len(jpeg) > CONTENT_FRAME_CHARS:
                 self.first_frame = monotonic()
             self.seq += 1
@@ -184,16 +185,17 @@ class Session:
                     self.done = True
                     self.jpeg = None
                     self.changed.notify_all()
-                _active = None
-                _closed_ids.add(self.id)
                 profile_lease.release()
                 _log.info("网页登录结束 site=%s phase=%s elapsed=%.1f",
                           self.name, self.phase, monotonic() - self.started)
+                # 先接上后台领取再撤掉会话，读状态的一方不会在两者之间看到「没在领取」。
                 if promoted and not self.discard:
                     try:
                         self.site.on_logged_in()
                     except Exception:
                         _log.warning("网页登录 site=%s phase=logged_in code=claim_start_failed", self.name)
+                _active = None
+                _closed_ids.add(self.id)
 
     def input(self, event):
         cast = self.cast
@@ -267,6 +269,16 @@ def start(name):
                 profile_lease.release()
             raise
         return session
+
+
+def finishing(name):
+    """登录已成功、会话还在收尾（关浏览器、保存配置）时为真。"""
+    with _registry:
+        session = _active
+    if not session or session.name != name:
+        return False
+    with session.changed:
+        return session.phase == "logged_in"
 
 
 def get(session_id):

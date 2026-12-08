@@ -11,6 +11,7 @@ from character_workflow.lib.web_bridge.errors import CDP_ERROR, DISCONNECTED, We
 
 
 WIDTH, HEIGHT = 1280, 800
+SCALE = 2  # 按 2 倍像素出画面，高分屏上不糊；输入坐标仍按 WIDTH × HEIGHT。
 _VKEY = {"Enter": 13, "Backspace": 8, "Delete": 46, "Escape": 27, "Tab": 9,
          "ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39, "ArrowDown": 40,
          "Home": 36, "End": 35}
@@ -32,7 +33,8 @@ class ScreencastSession:
         self._session = None
         try:
             owned = launcher.launch(browser, profile_dir, start_url="about:blank",
-                                    extra_args=("--headless=new", f"--window-size={WIDTH},{HEIGHT}"))
+                                    extra_args=("--headless=new", f"--window-size={WIDTH},{HEIGHT}",
+                                                f"--force-device-scale-factor={SCALE}"))
             self._stack.callback(owned.close)
             self._client = owned.client
             self._ua = self._client.send("Browser.getVersion")["userAgent"].replace(
@@ -93,10 +95,10 @@ class ScreencastSession:
         self._send("Page.enable")
         self._send("Emulation.setUserAgentOverride", {"userAgent": self._ua})
         self._send("Emulation.setDeviceMetricsOverride", dict(
-            width=WIDTH, height=HEIGHT, deviceScaleFactor=1, mobile=False))
+            width=WIDTH, height=HEIGHT, deviceScaleFactor=SCALE, mobile=False))
         self._send("Page.bringToFront")
-        self._send("Page.startScreencast", {"format": "jpeg", "quality": 70,
-                                           "maxWidth": WIDTH, "everyNthFrame": 1})
+        self._send("Page.startScreencast", {"format": "jpeg", "quality": 80, "maxWidth": WIDTH * SCALE,
+                                           "maxHeight": HEIGHT * SCALE, "everyNthFrame": 1})
 
     def _restore(self):
         alive = {target["targetId"]: target for target in self._targets()}

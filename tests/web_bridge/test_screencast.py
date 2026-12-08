@@ -64,11 +64,13 @@ def test_replays_frames_input_and_authorization_popup(tmp_path, monkeypatch):
     with screencast.ScreencastSession("chrome", tmp_path, url, on_frame=frames.put,
                                       on_host=hosts.put, on_load=lambda: loads.put(True)) as session:
         launch.assert_called_once_with("chrome", tmp_path, start_url="about:blank",
-                                      extra_args=("--headless=new", "--window-size=1280,800"))
+                                      extra_args=("--headless=new", "--window-size=1280,800",
+                                                  "--force-device-scale-factor=2"))
         assert replay.args_for("Emulation.setUserAgentOverride") == [{"userAgent": "Chrome/fixture"}]
         assert replay.args_for("Emulation.setDeviceMetricsOverride") == [
-            {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False}]
-        assert replay.args_for("Page.startScreencast")[0]["quality"] == 70
+            {"width": 1280, "height": 800, "deviceScaleFactor": 2, "mobile": False}]
+        cast_args = replay.args_for("Page.startScreencast")[0]
+        assert (cast_args["maxWidth"], cast_args["maxHeight"]) == (2560, 1600)
         replay.emit("Page.loadEventFired", {}, "sid1")
         assert loads.get(timeout=2)
         replay.frame("sid1", 10)

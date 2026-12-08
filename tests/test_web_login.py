@@ -28,7 +28,8 @@ def cast(monkeypatch):
 
     closed, authenticated = threading.Event(), threading.Event()
     observations = []
-    callback = Mock(side_effect=lambda: observations.append((closed.is_set(), credits.profile_dir().is_dir())))
+    callback = Mock(side_effect=lambda: observations.append(
+        (closed.is_set(), credits.profile_dir().is_dir(), web_login._active is not None)))
     callback.observations = observations
     site = replace(web_login.SITES["jimeng"], on_logged_in=callback)
     monkeypatch.setitem(web_login.SITES, "jimeng", site)
@@ -51,6 +52,7 @@ def test_login_promotes_after_close_and_triggers_claim(cast):
     profile = credits.profile_dir()
     profile.mkdir(parents=True)
     (profile / "old").touch()
+    credits._write_state("login_required")
     session = web_login.start("jimeng")
     assert web_login.start("jimeng") is session
     wait_for(lambda: session.cast)
@@ -63,12 +65,16 @@ def test_login_promotes_after_close_and_triggers_claim(cast):
         assert stream.read(1)[1]["phase"] == "ready"
         assert stream.read(2)[1]["phase"] == "logged_in"
         assert (profile / "old").exists()
+        # 收尾期间就报「领取中」，不再显示登录前的「需要登录」。
+        assert credits.status() == {"enabled": True, "running": True, "today": None, "last": None}
         session.thread.join(4)
     assert closed.is_set() and not session.thread.is_alive()
     assert (profile / "fixture").is_file() and not (profile / "old").exists()
     assert not profile.with_suffix(".pending").exists()
     callback.assert_called_once()
-    assert callback.observations == [(True, True)]
+    # 后台领取在会话撤掉之前接上，读状态不会落在两者之间。
+    assert callback.observations == [(True, True, True)]
+    assert not web_login.finishing("jimeng")
 
 
 def test_cancel_and_forget_discard_pending(cast):

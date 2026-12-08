@@ -155,7 +155,7 @@ export function JimengDailyCredits() {
   }
 
   if (!state && !error) return null;
-  const needsUser = state?.today === 'login_required' || state?.today === 'captcha';
+  const needsUser = !running && (state?.today === 'login_required' || state?.today === 'captcha');
   const label = error || (!state?.enabled ? '未开启' : state.running ? '领取中…'
     : state.today ? DAILY_LABEL[state.today] : '检测余额时自动领取');
   return <div className="flex flex-wrap items-center gap-3 border-t border-border px-4 py-3 text-sm">
