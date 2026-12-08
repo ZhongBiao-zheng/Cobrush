@@ -3,6 +3,10 @@ TIMEOUT = "web_timeout"
 DISCONNECTED = "web_disconnected"
 CDP_ERROR = "web_cdp_error"
 CANCELED = "web_canceled"
+NO_BROWSER = "web_no_browser"
+PROFILE_IN_USE = "web_profile_in_use"
+LOCATOR = "web_locator"
+INPUT_MISMATCH = "web_input_mismatch"
 
 
 class WebBridgeError(RuntimeError):

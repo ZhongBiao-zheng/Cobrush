@@ -380,6 +380,8 @@ async def normal_lifespan(app: FastAPI):
     finally:
         from viewer_server.routes import _stop_studio_recovery_workers
 
+        from character_workflow.lib.web_bridge.pool import browser_pool
+        await asyncio.to_thread(browser_pool.close_all)
         gateway_cancel_outbox.stop()
 
         heartbeat_task.cancel()
