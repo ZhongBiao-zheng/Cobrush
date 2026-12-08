@@ -33,7 +33,7 @@ import { cachedPreview, rememberPreview, storedFromRemote, useModelSaver } from 
 const EMPTY: KeyModel[] = [];
 const EMPTY_REMOTE: RemoteModel[] = [];
 // 模型由网关、订阅或即梦 CLI 决定，这里只列出来（团队网关在连接卡片里重新连接后更新）。
-const READ_ONLY_PROVIDERS = new Set(['atelier', 'chatgpt', 'jimeng_cli', 'pippit_cli', 'web_account']);
+const READ_ONLY_PROVIDERS = new Set(['atelier', 'chatgpt', 'workbuddy', 'jimeng_cli', 'pippit_cli', 'web_account']);
 const MODALITY_TABS = new Set<ModelTab>(['image', 'video', 'audio', 'text']);
 /** 批量里勾中的系列：启用时只加默认变体，停用时关掉它已启用的全部变体（同系列开关）。 */
 interface BatchSeries { defaultId: string; ids: readonly string[] }
@@ -56,7 +56,7 @@ export function ProviderModels(props: Props) {
   if (provider.provider === 'comfyui') {
     return <section aria-label="工作流" className="space-y-3"><ComfyWorkflows alias={provider.alias} /></section>;
   }
-  if (READ_ONLY_PROVIDERS.has(provider.provider)) return <ReadOnlyModels models={provider.models ?? EMPTY} />;
+  if (READ_ONLY_PROVIDERS.has(provider.provider)) return <ReadOnlyModels models={provider.models ?? EMPTY} subscription={provider.provider === 'workbuddy'} />;
   // 还没有调用代码的预置（SPEC C2）：只存配置，不拉模型、不能启用。
   if (PROVIDER_PRESETS.find(preset => preset.id === providerPresetId(provider))?.executable === false) {
     return <section aria-label="模型">
@@ -66,7 +66,7 @@ export function ProviderModels(props: Props) {
   return <EditableModels {...props} />;
 }
 
-function ReadOnlyModels({ models }: { models: readonly KeyModel[] }) {
+function ReadOnlyModels({ models, subscription }: { models: readonly KeyModel[]; subscription: boolean }) {
   if (!models.length) return null;
   return <section aria-label="模型">
     <ul className="rounded-lg border border-border bg-card">
@@ -75,7 +75,7 @@ function ReadOnlyModels({ models }: { models: readonly KeyModel[] }) {
           <ModelBrandIcon brand={modelBrand(model.id)} size="md" />
         </span>
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{modelDisplayName(model)}</span>
-        <span className="shrink-0 text-xs text-muted-foreground">{TAB_LABELS[model.modality ?? 'image']}</span>
+        <span className="shrink-0 text-xs text-muted-foreground">{subscription ? '订阅' : TAB_LABELS[model.modality ?? 'image']}</span>
       </li>)}
     </ul>
   </section>;

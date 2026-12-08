@@ -9,9 +9,13 @@ Google Gemini 官方预置的图片与 Omni 视频共用 `/v1beta/interactions`�
 
 在「设置 → 供应商 → 添加供应商」选择 Ollama，默认地址为 `http://127.0.0.1:11434/v1`。局域网部署可改填服务器地址。验证并添加会读取当地已安装的模型及识图能力；在供应商详情中同步模型可以刷新目录。对话使用 OpenAI Chat Completions，本地调用按零元计入花费。
 
+## WorkBuddy（Key / Token）
+
+在 WorkBuddy 账户的「API 管理」签发密钥，然后在「设置 → 供应商 → 添加供应商 → 订阅」选择 WorkBuddy（Key / Token）。测试连接显示可用模型数。目录随密钥变化，保存连接后可在详情页用「测试连接」刷新。模型支持文本，有明确标记的模型还支持图片输入。相关任务按订阅记账。个人账号授权待接入。
+
 ## 配置在哪
 
-- 唯一存储 `<data_root>/.config/keys.json`（默认 `~/game-atelier/.config/keys.json`），Web 与 Skill 经 `lib/keys.py` 读同一份，`.config/` 始终 gitignore。
+- 主配置文件为 `<data_root>/.config/keys.json`（默认 `~/game-atelier/.config/keys.json`），Web 与 Skill 经 `lib/keys.py` 读同一份，`.config/` 始终 gitignore。
 - 字段：`alias`（唯一标识）/ `provider`（路由依据）/ `base_url` / `access_key` / `capabilities`（portrait/promo/turnaround）/ `models[]`（`{name, id, modality}`，modality 决定 Studio 图/视频模式可见性）。
 - 配置入口：控制台 → 供应商 →「+ 新建供应商」；拉模型列表 `POST /api/keys/models-preview`。
 - 手改 JSON 后必验：`PYTHONPATH=src uv run python -c "from character_workflow.lib.keys import read_keys_db; read_keys_db()"`，任何 schema 错都会让 `/api/keys` 500（匿名 `curl` 现在返回 401，不能用来验）。

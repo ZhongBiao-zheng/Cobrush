@@ -208,7 +208,8 @@ def _friendly_error(err: BaseException) -> str:
     if isinstance(err, WebBridgeError):
         return friendly(err)
     from .jimeng_cli_contract import CliError
-    if isinstance(err, CliError):
+    from .workbuddy import WorkBuddyError
+    if isinstance(err, (CliError, WorkBuddyError)):
         return str(err)
     if getattr(err, "detail", None) and str(err).startswith("gateway api 429:"):
         return _redact_local_paths(err.detail)
@@ -1190,6 +1191,20 @@ def _run_text_job(job: Job, *, should_cancel: Callable[[], bool] | None = None,
             params.update(agy_usage=total, actual_cost_cny=0.0)
             update_job_params(job.job_id, params)
         usage_options.update(on_text_usage=record_agy_usage, should_cancel=should_cancel)
+    elif job.provider == "workbuddy":
+        from .llm_protocols.usage import from_openai
+
+        def record_workbuddy_usage(_key, usage):
+            tokens = from_openai(usage)
+            if tokens is not None:
+                total = params.get("workbuddy_usage") or {}
+                for field, count in (("input_tokens", tokens.input_total), ("output_tokens", tokens.output_total)):
+                    total[field] = total.get(field, 0) + count
+                params["workbuddy_usage"] = total
+            params["actual_cost_cny"] = 0.0
+            update_job_params(job.job_id, params)
+
+        usage_options["on_text_usage"] = record_workbuddy_usage
     elif is_borrowed(job) or staged_canvas_name(job):
         usage_options["on_text_usage"] = lambda key, usage: record_text_cost(job, params, key, usage)
     # 画布文本节点能显示「等待网关」：经局域网 Atelier 时主机更新期间等待重发（第 5 批 5-4）。

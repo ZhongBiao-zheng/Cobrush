@@ -1,7 +1,7 @@
 import { useEffect, useState, type ClipboardEvent as ReactClipboardEvent } from 'react';
 import { WebAccountCard } from './WebAccounts';
 import { checkGateway } from '@/api/gateway';
-import { getChatGPTSubscription, refreshChatGPTModels, patchKey, reportKeyHealth, revealKey, type ChatGPTSubscriptionStatus, type KeyCreatePayload, type KeyView, type ModelsPreview, type ProviderHealth } from '@/api/keys';
+import { getChatGPTSubscription, refreshChatGPTModels, refreshWorkBuddyModels, patchKey, reportKeyHealth, revealKey, type ChatGPTSubscriptionStatus, type KeyCreatePayload, type KeyView, type ModelsPreview, type ProviderHealth } from '@/api/keys';
 import { AgyStatus } from '@/components/keys/AgyStatus';
 import { PippitStatus } from '@/components/keys/PippitStatus';
 import { JimengCliStatus } from '@/components/keys/JimengCliStatus';
@@ -83,6 +83,7 @@ export function ConnectionCard(props: Props) {
   </div>;
 
   if (key.provider === 'web_account' && key.web_site && props.onDelete) return <WebAccountCard key={key.web_site} site={key.web_site} onDelete={props.onDelete} />;
+  if (key.provider === 'workbuddy') return <WorkBuddyConnection {...props} />;
   if (key.provider === 'agy_cli') return <section aria-label="连接" className="rounded-lg border border-border bg-card p-4">
     <AgyStatus key={key.alias} alias={key.alias} />
   </section>;
@@ -104,6 +105,63 @@ export function ConnectionCard(props: Props) {
           : <ComfyFields key={session} {...props} onDone={close} onCancel={cancel} />}
       </div>
     </Collapse>}
+  </section>;
+}
+
+function WorkBuddyConnection({ provider, onSaved, onHealth }: Props) {
+  const [accessKey, setAccessKey] = useState('');
+  const [busy, setBusy] = useState<'test' | 'save' | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<FormIssue | null>(null);
+
+  async function update(action: 'test' | 'save') {
+    setBusy(action);
+    setError(null);
+    setMessage(null);
+    try {
+      if (action === 'save') {
+        await patchKey(provider.alias, { access_key: accessKey.trim() });
+        setAccessKey('');
+      } else {
+        const result = accessKey.trim()
+          ? await testProviderConnection({ provider: 'workbuddy', baseUrl: '', accessKey })
+          : await refreshWorkBuddyModels(provider.alias).then(value => ({ ok: true as const, message: `已找到 ${value.count} 个模型` }));
+        if (!result.ok) {
+          setError({ message: result.message, raw: result.raw, code: null });
+          return;
+        }
+        setMessage(result.message);
+        if (accessKey.trim()) return;
+      }
+      const record: ProviderHealth = { at: new Date().toISOString(), ok: true, source: 'test', error: null };
+      void reportKeyHealth(provider.alias, { ok: true, error: null }).catch(() => undefined);
+      onHealth(record);
+      onSaved();
+      window.dispatchEvent(new Event(KEYS_CHANGED_EVENT));
+    } catch (error) {
+      setError(toIssue(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return <section aria-label="连接" className="space-y-3 rounded-lg border border-border bg-card p-4">
+    <div className={fieldGrid}>
+      <Label htmlFor="workbuddy-key" className={fieldLabel}>Key / Token</Label>
+      <div className="flex flex-wrap items-center gap-2">
+        <SecretInput id="workbuddy-key" revealed={false} value={accessKey} placeholder={provider.access_key}
+          disabled={Boolean(busy)} onChange={event => { setAccessKey(event.target.value); setMessage(null); setError(null); }}
+          className="min-w-0 flex-1 font-mono" />
+        <Button variant="outline" size="sm" type="button" disabled={Boolean(busy)} onClick={() => { void update('test'); }}>
+          <SwapLabel active={busy === 'test'} on="检测中…" off="测试连接" />
+        </Button>
+        {accessKey.trim() && <Button size="sm" type="button" disabled={Boolean(busy)} onClick={() => { void update('save'); }}>
+          <SwapLabel active={busy === 'save'} on="保存中…" off="保存" />
+        </Button>}
+      </div>
+    </div>
+    {message && <p role="status" className="text-xs text-muted-foreground">{message}</p>}
+    <Collapse open={Boolean(error)}><IssueText issue={error} /></Collapse>
   </section>;
 }
 

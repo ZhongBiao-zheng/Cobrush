@@ -1250,3 +1250,23 @@ it('keeps reverse-prompt failure on the node badge without a persistent panel li
   expect(screen.queryByTitle('分析失败 · 反推提示词失败，请检查设置后重新生成')).not.toBeInTheDocument();
   expect(screen.queryByTitle('生成失败，请检查模型配置后重试')).not.toBeInTheDocument();
 });
+
+
+it('blocks WorkBuddy text-only models with image inputs and lets the vision model submit', () => {
+  const model = { id: 'text', name: 'Text model', modality: 'text' as const, protocol: 'workbuddy-chat' };
+  const key: KeyView = { alias: 'workbuddy', provider: 'workbuddy', base_url: null, access_key: '***', secret_key: null,
+    capabilities: [], notes: '', created_at: '', models: [{ ...model, input_modalities: ['text'] }] };
+  const candidate = { ...draft, mode: 'text' as const, model: model.id, alias: key.alias, prompt: '描述参考图' };
+  const context = nodeContext({ keys: [key], mentionReferencesByNodeId: new Map([[node.id,
+    [{ nodeId: 'ref', versionId: 'v-ref', kind: 'image', title: '图片', label: '图片1' }]]]) });
+  const { rerender } = render(<CanvasGenerationComposer node={node} draft={candidate} context={context} />);
+  expect(screen.getByText('当前 WorkBuddy 模型不支持图片输入')).toBeVisible();
+  expect(screen.getByRole('button', { name: '生成' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: '生成' }));
+  expect(context.submitRun).not.toHaveBeenCalled();
+
+  const vision: KeyView = { ...key, models: [{ ...model, input_modalities: ['text', 'image'] }] };
+  rerender(<CanvasGenerationComposer node={node} draft={candidate} context={{ ...context, keys: [vision] }} />);
+  fireEvent.click(screen.getByRole('button', { name: '生成' }));
+  expect(context.submitRun).toHaveBeenCalledWith(node.id);
+});

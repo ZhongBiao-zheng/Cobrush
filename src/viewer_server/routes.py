@@ -1074,6 +1074,7 @@ def onboarding_key_probe(payload: _KeyProbePayload) -> dict:
 
 class _KeyCreatePayload(BaseModel):
     web_site: str | None = None
+    auth_mode: Literal["key", "account"] | None = None
     cli_edition: Literal["cn", "intl"] | None = None
     enabled: bool = True
     alias: str
@@ -1107,6 +1108,7 @@ class _KeyCreatePayload(BaseModel):
 
 class _KeyPatchPayload(BaseModel):
     web_site: str | None = None
+    auth_mode: Literal["key", "account"] | None = None
     cli_edition: Literal["cn", "intl"] | None = None
     enabled: bool | None = None
     base_url: str | None = None
@@ -1330,6 +1332,16 @@ def _provider_config_io(*, read_only: bool = False):
         raise HTTPException(503, detail) from None
 
 
+def _workbuddy_models(access_key: str) -> list[keys.ModelSpec]:
+    from character_workflow.lib import workbuddy
+
+    try:
+        return workbuddy.discover(access_key)
+    except workbuddy.WorkBuddyError as error:
+        # The browser reserves HTTP 401 for the local session renewal flow.
+        raise HTTPException(429 if error.status == 429 else 502, str(error)) from None
+
+
 @router.post("/keys", status_code=201)
 def create_key(payload: _KeyCreatePayload) -> dict:
     from datetime import datetime, timezone
@@ -1346,6 +1358,21 @@ def create_key(payload: _KeyCreatePayload) -> dict:
         payload.modalities = ["llm" if m == "text" else m for m in site.capabilities]
     elif payload.web_site is not None:
         raise HTTPException(422, "只有网页账号可指定站点")
+    if payload.provider == "workbuddy":
+        if payload.auth_mode != "key" or not payload.access_key.strip():
+            raise HTTPException(422, "填写 WorkBuddy 密钥")
+        if any((payload.base_url, payload.secret_key, payload.auth_source, payload.billing_group,
+                payload.text_protocol)):
+            raise HTTPException(422, "WorkBuddy 使用固定请求地址与对话接口")
+        with _provider_config_io(read_only=True):
+            if any(row.provider == "workbuddy" and row.auth_mode == "key" for row in keys.read_keys_db().keys):
+                raise HTTPException(422, "本机已添加此 WorkBuddy 连接")
+        payload.access_key = payload.access_key.strip()
+        payload.models = _workbuddy_models(payload.access_key)
+        payload.modalities = ["llm"]
+        payload.capabilities = []
+    elif payload.auth_mode is not None:
+        raise HTTPException(422, "只有 WorkBuddy 可指定认证方式")
     if payload.provider == "agy_cli":
         from character_workflow.lib import agy_cli
         if any((payload.access_key, payload.secret_key, payload.base_url, payload.auth_source, payload.billing_group)):
@@ -1383,6 +1410,7 @@ def create_key(payload: _KeyCreatePayload) -> dict:
             billing_group=payload.billing_group,
             access_key=payload.access_key, secret_key=payload.secret_key,
             auth_source=payload.auth_source, cli_edition=payload.cli_edition, web_site=payload.web_site,
+            auth_mode=payload.auth_mode,
             capabilities=payload.capabilities, models=payload.models,
             homepage_url=payload.homepage_url,
             docs_url=payload.docs_url,
@@ -1399,7 +1427,7 @@ def create_key(payload: _KeyCreatePayload) -> dict:
     try:
         with _provider_config_io():
             keys.add_key(spec)
-    except (keys.DuplicateJimengCliError, keys.InvalidVideoPriceError) as error:
+    except (keys.DuplicateJimengCliError, keys.DuplicateWorkBuddyError, keys.InvalidVideoPriceError) as error:
         raise HTTPException(422, str(error)) from None
     except keys.DuplicateAliasError:
         raise HTTPException(
@@ -1452,6 +1480,19 @@ def patch_key_endpoint(alias: str, payload: _KeyPatchPayload) -> dict:
         raise HTTPException(422, "站点在添加网页账号时确定")
     if stored and stored.provider == "web_account" and payload.model_fields_set - {"enabled", "display_name"}:
         raise HTTPException(422, "网页账号仅支持修改名称和启用状态")
+    if "auth_mode" in payload.model_fields_set:
+        raise HTTPException(422, "认证方式在添加供应商时确定")
+    if stored and stored.provider == "workbuddy":
+        if payload.model_fields_set.intersection(
+            {"base_url", "secret_key", "billing_group", "text_protocol", "models", "modalities", "capabilities"}
+        ):
+            raise HTTPException(422, "WorkBuddy 使用固定请求地址，模型由目录提供")
+        if "access_key" in payload.model_fields_set:
+            access_key = (payload.access_key or "").strip()
+            if stored.auth_mode != "key" or not access_key:
+                raise HTTPException(422, "填写 WorkBuddy 密钥")
+            patch_data["access_key"] = access_key
+            patch_data["models"] = [model.model_dump() for model in _workbuddy_models(access_key)]
     if "cli_edition" in payload.model_fields_set:
         raise HTTPException(422, "CLI 版本在添加供应商时确定")
     if stored and stored.provider == "jimeng_cli" and payload.model_fields_set.intersection(
@@ -1489,7 +1530,7 @@ def patch_key_endpoint(alias: str, payload: _KeyPatchPayload) -> dict:
         patch_data["display_name"] = _checked_display_name(alias, payload.display_name)
     try:
         with _provider_config_io():
-            keys.patch_key(alias, patch_data)
+            keys.patch_key(alias, patch_data, expected_key=stored if stored and stored.provider == "workbuddy" else None)
     except (keys.MissingAccessKeyError, keys.InvalidVideoPriceError) as error:
         raise HTTPException(422, str(error)) from None
     except keys.NoSuchAliasError:
@@ -1737,7 +1778,24 @@ def reveal_key_endpoint(alias: str) -> dict:
     spec = keys.find_by_alias(alias)
     if spec is None:
         raise HTTPException(404, f"找不到别名「{alias}」的密钥（可能已被删除）")
+    if spec.provider == "workbuddy":
+        raise HTTPException(403, "WorkBuddy 密钥仅可替换")
     return {"access_key": spec.access_key}
+
+
+@router.post("/subscriptions/workbuddy/{alias}/models")
+def refresh_workbuddy_models(alias: str) -> dict:
+    stored = keys.find_by_alias(alias)
+    if stored is None or stored.provider != "workbuddy" or stored.auth_mode != "key":
+        raise HTTPException(404, "找不到 WorkBuddy 连接")
+    models = _workbuddy_models(stored.access_key)
+    try:
+        with _provider_config_io():
+            keys.patch_key(alias, {"models": [model.model_dump() for model in models]},
+                           expected_key=stored)
+    except keys.NoSuchAliasError:
+        raise HTTPException(409, "WorkBuddy 连接已更改，请重试") from None
+    return {"count": len(models)}
 
 
 @router.get("/subscriptions/chatgpt")
@@ -2202,8 +2260,24 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
     base_url = (payload.base_url or "").strip()
     access_key = (payload.access_key or "").strip()
     preview_provider: str = payload.provider or "custom"
+    stored = keys.find_by_alias(payload.alias) if payload.alias else None
+    if preview_provider == "workbuddy" or (stored and stored.provider == "workbuddy"):
+        workbuddy_key = stored
+        if preview_provider == "workbuddy" and payload.alias and (
+            workbuddy_key is None or workbuddy_key.provider != "workbuddy"
+        ):
+            raise HTTPException(404, "找不到 WorkBuddy 连接")
+        if (workbuddy_key and workbuddy_key.provider == "workbuddy") or preview_provider == "workbuddy":
+            if workbuddy_key and workbuddy_key.auth_mode != "key":
+                raise HTTPException(422, "WorkBuddy 个人账号暂未接入")
+            if base_url:
+                raise HTTPException(422, "WorkBuddy 使用固定请求地址")
+            access_key = access_key or (workbuddy_key.access_key if workbuddy_key else "")
+            if not access_key:
+                raise HTTPException(422, "填写 WorkBuddy 密钥")
+            models = _workbuddy_models(access_key)
+            return {"models": [model.model_dump() for model in models], "total": len(models), "excluded": 0}
     if payload.alias:
-        stored = keys.find_by_alias(payload.alias)
         if stored is None:
             raise HTTPException(404, f"找不到别名「{payload.alias}」的密钥（可能已被删除）")
         if access_key:

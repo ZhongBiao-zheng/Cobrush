@@ -107,7 +107,7 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
           const vipOnly = jimeng && jimengModelVipOnly(channel.cli_edition === 'intl' ? overseasVip : domesticVip, group.kind, channelModel.id, channel.cli_edition);
           // 不可选时图标与文字置灰，「需会员」标签保持正常对比度：不悬停也能看出原因。
           const dim = vipOnly ? 'opacity-50' : undefined;
-          const subscription = channel.provider === 'chatgpt';
+          const subscription = channel.provider === 'chatgpt' || channel.provider === 'workbuddy';
           const modelscope = channelModel.protocol?.startsWith('modelscope-');
           const entry = modelCatalog(choice.model.id);
           const name = modelPickerName(choice.model, (choice.key.models ?? []).map(model => model.id));

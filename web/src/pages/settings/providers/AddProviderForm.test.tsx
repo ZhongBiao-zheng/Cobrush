@@ -168,3 +168,19 @@ describe('AddProviderForm', () => {
     expect(keys.testChatGPTSubscription).toHaveBeenCalledTimes(2);
   });
 });
+
+
+it('tests a WorkBuddy key once and saves through the fixed provider endpoint', async () => {
+  const onCreated = renderForm(preset('workbuddy-key'));
+  expect(screen.queryByLabelText('请求地址')).not.toBeInTheDocument();
+  fill('Key / Token', 'workbuddy-fake');
+  fireEvent.click(screen.getByRole('button', { name: '测试连接' }));
+  expect(await screen.findByText('已找到 2 个模型')).toBeVisible();
+  expect(keys.previewModels).toHaveBeenCalledTimes(1);
+  expect(keys.previewModels).toHaveBeenCalledWith({ provider: 'workbuddy', access_key: 'workbuddy-fake' });
+  expect(keys.createKey).not.toHaveBeenCalled();
+  verify();
+  await waitFor(() => expect(onCreated).toHaveBeenCalled());
+  expect(created()).toMatchObject({ provider: 'workbuddy', auth_mode: 'key', base_url: null,
+    access_key: 'workbuddy-fake' });
+});

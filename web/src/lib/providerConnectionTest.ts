@@ -26,7 +26,7 @@ export function isHttpUrl(value: string) {
 export async function testProviderConnection(target: ConnectionTarget): Promise<ConnectionResult> {
   const started = performance.now();
   try {
-    if (!isHttpUrl(target.baseUrl)) throw new Error('请求地址要以 http:// 或 https:// 开头');
+    if (target.provider !== 'workbuddy' && !isHttpUrl(target.baseUrl)) throw new Error('请求地址要以 http:// 或 https:// 开头');
     if (target.provider === 'comfyui') {
       const result = await checkComfyUI(target.baseUrl);
       const devices = result.devices.map(device => `${device.name} · ${(device.vram_total / 1024 ** 3).toFixed(1)} GB`).join('、');
@@ -35,6 +35,7 @@ export async function testProviderConnection(target: ConnectionTarget): Promise<
     const preview = await previewModels({ alias: target.alias ?? null, provider: target.provider,
       base_url: target.baseUrl, access_key: target.accessKey ?? null,
       ...(target.ollama ? { ollama: true } : {}), include_all: false, text_protocol: target.textProtocol ?? null });
+    if (target.provider === 'workbuddy') return { ok: true, message: `已找到 ${preview.total} 个模型`, preview };
     return { ok: true, message: `可用 · ${Math.round(performance.now() - started)} ms`, preview };
   } catch (error) {
     return { ok: false, message: errorText(error), raw: error instanceof ApiError ? error.raw : null };

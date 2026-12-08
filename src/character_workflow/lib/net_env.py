@@ -24,6 +24,7 @@ SOCKS_PROXY_MESSAGE = "当前对话连接不支持此 SOCKS 代理格式，请�
 # （download image failed）正是这么来的：第一版 NO_PROXY 只放行了 API host，漏了图片 CDN。
 DIRECT_HOST_SUFFIXES: tuple[str, ...] = (
     "modelscope.cn",
+    "copilot.tencent.com",
     "runninghub.cn",
     "minimax.cn",
     "openspeech.bytedance.com",

@@ -37,8 +37,18 @@ def browser_path():
     return find_browser(Path(override) if isinstance(override, str) and override else None)
 
 
+# The override is launched later, so only Chromium-family browser executables are accepted.
+_BROWSER_NAMES = {
+    "chrome", "chrome.exe", "msedge", "msedge.exe", "chromium", "chromium-browser",
+    "google chrome", "microsoft edge", "google-chrome", "google-chrome-stable",
+    "microsoft-edge", "microsoft-edge-stable",
+}
+
+
 def set_browser(value):
     path = Path(value).expanduser() if value else None
     if path and (not path.is_absolute() or not path.is_file() or find_browser(path) != path):
         raise ValueError("请选择存在且可执行的浏览器路径")
+    if path and path.name.lower() not in _BROWSER_NAMES:
+        raise ValueError("请选择 Chrome、Edge 或 Chromium 的可执行文件")
     atomic_write_json(data_root.config_dir() / "web-browser.json", {"path": str(path) if path else None})

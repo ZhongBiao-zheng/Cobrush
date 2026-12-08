@@ -58,7 +58,7 @@ def mine_records(
         assist = job.namespace == "assist"
         # 已停止的任务一般不计；但停止后主机仍跑完并扣了费、回写到这条上的（第 6 批 6-2a）按实际扣费计入。
         settled_charge = job.status == "canceled" and (job.params.actual_cost_cny or 0) > 0
-        if (job.kind not in {"image", "video", "audio"} and not (assist or guest_name or stage_name)) \
+        if (job.kind not in {"image", "video", "audio"} and not (assist or guest_name or stage_name or job.provider == "workbuddy")) \
                 or job.status == "pending_confirm" or (job.status == "canceled" and not settled_charge):
             continue
         cost = job.params.actual_cost_cny
@@ -80,7 +80,7 @@ def mine_records(
         records.append({
             # 没有价格的成功任务记 None（未计价），不能当成免费；失败且无实际账单按 0 计。
             "id": job.job_id, "cost_cny": cost if cost is not None or job.status != "failed" else 0,
-            **({"subscription": True} if job.provider == "chatgpt" else {}),
+            **({"subscription": True} if job.provider in {"chatgpt", "workbuddy"} else {}),
             **{name: value for name in ("runninghub_money", "runninghub_coins")
                if (value := getattr(job.params, name)) is not None},
             **({"jimeng_credits": job.params.jimeng_credits if job.status in {"done", "partial"} else None}

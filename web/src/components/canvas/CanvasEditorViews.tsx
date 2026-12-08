@@ -2700,8 +2700,18 @@ export function CanvasGenerationComposer({
     && !selectedModel.workflow_inputs.some(input => input.type === 'prompt');
   const workflowReferenceProblem = workflowReferenceError(selectedModel?.workflow_inputs,
     connectedVideoMediaCounts.image, Boolean(draft.params.mask_image));
+  const workBuddyInput = context.keys.find(key => key.alias === selectedModel?.members?.[0]?.alias)?.models
+    .find(model => model.id === selectedModel?.members?.[0]?.model_id)
+    ?? selectedModel;
+  const unsupportedWorkBuddyInput = workBuddyInput?.protocol === 'workbuddy-chat'
+    ? mentionReferences.find(reference => reference.kind !== 'text' && !workBuddyInput.input_modalities?.includes(reference.kind))
+    : undefined;
+  const workBuddyInputProblem = unsupportedWorkBuddyInput
+    ? `当前 WorkBuddy 模型不支持${mentionKindLabel(unsupportedWorkBuddyInput.kind)}输入`
+    : null;
+  const modelInputProblem = workflowReferenceProblem ?? workBuddyInputProblem;
   const blockedReason = generateBlock?.message
-    ?? (workflowWithoutPrompt ? null : promptVariableError(draft.prompt)) ?? referenceProblem ?? workflowReferenceProblem;
+    ?? (workflowWithoutPrompt ? null : promptVariableError(draft.prompt)) ?? referenceProblem ?? modelInputProblem;
 
   useEffect(() => {
     if (!usesVideoFrameSlots || !videoCaps) return;
@@ -2921,7 +2931,7 @@ export function CanvasGenerationComposer({
           submitting={submitting}
         />
       )}
-      {!running && workflowReferenceProblem && <p role="status" className="mt-2 text-xs text-muted-foreground">{workflowReferenceProblem}</p>}
+      {!running && modelInputProblem && <p role="status" className="mt-2 text-xs text-muted-foreground">{modelInputProblem}</p>}
       <div className="mt-2 flex items-end gap-1.5 rounded-xl border border-border/70 bg-card/55 p-1.5">
         <div className={cn('flex min-w-0 flex-1 items-center gap-1.5', draft.mode === 'video' ? 'flex-nowrap' : 'flex-wrap')}>
           <CanvasModelPicker
@@ -3133,6 +3143,8 @@ export function CanvasGenerationComposer({
               ComfyUI 未启动
             </Button>
           </Hint>
+        ) : !running && channelProtocol === 'workbuddy-chat' ? (
+          <span className="shrink-0 text-xs text-muted-foreground">订阅</span>
         ) : !running && channelProtocol?.startsWith('modelscope-') ? (
           <span className="shrink-0 text-xs text-muted-foreground">免费额度</span>
         ) : !running && isRunningHubMedia(selectedModel?.protocol) ? (
@@ -3150,7 +3162,7 @@ export function CanvasGenerationComposer({
             size="sm"
             variant={running ? 'outline' : 'default'}
             className="shrink-0 transition-colors"
-            disabled={running ? Boolean(activeJob?.cancel_requested_at) : submitting || queued || Boolean(workflowReferenceProblem)}
+            disabled={running ? Boolean(activeJob?.cancel_requested_at) : submitting || queued || Boolean(modelInputProblem)}
             onClick={running ? () => void context.cancelRun(activeJob!.canvas_run!.run_id) : submitGeneration}
           >
             <SwapIcon swapKey={generationButtonState}>

@@ -423,7 +423,7 @@ def estimate_text_cost_cny(
     元 / 百万 token，两个都填才生效）；同步价优先。网关受理、结算与本机花费显示都经过这里。
     """
     from character_workflow.lib.ollama import is_local_key
-    if getattr(key, "provider", None) in {"agy_cli", "chatgpt"} or is_local_key(key):
+    if getattr(key, "provider", None) in {"agy_cli", "chatgpt", "workbuddy"} or is_local_key(key):
         return 0.0
     cache_write_tokens = min(max(0, cache_write_tokens), max(0, input_tokens - max(0, cached_tokens)))
     synced = _synced_text_cost(model_id, input_tokens, output_tokens, key=key,

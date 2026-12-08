@@ -12,6 +12,7 @@ export interface KeyView {
   is_default?: boolean;
   provider: string;
   cli_edition?: 'cn' | 'intl' | null;
+  auth_mode?: 'key' | 'account' | null;
   auth_source?: 'codex-cli' | 'dreamina-cli' | null;
   base_url: string | null;
   billing_group?: string | null;
@@ -38,6 +39,7 @@ export interface KeyCreatePayload {
   enabled?: boolean;
   provider: string;
   cli_edition?: 'cn' | 'intl' | null;
+  auth_mode?: 'key' | 'account' | null;
   auth_source?: 'codex-cli' | 'dreamina-cli' | null;
   base_url?: string | null;
   billing_group?: string | null;
@@ -291,4 +293,8 @@ export function testChatGPTSubscription(): Promise<ChatGPTSubscriptionTestResult
     method: 'POST',
     cache: 'no-store',
   });
+}
+
+export function refreshWorkBuddyModels(alias: string) {
+  return requestJson<{ count: number }>(`/api/subscriptions/workbuddy/${encodeURIComponent(alias)}/models`, '测试 WorkBuddy 连接', { method: 'POST' });
 }

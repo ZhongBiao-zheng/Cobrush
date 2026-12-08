@@ -57,6 +57,8 @@ export async function verifyAndCreate({ preset, baseUrl, accessKey, taken }: Add
     if (!result.available) fail(result.error ?? '请先在 Codex 里用 ChatGPT 登录');
     if (!result.ok) fail(result.error ?? '无法连接 ChatGPT，请检查网络或代理设置', result.detail);
     models = preset.defaultModels;
+  } else if (preset.id === 'workbuddy-key') {
+    if (!key) fail('填写密钥');
   } else if (preset.id === 'doubao-speech') {
     // 官方语音服务不提供 OpenAI 模型目录，合成会计费。添加时保留未检测状态。
     if (!key) fail('填写密钥');
@@ -98,6 +100,7 @@ export async function verifyAndCreate({ preset, baseUrl, accessKey, taken }: Add
     billing_group: preset.billingGroup ?? null,
     access_key: subscription || comfy ? '' : key,
     ...(subscription ? { auth_source: 'codex-cli' as const } : {}),
+    ...(preset.id === 'workbuddy-key' ? { auth_mode: 'key' as const } : {}),
     secret_key: null,
     capabilities: ['portrait', 'promo', 'turnaround'],
     models: stored,
