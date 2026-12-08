@@ -384,6 +384,8 @@ async def normal_lifespan(app: FastAPI):
         from viewer_server.routes import _stop_studio_recovery_workers
 
         from character_workflow.lib.web_bridge.pool import browser_pool
+        from character_workflow.lib import web_login
+        await asyncio.to_thread(web_login.shutdown)
         await asyncio.to_thread(browser_pool.close_all)
         gateway_cancel_outbox.stop()
 
@@ -512,6 +514,8 @@ def build_app(dist_dir: Path | None = None, *, instance_id: str | None = None) -
     from viewer_server.recipe_routes import router as recipe_router
     app.include_router(recipe_router)
     app.include_router(router)
+    from viewer_server.web_login_routes import router as web_login_router
+    app.include_router(web_login_router)
     from viewer_server.canvas_group_routes import router as group_router
     app.include_router(group_router)
     from viewer_server.comfyui_routes import router as comfyui_router
