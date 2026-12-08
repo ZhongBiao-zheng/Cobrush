@@ -1,0 +1,175 @@
+{
+  "site": "grok",
+  "name": "Grok 网页",
+  "home_url": "https://grok.com/",
+  "hosts": [
+    "grok.com"
+  ],
+  "verified": false,
+  "capabilities": [
+    "text",
+    "image"
+  ],
+  "models": [
+    {
+      "id": "web-grok-chat",
+      "name": "Grok 网页",
+      "modality": "text",
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "max_refs": 1
+    },
+    {
+      "id": "web-grok-image",
+      "name": "Grok 网页 出图",
+      "modality": "image",
+      "input_modalities": [
+        "text"
+      ],
+      "max_refs": 0
+    }
+  ],
+  "locators": {
+    "prompt": [
+      {
+        "role": "textbox",
+        "names": [
+          "向 Grok 发送消息",
+          "Message Grok"
+        ]
+      },
+      {
+        "css": ".tiptap.ProseMirror[contenteditable=\"true\"]"
+      }
+    ],
+    "send": [
+      {
+        "role": "button",
+        "names": [
+          "发送",
+          "Send"
+        ]
+      },
+      {
+        "css": "[data-testid=\"chat-submit\"]"
+      }
+    ],
+    "new_chat": [
+      {
+        "role": "link",
+        "names": [
+          "新建对话",
+          "New chat"
+        ]
+      }
+    ],
+    "cookie": [
+      {
+        "role": "button",
+        "names": [
+          "全部拒绝",
+          "Reject all"
+        ]
+      }
+    ],
+    "login": [
+      {
+        "role": "dialog",
+        "names": [
+          "登录",
+          "Sign in"
+        ]
+      }
+    ],
+    "image_entry": [
+      {
+        "role": "button",
+        "names": [
+          "创建图像",
+          "Create an image"
+        ]
+      }
+    ],
+    "attach": [
+      {
+        "role": "button",
+        "names": [
+          "添加文件、技能和连接器",
+          "Add files, skills, and connectors"
+        ]
+      },
+      {
+        "css": "[data-testid=\"attach-button\"]"
+      }
+    ],
+    "upload": [
+      {
+        "css": "input[type=file]"
+      }
+    ],
+    "upload_ready": [
+      {
+        "role": "img",
+        "names": [
+          "附件预览",
+          "Attachment preview"
+        ]
+      },
+      {
+        "css": "[data-testid=\"attachment-preview\"] img"
+      }
+    ],
+    "assistant_message": [
+      {
+        "role": "article",
+        "names": [
+          "助手回复",
+          "Assistant response"
+        ]
+      },
+      {
+        "css": "[data-testid=\"assistant-message\"]"
+      }
+    ],
+    "result_image": [
+      {
+        "css": "img:not([aria-hidden=true])"
+      }
+    ],
+    "stop": [
+      {
+        "role": "button",
+        "names": [
+          "停止生成",
+          "Stop generating"
+        ]
+      }
+    ]
+  },
+  "optional_checks": [
+    "send",
+    "new_chat",
+    "cookie",
+    "login",
+    "image_entry",
+    "attach",
+    "upload",
+    "upload_ready",
+    "assistant_message",
+    "result_image",
+    "stop"
+  ],
+  "login_markers": [
+    {
+      "locator": "login"
+    },
+    {
+      "url_part": "/sign-in"
+    }
+  ],
+  "network": {
+    "text_stream": "/rest/app-chat/conversations/new"
+  }
+}

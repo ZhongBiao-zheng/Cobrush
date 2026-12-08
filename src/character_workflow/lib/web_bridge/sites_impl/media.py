@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
 
+from ..errors import LOCATOR, TIMEOUT, WebBridgeError
 from .conversation import Conversation
 
 
@@ -26,8 +27,15 @@ class MediaConversation(Conversation):
                     page.click(self.site.rule("tools"))
                 page.click(self.site.rule(entry))
         if refs:
+            self.optional_click(page, "attach")
             page.upload([Path(ref) for ref in refs], input_rule=self.site.rule("upload"))
-            page.wait_until(lambda: page.exists(self.site.rule("upload_ready")), timeout=30)
+            try:
+                page.wait_until(lambda: len(page.read_matches(self.site.rule("upload_ready"),
+                                "function(){return true}")) >= len(refs), timeout=30)
+            except WebBridgeError as error:
+                if error.code == TIMEOUT:
+                    raise WebBridgeError(LOCATOR, "upload_ready") from None
+                raise
 
     def media_urls(self, page, kind):
         selector = ", ".join(r.css for r in self.site.locators["result_" + kind] if r.css)

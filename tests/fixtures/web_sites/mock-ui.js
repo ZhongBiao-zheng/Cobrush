@@ -11,6 +11,14 @@ if (fresh) fresh.onclick = event => {
 };
 if (byId('tools')) byId('tools').onclick = () => byId('imageMode').hidden = false;
 byId('imageMode').onclick = () => { mode = 'image'; };
+if (byId('upload')) byId('upload').onchange = () => {
+  const count = byId('upload').files.length;
+  setTimeout(() => {
+    for (let i=0; i<count; i++) {
+      const preview = new Image(); preview.alt = '附件预览'; preview.src = '/thumb.png'; byId('thumb').append(preview);
+    }
+  }, 400);
+};
 const send = byId('send');
 input.oninput = () => {
   const empty = !(input.value || input.textContent);
@@ -29,7 +37,8 @@ send.onclick = async () => {
     article.append(choose); await selected;
   }
   await (await fetch(main.dataset.stream)).text();
-  if (mode === 'text') article.textContent = '本机回复';
+  if (mode === 'text') article.textContent = byId('upload')?.files.length
+    ? (byId('thumb').childElementCount ? '附件已就绪' : '提前发送') : '本机回复';
   else {
     const preview = new Image(); preview.src = '/placeholder.png'; article.append(preview);
     byId('halt').hidden = true;
