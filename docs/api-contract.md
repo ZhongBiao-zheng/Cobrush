@@ -1805,3 +1805,7 @@ ModelScope 的中国站和 Global 分别保存根地址。对话走 OpenAI Chat�
 - `POST /api/pippit-cli/{alias}/models` 分别枚举图片与视频，返回 models。
 - `GET /api/pippit-cli/{alias}/describe?kind=image&model=…` 返回该模型各参数的 value、label 选项。图片比例展示文字，提交数字。
 - JobParams 的可选 pippit_options 只存用户明确选择的参数。确认后单次提交，服务端先记录尝试，再保存 provider_task_ids 的 thread_id、run_id 以及 web_thread_link。重启后按原订单续查。积分无法折算为人民币，未计价的 Agent 生成即使在 Auto 下也先确认。
+
+### Antigravity CLI
+
+协议和供应商为 `agy_cli`。本机 `GET /api/agy-cli/status` 只检查程序路径。`POST /api/agy-cli/{alias}/test` 执行一次固定文字提示。终端登录，供应商保存在 `.config/agy-cli-provider.json`。模型 `agy-default` 使用 CLI 自带的默认值，其他 ID 原样传给 `--model`。任务可选 agy_effort，成功回执中的各项 token 数量累计在 agy_usage，金额为零。

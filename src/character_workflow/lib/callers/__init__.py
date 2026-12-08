@@ -203,7 +203,11 @@ def dispatch_text(
     params: dict[str, Any] | None = None,
     **kwargs: Any,
 ) -> list[str]:
-    from .openai_text import generate
+    key = _keys.find_by_alias(alias)
+    if key and key.provider == "agy_cli":
+        from ..agy_cli import generate
+    else:
+        from .openai_text import generate
 
     return generate(
         prompt=prompt, model=model, alias=alias, n=n, params=params, **kwargs
