@@ -22,7 +22,8 @@ while True:
     try:
         lock.mkdir()
         break
-    except FileExistsError:
+    # Windows 上另一个进程正在 rmdir 时，mkdir 报 PermissionError（目录待删除），同样要等。
+    except (FileExistsError, PermissionError):
         if time.monotonic() > deadline:
             raise
         time.sleep(0.01)
