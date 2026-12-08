@@ -842,4 +842,10 @@ it('keeps Flow edits blocked until a reference image is attached', () => {
   Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: () => {} });
   rerender(<PromptInput {...props} referenceImages={[new File(['fixture'], 'image.png', { type: 'image/png' })]} />);
   expect(screen.getByRole('button', { name: '生成' })).toBeEnabled();
+  rerender(<PromptInput {...props} referenceImages={[
+    new File(['fixture1'], 'a.png', { type: 'image/png' }),
+    new File(['fixture2'], 'b.png', { type: 'image/png' }),
+  ]} />);
+  expect(screen.getByText('最多支持 1 张参考图')).toBeVisible();
+  expect(screen.getByRole('button', { name: '生成' })).toBeDisabled();
 });

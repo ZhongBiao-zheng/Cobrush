@@ -410,7 +410,11 @@ export function PromptInput({
   const workflowInputs = selectedModel?.workflow_inputs;
   const fixedWorkflowSeed = workflowInputs?.some(input => input.type === 'seed' && sizeParams.workflow_inputs?.[input.id] != null) ?? false;
   const noWorkflowPrompt = workflowInputs != null && !workflowInputs.some(input => input.type === 'prompt');
-  const referenceProblem = webAccountReferenceError(selectedModel, referenceImages.length)
+  const webRefKinds = [
+    ...(referenceVideos.length ? ['video'] : []),
+    ...(referenceAudios.length ? ['audio'] : []),
+  ];
+  const referenceProblem = webAccountReferenceError(selectedModel, referenceImages.length, webRefKinds)
     ?? workflowReferenceError(workflowInputs, referenceImages.length, Boolean(sizeParams.mask_image));
   const isOmni = isVideo && videoMode === 'omni' && Boolean(videoCaps);
   const audioMaxRefImgs = isAudio ? (audioCaps?.maxReferenceImages ?? 0) : 0;

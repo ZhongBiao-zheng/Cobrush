@@ -126,7 +126,12 @@ export function imageControlCaps(
   const family = imageFamily(modelId);
   const gpt26 = supportsGptImage26(modelId);
   const complexities = gpt26 ? COMPLEXITIES : null;
-  if (provider === 'web_account' || provider === 'pippit_cli' || provider === 'comfyui' || modelId?.startsWith('comfyui-')) return {
+  if (provider === 'web_account') return {
+    family, maxCount: 1, maxRefImages: 0, ratios: [], resolutions: [], showResolution: false,
+    showCustomSize: false, showAutoSize: false, qualities: null, sizeKind: 'none',
+    complexities: null, gifOutput: false, transparentBackground: false,
+  };
+  if (provider === 'pippit_cli' || provider === 'comfyui' || modelId?.startsWith('comfyui-')) return {
     family, maxCount: 4, ratios: [], resolutions: [], showResolution: false,
     showCustomSize: false, showAutoSize: false, qualities: null, sizeKind: 'none',
     complexities: null, gifOutput: false, transparentBackground: false,
