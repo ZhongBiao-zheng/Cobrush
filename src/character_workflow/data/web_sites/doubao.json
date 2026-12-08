@@ -8,7 +8,8 @@
   "verified": false,
   "capabilities": [
     "text",
-    "image"
+    "image",
+    "video"
   ],
   "models": [
     {
@@ -25,6 +26,16 @@
       "id": "web-doubao-image",
       "name": "豆包网页 出图",
       "modality": "image",
+      "input_modalities": [
+        "text",
+        "image"
+      ],
+      "max_refs": 1
+    },
+    {
+      "id": "web-doubao-video",
+      "name": "豆包网页 视频",
+      "modality": "video",
       "input_modalities": [
         "text",
         "image"
@@ -125,6 +136,20 @@
           "登录豆包"
         ]
       }
+    ],
+    "video_entry": [
+      {
+        "role": "button",
+        "names": [
+          "视频生成",
+          "生成视频"
+        ]
+      }
+    ],
+    "result_video": [
+      {
+        "css": "video"
+      }
     ]
   },
   "optional_checks": [
@@ -136,7 +161,9 @@
     "assistant_message",
     "result_image",
     "stop",
-    "login"
+    "login",
+    "video_entry",
+    "result_video"
   ],
   "region_error": "web_region_login_required",
   "region_markers": [

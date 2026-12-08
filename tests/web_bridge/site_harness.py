@@ -39,6 +39,8 @@ def local_site(monkeypatch, name):
             mime, body = "text/html; charset=utf-8", html
             if path == "/mock-ui.js":
                 mime, body = "text/javascript", (FIXTURES / "mock-ui.js").read_bytes()
+            if path == "/clip.mp4":
+                mime, body = "video/mp4", (FIXTURES.parent / "video/h264-24f.mp4").read_bytes()
             if path.endswith(".png"):
                 mime, body = "image/png", PNG + (b"preview" if "placeholder" in path else path.encode())
             self.send_response(200)

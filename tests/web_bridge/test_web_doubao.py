@@ -24,3 +24,17 @@ def test_doubao_chat_group_and_region(monkeypatch, tmp_path):
                 page.guard()
             assert caught.value.code == "web_region_login_required"
             assert friendly(caught.value) == "当前地区需登录后使用"
+
+
+@pytest.mark.real_browser
+def test_doubao_video_and_risk_during_generation(monkeypatch, tmp_path):
+    with local_site(monkeypatch, "doubao") as (site, _):
+        args = dict(alias=site.site, model="web-doubao-video", prompt="测试", output_dir=tmp_path)
+        files = callers.dispatch_video(**args)
+        assert len(files) == 1 and Path(files[0]).suffix == ".mp4"
+        assert Path(files[0]).read_bytes()[4:8] == b"ftyp"
+        with accounts.visit(site) as page:
+            page.eval("sessionStorage.setItem('injectRisk','true')")
+        with pytest.raises(WebBridgeError) as caught:
+            callers.dispatch_video(**args)
+        assert caught.value.code == "web_risk"

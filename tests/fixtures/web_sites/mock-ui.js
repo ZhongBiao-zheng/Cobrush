@@ -19,6 +19,7 @@ if (byId('upload')) byId('upload').onchange = () => {
     }
   }, 400);
 };
+if (byId('videoMode')) byId('videoMode').onclick = () => { mode = 'video'; };
 const send = byId('send');
 input.oninput = () => {
   const empty = !(input.value || input.textContent);
@@ -39,7 +40,13 @@ send.onclick = async () => {
   await (await fetch(main.dataset.stream)).text();
   if (mode === 'text') article.textContent = byId('upload')?.files.length
     ? (byId('thumb').childElementCount ? '附件已就绪' : '提前发送') : '本机回复';
-  else {
+  else if (mode === 'video') {
+    if (sessionStorage.getItem('injectRisk')) {
+      const risk = document.createElement('p'); risk.textContent = '操作太频繁'; article.append(risk);
+    }
+    await new Promise(resolve => setTimeout(resolve, 3000));
+    const clip = document.createElement('video'); clip.preload = 'auto'; clip.src = '/clip.mp4'; article.append(clip);
+  } else {
     const preview = new Image(); preview.src = '/placeholder.png'; article.append(preview);
     byId('halt').hidden = true;
     await new Promise(resolve => setTimeout(resolve, 1050));
