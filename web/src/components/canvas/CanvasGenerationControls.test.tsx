@@ -43,7 +43,7 @@ describe('CanvasModelPicker', () => {
     render(<CanvasModelPicker choices={[{ key: auto, model: auto.models[0] }]} alias={null} model="gpt-image-2" onSelect={vi.fn()} />);
     const button = screen.getByRole('button', { name: '选择生成供应商' });
     expect(button).toHaveTextContent('全部模型');
-    expect(button.querySelector('[data-icon="all-models"]')).toBeInTheDocument();
+    expect(button.querySelector('[data-icon="product"]')).toBeInTheDocument();
     fireEvent.click(button);
     expect(screen.getByRole('option', { name: '全部模型' })).toBeInTheDocument();
   });

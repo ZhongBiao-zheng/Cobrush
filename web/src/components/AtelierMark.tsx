@@ -8,6 +8,7 @@ export function AtelierMark({ size = 'xl' }: { size?: IconSize }) {
   return (
     <span
       aria-hidden
+      data-icon="product"
       className="inline-block shrink-0 bg-current"
       style={{ width: px, height: px, WebkitMask: MASK, mask: MASK }}
     />

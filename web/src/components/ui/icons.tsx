@@ -60,7 +60,6 @@ export const AlignCenterYIcon = defineIcon(Huge.AlignVerticalCenterIcon, 'align-
 export const AlignLeftIcon = defineIcon(Huge.AlignLeftIcon, 'align-left');
 export const AlignRightIcon = defineIcon(Huge.AlignRightIcon, 'align-right');
 export const AlignTopIcon = defineIcon(Huge.AlignTopIcon, 'align-top');
-export const AllModelsIcon = defineIcon(Huge.DashboardSquare01Icon, 'all-models');
 export const DistributeXIcon = defineIcon(Huge.DistributeHorizontalCenterIcon, 'distribute-x');
 export const DistributeYIcon = defineIcon(Huge.DistributeVerticalCenterIcon, 'distribute-y');
 export const TidyGridIcon = defineIcon(Huge.GridViewIcon, 'tidy-grid');

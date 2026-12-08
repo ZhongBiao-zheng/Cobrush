@@ -23,7 +23,8 @@ SOFTWARE.
 */
 import { useState } from 'react';
 import { providerIconUrl } from '@/api/providerIcons';
-import { AllModelsIcon, ICON_PX, ProviderIcon, type IconSize } from '@/components/ui/icons';
+import { ICON_PX, ProviderIcon, type IconSize } from '@/components/ui/icons';
+import { AtelierMark } from './AtelierMark';
 import { providerPresetId } from '@/pages/settings/providerPresets';
 import type { ModelBrand } from '@/lib/modelCatalog';
 import { ModelBrandIcon } from './ModelBrandIcon';
@@ -76,7 +77,7 @@ export function ProviderBrandIcon({ provider, size = 'lg' }: {
 }) {
   const px = ICON_PX[size];
   const [broken, setBroken] = useState<string | null>(null);
-  if (provider?.provider === 'auto') return <AllModelsIcon size={size} className="shrink-0" aria-hidden="true" />;
+  if (provider?.provider === 'auto') return <AtelierMark size={size} />;
   const image = providerIconUrl(provider?.icon);
   if (image && image !== broken) {
     return <img src={image} alt="" aria-hidden="true" width={px} height={px} className="shrink-0 object-contain" style={{ width: px, height: px }} onError={() => setBroken(image)} />;
