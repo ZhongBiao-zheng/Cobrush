@@ -161,8 +161,22 @@ const INPUT_FLASH_HOLD_MS = 600;
 
 const REF_W = 48;
 const REF_H = 60;
+const INLINE_REF_GAP = 8;
+const ADD_BTN_SIZE = 26;
+// 2–3 张点击原地横向丝滑展开；>= 4 张（会明显挤占输入宽度）点击向上展开顶部抽屉。
+const DRAWER_THRESHOLD = 4;
 // 堆叠最多叠 3 张：后面的每张右移一点、小角度错开，露出边缘；总数看角标。
-const STACK_LAYERS = [{ x: 0, angle: -4 }, { x: 4, angle: 3 }, { x: 8, angle: 8 }];
+const STACK_LAYERS = [
+  { x: 0, y: 0, angle: -4 },
+  { x: 4, y: 0, angle: 3 },
+  { x: 8, y: 0, angle: 8 },
+] as const;
+// hover 堆叠时：首图上浮微放大，后面叠层也微微向外张开一点。
+const STACK_HOVER_LAYERS = [
+  { x: 0, y: -5, angle: -4 },
+  { x: 10, y: -2, angle: 7 },
+  { x: 18, y: 0, angle: 14 },
+] as const;
 // hover 单张时微放大（与图片卡片统一 1.02）+ 微上抬
 const REF_HOVER_SCALE = 1.02;
 const REF_HOVER_LIFT = -5;
@@ -356,8 +370,11 @@ export function PromptInput({
   const [canScrollRight, setCanScrollRight] = useState(false);
   const [barHovering, setBarHovering] = useState(false);
   const [refHovered, setRefHovered] = useState<number | null>(null);
+  const [refPanelHovered, setRefPanelHovered] = useState(false);
+  const [refInlineOpen, setRefInlineOpen] = useState(false);
   const [refDrawerOpen, setRefDrawerOpen] = useState(false);
   const [refDrawerTab, setRefDrawerTab] = useState<'all' | 'image' | 'video' | 'audio'>('all');
+  const refPanelRef = useRef<HTMLDivElement>(null);
   const isLongPrompt = text.length > 140 || text.split('\n').length > 4;
   // 参考图槽位的大图层（堆叠里的图片素材点开）。Lightbox 自带 portal：壳上的
   // backdrop-filter 会给 fixed 后代造 containing block，挂在壳内的 fixed 会缩进壳里。
@@ -957,12 +974,59 @@ export function PromptInput({
       setText(text.replace(/@(?:图片|图|视频|音频)\d+\s?/g, ''));
     }
     setRefDrawerOpen(false);
+    setRefInlineOpen(false);
+    setRefPanelHovered(false);
     setRefHovered(null);
   }
 
   useEffect(() => {
-    if (stackItems.length === 0) setRefDrawerOpen(false);
-  }, [stackItems.length]);
+    if (stackItems.length === 0) {
+      setRefDrawerOpen(false);
+      setRefInlineOpen(false);
+      setRefPanelHovered(false);
+    } else if (stackItems.length === 1) {
+      setRefInlineOpen(false);
+    } else if (stackItems.length >= DRAWER_THRESHOLD && refInlineOpen) {
+      // 原地展开 2–3 张时通过「+」加到 4 张及以上，自动切到顶部抽屉，避免挤压输入区。
+      setRefInlineOpen(false);
+      setRefPanelHovered(false);
+      setRefDrawerOpen(true);
+    }
+  }, [stackItems.length, refInlineOpen]);
+
+  useEffect(() => {
+    if (collapsed) {
+      setRefInlineOpen(false);
+      setRefPanelHovered(false);
+    }
+  }, [collapsed]);
+
+  // 2–3 张原地横向展开后：点输入框、外部空白或按 Esc 即丝滑收起回堆叠态。
+  useEffect(() => {
+    if (!refInlineOpen) return;
+    const closeOnOutside = (event: Event) => {
+      if (slotLightbox) return;
+      const target = event.target as Node | null;
+      if (target && refPanelRef.current?.contains(target)) return;
+      setRefInlineOpen(false);
+      setRefHovered(null);
+      setRefPanelHovered(false);
+    };
+    const closeOnEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape' && !slotLightbox) {
+        setRefInlineOpen(false);
+        setRefHovered(null);
+      }
+    };
+    document.addEventListener('pointerdown', closeOnOutside, true);
+    document.addEventListener('mousedown', closeOnOutside, true);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutside, true);
+      document.removeEventListener('mousedown', closeOnOutside, true);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [refInlineOpen, slotLightbox]);
 
   // 参考素材按 File 身份取稳定 key：删中间一张时其余各张不重挂，新加的淡入放大。
   // 删除时业务引用当场移除（提交与 @ 编号立即生效），显示列表里留一份缩略图副本在原位淡出缩小。
@@ -994,6 +1058,7 @@ export function PromptInput({
   }
 
   const showRefPanel = !isMj && (isMultiRef || (!isVideo && !isAudio && onReferenceImagesChange && maxRef > 0));
+  const inlineExpanded = refInlineOpen && !collapsed && stackItems.length > 1 && stackItems.length < DRAWER_THRESHOLD;
   const hoveredRefItem = refHovered !== null ? stackItems[refHovered] : null;
   const hoveredRefThumb = refHovered !== null ? thumbFor(refHovered) : null;
   const hoveredRefUrl = refHovered !== null ? mediaUrls[refHovered] : null;
@@ -1031,7 +1096,7 @@ export function PromptInput({
           // 出现时 150ms 淡入；换悬停项时只用 translate 滑到新位置，与卡片同一条 300ms in-out，不动 left。
           className="content-swap-in shell-glow pointer-events-none absolute -top-3 left-0 z-50 w-[168px] overflow-hidden rounded-xl transition-[translate] duration-300 ease-in-out"
           style={{
-            translate: `${16 + (refDrawerOpen ? hoveredSlot * (REF_W + 8) : 0)}px -100%`,
+            translate: `${16 + (refDrawerOpen || inlineExpanded ? hoveredSlot * (REF_W + INLINE_REF_GAP) : 0)}px -100%`,
           }}
         >
           {hoveredRefItem.kind === 'video' && hoveredRefUrl ? (
@@ -1172,11 +1237,44 @@ export function PromptInput({
       {/* 第一行：版面高度恒为 60px 起，展开时由编辑器撑到 92px 以上；参考区只用 transform 落位
           （展开下移 16px 对齐 92px 行的中线，收起缩到 80%），不参与高度变化。 */}
       <div className="flex min-h-[60px] items-start gap-3.5">
-        {showRefPanel && !(refDrawerOpen && !collapsed && stackItems.length > 0) && (
+        {showRefPanel && !(refDrawerOpen && !collapsed && stackItems.length > 0) && (() => {
+          const multiple = displayRefs.length > 1;
+          const useDrawer = stackItems.length >= DRAWER_THRESHOLD;
+          const stackHovered = refPanelHovered && !collapsed && !inlineExpanded;
+          const visibleRefs = inlineExpanded ? displayRefs : displayRefs.slice(0, STACK_LAYERS.length);
+          const cardsWidth = inlineExpanded
+            ? visibleRefs.length * REF_W + Math.max(0, visibleRefs.length - 1) * INLINE_REF_GAP
+            : REF_W + 14;
+          const panelWidth = inlineExpanded
+            ? cardsWidth + (stackCanAdd ? INLINE_REF_GAP + ADD_BTN_SIZE : 0)
+            : REF_W + 14;
+          const visibleStackLayers = Math.min(displayRefs.length, STACK_LAYERS.length);
+          const stackHoverAddX = visibleStackLayers <= 1
+            ? REF_W - 6
+            : visibleStackLayers === 2
+              ? STACK_HOVER_LAYERS[1].x + REF_W - 10
+              : STACK_HOVER_LAYERS[2].x + REF_W - 14;
+          const addX = inlineExpanded
+            ? cardsWidth + INLINE_REF_GAP
+            : stackHovered
+              ? stackHoverAddX
+              : REF_W - 14;
+          const addY = inlineExpanded ? 0 : REF_H / 2 - 8;
+          const top = displayRefs[0];
+          const stackInteractive = multiple && !inlineExpanded;
+          const activateStack = useDrawer
+            ? () => { setRefDrawerOpen(true); setRefHovered(null); setRefPanelHovered(false); }
+            : () => { setRefInlineOpen(true); setRefHovered(null); };
+
+          return (
           <div
+            ref={refPanelRef}
             data-testid="reference-images-panel"
-            className={`shrink-0 relative h-[60px] overflow-visible origin-left transition-[transform,translate,scale,outline-color] duration-300 ease-in-out ${collapsed ? 'scale-80' : 'translate-y-4'} rounded-lg outline-2 outline-offset-4 ${flashArea === 'references' ? 'outline-primary' : 'outline-transparent'}`}
-            style={{ width: REF_W + 14 }}
+            data-inline-expanded={inlineExpanded ? 'true' : undefined}
+            className={`shrink-0 relative h-[60px] overflow-visible origin-left transition-[width,transform,translate,scale,outline-color] duration-300 ease-out ${collapsed ? 'scale-80' : 'translate-y-4'} rounded-lg outline-2 outline-offset-4 ${flashArea === 'references' ? 'outline-primary' : 'outline-transparent'}`}
+            style={{ width: panelWidth }}
+            onMouseEnter={() => { if (!collapsed && displayRefs.length > 0) setRefPanelHovered(true); }}
+            onMouseLeave={() => { setRefPanelHovered(false); setRefHovered(null); }}
           >
             {displayRefs.length === 0 ? (
               <Label
@@ -1189,110 +1287,154 @@ export function PromptInput({
               </Label>
             ) : (
               <>
-                {/* 堆叠只占自己这一栏，不向右展开盖住输入文字：最多叠 3 张，角上标总数；
-                    一张时点开看大图、悬停出 ×；多张时点开顶部素材抽屉，逐张删改在抽屉里做。 */}
-                {(() => {
-                  const multiple = displayRefs.length > 1;
-                  const top = displayRefs[0];
-                  const openDrawer = () => { setRefDrawerOpen(true); setRefHovered(null); };
-                  const openSingle = top && top.live !== null && top.kind === 'image' && top.thumb
-                    ? () => setSlotLightbox(top.thumb!)
-                    : undefined;
-                  const activate = multiple ? openDrawer : openSingle;
-                  return (
-                    <div
-                      role={activate ? 'button' : undefined}
-                      tabIndex={activate ? 0 : undefined}
-                      data-testid={multiple ? 'reference-drawer-expand' : undefined}
-                      aria-label={multiple ? `展开全部参考素材（${stackItems.length}）` : activate ? '查看参考图大图' : undefined}
-                      onClick={activate}
-                      onKeyDown={activate ? (e) => {
-                        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate(); }
-                      } : undefined}
-                      className={`absolute inset-0 ${activate ? (multiple ? 'cursor-pointer' : 'cursor-zoom-in') : ''}`}
-                      onMouseEnter={() => { if (!collapsed && top && top.live !== null) setRefHovered(top.live); }}
-                      onMouseLeave={() => setRefHovered(null)}
-                    >
-                      {displayRefs.slice(0, STACK_LAYERS.length).map((item, slot) => {
-                        const leaving = item.live === null;
-                        const lifted = slot === 0 && !leaving && refHovered !== null && refHovered === item.live;
-                        const { thumb } = item;
-                        return (
+                {/* 1 张：点击看大图、悬停出 ×；2–3 张：悬停微散开，点击原地横向丝滑展开；
+                    >= 4 张：点击向上展开顶部抽屉。整个组件悬停时角标跟首图同浮，「+」滑到最右侧且常驻最顶层。 */}
+                <div
+                  role={stackInteractive ? 'button' : undefined}
+                  tabIndex={stackInteractive ? 0 : undefined}
+                  data-testid={stackInteractive ? (useDrawer ? 'reference-drawer-expand' : 'reference-inline-expand') : undefined}
+                  aria-label={stackInteractive
+                    ? (useDrawer ? `展开全部参考素材（${stackItems.length}）` : `展开参考素材（${stackItems.length}）`)
+                    : undefined}
+                  onClick={stackInteractive ? activateStack : undefined}
+                  onKeyDown={stackInteractive ? (e) => {
+                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activateStack(); }
+                  } : undefined}
+                  onMouseEnter={stackInteractive ? () => {
+                    if (!collapsed && top && top.live !== null) {
+                      setRefPanelHovered(true);
+                      setRefHovered(top.live);
+                    }
+                  } : undefined}
+                  onMouseLeave={stackInteractive ? () => setRefHovered(null) : undefined}
+                  className={`absolute inset-0 ${stackInteractive ? 'cursor-pointer' : ''}`}
+                >
+                  {visibleRefs.map((item, slot) => {
+                    const leaving = item.live === null;
+                    const cardHovered = inlineExpanded && !leaving && refHovered !== null && refHovered === item.live;
+                    const stackLayer = stackHovered ? STACK_HOVER_LAYERS[slot] : STACK_LAYERS[slot];
+                    const x = inlineExpanded ? slot * (REF_W + INLINE_REF_GAP) : stackLayer.x;
+                    const y = inlineExpanded
+                      ? (cardHovered ? REF_HOVER_LIFT : 0)
+                      : stackLayer.y;
+                    const angle = inlineExpanded ? 0 : stackLayer.angle;
+                    const scale = inlineExpanded
+                      ? (cardHovered ? REF_HOVER_SCALE : 1)
+                      : (slot === 0 && !leaving && stackHovered ? REF_HOVER_SCALE : 1);
+                    const zIndex = inlineExpanded
+                      ? (cardHovered ? 35 : 30 - slot)
+                      : (30 - slot * 10);
+                    const { thumb } = item;
+                    const canZoom = !stackInteractive && !leaving && item.kind === 'image' && Boolean(thumb);
+                    const showRemove = !leaving && (inlineExpanded || (!multiple && (refPanelHovered || refHovered !== null)));
+                    const showLabel = mentionsEnabled && (inlineExpanded || !multiple) && Boolean(item.label);
+
+                    return (
+                      <div
+                        key={item.key}
+                        data-testid={leaving ? undefined : 'reference-stack-item'}
+                        data-over-limit={overLimitImage(item) || undefined}
+                        aria-hidden={leaving || undefined}
+                        onMouseEnter={!stackInteractive && !leaving ? () => {
+                          if (!collapsed && item.live !== null) {
+                            setRefPanelHovered(true);
+                            setRefHovered(item.live);
+                          }
+                        } : undefined}
+                        onMouseLeave={!stackInteractive && !leaving ? () => setRefHovered(null) : undefined}
+                        className={`group absolute top-1/2 left-0 transition-[transform,opacity] duration-300 ease-out ${overLimitImage(item) ? 'opacity-40' : ''}`}
+                        style={{
+                          width: REF_W,
+                          height: REF_H,
+                          zIndex,
+                          transform: `translateX(${x}px) translateY(calc(-50% + ${y}px)) rotate(${angle}deg) scale(${scale})`,
+                        }}
+                      >
+                        <ReferenceItemMotion appear={arrivingRefs.has(item.key)} leaving={leaving}>
                           <div
-                            key={item.key}
-                            data-testid={leaving ? undefined : 'reference-stack-item'}
-                            data-over-limit={overLimitImage(item) || undefined}
-                            aria-hidden={leaving || undefined}
-                            className={`absolute top-1/2 left-0 transition-[transform,opacity] duration-300 ease-in-out ${overLimitImage(item) ? 'opacity-40' : ''}`}
+                            role={canZoom ? 'button' : undefined}
+                            tabIndex={canZoom ? 0 : undefined}
+                            aria-label={canZoom ? '查看参考图大图' : undefined}
+                            onMouseEnter={!stackInteractive && !leaving ? () => {
+                              if (!collapsed && item.live !== null) {
+                                setRefPanelHovered(true);
+                                setRefHovered(item.live);
+                              }
+                            } : undefined}
+                            onClick={canZoom ? () => setSlotLightbox(thumb!) : undefined}
+                            onKeyDown={canZoom ? (e) => {
+                              if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSlotLightbox(thumb!); }
+                            } : undefined}
+                            className={`relative h-full w-full overflow-hidden rounded-lg border-[1.5px] border-white bg-card ${canZoom ? 'cursor-zoom-in' : ''}`}
+                          >
+                            {thumb ? (
+                              <img src={thumb} alt="" className="h-full w-full object-cover" />
+                            ) : (
+                              <div className="flex h-full w-full flex-col items-center justify-center gap-1 px-1 text-muted-foreground">
+                                {item.kind === 'video' ? <VideoIcon size="lg" aria-hidden /> : <AudioIcon size="lg" aria-hidden />}
+                                <span className="w-full truncate text-center text-xs">{item.file.name}</span>
+                              </div>
+                            )}
+                            {showLabel && (
+                              <span className="pointer-events-none absolute bottom-0.5 left-0.5 rounded bg-scrim px-1 text-xs leading-4 text-foreground/90">
+                                {item.label}
+                              </span>
+                            )}
+                          </div>
+                        </ReferenceItemMotion>
+                        {/* 角标挂在首图外层容器里，悬停时与首图 1:1 同步上下浮动；原地展开时平滑淡出，避免挡住首图 × */}
+                        {slot === 0 && stackItems.length > 1 && !leaving && (
+                          <span
+                            data-testid="reference-stack-count"
+                            data-hidden={inlineExpanded || undefined}
+                            aria-hidden
+                            className="pointer-events-none absolute -right-2 -top-1.5 z-10 h-[18px] min-w-[18px] rounded-full bg-primary px-1 text-center text-xs font-medium leading-[18px] text-primary-foreground tabular-nums transition-[opacity,transform] duration-200 ease-out"
                             style={{
-                              width: REF_W,
-                              height: REF_H,
-                              zIndex: STACK_LAYERS.length - slot,
-                              transform: `translateX(${STACK_LAYERS[slot].x}px) translateY(calc(-50% + ${lifted ? REF_HOVER_LIFT : 0}px)) rotate(${STACK_LAYERS[slot].angle}deg) scale(${lifted ? REF_HOVER_SCALE : 1})`,
+                              transform: `rotate(${-angle}deg) scale(${inlineExpanded ? 0.75 : 1})`,
+                              opacity: inlineExpanded ? 0 : 1,
                             }}
                           >
-                            <ReferenceItemMotion appear={arrivingRefs.has(item.key)} leaving={leaving}>
-                            <div className="relative h-full w-full overflow-hidden rounded-lg border-[1.5px] border-white bg-card">
-                              {thumb ? (
-                                <img src={thumb} alt="" className="h-full w-full object-cover" />
-                              ) : (
-                                <div className="flex h-full w-full flex-col items-center justify-center gap-1 px-1 text-muted-foreground">
-                                  {item.kind === 'video' ? <VideoIcon size="lg" aria-hidden /> : <AudioIcon size="lg" aria-hidden />}
-                                  <span className="w-full truncate text-center text-xs">{item.file.name}</span>
-                                </div>
-                              )}
-                              {mentionsEnabled && !multiple && (
-                                <span className="pointer-events-none absolute bottom-0.5 left-0.5 rounded bg-scrim px-1 text-xs leading-4 text-foreground/90">
-                                  {item.label}
-                                </span>
-                              )}
-                            </div>
-                            </ReferenceItemMotion>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  );
-                })()}
-                {stackItems.length > 1 && (
-                  <span
-                    data-testid="reference-stack-count"
-                    aria-hidden
-                    className="pointer-events-none absolute -top-1 z-40 h-[18px] min-w-[18px] rounded-full bg-primary px-1 text-center text-xs font-medium leading-[18px] text-primary-foreground tabular-nums"
-                    style={{ left: REF_W - 9 }}
-                  >
-                    {stackItems.length}
-                  </span>
-                )}
-                {stackItems.length === 1 && refHovered !== null && stackItems[refHovered] && (
-                  <div className="absolute left-0 z-50" style={{ top: `calc(50% - ${REF_H / 2 + 11}px)`, transform: `translateX(${REF_W - 11}px)` }}>
-                    <Button
-                      variant="bare"
-                      type="button"
-                      aria-label={`移除参考素材 ${refHovered + 1}`}
-                      onMouseEnter={() => setRefHovered(refHovered)}
-                      onClick={(e) => { e.stopPropagation(); removeRef(stackItems[refHovered].file); }}
-                      className="relative flex h-[18px] w-[18px] items-center justify-center rounded-full border border-border bg-scrim text-foreground/80 transition-[background-color,color] before:absolute before:-inset-[5px] hover:bg-destructive hover:text-foreground"
-                    >
-                      <CloseIcon size="sm" />
-                    </Button>
-                  </div>
-                )}
+                            {stackItems.length}
+                          </span>
+                        )}
+                        {showRemove && (
+                          <Button
+                            variant="secondary"
+                            size="icon"
+                            type="button"
+                            aria-label={`移除参考素材 ${(item.live ?? 0) + 1}`}
+                            onClick={(e) => { e.stopPropagation(); removeRef(item.file); }}
+                            style={angle !== 0 ? { transform: `rotate(${-angle}deg)` } : undefined}
+                            className={`absolute -right-1.5 -top-1.5 z-20 flex size-[18px] items-center justify-center rounded-full border border-border bg-scrim p-0 text-foreground/80 transition-[opacity,background-color,color] duration-150 before:absolute before:-inset-[5px] hover:bg-destructive hover:text-foreground ${inlineExpanded ? 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100' : 'opacity-100'}`}
+                          >
+                            <CloseIcon size="sm" />
+                          </Button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
                 {stackCanAdd && (
-                  <Label
-                    data-testid="reference-stack-add"
-                    htmlFor={refInputId}
-                    aria-label={isMultiRef ? '添加参考内容' : '添加参考图'}
-                    className="absolute left-0 top-1/2 z-30 flex size-[26px] cursor-pointer items-center justify-center rounded-full border border-border bg-secondary text-muted-foreground transition-colors hover:border-input hover:bg-card hover:text-foreground"
-                    style={{ transform: `translate(${REF_W - 14}px, ${REF_H / 2 - 8}px) translateY(-50%)` }}
+                  <div
+                    className="pointer-events-none absolute left-0 top-1/2 z-50 transition-[transform] duration-300 ease-out"
+                    style={{ transform: `translate(${addX}px, ${addY}px) translateY(-50%)` }}
                   >
-                    <AddIcon size="sm" className="shrink-0" />
-                  </Label>
+                    <Label
+                      data-testid="reference-stack-add"
+                      htmlFor={refInputId}
+                      aria-label={isMultiRef ? '添加参考内容' : '添加参考图'}
+                      onMouseEnter={() => { if (!collapsed) { setRefPanelHovered(true); setRefHovered(null); } }}
+                      className="pointer-events-auto flex size-[26px] cursor-pointer items-center justify-center rounded-full border border-border bg-secondary text-muted-foreground transition-[scale,border-color,background-color,color] duration-150 ease-out hover:scale-110 hover:border-input hover:bg-card hover:text-foreground active:scale-95"
+                    >
+                      <AddIcon size="sm" className="shrink-0" />
+                    </Label>
+                  </div>
                 )}
               </>
             )}
           </div>
-        )}
+          );
+        })()}
         {isMj && onMjRefsChange && (
           <div className={slotRowClass(collapsed, flashArea === 'references')}>
             <MjReferenceSlots
@@ -1352,6 +1494,12 @@ export function PromptInput({
           onKeyUp={rememberEditorRange}
           onMouseUp={rememberEditorRange}
           onBlur={rememberEditorRange}
+          onFocus={() => {
+            if (refInlineOpen) {
+              setRefInlineOpen(false);
+              setRefHovered(null);
+            }
+          }}
           onPaste={onEditorPaste}
           onCopy={onEditorCopy}
           onCut={onEditorCut}

@@ -676,19 +676,28 @@ describe('shared model picker interactions', () => {
 
 
 describe('参考素材堆叠与顶部抽屉', () => {
-  it('多张时堆叠最多叠 3 张、角标显示总数，悬停不向右展开，点击打开抽屉', () => {
+  it('4 张及以上时点击打开顶部抽屉，悬停时角标随首图联动、后层微散开、+ 移向最右且在最顶层', () => {
     const onChange = vi.fn();
     const files = [0, 1, 2, 3].map(i => new File(['image'], `${i}.png`, { type: 'image/png' }));
     render(<PromptInput onSubmit={vi.fn()} providers={[hkKey]} providerAlias="hk" model="gpt-image-2" referenceImages={files} onReferenceImagesChange={onChange} />);
     expect(screen.getAllByTestId('reference-stack-item')).toHaveLength(3);
-    expect(screen.getByTestId('reference-stack-count')).toHaveTextContent('4');
-    expect(screen.getByTestId('reference-stack-add')).toBeInTheDocument();
+    const countBadge = screen.getByTestId('reference-stack-count');
+    expect(countBadge).toHaveTextContent('4');
+    // 角标挂载在首图变换容器内，保证悬停上下浮动时与首图 1:1 联动
+    expect(screen.getAllByTestId('reference-stack-item')[0]).toContainElement(countBadge);
+    const addButton = screen.getByTestId('reference-stack-add');
+    const addWrapper = addButton.parentElement!;
+    expect(addWrapper.className).toContain('z-50');
+    const restingAddTransform = addWrapper.style.transform;
+    const restingSecondTransform = screen.getAllByTestId('reference-stack-item')[1].style.transform;
 
-    // 悬停：首图微上抬、顶部浮出大图预览，堆叠不展开、不出现 ×
+    // 悬停：首图微上抬、后层叠卡微微向外张开、+ 向右平滑移动、顶部浮出预览且不出现 ×
     const stack = screen.getByTestId('reference-drawer-expand');
     fireEvent.mouseEnter(stack);
     expect(screen.getByTestId('reference-hover-preview').style.translate).toBe('16px -100%');
     expect(screen.getAllByTestId('reference-stack-item')[0].style.transform).toContain('scale(1.02)');
+    expect(screen.getAllByTestId('reference-stack-item')[1].style.transform).not.toBe(restingSecondTransform);
+    expect(addWrapper.style.transform).not.toBe(restingAddTransform);
     expect(screen.queryByRole('button', { name: /移除参考素材/ })).toBeNull();
 
     // 点击堆叠 → 打开输入框顶部素材抽屉
@@ -710,12 +719,52 @@ describe('参考素材堆叠与顶部抽屉', () => {
     cleanup();
   });
 
+  it('2–3 张时点击原地横向丝滑展开、不弹顶部抽屉，点输入框或外部空白自动收起', () => {
+    const onChange = vi.fn();
+    const files = [0, 1, 2].map(i => new File(['image'], `${i}.png`, { type: 'image/png' }));
+    render(<PromptInput onSubmit={vi.fn()} providers={[hkKey]} providerAlias="hk" model="gpt-image-2" referenceImages={files} onReferenceImagesChange={onChange} />);
+
+    const panel = screen.getByTestId('reference-images-panel');
+    expect(panel).not.toHaveAttribute('data-inline-expanded');
+    expect(screen.queryByTestId('reference-drawer-expand')).toBeNull();
+
+    // 点击 3 张堆叠：原地展开，不触发顶部抽屉
+    fireEvent.click(screen.getByTestId('reference-inline-expand'));
+    expect(panel).toHaveAttribute('data-inline-expanded', 'true');
+    expect(screen.queryByTestId('reference-drawer')).toBeNull();
+    expect(screen.getAllByTestId('reference-stack-item')).toHaveLength(3);
+    expect(screen.getByTestId('reference-stack-count')).toHaveAttribute('data-hidden', 'true');
+    expect(panel.textContent).toContain('图1');
+    expect(panel.textContent).toContain('图2');
+    expect(panel.textContent).toContain('图3');
+
+    // 原地展开态下可直接 hover 第 2 张预览并删除
+    const items = screen.getAllByTestId('reference-stack-item');
+    fireEvent.mouseEnter(items[1]);
+    expect(screen.getByTestId('reference-hover-preview').style.translate).toBe('72px -100%');
+    fireEvent.click(screen.getByRole('button', { name: '移除参考素材 2' }));
+    expect(onChange).toHaveBeenCalledWith([files[0], files[2]]);
+
+    // 点输入框收起回堆叠态
+    fireEvent.pointerDown(screen.getByLabelText('生图 prompt'));
+    expect(panel).not.toHaveAttribute('data-inline-expanded');
+    expect(screen.getByTestId('reference-inline-expand')).toBeInTheDocument();
+
+    // 再次展开后点外部空白收起
+    fireEvent.click(screen.getByTestId('reference-inline-expand'));
+    expect(panel).toHaveAttribute('data-inline-expanded', 'true');
+    fireEvent.pointerDown(document.body);
+    expect(panel).not.toHaveAttribute('data-inline-expanded');
+    cleanup();
+  });
+
   it('一张时没有角标，悬停出 ×，点击看大图', () => {
     const onChange = vi.fn();
     const file = new File(['image'], '0.png', { type: 'image/png' });
     render(<PromptInput onSubmit={vi.fn()} providers={[hkKey]} providerAlias="hk" model="gpt-image-2" referenceImages={[file]} onReferenceImagesChange={onChange} />);
     expect(screen.queryByTestId('reference-stack-count')).toBeNull();
     expect(screen.queryByTestId('reference-drawer-expand')).toBeNull();
+    expect(screen.queryByTestId('reference-inline-expand')).toBeNull();
     fireEvent.mouseEnter(screen.getByRole('button', { name: '查看参考图大图' }));
     fireEvent.click(screen.getByRole('button', { name: '移除参考素材 1' }));
     expect(onChange).toHaveBeenCalledWith([]);
