@@ -162,7 +162,7 @@ export function JimengDailyCredits() {
     {!state?.enabled
       ? <Button size="sm" variant="outline" disabled={busy} onClick={() => void act(openDailyCreditsWindow)}>登录网页开启</Button>
       : <>
-        <Button size="sm" variant={needsUser ? 'outline' : 'ghost'} disabled={busy} onClick={() => void act(openDailyCreditsWindow)}>打开网页</Button>
+        <Button size="sm" variant={needsUser ? 'outline' : 'ghost'} disabled={busy || running} onClick={() => void act(openDailyCreditsWindow)}>打开网页</Button>
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmLogout(true)}>退出登录</Button>
       </>}
     <ConfirmDialog open={confirmLogout} variant="destructive" title="退出即梦网页登录？"
