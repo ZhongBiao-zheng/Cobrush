@@ -7,7 +7,7 @@ from contextlib import ExitStack, suppress
 from urllib.parse import urlsplit
 
 from character_workflow.lib.web_bridge import launcher
-from character_workflow.lib.web_bridge.errors import CDP_ERROR, DISCONNECTED, WebBridgeError
+from character_workflow.lib.web_bridge.errors import CDP_ERROR, DISCONNECTED, TIMEOUT, WebBridgeError
 
 
 WIDTH, HEIGHT = 1280, 800
@@ -120,8 +120,9 @@ class ScreencastSession:
             try:
                 self._client.send("Page.screencastFrameAck", {"sessionId": event.params["sessionId"]},
                                   session_id=event.session_id, timeout=3)
-            except WebBridgeError:
-                if event.session_id == self._session:
+            except WebBridgeError as error:
+                # 确认超时只说明浏览器忙（2 倍画面编码慢），页面还在；当作页面没了去重连反而会接连超时。
+                if error.code != TIMEOUT and event.session_id == self._session:
                     self._restore()
                 return
             if event.session_id != self._session:

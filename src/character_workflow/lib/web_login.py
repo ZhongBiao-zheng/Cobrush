@@ -144,7 +144,13 @@ class Session:
                 self.ready()
             if self.phase == "ready" and now >= next_check:
                 next_check = now + 1
-                if cast.logged_in(self.site.login_cookie, self.site.start_url):
+                try:
+                    authenticated = cast.logged_in(self.site.login_cookie, self.site.start_url)
+                except WebBridgeError as error:
+                    if error.code != TIMEOUT:
+                        raise
+                    authenticated = False  # 浏览器忙，下一秒再查。
+                if authenticated:
                     with self.changed:
                         if self.stop.is_set():
                             break
