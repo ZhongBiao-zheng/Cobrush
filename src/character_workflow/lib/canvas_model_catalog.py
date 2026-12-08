@@ -171,6 +171,9 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
                 count = {"min": caps["min_count"], "max": caps["max_count"]}
                 if kind == "video":
                     duration = {"min": caps["min_duration"], "max": caps["max_duration"]}
+                    if refs := caps.get("m2v_refs"):
+                        limits = {"image": max(refs.get("image", 0), caps["max_frames"]),
+                                  "video": refs.get("video", 0), "audio": refs.get("audio", 0)}
                 quality = complexity = None
             rows.append({"alias": key.alias, "provider": key.provider, "model": model.id,
                          "name": model.name, "kind": kind, "protocol": configured.protocol,

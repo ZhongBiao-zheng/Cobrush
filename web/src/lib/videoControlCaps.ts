@@ -439,10 +439,13 @@ export function videoControlCaps(
     supportsReferenceVideo: true, supportsReferenceAudio: true };
   if (p === 'jimeng_cli') {
     const spec = jimengCaps('video', modelId, cliEdition);
+    const refs = spec?.m2v_refs;
     return { ...STANDARD_CAPS, known: !!spec, maxCount: 1, modes: spec?.multimodal === false ? ['firstlast'] : ['firstlast', 'omni'],
       ratios: spec?.ratios ?? ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
       resolutions: spec?.resolutions ?? ['720p'], durations: durationRange(spec?.min_duration ?? 5, spec?.max_duration ?? 5),
-      maxFrames: spec?.max_frames === 1 ? 1 : 2, supportsReferenceVideo: false, supportsReferenceAudio: false,
+      maxFrames: spec?.max_frames === 1 ? 1 : 2,
+      supportsReferenceVideo: !!refs?.video, supportsReferenceAudio: !!refs?.audio,
+      ...(refs ? { maxRefImages: refs.image ?? 0, maxRefVideos: refs.video ?? 0, maxRefAudios: refs.audio ?? 0 } : {}),
       cliEdition: cliEdition ?? undefined, vipResolutions: spec?.vip_resolutions };
   }
   // 显式协议优先：custom 模型 id 不含族关键词也能定族；id 仍用于族内分代（seedance 2.0 vs 1.5pro 等）。

@@ -1058,8 +1058,9 @@ def _validate_input_capabilities(
         if kind != JobKind.IMAGE or image_family(model.id) != "midjourney":
             raise ValueError("当前模型不支持 Midjourney 参考，请更换模型或断开该参考连接")
     if provider == "jimeng_cli":
-        if counts["video"] or counts["audio"]:
-            raise ValueError("即梦 CLI 仅支持图片参考")
+        # 视频的各类参考上限按模型在报价时校验（jimeng_quotes._check_m2v）。
+        if kind != JobKind.VIDEO and (counts["video"] or counts["audio"]):
+            raise ValueError("即梦 CLI 图片生成仅支持图片参考")
         return
     if kind == JobKind.TEXT:
         unsupported = [
