@@ -422,6 +422,7 @@ export function AssetPanel(props: CreationAssetPanelProps & {
 
       {saveRequest && (
         <FolderPicker
+          title="保存到文件夹"
           open={Boolean(props.saveRequest)}
           onClose={() => props.onSaveRequestHandled?.(saveRequest.requestId)}
           onChoose={async folder => {

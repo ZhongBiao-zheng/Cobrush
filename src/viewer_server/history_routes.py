@@ -26,7 +26,8 @@ from viewer_server.routes import _read_gallery_hidden_state
 
 router = APIRouter(prefix="/api/history")
 JobId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")]
-Kind = Literal["all", "image", "video", "audio", "text"]
+HISTORY_MEDIA_KINDS = frozenset({"image", "video", "audio"})
+Kind = Literal["all", "image", "video", "audio"]
 
 
 class OutputRef(BaseModel):
@@ -124,14 +125,15 @@ def history(kind: Kind = "all", q: str = "", cursor: str | None = None,
     hidden_paths, hidden_projects = map(set, _read_gallery_hidden_state())
     query = q.strip().casefold()
     jobs = sorted(((_timestamp(job.submitted_at), job) for job in list_jobs()
-                   if _visible_job(job, hidden_projects) and (job.params.output_roles or kind in ("all", job.kind))
+                   if _visible_job(job, hidden_projects)
+                   and (job.params.output_roles or (job.kind in HISTORY_MEDIA_KINDS and kind in ("all", job.kind)))
                    and query in display_prompt(job).casefold()), key=lambda row: (row[0], row[1].job_id), reverse=True)
     items = []
     last = None
     for stamp, job in jobs:
         for index, (slot, raw) in enumerate(output_slots(job)):
             media_kind = output_kind(job, slot if job.namespace == "canvas" else index)
-            if kind not in ("all", media_kind):
+            if media_kind not in HISTORY_MEDIA_KINDS or kind not in ("all", media_kind):
                 continue
             key = (stamp, job.job_id, -slot)
             if after and key >= after:

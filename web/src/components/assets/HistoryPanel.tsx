@@ -9,9 +9,10 @@ import { request } from '@/api/http';
 import { restoreTrash } from '@/api/trash';
 import { useRetained } from '@/components/ui/retained';
 import { SelectionHighlight } from '@/components/ui/selection-highlight';
-import { useImeGuard } from '@/lib/ime';
+import { isImeKeyEvent, useImeGuard } from '@/lib/ime';
 import { Lightbox } from '@/components/Lightbox';
 import { Button } from '@/components/ui/button';
+import { Collapse } from '@/components/ui/collapse';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { CloseIcon, LoadingIcon, RetryIcon, SearchIcon } from '@/components/ui/icons';
 import { Hint } from '@/components/ui/tooltip';
@@ -21,7 +22,7 @@ import { MOTION_DURATION, MOTION_EASE, motionAvailable, prefersReducedMotion } f
 import { notify } from '@/lib/notify';
 import { loadUiPrefs, saveUiPref } from '@/lib/uiPrefs';
 import { AssetMasonry } from './AssetMasonry';
-import { ASSET_FILTER_ORDER, ASSET_KIND_LABELS, SUBTYPE_GRID_LAYOUT, groupItemsByKind, type AssetKindFilter } from './assetKinds';
+import { ASSET_KIND_LABELS, HISTORY_FILTER_ORDER, SUBTYPE_GRID_LAYOUT, groupItemsByKind, type AssetKindFilter, type HistoryKindFilter } from './assetKinds';
 import { FolderAudioRow, FolderTextCard, HistoryCard, HistoryListRow, historyActions, historyRatio, type HistoryAction } from './HistoryCard';
 import { readTeamMedia } from './teamAssetUse';
 import { useHistoryPages } from './useHistoryPages';
@@ -73,8 +74,12 @@ export function HistoryPanel({
     void lastWrite.then(loadUiPrefs).then(prefs => {
       if (!active) return;
       const saved = prefs?.[positionKey] as Partial<Position> | null;
+      const savedKind = saved?.kind;
+      const validKind: HistoryKindFilter = savedKind && (HISTORY_FILTER_ORDER as readonly string[]).includes(savedKind)
+        ? savedKind as HistoryKindFilter
+        : 'all';
       const value = {
-        kind: saved?.kind && Object.hasOwn(ASSET_KIND_LABELS, saved.kind) ? saved.kind : 'all' as const,
+        kind: validKind,
         q: typeof saved?.q === 'string' ? saved.q : '',
         top: Math.max(0, Number(saved?.top) || 0),
       };
@@ -110,7 +115,7 @@ export function HistoryPanel({
         <div className="flex items-center justify-between gap-2">
           <div role="radiogroup" aria-label="类型筛选" className="relative isolate flex min-w-0 items-center gap-0.5 overflow-x-auto no-scrollbar">
             <SelectionHighlight className="rounded-full bg-secondary ring-0" />
-            {ASSET_FILTER_ORDER.map(value => {
+            {HISTORY_FILTER_ORDER.map(value => {
               const label = ASSET_KIND_LABELS[value];
               const active = position.kind === value;
               return (
@@ -611,6 +616,43 @@ export function AssetItemList({
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
+      {/* 内联素材重命名条（留在面板内部，不弹外置 Dialog） */}
+      <Collapse open={!!renaming}>
+        <div className="border-b border-border/60 bg-card/50 px-3 py-2">
+          <form
+            autoComplete="off"
+            className="flex items-center gap-1.5"
+            onSubmit={e => {
+              e.preventDefault();
+              if (renaming && newTitle.trim()) {
+                void libraryWrite(renaming.job_id, { title: newTitle.trim() }, 'PATCH')
+                  .then(() => setRenaming(null))
+                  .catch(err => notify.error(errorText(err)));
+              }
+            }}
+          >
+            <Input
+              autoFocus
+              value={newTitle}
+              maxLength={160}
+              aria-label="素材名称"
+              placeholder="输入新名称…"
+              className="h-8 min-w-0 flex-1 text-xs"
+              onChange={e => setNewTitle(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Escape' && !isImeKeyEvent(e)) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setRenaming(null);
+                }
+              }}
+            />
+            <Button type="submit" size="sm" className="h-8 px-2.5 text-xs" disabled={!newTitle.trim()}>保存</Button>
+            <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => setRenaming(null)}>取消</Button>
+          </form>
+        </div>
+      </Collapse>
+
       <motion.div
         ref={list}
         layoutScroll
@@ -741,22 +783,10 @@ export function AssetItemList({
         )}
       </AnimatePresence>
 
-      <FolderPicker open={!!moving} onClose={() => setMoving(null)} onChoose={async f => {
+      <FolderPicker title="移动到文件夹" open={!!moving} onClose={() => setMoving(null)} onChoose={async f => {
         if (moving) await libraryWrite(moving.job_id + '/move', { target: f.id });
       }} />
-      <Dialog open={!!renaming} onOpenChange={v => { if (!v) setRenaming(null); }}>
-        <DialogContent>
-          <DialogTitle>重命名</DialogTitle>
-          <form autoComplete="off" className="grid gap-3" onSubmit={e => {
-            e.preventDefault();
-            if (renaming) void libraryWrite(renaming.job_id, { title: newTitle }, 'PATCH').then(() => setRenaming(null)).catch(err => notify.error(errorText(err)));
-          }}>
-            <Input autoFocus value={newTitle} maxLength={160} aria-label="素材名称" onChange={e => setNewTitle(e.target.value)} />
-            <Button disabled={!newTitle.trim()}>保存</Button>
-          </form>
-        </DialogContent>
-      </Dialog>
-      <FolderPicker open={pickRows !== null} onClose={() => setPickRows(null)} onChoose={f => addTo(pickRows || [], f)} />
+      <FolderPicker title="加入文件夹" open={pickRows !== null} onClose={() => setPickRows(null)} onChoose={f => addTo(pickRows || [], f)} />
       {preview?.kind === 'image' && (
         <HistoryLightbox
           item={preview}

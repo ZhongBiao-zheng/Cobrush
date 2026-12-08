@@ -94,4 +94,29 @@ describe('素材库', () => {
     fireEvent.keyDown(region, { key: 'a', metaKey: true });
     await waitFor(() => expect(screen.getByRole('toolbar')).toHaveTextContent('已选 1 项'));
   });
+
+  it('keeps subject creation and folder creation inline inside the panel without external dialogs, with compact balanced cards', async () => {
+    vi.mocked(listLibrary).mockResolvedValue(catalog);
+    const { container } = render(<LibraryPanel target={null} onTarget={vi.fn()} onReference={vi.fn()} />);
+
+    const favorites = await screen.findByRole('button', { name: '收藏' });
+    // 顶部三项系统入口并排在单行 3 列网格内
+    expect(favorites.parentElement?.className).toContain('grid-cols-3');
+    // 文件夹卡片使用 16:10 横向紧凑比例，不再是 1:1 大方块
+    const folderBtn = screen.getByRole('button', { name: '包装终稿' });
+    expect(folderBtn.parentElement?.className).toContain('aspect-[16/10]');
+
+    // 内联新建文件夹不弹外置 Dialog
+    fireEvent.click(screen.getByRole('button', { name: '新建' }));
+    expect(await screen.findByRole('textbox', { name: '文件夹名称' })).toBeVisible();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+
+    // 切到主体页后新建主体也在面板内部展开，不弹外部抽屉或弹窗
+    const subjectView = render(<LibraryPanel target="__subjects__" onTarget={vi.fn()} onReference={vi.fn()} />);
+    fireEvent.click((await subjectView.findAllByRole('button', { name: '新建主体' }))[0]);
+    expect(await subjectView.findByRole('region', { name: '新建主体' })).toBeVisible();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(container).toBeTruthy();
+  });
 });

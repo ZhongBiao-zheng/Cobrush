@@ -95,11 +95,12 @@ it('waits for composition and keeps the previous page visible until search finis
   expect(screen.queryByRole('button', { name: 'a' })).toBeNull();
 });
 
-it('renders history kind filter pills in unified order starting with 文本', async () => {
+it('renders history kind filter pills without 文本 and falls back cleanly on stale saved text filter', async () => {
   render(<HistoryPanel onReference={vi.fn()} />);
   const group = await screen.findByRole('radiogroup', { name: '类型筛选' });
   const radios = within(group).getAllByRole('radio');
-  expect(radios.map(radio => radio.textContent)).toEqual(['全部', '文本', '图片', '视频', '音频']);
+  expect(radios.map(radio => radio.textContent)).toEqual(['全部', '图片', '视频', '音频']);
+  expect(within(group).queryByRole('radio', { name: '文本' })).toBeNull();
   for (const radio of radios) {
     expect(radio.className).toContain('border-0');
     expect(radio.className).toContain('hover:border-transparent');

@@ -457,7 +457,7 @@ export function OnlineAssetLibraryView({
       : 'grid grid-cols-1 gap-2';
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 flex-1 flex-col">
       {/* 顶栏：分类 + 同步与来源 */}
       <div className={compact ? 'space-y-2 border-b border-border px-3 py-2.5' : 'space-y-2.5 border-b border-border px-5 py-3'}>
         <div className="flex flex-wrap items-center gap-2">

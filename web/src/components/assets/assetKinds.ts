@@ -7,6 +7,11 @@ export type AssetKindFilter = 'all' | HistoryKind;
 
 export const ASSET_FILTER_ORDER: readonly AssetKindFilter[] = ['all', ...ASSET_KIND_ORDER];
 
+/** 生成历史仅保留媒体产物（图片 / 视频 / 音频），不含文本。 */
+export type HistoryKindFilter = 'all' | 'image' | 'video' | 'audio';
+
+export const HISTORY_FILTER_ORDER: readonly HistoryKindFilter[] = ['all', 'image', 'video', 'audio'];
+
 export const ASSET_KIND_LABELS: Record<AssetKindFilter, string> = {
   all: '全部',
   text: '文本',

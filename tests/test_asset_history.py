@@ -41,7 +41,8 @@ def seed(job_id, kind="image", namespace="studio", status="done", count=1):
 
 def test_cursor_inside_job_and_search_beyond_excerpt(client):
     seed("job-b", count=2)
-    seed("job-a", "text", "canvas")
+    seed("job-a", "image", "canvas")
+    seed("job-txt", "text", "canvas")
     seed("job-c", status="failed")
     seed("job-d", namespace="assist")
     first = client.get("/api/history", params={"limit": 1}).json()
@@ -51,9 +52,12 @@ def test_cursor_inside_job_and_search_beyond_excerpt(client):
     rest = client.get("/api/history", params={"cursor": first["next_cursor"]}).json()
     assert [(r["job_id"], r["output_index"]) for r in rest["items"]] == [("job-b", 1), ("job-a", 0)]
     assert rest["next_cursor"] is None
-    result = client.get("/api/history?kind=text&q=JOB-A").json()["items"]
+    # 生成历史仅保留图片/视频/音频产物，彻底排除文本输出
+    assert client.get("/api/history", params={"q": "JOB-TXT"}).json()["items"] == []
+    assert client.get("/api/history", params={"kind": "text"}).status_code == 422
+    result = client.get("/api/history?kind=image&q=JOB-A").json()["items"]
     assert len(result) == 1 and len(result[0]["prompt"]) == 120
-    assert result[0]["text_preview"] == "第一行\n第二行"
+    assert result[0]["job_id"] == "job-a"
     assert client.get("/api/history?cursor=bad").status_code == 422
 
 

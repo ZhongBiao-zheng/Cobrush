@@ -16,7 +16,7 @@ import {
 } from '@/api/library';
 import { restoreTrash } from '@/api/trash';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { Collapse } from '@/components/ui/collapse';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { FileInput } from '@/components/ui/file-input';
 import {
@@ -32,9 +32,10 @@ import {
   SubjectIcon,
 } from '@/components/ui/icons';
 import { Input } from '@/components/ui/input';
-import { useRetained, useRetainedSession } from '@/components/ui/retained';
+import { useRetainedSession } from '@/components/ui/retained';
 import { SelectionHighlight } from '@/components/ui/selection-highlight';
 import { errorText } from '@/lib/errorText';
+import { isImeKeyEvent } from '@/lib/ime';
 import { MOTION_DURATION, MOTION_EASE, motionAvailable, prefersReducedMotion } from '@/lib/motion';
 import { notify } from '@/lib/notify';
 import { cn } from '@/lib/utils';
@@ -85,7 +86,6 @@ export function LibraryPanel({
   const [editor, setEditor] = useState<{ subject?: LibrarySubject } | null>(null);
   const retained = useRetainedSession(editor);
   const [form, setForm] = useState<{ id?: string; parent?: string } | null>(null);
-  const shownForm = useRetained(form);
   const [name, setName] = useState('');
   const [move, setMove] = useState<LibraryFolder | null>(null);
   const [source, setSource] = useState<'history' | 'canvas' | null>(null);
@@ -170,6 +170,7 @@ export function LibraryPanel({
   const wide = panelWidth >= 820;
   const effectiveCols = wide ? Math.max(3, columns - 1) : columns;
   const gridClass = GRID_COLS_CLASS[Math.min(5, Math.max(2, effectiveCols))] ?? 'grid-cols-2';
+  const subjectGridClass = wide ? gridClass : 'grid-cols-3';
   const reduced = prefersReducedMotion();
 
   const navigate = (id: string | null, back = false) => {
@@ -268,14 +269,14 @@ export function LibraryPanel({
                 className="size-full object-cover transition-transform duration-200 ease-out group-hover:scale-[1.03]"
               />
             ) : (
-              <SubjectIcon size="xl" className="text-muted-foreground" />
+              <SubjectIcon size="lg" className="text-muted-foreground" />
             )}
           </Button>
           <div className="absolute right-1.5 top-1.5 opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
             <FolderMenu group={subject} onAction={key => void perform(() => action(key, subject))} />
           </div>
         </div>
-        <p className="mt-1.5 truncate px-0.5 text-sm font-medium text-foreground">{subject.name}</p>
+        <p className="mt-1.5 truncate px-0.5 text-xs font-medium text-foreground">{subject.name}</p>
         <p className="truncate px-0.5 font-mono text-xs text-muted-foreground">@{subject.handle}</p>
       </div>
     );
@@ -289,6 +290,38 @@ export function LibraryPanel({
           <Button variant="ghost" onClick={reload}>重试</Button>
         </p>
       )}
+
+      {/* 内联文件夹新建 / 重命名输入条（不再弹面板外 Dialog） */}
+      <Collapse open={!!form}>
+        <div className="shrink-0 border-b border-border/60 bg-card/50 px-3 py-2">
+          <form
+            autoComplete="off"
+            className="flex items-center gap-1.5"
+            onSubmit={e => { e.preventDefault(); void perform(createFolder); }}
+          >
+            <Input
+              autoFocus
+              aria-label="文件夹名称"
+              placeholder={form?.id ? '输入新文件夹名称…' : form?.parent ? '输入子文件夹名称…' : '输入文件夹名称…'}
+              value={name}
+              maxLength={160}
+              className="h-8 min-w-0 flex-1 text-xs"
+              onChange={e => setName(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Escape' && !isImeKeyEvent(e)) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setForm(null);
+                }
+              }}
+            />
+            <Button type="submit" size="sm" className="h-8 px-2.5 text-xs" disabled={!name.trim()}>保存</Button>
+            <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => setForm(null)}>取消</Button>
+          </form>
+        </div>
+      </Collapse>
+
+      <div className="relative min-h-0 flex-1 overflow-hidden">
       <AnimatePresence initial={false}>
         <motion.div
           key={group?.id || (isSubjectsView ? SUBJECTS_VIEW : isSharedView ? SHARED_VIEW : 'home')}
@@ -451,7 +484,7 @@ export function LibraryPanel({
                     </Button>
                   </div>
                 ) : (
-                  <div className={cn('grid gap-3', gridClass)}>
+                  <div className={cn('grid gap-2.5', subjectGridClass)}>
                     {filteredSubjects.map(renderSubjectCard)}
                   </div>
                 )}
@@ -471,8 +504,8 @@ export function LibraryPanel({
               </div>
             </>
           ) : (
-            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-3">
-              {/* 搜索 + 右侧紧凑「+」按钮（对照参考图 2） */}
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">
+              {/* 搜索 + 右侧紧凑「+」按钮 */}
               <div className="flex items-center gap-2">
                 <div className="relative min-w-0 flex-1">
                   <SearchIcon size="sm" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
@@ -531,35 +564,35 @@ export function LibraryPanel({
                 />
               </div>
 
-              {/* 顶部智能入口方卡：收藏 / 主体 / 团队共享（对照参考图 2） */}
+              {/* 顶部单行 3 列紧凑系统入口：收藏 / 主体 / 团队共享（平衡视觉重量，把我的文件夹提进首屏） */}
               {!normalizedQuery && (
-                <div className={cn(viewMode === 'list' ? 'space-y-1' : `grid gap-3 ${gridClass}`)}>
+                <div className={cn(viewMode === 'list' ? 'space-y-1' : 'grid grid-cols-3 gap-2')}>
                   <SmartEntryCard
                     label="收藏"
                     count={favoritesFolder?.item_ids.length ?? 0}
-                    icon={<StarIcon size="xl" className="text-muted-foreground transition-colors duration-150 group-hover:text-foreground" />}
+                    icon={<StarIcon size="md" className="text-muted-foreground transition-colors duration-150 group-hover:text-foreground" />}
                     listMode={viewMode === 'list'}
                     onClick={() => navigate('favorites')}
                   />
                   <SmartEntryCard
                     label="主体"
                     count={subjects.length}
-                    icon={<SubjectIcon size="xl" className="text-muted-foreground transition-colors duration-150 group-hover:text-foreground" />}
+                    icon={<SubjectIcon size="md" className="text-muted-foreground transition-colors duration-150 group-hover:text-foreground" />}
                     listMode={viewMode === 'list'}
                     onClick={() => navigate(SUBJECTS_VIEW)}
                   />
                   <SmartEntryCard
                     label="团队共享"
                     count={0}
-                    icon={<ShareIcon size="xl" className="text-muted-foreground transition-colors duration-150 group-hover:text-foreground" />}
+                    icon={<ShareIcon size="md" className="text-muted-foreground transition-colors duration-150 group-hover:text-foreground" />}
                     listMode={viewMode === 'list'}
                     onClick={() => navigate(SHARED_VIEW)}
                   />
                 </div>
               )}
 
-              {/* 我的文件夹（对照参考图 2 & 图 5） */}
-              <section aria-label="我的文件夹" className="space-y-2.5">
+              {/* 我的文件夹（2 列横向紧凑卡，宽视图自动增列） */}
+              <section aria-label="我的文件夹" className="space-y-2">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-medium text-muted-foreground">我的文件夹</h3>
                   <Button type="button" variant="ghost" size="sm" className="h-6 px-1.5 text-xs text-muted-foreground" onClick={() => openForm()}>
@@ -571,7 +604,7 @@ export function LibraryPanel({
                     {normalizedQuery ? '没有匹配的文件夹' : '还没有文件夹，点右上角 + 新建'}
                   </p>
                 ) : (
-                  <div className={cn(viewMode === 'list' ? 'space-y-1' : `grid gap-3 ${gridClass}`)}>
+                  <div className={cn(viewMode === 'list' ? 'space-y-1' : `grid gap-2.5 ${gridClass}`)}>
                     <AnimatePresence initial={false}>
                       {filteredFolders.map(renderFolderCard)}
                     </AnimatePresence>
@@ -582,6 +615,38 @@ export function LibraryPanel({
           )}
         </motion.div>
       </AnimatePresence>
+      </div>
+
+      {/* 所有二级操作统一内联覆盖在资产面板内，不再跳出面板外 */}
+      <FolderPicker
+        title="移动到文件夹"
+        open={!!move}
+        root
+        onClose={() => setMove(null)}
+        allowed={f => !f.parent_id && f.id !== move?.id && !folders.some(c => c.parent_id === move?.id)}
+        onChoose={async f => {
+          if (move) await libraryWrite(move.id, { parent_id: f.id || null }, 'PATCH');
+        }}
+      />
+
+      {retained && (
+        <SubjectSheet
+          items={data?.items || {}}
+          key={retained.session}
+          open={!!editor}
+          subject={retained.value.subject}
+          onClose={() => setEditor(null)}
+          onSaved={setLanded}
+        />
+      )}
+
+      <LibrarySourcePicker
+        open={!!source}
+        initial={source || 'history'}
+        onClose={() => setSource(null)}
+        limit={group && 'handle' in group ? 20 - group.item_ids.length : undefined}
+        onChoose={rows => void perform(async () => { for (const item of rows) await add(item); })}
+      />
     </div>
   );
 
@@ -617,45 +682,6 @@ export function LibraryPanel({
       )}
 
       {mainContent}
-
-      <Dialog open={!!form} onOpenChange={v => { if (!v) setForm(null); }}>
-        <DialogContent>
-          <DialogTitle>{shownForm?.id ? '重命名' : '新建文件夹'}</DialogTitle>
-          <form autoComplete="off" className="grid gap-4" onSubmit={e => { e.preventDefault(); void perform(createFolder); }}>
-            <Input autoFocus aria-label="文件夹名称" value={name} maxLength={160} onChange={e => setName(e.target.value)} />
-            <Button disabled={!name.trim()}>保存</Button>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      <FolderPicker
-        open={!!move}
-        root
-        onClose={() => setMove(null)}
-        allowed={f => !f.parent_id && f.id !== move?.id && !folders.some(c => c.parent_id === move?.id)}
-        onChoose={async f => {
-          if (move) await libraryWrite(move.id, { parent_id: f.id || null }, 'PATCH');
-        }}
-      />
-
-      {retained && (
-        <SubjectSheet
-          items={data?.items || {}}
-          key={retained.session}
-          open={!!editor}
-          subject={retained.value.subject}
-          onClose={() => setEditor(null)}
-          onSaved={setLanded}
-        />
-      )}
-
-      <LibrarySourcePicker
-        open={!!source}
-        initial={source || 'history'}
-        onClose={() => setSource(null)}
-        limit={group && 'handle' in group ? 20 - group.item_ids.length : undefined}
-        onChoose={rows => void perform(async () => { for (const item of rows) await add(item); })}
-      />
     </div>
   );
 }
@@ -679,32 +705,32 @@ function SmartEntryCard({
         type="button"
         variant="ghost"
         data-press="none"
-        className="flex h-10 w-full items-center justify-start gap-2.5 rounded-lg px-2 text-sm font-medium hover:bg-secondary/60"
+        className="flex h-9 w-full items-center justify-start gap-2.5 rounded-lg border-0 px-2 text-xs font-medium hover:border-transparent hover:bg-secondary/60 hover:backdrop-blur-none"
         onClick={onClick}
       >
-        <span className="grid size-7 place-items-center rounded-md bg-card border border-border">{icon}</span>
+        <span className="grid size-6 place-items-center rounded-md border border-border bg-card">{icon}</span>
         <span className="truncate">{label}</span>
         {count > 0 && <span className="ml-auto text-xs tabular-nums text-muted-foreground">{count}</span>}
       </Button>
     );
   }
   return (
-    <div className="group min-w-0">
-      <Button
-        type="button"
-        variant="ghost"
-        data-press="none"
-        aria-label={label}
-        onClick={onClick}
-        className="relative grid aspect-square h-auto w-full place-items-center rounded-lg border border-border bg-card p-0 transition-colors duration-150 hover:border-input hover:bg-secondary/40 [&_svg]:size-auto"
-      >
+    <Button
+      type="button"
+      variant="ghost"
+      data-press="none"
+      aria-label={label}
+      onClick={onClick}
+      className="group flex h-auto min-w-0 flex-col items-start justify-between gap-2 rounded-lg border border-border bg-card px-2.5 py-2.5 text-left font-normal transition-colors duration-150 hover:border-input hover:bg-secondary/40 hover:backdrop-blur-none"
+    >
+      <span className="flex w-full items-center justify-between gap-1">
         {icon}
         {count > 0 && (
-          <span className="absolute bottom-2 right-2 text-xs tabular-nums text-muted-foreground">{count}</span>
+          <span className="text-xs tabular-nums text-muted-foreground">{count}</span>
         )}
-      </Button>
-      <p className="mt-1.5 truncate px-0.5 text-sm font-medium text-foreground">{label}</p>
-    </div>
+      </span>
+      <span className="w-full truncate text-xs font-medium text-foreground">{label}</span>
+    </Button>
   );
 }
 
@@ -779,7 +805,7 @@ function FolderCardItem({
     >
       <div
         className={cn(
-          'relative aspect-square overflow-hidden rounded-lg border border-border bg-card transition-colors duration-150 group-hover:border-input group-hover:bg-secondary/40',
+          'relative aspect-[16/10] overflow-hidden rounded-lg border border-border bg-card transition-colors duration-150 group-hover:border-input group-hover:bg-secondary/40',
           highlighted && 'ring-1 ring-primary',
         )}
       >
@@ -797,12 +823,12 @@ function FolderCardItem({
           <FolderMenu group={folder} open={menuOpen} onOpenChange={setMenuOpen} onAction={onAction} />
         </div>
         {folder.item_ids.length > 0 && (
-          <span className="pointer-events-none absolute bottom-2 right-2 text-xs tabular-nums text-muted-foreground">
+          <span className="pointer-events-none absolute bottom-1.5 right-2 text-xs tabular-nums text-muted-foreground">
             {folder.item_ids.length}
           </span>
         )}
       </div>
-      <p className="mt-1.5 truncate px-0.5 text-sm font-medium text-foreground">{folder.name}</p>
+      <p className="mt-1.5 truncate px-0.5 text-xs font-medium text-foreground">{folder.name}</p>
     </motion.div>
   );
 }

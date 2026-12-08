@@ -138,7 +138,10 @@ def test_studio_dub_roundtrip(tmp_path, key, mixed, monkeypatch):
     doc = canvas_projects.read_canvas_document(project_id)
     assert [node.type for node in doc.nodes] == ["audio", "video", "text", "text"]
     assert doc.content_versions[doc.nodes[-1].data.current_version_id].text == "1\r\n"
-    assert len(client.get("/api/history", params={"kind": "text"}).json()["items"]) == 2
+    # 生成历史只展示音频/视频等媒体产物，不包含字幕文本
+    history_items = client.get("/api/history").json()["items"]
+    assert {item["kind"] for item in history_items} == {"audio", "video"}
+    assert client.get("/api/history", params={"kind": "text"}).status_code == 422
     removed = jobs.trash_studio_job(job_id, done.output_paths[2])
     assert jobs.read_job(job_id).params.output_roles == ["audio", "video", "subtitle_source"]
     trash.restore(removed)
