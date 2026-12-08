@@ -43,10 +43,47 @@ class EventQueue(queue.Queue[CDPEvent | None]):
             self.put_nowait(event)
 
 
-@dataclass
+@dataclass(eq=False)
 class _Pending:
     ready: threading.Event = field(default_factory=threading.Event)
     reply: dict | None = None
+    canceled: bool = False
+
+
+class _CancelWatcher:
+    def __init__(self, cancel: Any, lock: threading.Lock, registry: dict[int, _CancelWatcher]):
+        self._cancel = cancel
+        self._lock = lock
+        self._registry = registry
+        self._key = id(cancel)
+        self._waiters: set[_Pending] = set()
+        self._thread = threading.Thread(target=self._run, name="cdp-cancel", daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def _run(self) -> None:
+        try:
+            while True:
+                if self._cancel.wait(.05):
+                    with self._lock:
+                        if self._registry.get(self._key) is self:
+                            self._registry.pop(self._key, None)
+                        waiters = list(self._waiters)
+                        self._waiters.clear()
+                    for pending in waiters:
+                        pending.canceled = True
+                        pending.ready.set()
+                    return
+                with self._lock:
+                    if not self._waiters:
+                        if self._registry.get(self._key) is self:
+                            self._registry.pop(self._key, None)
+                        return
+        finally:
+            with self._lock:
+                if self._registry.get(self._key) is self:
+                    self._registry.pop(self._key, None)
 
 
 class CDPClient:
@@ -54,10 +91,12 @@ class CDPClient:
         self._transport = transport
         self._lock = threading.Lock()
         self._close_lock = threading.Lock()
+        self._cancel_lock = threading.Lock()
         self._transport_closed = False
         self._closed = False
         self._next_id = 0
         self._pending: dict[int, _Pending] = {}
+        self._cancel_watchers: dict[int, _CancelWatcher] = {}
         self._subscriptions: dict[EventQueue, tuple[frozenset[str], str | None]] = {}
         self._reader = threading.Thread(target=self._read, name="cdp-reader", daemon=True)
         self._reader.start()
@@ -97,6 +136,24 @@ class CDPClient:
         finally:
             self._disconnect()
 
+    def _watch_cancel(self, cancel: Any, pending: _Pending) -> _CancelWatcher:
+        key = id(cancel)
+        to_start: _CancelWatcher | None = None
+        with self._cancel_lock:
+            watcher = self._cancel_watchers.get(key)
+            if watcher is None:
+                watcher = _CancelWatcher(cancel, self._cancel_lock, self._cancel_watchers)
+                self._cancel_watchers[key] = watcher
+                to_start = watcher
+            watcher._waiters.add(pending)
+        if to_start is not None:
+            to_start.start()
+        return watcher
+
+    def _unwatch_cancel(self, watcher: _CancelWatcher, pending: _Pending) -> None:
+        with self._cancel_lock:
+            watcher._waiters.discard(pending)
+
     def send(self, method: str, params: dict | None = None, *, session_id: str | None = None,
              timeout: float = 15, cancel: threading.Event | None = None) -> dict:
         started = time.monotonic()
@@ -111,19 +168,25 @@ class CDPClient:
         message = {"id": command_id, "method": method, "params": params or {}}
         if session_id is not None:
             message["sessionId"] = session_id
+        watcher: _CancelWatcher | None = None
         try:
+            if cancel is not None:
+                watcher = self._watch_cancel(cancel, pending)
             try:
                 self._transport.send(json.dumps(message, ensure_ascii=False))
             except (OSError, WebBridgeError):
                 self._disconnect()
                 raise WebBridgeError(DISCONNECTED, method) from None
+            deadline = started + timeout
             while not pending.ready.is_set():
                 if cancel and cancel.is_set():
                     raise WebBridgeError(CANCELED, method)
-                remaining = timeout - (time.monotonic() - started)
+                remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise WebBridgeError(TIMEOUT, method)
-                pending.ready.wait(min(.1, remaining))
+                pending.ready.wait(remaining)
+            if pending.canceled or (cancel and cancel.is_set()):
+                raise WebBridgeError(CANCELED, method)
             if pending.reply is None:
                 raise WebBridgeError(DISCONNECTED, method)
             if "error" in pending.reply:
@@ -133,6 +196,8 @@ class CDPClient:
             log.debug("CDP %s %s %.3fs", method, error.code, time.monotonic() - started)
             raise
         finally:
+            if watcher is not None:
+                self._unwatch_cancel(watcher, pending)
             with self._lock:
                 self._pending.pop(command_id, None)
 

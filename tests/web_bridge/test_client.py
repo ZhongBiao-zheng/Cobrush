@@ -80,6 +80,35 @@ def test_termination(bridge):
             client.send("after")
 
 
+def test_cancel_wakes_multiple_waiters_and_allows_reuse(bridge):
+    wire, client = bridge
+    cancel = threading.Event()
+    with ThreadPoolExecutor(3) as pool:
+        waits = [pool.submit(client.send, "wait", {"n": i}, cancel=cancel) for i in range(3)]
+        for _ in waits:
+            wire.commands.get(timeout=1)
+        start = time.monotonic()
+        cancel.set()
+        for fut in waits:
+            with pytest.raises(WebBridgeError, match=CANCELED):
+                fut.result(timeout=.2)
+        assert time.monotonic() - start < .2
+
+        cancel.clear()
+        ok = pool.submit(client.send, "after-clear", cancel=cancel)
+        cmd = wire.commands.get(timeout=1)
+        wire.reply(cmd, {"ok": True})
+        assert ok.result(timeout=1) == {"ok": True}
+
+        again = pool.submit(client.send, "cancel-again", cancel=cancel)
+        wire.commands.get(timeout=1)
+        start = time.monotonic()
+        cancel.set()
+        with pytest.raises(WebBridgeError, match=CANCELED):
+            again.result(timeout=.2)
+        assert time.monotonic() - start < .2
+
+
 @pytest.mark.parametrize("url", ["wss://localhost", "ws://example.com", "ws://127.0.0.1@evil.invalid",
                                   "ws://user@localhost"])
 def test_only_local(url):
