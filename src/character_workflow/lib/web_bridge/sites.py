@@ -65,6 +65,7 @@ class Site(BaseModel):
     capabilities: list[Kind]
     models: list[SiteModel]
     locators: dict[str, list[Rule]]
+    optional_checks: list[str] = Field(default_factory=list)
     multiline: Literal["insert", "shift_enter"] = "insert"
     network: dict[str, str] = Field(default_factory=dict)
     login_markers: list[Marker] = Field(default_factory=list)
@@ -142,6 +143,8 @@ class SiteDriver:
         for key in self.site.locators:
             guard(page)
             ok = page.exists(self.site.rule(key), visible=key != "upload")
-            rows.append({"step": key, "ok": ok, "detail": "已找到" if ok else "未找到"})
+            optional = key in self.site.optional_checks
+            detail = "已找到" if ok else ("当前页面未显示" if optional else "未找到")
+            rows.append({"step": key, "ok": ok or optional, "detail": detail})
         guard(page)
         return rows

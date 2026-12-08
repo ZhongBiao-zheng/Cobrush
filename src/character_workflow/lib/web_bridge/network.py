@@ -103,6 +103,9 @@ class Capture:
                 return predicate()
         return self.page.wait_until(read, timeout=timeout, cancel=cancel, guard=self.page.guard)
 
+    def wait_finished(self, *, timeout, cancel=None):
+        return self._wait(lambda: self.finished, timeout, cancel)
+
     def wait_response(self, *, timeout=30, cancel=None):
         return self._wait(lambda: self.response, timeout, cancel)
 

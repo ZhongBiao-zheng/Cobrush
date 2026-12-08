@@ -182,6 +182,22 @@ class PageSession:
                         raise
         return None
 
+    def read_matches(self, rules, function, *args):
+        """Read visible matches of the first working locator, in document order."""
+        for rule in rules:
+            values = []
+            for sid in self._sessions():
+                try:
+                    for node in nodes.query(self, sid, rule):
+                        if self._call(node, nodes.VISIBLE):
+                            values.append(self._call(node, function, *args))
+                except WebBridgeError as error:
+                    if not stale(error):
+                        raise
+            if values:
+                return values
+        return []
+
     def exists(self, rule, *, visible=True):
         return self._find(rule, visible) is not None
 
