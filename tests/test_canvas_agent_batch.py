@@ -557,7 +557,7 @@ def test_edit_after_approval_card_cannot_submit(client, scheduled, monkeypatch):
     assert not scheduled
 
 
-@pytest.mark.parametrize(("selected", "new_price", "paid"), [([0], 9, 9), ([0], 11, 0), ([0, 1], 4, 0)])
+@pytest.mark.parametrize(("selected", "new_price", "paid"), [([0], 9, 9), ([0], 11, 0), ([0, 1], 4, 0), ([0], None, 0), ([0, 1], None, 0)])
 def test_reprice_checked_subset_before_jobs(client, fake_estimate, scheduled, monkeypatch, selected, new_price, paid):
     pid, sid, base, _ = _paused_batch(client, monkeypatch, _batch(("a", 1), ("b", 2)))
     _surfaces(pid, {"a": "gpt-image-2", "b": "gpt-image-2"})
