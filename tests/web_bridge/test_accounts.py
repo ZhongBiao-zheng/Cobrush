@@ -154,3 +154,23 @@ def test_video_dispatch_uses_declared_capability_and_file_header(monkeypatch, tm
     paths = callers.dispatch_video(alias=key.alias, model=model.id, prompt="测试", output_dir=tmp_path, params=params)
     assert params["web_site"] == site.site
     assert len(paths) == 1 and Path(paths[0]).suffix == ".webm" and Path(paths[0]).read_bytes() == body
+
+
+def test_count_limit_and_serial_text_submissions(monkeypatch):
+    from contextlib import contextmanager
+    from character_workflow.lib import callers
+    fake, _, key = local_account(monkeypatch)
+    model = fake.models[0]
+    with pytest.raises(ValueError, match="最多生成 1"):
+        callers.dispatch_text(alias=key.alias, model=model.id, prompt="测试", n=2)
+    model.max_n = 2
+    leases = []
+    @contextmanager
+    def lease(*args):
+        leases.append("open")
+        yield SimpleNamespace(guard=lambda: None)
+        leases.append("close")
+    monkeypatch.setattr(accounts, "visit", lease)
+    monkeypatch.setattr(sites, "driver_for", lambda _: SimpleNamespace(chat=lambda *args: "答复"))
+    assert callers.dispatch_text(alias=key.alias, model=model.id, prompt="测试", n=2) == ["答复", "答复"]
+    assert leases == ["open", "close", "open", "close"]

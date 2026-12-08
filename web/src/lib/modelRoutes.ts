@@ -104,6 +104,10 @@ export function resolveChannel(
 /** 有成员时取全部成员能力的交集（「自动」、局域网 Atelier）；其余就是该 KEY 自己的能力。 */
 export function selectionImageCaps(key: KeyView | undefined, modelId: string): ImageControlCaps {
   const selected = key?.models.find(model => model.id === modelId);
+  if (key?.provider === 'web_account') return {
+    ...imageControlCaps(modelId, key.provider), known: true, minCount: 1, maxCount: selected?.max_n ?? 1,
+    maxRefImages: selected?.max_refs ?? 0,
+  };
   const workflow = selected?.workflow_inputs;
   if (workflow != null) return { ...imageControlCaps(modelId, 'comfyui'), ...(selected?.protocol?.startsWith('runninghub-') ? { minCount: 1, maxCount: 1 } : {}), maxRefImages: workflow.filter(input => input.type === 'image').length };
   const members = selectionMembers(key, key?.models.find(model => model.id === modelId));

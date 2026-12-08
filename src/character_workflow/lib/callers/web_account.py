@@ -58,6 +58,8 @@ def _generate(kind, *, alias, model, prompt, params=None, n=1, should_cancel=Non
     spec = next((m for m in site.models if m.id == model and m.modality == kind), None)
     if not spec:
         raise ValueError("网页账号没有这个模型")
+    if not 1 <= n <= spec.max_n:
+        raise ValueError(f"当前网页模型一次最多生成 {spec.max_n} 个候选")
     options = params if params is not None else {}
     refs = options.get("reference_images") or []
     if (not spec.min_refs <= len(refs) <= spec.max_refs or options.get("reference_audios")

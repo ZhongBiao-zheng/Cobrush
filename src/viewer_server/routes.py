@@ -1106,6 +1106,7 @@ class _KeyCreatePayload(BaseModel):
 
 
 class _KeyPatchPayload(BaseModel):
+    web_site: str | None = None
     cli_edition: Literal["cn", "intl"] | None = None
     enabled: bool | None = None
     base_url: str | None = None
@@ -1447,6 +1448,8 @@ def patch_key_endpoint(alias: str, payload: _KeyPatchPayload) -> dict:
     patch_data = {k: v for k, v in payload.model_dump().items() if v is not None}
     with _provider_config_io():
         stored = keys.find_by_alias(alias)
+    if "web_site" in payload.model_fields_set:
+        raise HTTPException(422, "站点在添加网页账号时确定")
     if stored and stored.provider == "web_account" and payload.model_fields_set - {"enabled", "display_name"}:
         raise HTTPException(422, "网页账号仅支持修改名称和启用状态")
     if "cli_edition" in payload.model_fields_set:
@@ -2879,7 +2882,7 @@ def _prepare_user_job(
             raise HTTPException(status_code=422, detail=str(error)) from error
         image_count = params.n if params.n is not None else 1
         from character_workflow.lib.image_size_catalog import image_count_limit
-        maximum = image_count_limit(model_id, model_spec.protocol if model_spec else None)
+        maximum = image_count_limit(model_id, model_spec.protocol if model_spec else None, model_spec.max_n if model_spec else None)
         if image_count < 1 or image_count > maximum:
             raise HTTPException(status_code=422, detail=f"params.n must be between 1 and {maximum}")
         params.n = image_count

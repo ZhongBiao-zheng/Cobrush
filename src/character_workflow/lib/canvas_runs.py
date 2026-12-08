@@ -598,7 +598,7 @@ def _normalized_image_preference_params(
     family = image_family(model.id)
     options = image_size_options(key.provider, key.base_url, model.id)
     ratios = [ratio for ratio in options["ratios"] if ratio != "auto"]
-    count = 4 if family == "midjourney" else max(1, min(image_count_limit(model.id, model.protocol), int(params.get("n") or 1)))
+    count = 4 if family == "midjourney" else max(1, min(image_count_limit(model.id, model.protocol, model.max_n), int(params.get("n") or 1)))
     if not ratios:
         return JobParams(n=count)
     ratio = str(params.get("ratio") or ratios[0])
@@ -1286,7 +1286,9 @@ def _normalized_params(
     # 只在模型确实支持时由下面的视频分支重新放回。
     normalized.pop("watermark", None)
     from character_workflow.lib.image_size_catalog import image_count_limit
-    maximum = image_count_limit(model.id, model.protocol) if draft.mode == "image" else 4
+    maximum = image_count_limit(model.id, model.protocol, model.max_n) if draft.mode == "image" else 4
+    if key.provider == "web_account":
+        maximum = model.max_n or 1
     if not 1 <= requested_count <= maximum:
         raise ValueError(f"当前模型一次最多生成 {maximum} 个候选")
     if model.protocol in {"modelscope-image", "modelscope-video"}:

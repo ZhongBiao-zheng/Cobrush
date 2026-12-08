@@ -65,7 +65,7 @@ def visit(site, cancel=None):
     except WebBridgeError as error:
         with _lock:
             _health[site.site] = False, WebBridgeError(error.code, error.step)
-        raise
+        raise WebBridgeError(error.code, error.step) from None
 
 
 def window(site):
