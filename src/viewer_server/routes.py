@@ -2095,6 +2095,7 @@ def _model_list_error(code: str, raw: str) -> HTTPException:
         "bad_endpoint": ("请求地址不对，没找到模型列表接口", "检查地址是否少了 /v1；地址没错就手动添加模型"),
         "network": ("连不上供应商，可能是本机代理或网络问题", "检查网络与代理设置后重试"),
         "timeout": ("供应商响应超时", "稍后重试；一直超时就检查网络与代理设置"),
+        "service_unavailable": ("供应商服务暂时不可用", "稍后重试；一直不行就到供应商官网看服务状态"),
     }.get(code, ("供应商返回了错误", "稍后重试；一直失败就展开技术详情查看原因"))
     return HTTPException(502, {"message": message, "code": code, "recovery": recovery, "raw": raw[:500]})
 
@@ -2118,7 +2119,7 @@ def _fetch_model_body(url: str, headers: dict, *, follow_redirects: bool = True)
     if resp.status_code >= 400 or (not follow_redirects and resp.status_code >= 300):
         status = resp.status_code
         code = ("invalid_key" if status in (401, 403) else "bad_endpoint" if status in (404, 405)
-                else "unknown")
+                else "service_unavailable" if status in (500, 502, 503, 504) else "unknown")
         raise _model_list_error(code, f"上游 {status}: {resp.text[:200]}")
     try:
         return resp.json()

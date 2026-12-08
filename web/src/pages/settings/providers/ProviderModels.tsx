@@ -12,7 +12,6 @@ import { SwapLabel } from '@/components/ui/swap-label';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Hint } from '@/components/ui/tooltip';
 import { audioCapsOf, audioPriceUnitLabel } from '@/lib/audioCaps';
-import { errorText } from '@/lib/errorText';
 import { formatGenerationCost } from '@/lib/generationCost';
 import { useImeGuard } from '@/lib/ime';
 import { modelBrand, modelDisplayName } from '@/lib/modelCatalog';
@@ -22,6 +21,8 @@ import { useModelPickerMetrics, type ModelPickerChoice } from '@/lib/useModelPic
 import { useVideoRates, videoRateLabel, videoRateRows, type VideoRate } from '@/lib/videoRates';
 import { RunningHubWorkflows } from './RunningHub';
 import { ComfyWorkflows } from '../ComfyWorkflows';
+import { IssueText } from '../KeyForm';
+import { toIssue, type FormIssue } from '../keyFormNaming';
 import { PROVIDER_PRESETS, providerPresetId } from '../providerPresets';
 import { ModelEditDialog, type ModelEditTarget } from './ModelEditDialog';
 import { ModelFamilyRow } from './ModelFamilyRow';
@@ -104,7 +105,7 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
   const [cache, setCache] = useState(() => cachedPreview(alias));
   useEffect(() => { if (previewTick > 0) setCache(cachedPreview(alias)); }, [alias, previewTick]);
   const [syncing, setSyncing] = useState(false);
-  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<FormIssue | null>(null);
   const [showUnsupported, setShowUnsupported] = useState(() => cache?.includeAll ?? false);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -119,7 +120,7 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
       const entry = rememberPreview(alias, preview, includeAll);
       if (alive.current) setCache(entry);
     } catch (e) {
-      if (alive.current) setSyncError(errorText(e));
+      if (alive.current) setSyncError(toIssue(e));
     } finally {
       if (alive.current) setSyncing(false);
     }
@@ -406,7 +407,7 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
       </div>
     </div>
 
-    {syncError && <p role="alert" className="text-sm text-destructive">{syncError}</p>}
+    <IssueText issue={syncError} />
     {saver.error && <p role="alert" className="text-sm text-destructive">{saver.error}</p>}
     {locked && <p className="text-xs text-muted-foreground">当前不支持 3D 生成</p>}
     {(searching || onlyEnabled) && !sections.enabled.length && !sections.disabled.length
