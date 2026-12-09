@@ -27,6 +27,7 @@ function renderSidebar(overrides: Partial<AppSidebarProps> = {}) {
     onSettings: false,
     changelogUnread: false,
     hasDesktopTitlebar: false,
+    insetFrame: true,
     onToggleMode: vi.fn(),
     onToggleAssetPanel: vi.fn(),
     ...overrides,
@@ -160,5 +161,16 @@ describe('AppSidebar', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '打开创作资产' }));
     expect(onToggleAssetPanel).toHaveBeenCalledOnce();
+  });
+
+  it('renders top and bottom concave corner fillets for inset frames and straight hairline for console', () => {
+    const { unmount } = renderSidebar({ insetFrame: true });
+    expect(screen.getByTestId('sidebar-fillet-top')).toBeInTheDocument();
+    expect(screen.getByTestId('sidebar-fillet-bottom')).toBeInTheDocument();
+    unmount();
+
+    renderSidebar({ insetFrame: false });
+    expect(screen.queryByTestId('sidebar-fillet-top')).toBeNull();
+    expect(screen.queryByTestId('sidebar-fillet-bottom')).toBeNull();
   });
 });

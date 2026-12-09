@@ -751,8 +751,14 @@
   .app-rail-surface {
     background-color: var(--panel);
   }
+  .app-rail-surface-fill {
+    color: var(--panel);
+  }
   :root.light .app-rail-surface {
     background-color: var(--sidebar);
+  }
+  :root.light .app-rail-surface-fill {
+    color: var(--sidebar);
   }
   .canvas-config-dock {
     left: max(0.75rem, env(safe-area-inset-left));

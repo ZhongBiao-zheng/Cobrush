@@ -5,7 +5,7 @@ import { Link, Redirect, Route, Switch, useLocation } from 'wouter';
 import { AiIcon, CanvasIcon, DarkModeIcon, HomeIcon, LibraryIcon, LightModeIcon, SettingsIcon, SidebarLeftIcon } from '@/components/ui/icons';
 import { AssetPanel } from '@/components/assets/AssetPanel';
 import { AssetPanelProvider, useGlobalAssetPanel } from '@/components/assets/AssetPanelContext';
-import { AppSidebar } from '@/components/AppSidebar';
+import { AppSidebar, SHELL_MODE_SPRING, SIDEBAR_COLLAPSED_WIDTH } from '@/components/AppSidebar';
 import { SidePanelMotion } from '@/components/ui/side-panel-motion';
 import { notify } from '@/lib/notify';
 import { useNavMode } from '@/lib/navMode';
@@ -81,7 +81,7 @@ function useDesktopTitlebarOverlay(): boolean {
   return overlay;
 }
 
-function NavTab({ to, label, isActive, fromNone, noneActive, icon: Icon, badge = 0 }: { to: string; label: string; isActive: boolean; fromNone: boolean; noneActive: boolean; icon: typeof HomeIcon; badge?: number }) {
+function NavTab({ to, label, isActive, fromNone, noneActive, icon: Icon, badge = 0, navSpring }: { to: string; label: string; isActive: boolean; fromNone: boolean; noneActive: boolean; icon: typeof HomeIcon; badge?: number; navSpring: typeof MOTION_SPRING.snappy | typeof SHELL_MODE_SPRING }) {
   const animated = motionAvailable() && !prefersReducedMotion();
   return (
     <Link
@@ -110,14 +110,14 @@ function NavTab({ to, label, isActive, fromNone, noneActive, icon: Icon, badge =
           initial={fromNone ? 'hidden' : false}
           animate="shown"
           exit="gone"
-          transition={{ ...MOTION_SPRING.snappy, opacity: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } }}
+          transition={{ ...navSpring, opacity: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } }}
         />
       )}
       </AnimatePresence>
       <motion.span
         layoutId={animated ? `nav-icon-${to}` : undefined}
         layout={animated ? 'position' : false}
-        transition={MOTION_SPRING.snappy}
+        transition={SHELL_MODE_SPRING}
         className="inline-flex shrink-0 items-center justify-center"
       >
         <Icon size="lg" />
@@ -141,6 +141,9 @@ function AppShellContent() {
   const sidebarDesktopTitlebar = sidebarMode && desktopTitlebarOverlay;
   // 只有用户从顶栏手动切入侧边模式时，才在挂载首拍抑制悬停立刻弹开（指针正停在左上角切换钮上）。
   const switchedByUserRef = useRef(false);
+  const prevNavModeRef = useRef(navMode);
+  const justChangedNavMode = prevNavModeRef.current !== navMode;
+  useEffect(() => { prevNavModeRef.current = navMode; }, [navMode]);
   const handleToggleNavMode = () => {
     switchedByUserRef.current = navMode === 'top';
     toggleMode();
@@ -218,137 +221,191 @@ function AppShellContent() {
   }, { keepWhenReduced: true });
   const toastTopOffset = sidebarMode ? (sidebarDesktopTitlebar ? 52 : 16) : 96;
   const useInsetFrame = sidebarMode && !onSettings;
+  const animatedShell = motionAvailable() && !prefersReducedMotion();
+  const shellTransition = animatedShell ? SHELL_MODE_SPRING : { duration: 0 };
+  const navPillSpring = justChangedNavMode ? SHELL_MODE_SPRING : MOTION_SPRING.snappy;
+  const topTrackHeight = immersiveCanvas
+    ? (sidebarDesktopTitlebar ? 40 : 0)
+    : sidebarMode
+      ? (sidebarDesktopTitlebar ? 40 : 0)
+      : canUseSidebar
+        ? 80
+        : 'auto';
   return (
     <LayoutGroup id="app-shell-nav">
     <div
       data-nav-mode={navMode}
       className={cn(
-        'flex h-screen flex-col text-foreground',
+        'flex h-screen flex-col overflow-hidden text-foreground transition-[background-color] duration-300 ease-out',
         sidebarMode ? 'app-rail-surface' : 'bg-background',
       )}
     >
-      {!sidebarMode && !immersiveCanvas && <header data-app-header="" className="sticky top-0 z-30 shrink-0">
-        {/* 桌面版隐藏了系统标题栏：顶栏空白处拖动窗口、双击缩放（tokens.css 的 app-region）；浏览器里没有作用。
-            md 起单行 80px（控制台侧栏按这个高度算）：md–lg 导航夹在品牌与右侧按钮之间，lg 起整页居中。 */}
-        <div className="app-titlebar mx-auto grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 md:h-20 md:grid-cols-[auto_minmax(0,1fr)_auto] md:px-4 md:py-0 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:gap-4 lg:px-8">
-          <div className="flex shrink-0 items-center gap-2 justify-self-start">
-            {canUseSidebar && (
-              <Hint label="切换到侧边模式">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  type="button"
-                  data-testid="nav-mode-toggle"
-                  aria-label="切换到侧边模式"
-                  aria-pressed="false"
-                  onClick={handleToggleNavMode}
-                  className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-md border-0 text-muted-foreground transition-colors hover:border-transparent hover:bg-secondary/60 hover:text-foreground hover:backdrop-blur-none md:inline-flex"
+      {/* 顶栏高度轨道：桌面端切换顶栏↔侧边时 80px ↔ 0px（或 40px）平滑折展，消除内容区单帧 80px 上下硬跳。 */}
+      <motion.div
+        initial={false}
+        animate={{ height: topTrackHeight }}
+        transition={shellTransition}
+        className={cn(
+          'relative z-30 shrink-0',
+          sidebarMode && !sidebarDesktopTitlebar && 'pointer-events-none overflow-hidden',
+        )}
+      >
+        {!sidebarMode && !immersiveCanvas && <header data-app-header="" className="sticky top-0 z-30 shrink-0">
+          {/* 桌面版隐藏了系统标题栏：顶栏空白处拖动窗口、双击缩放（tokens.css 的 app-region）；浏览器里没有作用。
+              md 起单行 80px（控制台侧栏按这个高度算）：md–lg 导航夹在品牌与右侧按钮之间，lg 起整页居中。 */}
+          <div className="app-titlebar mx-auto grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 md:h-20 md:grid-cols-[auto_minmax(0,1fr)_auto] md:px-4 md:py-0 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:gap-4 lg:px-8">
+            <div className="flex shrink-0 items-center gap-2 justify-self-start">
+              {canUseSidebar && (
+                <motion.span
+                  layoutId={animatedShell ? 'shell-nav-toggle' : undefined}
+                  layout={animatedShell ? 'position' : false}
+                  transition={SHELL_MODE_SPRING}
+                  className="hidden shrink-0 md:inline-flex"
                 >
-                  <SidebarLeftIcon size="lg" aria-hidden />
-                </Button>
-              </Hint>
-            )}
-            <Link href="/" className="flex shrink-0 items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm">
-              <AtelierMark />
-              <span className="brand-wordmark font-display text-2xl">Cobrush</span>
-            </Link>
-          </div>
-          <nav className="order-last col-span-2 flex min-w-0 items-center justify-center gap-1 overflow-x-auto no-scrollbar px-2 md:order-none md:col-span-1 lg:gap-3 lg:px-3">
-            {NAV_TABS.map((t, i) => (
-              <NavTab key={t.to} to={t.to} label={t.label} isActive={activeIndex === i} fromNone={fromNone} noneActive={activeIndex === -1} icon={t.icon} />
-            ))}
-          </nav>
-          <div className="flex min-w-0 shrink-0 items-center justify-end gap-1 sm:gap-2">
-            <UpdateButton />
-            {assetPanel && (
-              <Hint label="资产库">
-                <Button
-                  variant="ghost"
-                  type="button"
-                  aria-label="打开创作资产"
-                  aria-expanded={assetPanel.activeOpen}
-                  onClick={assetPanel.toggle}
-                  className={[
-                    'h-10 w-10 rounded-full bg-glass p-0 backdrop-blur-glass transition-[color,background-color,box-shadow] hover:bg-secondary/60 hover:text-foreground',
-                    assetPanel.activeOpen ? 'text-foreground ring-1 ring-border' : 'text-muted-foreground',
-                  ].join(' ')}
-                >
-                  <LibraryIcon size="lg" aria-hidden />
-                </Button>
-              </Hint>
-            )}
-            <ThemeToggle />
-            <Hint label={changelogUnread ? '设置 · 有新的更新日志' : '设置'}><Link
-              href={changelogUnread ? '/settings/preferences#updates' : '/settings/providers'}
-              aria-label={changelogUnread ? '设置（有未读更新日志）' : '设置'}
-              className={[
-                'relative inline-flex h-10 w-10 items-center justify-center rounded-full bg-glass backdrop-blur-glass transition-[color,background-color,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
-                onSettings ? 'text-foreground ring-1 ring-border' : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
-              ].join(' ')}
-            >
-              <SettingsIcon size="lg" aria-hidden />
-              {/* 升级后有没读过的更新日志：齿轮亮点，日志在「通用 → 关于」 */}
-              {changelogUnread && <span aria-hidden data-testid="changelog-unread-dot" className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-primary ring-2 ring-background" />}
-            </Link></Hint>
-          </div>
-        </div>
-        <UpdateButton mobile />
-      </header>}
-
-      {/* 桌面壳侧边模式：保留 40px 极窄标题拖动条承载系统红绿灯 / Windows 窗口按钮与切换入口。 */}
-      {sidebarDesktopTitlebar && (
-        <header data-app-header="" className="app-rail-surface sticky top-0 z-30 shrink-0">
-          <div className="app-titlebar app-sidebar-titlebar flex h-10 items-center gap-2 px-3">
-            <Hint label="切换到顶栏模式">
-              <Button
-                variant="ghost"
-                size="icon"
-                type="button"
-                data-testid="nav-mode-toggle"
-                aria-label="切换到顶栏模式"
-                aria-pressed="true"
-                onClick={handleToggleNavMode}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border-0 text-foreground hover:border-transparent hover:bg-secondary/60 hover:backdrop-blur-none"
+                  <Hint label="切换到侧边模式">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      type="button"
+                      data-testid="nav-mode-toggle"
+                      aria-label="切换到侧边模式"
+                      aria-pressed="false"
+                      onClick={handleToggleNavMode}
+                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border-0 text-muted-foreground transition-colors hover:border-transparent hover:bg-secondary/60 hover:text-foreground hover:backdrop-blur-none"
+                    >
+                      <SidebarLeftIcon size="lg" aria-hidden />
+                    </Button>
+                  </Hint>
+                </motion.span>
+              )}
+              <motion.div
+                initial={animatedShell && justChangedNavMode ? { opacity: 0, x: -6 } : false}
+                animate={{ opacity: 1, x: 0 }}
+                transition={{ duration: MOTION_DURATION.base, ease: MOTION_EASE.out }}
               >
-                <SidebarLeftIcon size="md" aria-hidden />
-              </Button>
-            </Hint>
-            <Link href="/" className="flex shrink-0 items-center gap-1.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-              <AtelierMark size="sm" />
-              <span className="font-display text-base">Cobrush</span>
-            </Link>
+                <Link href="/" className="flex shrink-0 items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm">
+                  <AtelierMark />
+                  <span className="brand-wordmark font-display text-2xl">Cobrush</span>
+                </Link>
+              </motion.div>
+            </div>
+            <nav className="order-last col-span-2 flex min-w-0 items-center justify-center gap-1 max-md:overflow-x-auto no-scrollbar px-2 md:order-none md:col-span-1 md:overflow-visible lg:gap-3 lg:px-3">
+              {NAV_TABS.map((t, i) => (
+                <NavTab key={t.to} to={t.to} label={t.label} isActive={activeIndex === i} fromNone={fromNone} noneActive={activeIndex === -1} icon={t.icon} navSpring={navPillSpring} />
+              ))}
+            </nav>
+            <motion.div
+              initial={animatedShell && justChangedNavMode ? { opacity: 0, y: -4 } : false}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: MOTION_DURATION.base, ease: MOTION_EASE.out }}
+              className="flex min-w-0 shrink-0 items-center justify-end gap-1 sm:gap-2"
+            >
+              <UpdateButton />
+              {assetPanel && (
+                <Hint label="资产库">
+                  <Button
+                    variant="ghost"
+                    type="button"
+                    aria-label="打开创作资产"
+                    aria-expanded={assetPanel.activeOpen}
+                    onClick={assetPanel.toggle}
+                    className={[
+                      'h-10 w-10 rounded-full bg-glass p-0 backdrop-blur-glass transition-[color,background-color,box-shadow] hover:bg-secondary/60 hover:text-foreground',
+                      assetPanel.activeOpen ? 'text-foreground ring-1 ring-border' : 'text-muted-foreground',
+                    ].join(' ')}
+                  >
+                    <LibraryIcon size="lg" aria-hidden />
+                  </Button>
+                </Hint>
+              )}
+              <ThemeToggle />
+              <Hint label={changelogUnread ? '设置 · 有新的更新日志' : '设置'}><Link
+                href={changelogUnread ? '/settings/preferences#updates' : '/settings/providers'}
+                aria-label={changelogUnread ? '设置（有未读更新日志）' : '设置'}
+                className={[
+                  'relative inline-flex h-10 w-10 items-center justify-center rounded-full bg-glass backdrop-blur-glass transition-[color,background-color,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
+                  onSettings ? 'text-foreground ring-1 ring-border' : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
+                ].join(' ')}
+              >
+                <SettingsIcon size="lg" aria-hidden />
+                {/* 升级后有没读过的更新日志：齿轮亮点，日志在「通用 → 关于」 */}
+                {changelogUnread && <span aria-hidden data-testid="changelog-unread-dot" className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-primary ring-2 ring-background" />}
+              </Link></Hint>
+            </motion.div>
           </div>
-        </header>
-      )}
+          <UpdateButton mobile />
+        </header>}
 
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {/* 桌面壳侧边模式：保留 40px 极窄标题拖动条承载系统红绿灯 / Windows 窗口按钮与切换入口。 */}
+        {sidebarDesktopTitlebar && (
+          <header data-app-header="" className="app-rail-surface sticky top-0 z-30 shrink-0">
+            <div className="app-titlebar app-sidebar-titlebar flex h-10 items-center gap-2 px-3">
+              <motion.span
+                layoutId={animatedShell ? 'shell-nav-toggle' : undefined}
+                layout={animatedShell ? 'position' : false}
+                transition={SHELL_MODE_SPRING}
+                className="inline-flex shrink-0"
+              >
+                <Hint label="切换到顶栏模式">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    type="button"
+                    data-testid="nav-mode-toggle"
+                    aria-label="切换到顶栏模式"
+                    aria-pressed="true"
+                    onClick={handleToggleNavMode}
+                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border-0 text-foreground hover:border-transparent hover:bg-secondary/60 hover:backdrop-blur-none"
+                  >
+                    <SidebarLeftIcon size="md" aria-hidden />
+                  </Button>
+                </Hint>
+              </motion.span>
+              <Link href="/" className="flex shrink-0 items-center gap-1.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <AtelierMark size="sm" />
+                <span className="font-display text-base">Cobrush</span>
+              </Link>
+            </div>
+          </header>
+        )}
+      </motion.div>
+
+      {/* 不在此层写 overflow-hidden（由最外层 h-screen 统一裁切视口边界），避免顶栏↔侧栏跨区飞行的 layoutId 图标在交界处被裁断。 */}
+      <div className="relative flex min-h-0 flex-1">
+        {/* 左轨平滑占位：顶栏 ↔ 侧边切换时 0px ↔ 56px 连续滑动，侧栏悬停展开时保持恒定 56px 确保 0px 重排。 */}
+        <motion.div
+          aria-hidden
+          initial={false}
+          animate={{ width: sidebarMode ? SIDEBAR_COLLAPSED_WIDTH : 0 }}
+          transition={shellTransition}
+          className="shrink-0"
+        />
         {sidebarMode && (
-          <>
-            {/* 固定 56px 占位槽，确保侧栏悬停浮层展开时右侧内容区 0px 重排。 */}
-            <div className="w-14 shrink-0" aria-hidden />
-            <AppSidebar
-              items={NAV_TABS}
-              activeIndex={activeIndex}
-              onSettings={onSettings}
-              changelogUnread={changelogUnread}
-              hasDesktopTitlebar={sidebarDesktopTitlebar}
-              showCollapsedBorder={onSettings}
-              initialLocked={switchedByUserRef.current}
-              onToggleMode={handleToggleNavMode}
-              assetPanelOpen={assetPanel?.activeOpen ?? false}
-              onToggleAssetPanel={assetPanel?.toggle}
-            />
-          </>
+          <AppSidebar
+            items={NAV_TABS}
+            activeIndex={activeIndex}
+            onSettings={onSettings}
+            changelogUnread={changelogUnread}
+            hasDesktopTitlebar={sidebarDesktopTitlebar}
+            insetFrame={useInsetFrame}
+            initialLocked={switchedByUserRef.current}
+            onToggleMode={handleToggleNavMode}
+            assetPanelOpen={assetPanel?.activeOpen ?? false}
+            onToggleAssetPanel={assetPanel?.toggle}
+          />
         )}
 
-        {/* stable-scroll：本壳是首页/工坊的真·滚动容器，固定滚动槽避免滚动条增删改内宽 → 列宽 → w-full 图高 → 墙高的自激抽搐环（见 scrollbar-gutter-feedback-loop memory）*/}
+        {/* stable-scroll：本壳是首页/工坊的真·滚动容器，固定滚动槽避免滚动条增删改内宽 → 列宽 → w-full 图高 → 墙高的自激抽搐环（见 scrollbar-gutter-feedback-loop memory）。
+            侧边圆角画框模式下左缘及左上/左下圆角由 AppSidebar 动态内凹圆角统一绘制，本容器只画上/右/下边框与右侧圆角，杜绝双层半透明叠加与展开直角割裂。 */}
         <ContentTag
           ref={contentRef as React.RefObject<HTMLDivElement>}
           data-testid="app-content-frame"
           className={cn(
-            'min-w-0 flex-1 min-h-0',
+            'min-w-0 flex-1 min-h-0 transition-[margin,border-radius,border-color] duration-300 ease-out',
             immersiveCanvas || pageOwnsScroll ? 'overflow-hidden' : 'overflow-y-auto stable-scroll',
-            useInsetFrame && cn('m-2 ml-0 rounded-xl border border-border bg-background', sidebarDesktopTitlebar && 'mt-0'),
+            useInsetFrame
+              ? cn('m-2 ml-0 rounded-r-xl border-y border-r border-border bg-background', sidebarDesktopTitlebar && 'mt-0')
+              : 'm-0 rounded-none border-0',
           )}
         >
           <Switch>
