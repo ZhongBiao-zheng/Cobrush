@@ -88,8 +88,14 @@ def _bootstrap_gate(background: bool) -> bool:
 
 
 def _run_ensure_venv() -> bool:
-    proc = subprocess.run([sys.executable, str(_BOOTSTRAP), "--ensure-venv"], **no_window_kwargs())
+    proc = subprocess.run(
+        [sys.executable, str(_BOOTSTRAP), "--ensure-venv"],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace",
+        **no_window_kwargs(),
+    )
     if proc.returncode != 0:
+        if proc.stderr:
+            print(proc.stderr, file=sys.stderr, end="")
         print(f"bootstrap --ensure-venv 失败 (exit={proc.returncode})", file=sys.stderr)
         return False
     return True

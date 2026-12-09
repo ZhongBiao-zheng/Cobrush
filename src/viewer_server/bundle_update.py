@@ -161,7 +161,14 @@ def _start(root: Path, runtime: Path, version: str, *, service: bool, update_id:
     else:
         command += ["--no-browser"]
     # --select-version for a transaction starts directly without launch()'s stop/restart.
-    result = subprocess.run(command, env=env, timeout=40, check=False, **no_window_kwargs())
+    # Windows 下带 CREATE_NO_WINDOW 必须显式提供标准句柄，防止无控制台子进程写 stdout/stderr 时报句柄无效。
+    result = subprocess.run(command, env=env, timeout=40, check=False,
+                            stdin=subprocess.DEVNULL, capture_output=True,
+                            **no_window_kwargs())
+    for stream in (result.stdout, result.stderr):
+        if stream:
+            text = stream.decode("utf-8", errors="replace") if isinstance(stream, bytes) else stream
+            print(text, end="" if text.endswith("\n") else "\n", file=sys.stderr, flush=True)
     if not result.returncode:
         return
     # The start command gives up after its own short instance check but leaves the process

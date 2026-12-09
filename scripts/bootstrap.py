@@ -145,7 +145,12 @@ def supervise_service(
             return bundle_update.update_running(runtime)
     owned = owned or _is_service_process
     while True:
-        popen_kwargs = no_window_kwargs() if popen is subprocess.Popen else {}
+        popen_kwargs = (
+            {**no_window_kwargs(), "stdin": subprocess.DEVNULL,
+             "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+            if popen is subprocess.Popen and os.name == "nt"
+            else (no_window_kwargs() if popen is subprocess.Popen else {})
+        )
         child = popen(command, env=env, **popen_kwargs)
         started = time.monotonic()
         misses, since, answered = 0, None, False
@@ -181,6 +186,18 @@ def supervise_service(
             break
 
 
+def _forward_bytes(stream, data: bytes | str | None) -> None:
+    if not data:
+        return
+    if isinstance(data, str):
+        stream.write(data)
+    elif hasattr(stream, "buffer"):
+        stream.buffer.write(data)
+    else:
+        stream.write(data.decode("utf-8", errors="replace"))
+    stream.flush()
+
+
 def _after_cold_update(payload: Path, open_browser: bool, desktop: bool) -> int:
     """更新事务已经把服务启动好了，只补上正常启动剩下的那一步。"""
     if desktop:
@@ -189,7 +206,9 @@ def _after_cold_update(payload: Path, open_browser: bool, desktop: bool) -> int:
         python = payload / "python" / ("python.exe" if os.name == "nt" else "bin/python3")
         env = {**os.environ, "PYTHONPATH": str(payload / "app/src"), "PYTHONUTF8": "1"}
         subprocess.run([str(python), str(payload / "app/src/viewer_server/server.py"),
-                        "open-browser"], env=env, **no_window_kwargs())
+                        "open-browser"], env=env, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       **no_window_kwargs())
     return 0
 
 
@@ -257,7 +276,13 @@ def launch_selected_version(
     if service and runtime is not None:
         result = supervise_service(command, env, runtime)
     else:
-        result = subprocess.run(command, env=env, **no_window_kwargs()).returncode
+        # Windows 下带 CREATE_NO_WINDOW 且不重定向标准句柄会让无控制台子进程的 stdout/stderr 失效；
+        # 显式 capture_output 再转发给父进程，既不弹黑框又完整保留输出与报错。
+        proc = subprocess.run(command, env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, **no_window_kwargs())
+        _forward_bytes(sys.stdout, proc.stdout)
+        _forward_bytes(sys.stderr, proc.stderr)
+        result = proc.returncode
     if desktop and result == 0:
         # Desktop shell contract: the last stdout line is the data root the server now uses.
         print(effective_data_root(), flush=True)
@@ -781,12 +806,20 @@ def run_in_venv(forward_args: list[str], *, stdout=None) -> int:
         env["PYTHONPATH"] = str(PLUGIN_DIR / "src")
     # 内部服务启停（viewer_server.server）与显式重定向 stdout 时加 CREATE_NO_WINDOW；
     # 通用 `--run` 透传（含 Claude Code MCP stdio 与 CLI 转发）必须保持标准句柄继承，不能在 Windows 下截断 stdout。
-    extra = (
-        no_window_kwargs()
-        if (stdout is not None or forward_args[:2] == ["-m", "viewer_server.server"])
-        else {}
-    )
-    proc = subprocess.run([str(venv_py), *forward_args], env=env, stdout=stdout, **extra)
+    silent = stdout is not None or forward_args[:2] == ["-m", "viewer_server.server"]
+    if silent and stdout is None:
+        proc = subprocess.run([str(venv_py), *forward_args], env=env,
+                              stdin=subprocess.DEVNULL, capture_output=True,
+                              **no_window_kwargs())
+        _forward_bytes(sys.stdout, proc.stdout)
+        _forward_bytes(sys.stderr, proc.stderr)
+        return proc.returncode
+    if silent:
+        proc = subprocess.run([str(venv_py), *forward_args], env=env,
+                              stdin=subprocess.DEVNULL, stdout=stdout, stderr=stdout,
+                              **no_window_kwargs())
+        return proc.returncode
+    proc = subprocess.run([str(venv_py), *forward_args], env=env, stdout=stdout)
     return proc.returncode
 
 

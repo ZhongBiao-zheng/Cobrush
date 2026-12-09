@@ -108,8 +108,16 @@ def test_windows_service_status_and_pid_probe_pass_create_no_window(
         assert item["kwargs"].get("creationflags", 0) & 0x08000000
 
 
+def _has_explicit_stdio(call: ast.Call) -> bool:
+    """Windows CREATE_NO_WINDOW requires explicit stdio handles (capture_output or stdout/stderr)
+    so windowless children do not fail with invalid standard handles on print/flush."""
+    names = {kw.arg for kw in call.keywords if kw.arg is not None}
+    return "capture_output" in names or "stdout" in names
+
+
 def test_no_unprotected_runtime_subprocess_calls_and_no_detached_process() -> None:
     offenders: list[str] = []
+    missing_stdio: list[str] = []
     detached_hits: list[str] = []
 
     for path in _scan_files():
@@ -138,6 +146,8 @@ def test_no_unprotected_runtime_subprocess_calls_and_no_detached_process() -> No
                 continue
             if not _has_no_window_guard(node):
                 offenders.append(f"{rel}:{node.lineno} ({func_name}): {ast.unparse(node)}")
+            elif not _has_explicit_stdio(node):
+                missing_stdio.append(f"{rel}:{node.lineno} ({func_name}): {ast.unparse(node)}")
 
     assert not detached_hits, (
         "DETACHED_PROCESS conflicts with CREATE_NO_WINDOW on Windows; "
@@ -146,4 +156,8 @@ def test_no_unprotected_runtime_subprocess_calls_and_no_detached_process() -> No
     assert not offenders, (
         "Background subprocess calls must pass **no_window_kwargs() or **detached_no_window_kwargs() "
         "to avoid popping up Windows Terminal windows:\n" + "\n".join(offenders)
+    )
+    assert not missing_stdio, (
+        "Subprocess calls using CREATE_NO_WINDOW must explicitly pass capture_output or stdout "
+        "to avoid invalid handle crashes on Windows:\n" + "\n".join(missing_stdio)
     )
