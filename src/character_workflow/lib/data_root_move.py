@@ -44,6 +44,7 @@ _SKIP_TOP = {".venv"}
 _SKIP_RUNTIME = {
     "server.pid", "server.port", "server.instance", "server.log", "server.start.lock",
     "shell-control.json", "shell-owned", "locks", "maintenance", data_root.UNCONFIRMED_MARKER,
+    "history-index.sqlite3", "history-index.sqlite3-wal", "history-index.sqlite3-shm",
 }
 # 本进程的运行身份：切换提交时交接到新目录（CLI / 外壳 / MCP 都按数据目录找它）。旧目录里的那份保留：
 # 外壳缓存着旧目录，靠它继续核对和停止同一个服务；进程退出后两边都按失效记录清理。
@@ -434,6 +435,8 @@ def _commit(source: Path, target: Path, mode: str, on_switched: Callable[[], Non
         if mode == "copy":
             _write_marker(target, "committing", source)
         with _start_locks(source / ".runtime", target / ".runtime"):
+            from character_workflow.lib import history_index
+            history_index.close()
             _hand_over_records(source / ".runtime", target / ".runtime", records)
             data_root.write_global_config(target)
             os.environ[_ENV_VAR] = str(target)

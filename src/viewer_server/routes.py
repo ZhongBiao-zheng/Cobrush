@@ -2708,6 +2708,8 @@ def post_gallery_hidden(patch: _GalleryHiddenPatch) -> dict:
         if canvas_project_ids:
             data["canvas_project_ids"] = canvas_project_ids
         atomic_write_json(_gallery_hidden_file(), data)
+    from character_workflow.lib import history_index
+    history_index.mark_gallery_hidden_dirty()
     return {"paths": paths, "canvas_project_ids": canvas_project_ids}
 
 

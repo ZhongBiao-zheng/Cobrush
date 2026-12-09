@@ -79,6 +79,8 @@ def isolated_data_root(tmp_path, monkeypatch):
         while data_root_move.active() and _MONOTONIC() < deadline:
             _SLEEP(0.05)
         assert not data_root_move.active(), "data root move still running when the test ended"
+    from character_workflow.lib import history_index
+    history_index.close()
     for module in (announcement_feed, openai_hk_prices, tokendance_prices, tuzi_prices):
         thread = module.stop_background_sync()
         if thread is not None:

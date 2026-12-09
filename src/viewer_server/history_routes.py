@@ -4,23 +4,18 @@ from __future__ import annotations
 import json
 import shutil
 import tempfile
-import wave
-from datetime import datetime, timezone
-from functools import lru_cache
 from pathlib import PureWindowsPath
 from typing import Annotated, Literal
-from urllib.parse import urlencode
 from zipfile import ZipFile
 
 from fastapi import APIRouter, Body, HTTPException, Path, Query
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from character_workflow.lib import data_root, trash
-from character_workflow.lib.canvas_projects import canvas_hidden_media_paths
+from character_workflow.lib import data_root, history_index, trash
 from character_workflow.lib.canvas_thumbnails import cached_image_thumbnail, snap_thumbnail_width
 from character_workflow.lib.library_subjects import display_prompt
-from character_workflow.lib.jobs import list_jobs, output_slots, read_job, trash_studio_job
+from character_workflow.lib.jobs import output_slots, read_job, trash_studio_job
 from character_workflow.lib.schemas import JobStatus
 from character_workflow.lib.team_library_share import _media_filename
 from viewer_server.routes import _read_gallery_hidden_state
@@ -55,7 +50,11 @@ def _lookup(ref, hidden_paths, hidden_projects):
     except FileNotFoundError:
         raise HTTPException(404, "找不到生成记录") from None
     if _visible_job(job, hidden_projects):
-        extra = canvas_hidden_media_paths([job.canvas_project_id]) if job.canvas_project_id else set()
+        extra = (
+            history_index.cached_canvas_hidden_paths(job.canvas_project_id)
+            if job.canvas_project_id
+            else set()
+        )
         effective_hidden = hidden_paths | extra if extra else hidden_paths
         for slot, raw in output_slots(job):
             if slot == ref.output_index and (path := _visible_file(raw, effective_hidden)):
@@ -82,37 +81,6 @@ def _download_name(path):
     return _media_filename(PureWindowsPath(path).name)
 
 
-@lru_cache(maxsize=512)
-def _metadata(path, kind, mtime_ns, size):
-    from PIL import Image
-
-    # File identity is part of the cache key, including when a restored path is reused.
-    try:
-        if kind == "image":
-            with Image.open(path) as image:
-                return *image.size, None, None
-        if kind == "video":
-            from character_workflow.lib.canvas_agent_video import probe
-            info = probe(path)
-            return info["width"], info["height"], info["duration_ms"] / 1000, None
-        if kind == "audio" and path.suffix.lower() == ".wav":
-            with wave.open(str(path), "rb") as stream:
-                return None, None, stream.getnframes() / stream.getframerate(), None
-        if kind == "text":
-            with path.open(encoding="utf-8", errors="replace") as file:
-                return None, None, None, file.read(1024)
-    except (OSError, ValueError, EOFError, wave.Error, Image.DecompressionBombError):
-        pass
-    return None, None, None, None
-
-
-def _timestamp(value):
-    try:
-        return datetime.fromisoformat(value).astimezone(timezone.utc).isoformat()
-    except ValueError:
-        return ""
-
-
 @router.get("")
 def history(kind: Kind = "all", q: str = "", cursor: str | None = None,
             limit: int = Query(60, ge=1, le=200)):
@@ -125,45 +93,7 @@ def history(kind: Kind = "all", q: str = "", cursor: str | None = None,
             after = (stamp, job_id, slot)
         except (ValueError, TypeError):
             raise HTTPException(422, "分页位置无效") from None
-    hidden_paths, hidden_projects = map(set, _read_gallery_hidden_state())
-    query = q.strip().casefold()
-    jobs = sorted(((_timestamp(job.submitted_at), job) for job in list_jobs()
-                   if _visible_job(job, hidden_projects)
-                   and (job.params.output_roles or (job.kind in HISTORY_MEDIA_KINDS and kind in ("all", job.kind)))
-                   and query in display_prompt(job).casefold()), key=lambda row: (row[0], row[1].job_id), reverse=True)
-    canvas_ids = [job.canvas_project_id for _, job in jobs if job.canvas_project_id]
-    if canvas_ids:
-        hidden_paths |= canvas_hidden_media_paths(canvas_ids)
-    items = []
-    last = None
-    for stamp, job in jobs:
-        for index, (slot, raw) in enumerate(output_slots(job)):
-            media_kind = output_kind(job, slot if job.namespace == "canvas" else index)
-            if media_kind not in HISTORY_MEDIA_KINDS or kind not in ("all", media_kind):
-                continue
-            key = (stamp, job.job_id, -slot)
-            if after and key >= after:
-                continue
-            path = _visible_file(raw, hidden_paths)
-            if path is None:
-                continue
-            if len(items) == limit:
-                return {"items": items, "next_cursor": json.dumps(last)}
-            try:
-                stat = path.stat()
-            except FileNotFoundError:
-                continue
-            width, height, duration, preview = _metadata(path, media_kind, stat.st_mtime_ns, stat.st_size)
-            url = "/api/raw?" + urlencode({"job_id": job.job_id, "path": raw})
-            version = f"{stat.st_mtime_ns}-{stat.st_size}"
-            thumb = f"/api/history/{job.job_id}/{slot}/thumb?v={version}" if job.kind == "image" else url
-            items.append(dict(job_id=job.job_id, output_index=slot, kind=media_kind, url=url,
-                              thumbnail_url=thumb, width=width, height=height,
-                              duration=duration if duration is not None else job.params.duration, text_preview=preview,
-                              filename=_download_name(raw), title=output_title(job, slot, path), prompt=display_prompt(job)[:120],
-                              submitted_at=job.submitted_at))
-            last = key
-    return {"items": items, "next_cursor": None}
+    return history_index.query_history(kind=kind, q=q, after=after, limit=limit)
 
 
 def _thumbnail_dir(job_id, slot):
@@ -173,9 +103,11 @@ def _thumbnail_dir(job_id, slot):
 @router.get("/{job_id}/{output_index}/thumb")
 def thumbnail(job_id: JobId, output_index: Annotated[int, Path(ge=0)],
               width: int = Query(256, ge=1), v: str | None = None):
-    job, path = _lookup(OutputRef(job_id=job_id, output_index=output_index),
-                        *map(set, _read_gallery_hidden_state()))
-    if job.kind != "image":
+    found = history_index.lookup_output(job_id, output_index)
+    if found is None:
+        raise HTTPException(404, "找不到生成结果")
+    job_kind, path = found
+    if job_kind != "image":
         raise HTTPException(404)
     stat = path.stat()
     version = f"{stat.st_mtime_ns}-{stat.st_size}"
@@ -194,8 +126,16 @@ def thumbnail(job_id: JobId, output_index: Annotated[int, Path(ge=0)],
 
 @router.post("/download")
 def download(refs: Annotated[list[OutputRef], Body(min_length=1)]):
-    hidden = tuple(map(set, _read_gallery_hidden_state()))
-    paths = [_lookup(ref, *hidden)[1] for ref in refs]
+    resolved = history_index.lookup_outputs([(ref.job_id, ref.output_index) for ref in refs])
+    hidden: tuple[set[str], set[str]] | None = None
+    paths = []
+    for ref, found in zip(refs, resolved):
+        if found is not None:
+            paths.append(found[1])
+            continue
+        if hidden is None:
+            hidden = tuple(map(set, _read_gallery_hidden_state()))
+        paths.append(_lookup(ref, *hidden)[1])
     names = [_download_name(path) for path in paths]
     if len(paths) == 1:
         return FileResponse(paths[0], filename=names[0],
@@ -231,6 +171,7 @@ def remove(job_id: JobId, slots: Annotated[list[Annotated[int, Field(ge=0)]], Bo
     try:
         selected = set(slots)
         trash_id = trash_studio_job(job_id, history_slots=selected)
+        history_index.mark_job_dirty(job_id)
         for slot in selected:
             shutil.rmtree(_thumbnail_dir(job_id, slot), ignore_errors=True)
         return {"trash_id": trash_id}

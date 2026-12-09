@@ -139,5 +139,5 @@ def _render_thumbnail(source: Path, target_width: int) -> bytes | None:
                 (target_width, height), Image.Resampling.LANCZOS
             )
             buffer = BytesIO()
-            resized.save(buffer, format="WEBP", quality=_THUMBNAIL_QUALITY, method=4)
+            resized.save(buffer, format="WEBP", quality=_THUMBNAIL_QUALITY, method=2)
             return buffer.getvalue()

@@ -325,6 +325,8 @@ def _write_canvas_document_unlocked(
         project = read_canvas_project(project_id).model_copy(update={"updated_at": timestamp})
         atomic_write_json(_project_path(project_id), project.model_dump(mode="json"))
     atomic_write_json(_document_path(project_id), document.model_dump(mode="json"))
+    from character_workflow.lib import history_index
+    history_index.mark_canvas_dirty(project_id)
 
 
 def _draft_sanitized_nodes(nodes: list[CanvasNode]) -> list[CanvasNode]:

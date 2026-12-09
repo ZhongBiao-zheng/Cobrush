@@ -105,6 +105,7 @@ export interface HistoryCardProps {
   canvasMenu?: React.ReactNode;
   showTitle?: boolean;
   aspectRatio?: number;
+  eager?: boolean;
   item: HistoryItem;
   selecting: boolean;
   checked: boolean;
@@ -120,7 +121,7 @@ export interface HistoryCardProps {
 /** arrived：任务刚出结果、出现在顶部的新卡片，挂载时淡入。highlighted：撤销删除后回到原位的卡片，描边约 1.5 秒。 */
 export function HistoryCard({
   item, selecting, checked, removing, arrived = false, highlighted = false, busy,
-  onToggle, onPreview, onAction, canvasMenu, extraMenu, showTitle, aspectRatio,
+  onToggle, onPreview, onAction, canvasMenu, extraMenu, showTitle, aspectRatio, eager = false,
 }: HistoryCardProps) {
   const [menu, setMenu] = useState(false);
   const [duration, setDuration] = useState(item.duration);
@@ -155,8 +156,9 @@ export function HistoryCard({
             {item.kind === 'image' && (
               <RevealImage
                 alt=""
-                loading="lazy"
-                src={`${item.thumbnail_url}&width=${canvasThumbnailWidth(260)}`}
+                loading={eager ? 'eager' : 'lazy'}
+                decoding="async"
+                src={`${item.thumbnail_url}&width=${canvasThumbnailWidth(256)}`}
                 className="size-full object-cover transition-transform duration-200 ease-out group-hover:scale-[1.02]"
               />
             )}

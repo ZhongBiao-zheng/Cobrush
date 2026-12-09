@@ -48,12 +48,22 @@ class JobsHandler(GuardedHandler):
         dest = getattr(event, "dest_path", "") or event.src_path
         self._emit(dest, event.is_directory)
 
+    def on_deleted(self, event: FileSystemEvent) -> None:
+        if event.is_directory:
+            return
+        p = Path(event.src_path)
+        if p.suffix == ".json" and not p.name.endswith(".tmp"):
+            from character_workflow.lib import history_index
+            history_index.mark_job_dirty(p.stem)
+
     def _emit(self, raw_path: str, is_dir: bool) -> None:
         if is_dir:
             return
         p = Path(raw_path)
         if p.suffix != ".json" or p.name.endswith(".tmp"):
             return
+        from character_workflow.lib import history_index
+        history_index.mark_job_dirty(p.stem)
         try:
             # 写入方持 job_lock 原子替换；Windows 上替换那一刻打开会 PermissionError，重试越过。
             data = json.loads(read_text_with_retry(p))
@@ -98,6 +108,8 @@ class CanvasDocumentsHandler(GuardedHandler):
             return
         if p.name != "canvas.json":
             return
+        from character_workflow.lib import history_index
+        history_index.mark_canvas_dirty(p.parent.name)
         try:
             data = json.loads(read_text_with_retry(p))
         except (OSError, json.JSONDecodeError):

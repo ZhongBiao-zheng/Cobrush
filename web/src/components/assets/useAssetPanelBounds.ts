@@ -71,19 +71,30 @@ export function panelGridColsFor(width: number): number {
 }
 
 export function useAssetPanelBounds(containerRef: React.RefObject<HTMLElement | null>, pinnedLeft = false) {
+  const initialPrefs = loadUiPrefs.peek?.() ?? null;
+  const initialSaved = initialPrefs?.[PREF_KEY] as Partial<AssetPanelBounds> | undefined;
   const [bounds, setBounds] = useState<AssetPanelBounds>(() => {
     const { vw, vh } = viewportSize();
-    return clampBounds(DEFAULT_PANEL_BOUNDS, vw, vh, getMinPanelTop());
+    return clampBounds(
+      initialSaved && typeof initialSaved === 'object' ? initialSaved : DEFAULT_PANEL_BOUNDS,
+      vw,
+      vh,
+      getMinPanelTop(),
+    );
   });
-  const [measuredWidth, setMeasuredWidth] = useState(DEFAULT_PANEL_BOUNDS.width);
+  const [measuredWidth, setMeasuredWidth] = useState(bounds.width);
   const [activeEdge, setActiveEdge] = useState<ResizeEdge | null>(null);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(() => {
+    const { vw } = viewportSize();
+    return bounds.width >= Math.min(780, vw * 0.62);
+  });
   const savedCompact = useRef<AssetPanelBounds | null>(null);
   const boundsRef = useRef(bounds);
   boundsRef.current = bounds;
-  const loadedRef = useRef(false);
+  const loadedRef = useRef(initialPrefs !== null);
 
   useEffect(() => {
+    if (loadedRef.current) return;
     let active = true;
     void loadUiPrefs().then(prefs => {
       if (!active || loadedRef.current) return;

@@ -34,7 +34,10 @@ def listing() -> dict[str, Any]:
 @router.post("/{trash_id}/restore")
 def restore(trash_id: str) -> dict[str, Any]:
     try:
-        return _view(trash.restore(trash_id))
+        restored = trash.restore(trash_id)
+        from character_workflow.lib import history_index
+        history_index.mark_all_dirty()
+        return _view(restored)
     except trash.TrashNotFound as error:
         raise _not_found() from error
     except trash.TrashConflict as error:
