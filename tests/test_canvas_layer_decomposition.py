@@ -605,3 +605,69 @@ def test_nb3_resizes_registered_foreground_before_computing_its_bounds(tmp_path)
     assert result["outputs"][1]["bounding_box"]["absolute"] == list(bounds)
     with Image.open(paths[1]) as output:
         assert output.tobytes() == resized.crop(bounds).tobytes()
+
+
+def test_layer_stack_reconcile_clears_active_run_and_recovers_late_done(monkeypatch):
+    from pathlib import Path
+    from PIL import Image
+    from character_workflow.lib.callers.layer_stack_output import write_registered_layer_decomposition_outputs
+    from character_workflow.lib.canvas_runs import reconcile_canvas_jobs
+    from character_workflow.lib.jobs import job_lock, read_job, write_job_under_lock
+    from character_workflow.lib.schemas import LayerDecompositionResult
+
+    model = "gemini-nano-banana-3"
+    write_keys_db(KeysDB(keys=[KeySpec(
+        alias="Google Gemini", provider="custom",
+        base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+        access_key="test", created_at="today",
+        models=[ModelSpec(id=model, name=model, modality="image")],
+    )]))
+    project, current, _ = _project_with_decomposition_node(alias="Google Gemini", model=model, resolution="auto")
+    job, _ = submit_layer_decomposition_run(project.project_id, "layer-stack", current.revision, "Google Gemini", model)
+    with job_lock(job.job_id):
+        write_job_under_lock(read_job(job.job_id).model_copy(update={"runner_started_at": "2026-12-09T05:57:34Z"}))
+
+    # 1. 重启回收正在运行中的图层拆分：必须同时清掉节点的 active_run_id 并写明错误，不能卡在「拆分中…」。
+    reconcile_canvas_jobs(fail_pending=True, project_id=project.project_id)
+    doc_after_fail = read_canvas_document(project.project_id)
+    stack_after_fail = next(node.data for node in doc_after_fail.nodes if node.id == "layer-stack")
+    assert stack_after_fail.active_run_id is None
+    assert stack_after_fail.error and "服务已重启" in stack_after_fail.error
+
+    # 2. 模拟历史卡死状态（旧版未清 active_run_id 但已把 candidate 标 failed，随后真实任务落盘 DONE + 5 层）：
+    #    reconcile_canvas_jobs 必须把已完成图层恢复挂载进节点并清掉 active_run_id。
+    base = Image.new("RGB", (32, 32), "blue")
+    front = Image.new("RGBA", (32, 32))
+    front.paste((255, 0, 0, 255), (4, 4, 20, 20))
+    out_dir = Path(job.params.reference_images[0]).parents[1] / "outputs" / job.job_id
+    out_dir.mkdir(parents=True, exist_ok=True)
+    paths, raw_result = write_registered_layer_decomposition_outputs(
+        [_layer_png(base), _layer_png(front)], out_dir, (32, 32),
+    )
+    from character_workflow.lib.canvas_projects import save_canvas_document
+    stuck_doc = doc_after_fail.model_copy(update={
+        "nodes": [
+            node.model_copy(update={"data": node.data.model_copy(update={"active_run_id": job.canvas_run.run_id, "error": None})})
+            if node.id == "layer-stack" else node
+            for node in doc_after_fail.nodes
+        ]
+    })
+    save_canvas_document(project.project_id, stuck_doc, expected_revision=doc_after_fail.revision)
+    with job_lock(job.job_id):
+        latest = read_job(job.job_id)
+        write_job_under_lock(latest.model_copy(update={
+            "status": JobStatus.DONE,
+            "error": None,
+            "output_paths": paths,
+            "params": latest.params.model_copy(update={
+                "layer_decomposition_result": LayerDecompositionResult.model_validate(raw_result),
+            }),
+        }))
+
+    reconcile_canvas_jobs(fail_pending=False, project_id=project.project_id)
+    recovered_doc = read_canvas_document(project.project_id)
+    recovered_stack = next(node.data for node in recovered_doc.nodes if node.id == "layer-stack")
+    assert recovered_stack.active_run_id is None
+    assert recovered_stack.base_version_id in recovered_doc.content_versions
+    assert len(recovered_stack.layers) == 1
+    assert recovered_stack.layers[0].version_id in recovered_doc.content_versions

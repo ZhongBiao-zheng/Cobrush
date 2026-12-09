@@ -100,6 +100,10 @@ GET /api/web-login/{id}/frames
 POST /api/web-login/{id}/input
 DELETE /api/web-login/{id}
 DELETE /api/jimeng-cli/daily-credits
+GET /api/tuzi-account/status
+POST /api/tuzi-account/login
+DELETE /api/tuzi-account/login
+DELETE /api/tuzi-account
 GET /api/tool-keys/jimeng
 PUT /api/tool-keys/jimeng
 DELETE /api/tool-keys/jimeng
@@ -403,6 +407,7 @@ LOCAL_MANAGEMENT = frozenset({
     "/api/pippit-cli/{alias}/status", "/api/pippit-cli/{alias}/models", "/api/pippit-cli/{alias}/describe",
     "/api/jimeng-cli/status", "/api/jimeng-cli/login", "/api/jimeng-cli/models",
     "/api/jimeng-cli/daily-credits",
+    "/api/tuzi-account/status", "/api/tuzi-account/login", "/api/tuzi-account",
     "/api/web-login/{site}", "/api/web-login/{id}/frames", "/api/web-login/{id}/input", "/api/web-login/{id}",
     "/api/runninghub/connections", "/api/runninghub/{alias}/inspect", "/api/runninghub/{alias}/models",
     "/api/comfyui/connection", "/api/comfyui/{alias}/workflows",

@@ -165,3 +165,173 @@ def test_balance_probe_never_follows_cross_origin_redirect(upstream):
     result = provider_balance.get_balance(_key("custom", url))
     assert (result["value"], result["unit"], result["detail"]) == (None, None, "额度查询返回 301")
     assert seen == [("/api/status", None), ("/api/usage/token", "Bearer sk-test-only")]
+
+
+def test_tuzi_mcp_oauth_login_refresh_and_logout(monkeypatch):
+    import base64
+    import hashlib
+    import requests
+    from urllib.parse import parse_qs, urlsplit
+    from character_workflow.lib import tuzi_mcp_auth
+
+    state = {
+        "client_id": "mcp_native_test_client",
+        "access_token": "tok-v1",
+        "refresh_token": "ref-v1",
+        "balance_cny": 88.5,
+        "expired_once": False,
+        "revoked": [],
+        "last_verifier": None,
+        "expected_challenge": None,
+    }
+
+    class MockMcpServer(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def _send(self, code: int, body: object, content_type: str = "application/json", extra: dict | None = None):
+            data = body.encode("utf-8") if isinstance(body, str) else json.dumps(body).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(length).decode("utf-8")
+            if self.path == "/mcp/oauth/register":
+                payload = json.loads(raw)
+                assert payload["token_endpoint_auth_method"] == "none"
+                self._send(201, {"client_id": state["client_id"]})
+                return
+            if self.path == "/mcp/oauth/token":
+                form = {k: v[0] for k, v in parse_qs(raw).items()}
+                if form["grant_type"] == "authorization_code":
+                    digest = hashlib.sha256(form["code_verifier"].encode("ascii")).digest()
+                    challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+                    assert challenge == state["expected_challenge"]
+                    self._send(200, {
+                        "access_token": state["access_token"],
+                        "refresh_token": state["refresh_token"],
+                        "expires_in": 3600,
+                        "scope": "account:read offline_access",
+                    })
+                    return
+                if form["grant_type"] == "refresh_token":
+                    assert form["refresh_token"] == state["refresh_token"]
+                    state["access_token"] = "tok-v2"
+                    state["refresh_token"] = "ref-v2"
+                    self._send(200, {
+                        "access_token": state["access_token"],
+                        "refresh_token": state["refresh_token"],
+                        "expires_in": 3600,
+                    })
+                    return
+            if self.path == "/mcp/oauth/revoke":
+                form = {k: v[0] for k, v in parse_qs(raw).items()}
+                state["revoked"].append(form.get("token"))
+                self._send(200, {"ok": True})
+                return
+            if self.path == "/mcp":
+                auth = self.headers.get("Authorization")
+                if auth != f"Bearer {state['access_token']}":
+                    self._send(401, {"error": "expired"})
+                    return
+                rpc = json.loads(raw)
+                method = rpc.get("method")
+                if method == "initialize":
+                    self._send(
+                        200,
+                        {"jsonrpc": "2.0", "id": rpc["id"], "result": {"protocolVersion": "2025-03-26"}},
+                        extra={"Mcp-Session-Id": "sess-1"},
+                    )
+                    return
+                if method == "notifications/initialized":
+                    self._send(202, "")
+                    return
+                if method == "tools/call":
+                    assert self.headers.get("Mcp-Session-Id") == "sess-1"
+                    if state["expired_once"]:
+                        sse = "event: message\ndata: " + json.dumps({
+                            "jsonrpc": "2.0", "id": rpc["id"],
+                            "result": {"structuredContent": {"username": "小郑", "balance_cny": state["balance_cny"]}},
+                        }) + "\n\n"
+                        self._send(200, sse, content_type="text/event-stream")
+                    else:
+                        self._send(200, {
+                            "jsonrpc": "2.0", "id": rpc["id"],
+                            "result": {"content": [{"type": "text", "text": json.dumps({
+                                "username": "小郑", "balance_cny": state["balance_cny"],
+                            })}]},
+                        })
+                    return
+            self._send(404, {"error": "not found"})
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), MockMcpServer) as srv:
+        thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.02})
+        thread.start()
+        base = f"http://127.0.0.1:{srv.server_port}"
+        monkeypatch.setattr(tuzi_mcp_auth, "TUZI_ISSUER", base)
+        monkeypatch.setattr(tuzi_mcp_auth, "TUZI_MCP_RESOURCE", f"{base}/mcp")
+        monkeypatch.setattr(tuzi_mcp_auth, "AUTHORIZE_ENDPOINT", f"{base}/mcp/authorize")
+        monkeypatch.setattr(tuzi_mcp_auth, "REGISTER_ENDPOINT", f"{base}/mcp/oauth/register")
+        monkeypatch.setattr(tuzi_mcp_auth, "TOKEN_ENDPOINT", f"{base}/mcp/oauth/token")
+        monkeypatch.setattr(tuzi_mcp_auth, "REVOKE_ENDPOINT", f"{base}/mcp/oauth/revoke")
+        monkeypatch.setattr(tuzi_mcp_auth, "MCP_ENDPOINT", f"{base}/mcp")
+        try:
+            started = tuzi_mcp_auth.start_login()
+            assert started["pending"] is True and started["logged_in"] is False
+            qs = parse_qs(urlsplit(started["authorize_url"]).query)
+            state["expected_challenge"] = qs["code_challenge"][0]
+            redirect_uri = qs["redirect_uri"][0]
+            oauth_state = qs["state"][0]
+
+            # State mismatch must be rejected
+            bad = requests.get(f"{redirect_uri}?code=abc&state=wrong", timeout=5)
+            assert bad.status_code == 400
+            assert tuzi_mcp_auth.status()["logged_in"] is False
+
+            # Valid callback finishes login and caches username
+            ok = requests.get(f"{redirect_uri}?code=good-code&state={oauth_state}&iss={base}", timeout=5)
+            assert ok.status_code == 200
+            st = tuzi_mcp_auth.status()
+            assert st["logged_in"] is True and st["pending"] is False and st["username"] == "小郑"
+
+            tuzi_key = KeySpec(
+                alias="Tuzi", provider="custom", base_url="https://api.tu-zi.com",
+                access_key="sk-tuzi", models=[], created_at="2026-12-09T00:00:00Z",
+            )
+            bal = provider_balance.get_balance(tuzi_key, refresh=True)
+            assert (bal["value"], bal["unit"], bal["detail"]) == (88.5, "cny", "兔子账号 · 小郑")
+
+            # Simulate access_token expiring on server -> automatic refresh + SSE parse
+            state["access_token"] = "server-rotated"
+            state["balance_cny"] = 66.25
+            state["expired_once"] = True
+            bal2 = provider_balance.get_balance(tuzi_key, refresh=True)
+            assert (bal2["value"], bal2["unit"], bal2["detail"]) == (66.25, "cny", "兔子账号 · 小郑")
+
+            # Logout revokes refresh token and clears credentials
+            after = tuzi_mcp_auth.logout()
+            assert after["logged_in"] is False
+            assert state["revoked"] == ["ref-v2"]
+        finally:
+            tuzi_mcp_auth.cancel_login()
+            srv.shutdown()
+            thread.join()
+
+
+@pytest.mark.parametrize("payload,expected", [
+    ({"structuredContent": {"username": "a", "balance_cny": 12.5}}, (12.5, "cny", "兔子账号 · a")),
+    ({"structuredContent": {"username": "b", "balance_usd": 9.2}}, (9.2, "usd", "兔子账号 · b")),
+    ({"structuredContent": {"username": "c", "quota": 2_500_000, "quota_per_unit": 500_000}}, (5.0, "usd", "兔子账号 · c")),
+    ({"content": [{"type": "text", "text": "账号: d\n余额: ¥42.80"}]}, (42.8, "cny", "兔子账号 · d")),
+    ({"content": [{"type": "text", "text": '{"account":{"display_name":"e","balance":"$7.50"}}'}]}, (7.5, "usd", "兔子账号 · e")),
+])
+def test_parse_tuzi_account_balance_variants(payload, expected):
+    from character_workflow.lib.tuzi_mcp_auth import parse_account_balance
+    value, unit, detail, _username = parse_account_balance(payload)
+    assert (value, unit, detail) == expected

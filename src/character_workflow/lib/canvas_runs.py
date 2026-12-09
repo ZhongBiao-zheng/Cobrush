@@ -3402,6 +3402,15 @@ def _settle_pending_canvas_candidates(
                 "completed_at": _now(),
                 "canvas_run": context.model_copy(update={"candidates": candidates}),
             })
+            if job.params.layer_decomposition:
+                terminal, _document = _finalize_layer_stack_failure(
+                    project_id,
+                    _read_document_unlocked(project_id),
+                    job,
+                    canceled=candidate_status == "canceled",
+                    error=error,
+                )
+                return terminal
             if job.params.image_edit or context.snapshot.normalized_params.get("group_run"):
                 terminal, _document = _release_result_node(
                     project_id, _read_document_unlocked(project_id), context, updated,
@@ -3581,8 +3590,6 @@ def _finalize_layer_stack_under_locks(
         )
     if job.status not in {JobStatus.DONE, JobStatus.PARTIAL}:
         return job, None
-    if all(candidate.status != "pending" for candidate in context.candidates):
-        return job, current
     result_node = next(
         (
             node for node in current.nodes
@@ -3591,6 +3598,17 @@ def _finalize_layer_stack_under_locks(
         None,
     )
     result = job.params.layer_decomposition_result
+    already_settled = all(candidate.status != "pending" for candidate in context.candidates)
+    can_recover_done = (
+        result_node is not None
+        and result_node.data.active_run_id == context.run_id
+        and result_node.data.base_version_id is None
+        and result is not None
+        and len(result.outputs) == len(job.output_paths)
+        and all(candidate.status != "succeeded" for candidate in context.candidates)
+    )
+    if already_settled and not can_recover_done:
+        return job, current
     try:
         if result_node is None or result_node.data.active_run_id != context.run_id:
             raise ValueError("图层拆分结果节点已不存在")
@@ -4111,7 +4129,16 @@ def reconcile_canvas_jobs(
         if project_id is not None and job.canvas_project_id != project_id:
             continue
         context = job.canvas_run
-        if context is None or all(candidate.status != "pending" for candidate in context.candidates):
+        if context is None:
+            continue
+        recoverable_layer_done = (
+            bool(job.params.layer_decomposition)
+            and job.status in {JobStatus.DONE, JobStatus.PARTIAL}
+            and job.params.layer_decomposition_result is not None
+            and len(job.output_paths) == len(job.params.layer_decomposition_result.outputs)
+            and all(candidate.status != "succeeded" for candidate in context.candidates)
+        )
+        if all(candidate.status != "pending" for candidate in context.candidates) and not recoverable_layer_done:
             continue
         if job.status in {JobStatus.PENDING, JobStatus.PENDING_CONFIRM}:
             if not fail_pending:

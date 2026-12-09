@@ -60,6 +60,7 @@ export GAME_ATELIER_DATA_ROOT=/tmp/test-data-root
 | `.runtime/gateway/quarantine/` | `gateway_tasks` 把读不出的任务文件原样移入 | 排障；网关设置页显示数量 |
 | `.runtime/gateway-charges/<幂等键>.json` | 成员端：`job_runner` 记网关扣费、停止补发线程回写结算（`lib/gateway_charges.py`，先到先登记，48 小时清理） | 同一把网关幂等键的主机扣费只记一次：后到的任务读它，记 `gateway_charged_on` |
 | `.config/keys.json` | Skill / Web (`POST /api/keys`；即梦智能超清的 AK/SK 走 `PUT /api/tool-keys/jimeng`，存 `jimeng` 字段) | Skill 通过 `lib/keys.py` 读 |
+| `.config/tuzi-mcp-auth.json` | Tuzi 账号 OAuth 2.1（PKCE + DCR）授权回调写入（`private_json` 0600 / 仅当前用户 ACL，`/api/tuzi-account/*` 管理） | `provider_balance` 优先调兔子 MCP `get_account` 展示账户真实余额；退出时吊销并删除 |
 | `.config/jimeng-cli-provider.json` | `keys.write_keys_db` 把即梦 CLI 供应商记录拆出单独写（不进 keys.json，旧版枚举不认，ADR-0048） | `keys.read_keys_db` 读 keys.json 后合并回供应商列表；旧版本不读 |
 | `.config/jimeng-cli.json` | 即梦 CLI 首次报价或原即梦画布不可用时，服务端持文件锁写入 Cobrush 专用即梦画布 `project_id` | 后续报价在同一块即梦画布上建草稿节点（ADR-0048） |
 | `.runtime/jimeng-cli/quotes/<quote_id>.json` | 即梦 CLI 报价、刷新报价、建 Job 时持锁认领（一次报价只能认领一个 Job）；24 小时未认领清理 | 建 Job 前校验参数摘要与时效；caller 按原节点与报价积分上限 `node run`、续查 |

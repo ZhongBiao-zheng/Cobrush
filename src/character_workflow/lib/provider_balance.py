@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from time import monotonic
 from urllib.parse import urljoin, urlsplit
 
-from . import data_root, jimeng_cli, jimeng_cli_errors
+from . import data_root, jimeng_cli, jimeng_cli_errors, tuzi_mcp_auth
 from .jimeng_cli_contract import CliError
 from .keys import KeySpec
 
@@ -128,17 +128,25 @@ def _probe(key: KeySpec):
         return account["credits"], "credits", account["membership"] or None
     if key.provider == "openrouter" and key.access_key:
         return _openrouter(key)
-    # 自定义地址的中转按 New API 查令牌额度；先不带密钥认站点，不是 New API 的不查，显示「—」。
-    if key.provider == "custom" and key.access_key and (key.base_url or "").startswith(("http://", "https://")):
-        return _new_api(key)
+    # 自定义地址的中转：Tuzi 登录了 MCP 账号时走 get_account 查账户真实余额，
+    # 其余（含未登录的 Tuzi）按 New API 查令牌额度；不是 New API 的不查，显示「—」。
+    if key.provider == "custom" and (key.base_url or "").startswith(("http://", "https://")):
+        if tuzi_mcp_auth.is_tuzi_url(key.base_url) and tuzi_mcp_auth.has_credentials():
+            try:
+                return tuzi_mcp_auth.query_account_balance()
+            except tuzi_mcp_auth.TuziAuthError as error:
+                raise BalanceUnavailable(str(error)) from error
+        if key.access_key:
+            return _new_api(key)
     return None, None, None
 
 
 def get_balance(key: KeySpec, *, refresh: bool = False) -> dict:
-    # 换密钥或地址后立即重新查：身份里带密钥指纹（不存密钥本身）和请求地址。
+    # 换密钥、换地址或登录/退出兔子账号后立即重新查：身份里带指纹（不存密钥本身）。
     fingerprint = hashlib.sha256((key.access_key or "").encode()).hexdigest()[:16]
+    tuzi_fp = tuzi_mcp_auth.credential_fingerprint() if tuzi_mcp_auth.is_tuzi_url(key.base_url) else ""
     identity = (data_root.resolve_data_root(), key.alias, key.provider, key.created_at,
-                key.base_url or "", fingerprint)
+                key.base_url or "", fingerprint, tuzi_fp)
     started = monotonic()
     with _lock:
         for expired in [k for k, (at, _) in _cache.items() if started - at >= _TTL_SECONDS]:

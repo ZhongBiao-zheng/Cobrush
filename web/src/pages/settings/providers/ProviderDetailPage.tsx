@@ -221,7 +221,7 @@ export function ProviderDetailPage({ alias }: { alias: string }) {
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
     <ConnectionCard provider={key} onDelete={() => setDeleting(key)} status={status} checking={checking} onRetest={() => { void retest(); }}
-      onSaved={() => { void load(); refreshBalance(); }} onHealth={setHealth} onPreview={(preview: ModelsPreview) => { rememberPreview(alias, preview); setPreviewTick(tick => tick + 1); }} />
+      onSaved={() => { void load(); refreshBalance(); }} onBalanceChanged={refreshBalance} onHealth={setHealth} onPreview={(preview: ModelsPreview) => { rememberPreview(alias, preview); setPreviewTick(tick => tick + 1); }} />
 
     <ProviderModels provider={key} focusModel={focusModel} previewTick={previewTick} onModelsChange={models => replaceKey({ models })} />
 

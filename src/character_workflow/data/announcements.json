@@ -5,7 +5,7 @@
       "date": "2026-12-09",
       "version": "5.156.1",
       "title": "Nano Banana 3 上线",
-      "summary": "Google 新一代图像模型：支持透明 PNG、8K 超清、图层拆分与精确蒙版编辑。直连、EvoLink、OpenRouter 可用。",
+      "summary": "Google 新一代图像模型：支持透明 PNG、8K、图层拆分与精确蒙版编辑。直连、兔子、EvoLink、OpenRouter 可用。",
       "imageUrl": "https://storage.googleapis.com/gweb-uniblog-publish-prod/images/nano-banana__blog-header__light__16-9.width-1300.png",
       "models": [
         {

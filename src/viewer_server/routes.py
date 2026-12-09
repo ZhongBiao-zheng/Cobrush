@@ -1738,6 +1738,33 @@ def cancel_jimeng_login(edition: Literal["cn", "intl"] = "cn"):
         return jimeng_cli.cancel_login()
 
 
+@router.get("/tuzi-account/status")
+def get_tuzi_account_status():
+    from character_workflow.lib import tuzi_mcp_auth
+    return tuzi_mcp_auth.status()
+
+
+@router.post("/tuzi-account/login")
+def start_tuzi_account_login():
+    from character_workflow.lib import tuzi_mcp_auth
+    try:
+        return tuzi_mcp_auth.start_login()
+    except tuzi_mcp_auth.TuziAuthError as error:
+        raise HTTPException(502, str(error)) from None
+
+
+@router.delete("/tuzi-account/login")
+def cancel_tuzi_account_login():
+    from character_workflow.lib import tuzi_mcp_auth
+    return tuzi_mcp_auth.cancel_login()
+
+
+@router.delete("/tuzi-account")
+def logout_tuzi_account():
+    from character_workflow.lib import tuzi_mcp_auth
+    return tuzi_mcp_auth.logout()
+
+
 @router.get("/jimeng-cli/models")
 def get_jimeng_models(refresh: bool = False, edition: Literal["cn", "intl"] = "cn"):
     from character_workflow.lib import jimeng_cli, jimeng_cli_contract as contract, jimeng_edition

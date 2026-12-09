@@ -5,6 +5,7 @@ import { getChatGPTSubscription, refreshChatGPTModels, refreshWorkBuddyModels, p
 import { AgyStatus } from '@/components/keys/AgyStatus';
 import { PippitStatus } from '@/components/keys/PippitStatus';
 import { JimengCliStatus, JimengDailyCredits } from '@/components/keys/JimengCliStatus';
+import { TuziAccountRow } from '@/components/keys/TuziAccountRow';
 import { ProviderStatusCell } from '@/components/keys/ProviderRow';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
@@ -56,6 +57,8 @@ interface Props {
   onHealth: (record: ProviderHealth) => void;
   /** 测试连接顺带拿到的上游模型列表：模型区直接用，不再重拉。 */
   onPreview: (preview: ModelsPreview) => void;
+  /** 账号登录 / 退出后刷新余额。 */
+  onBalanceChanged?: () => void;
 }
 
 /** 连接卡片（SPEC B2）：可用 / 未检测时收成一行摘要，待配置 / 调用失败时默认展开；字段与校验沿用 KeyForm。 */
@@ -99,6 +102,7 @@ export function ConnectionCard(props: Props) {
       {right}
     </div>
     {kind === 'jimeng' && (key.cli_edition ?? 'cn') === 'cn' && <JimengDailyCredits />}
+    {providerPresetId(key) === 'tuzi' && <TuziAccountRow onChanged={props.onBalanceChanged} />}
     {editable && <Collapse open={open}>
       <div className="border-t border-border px-4 py-4">
         {kind === 'keyed' ? <KeyedFields key={session} {...props} onDone={close} onCancel={cancel} />

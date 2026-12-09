@@ -5,6 +5,7 @@ import { memoryLocation } from 'wouter/memory-location';
 import * as keys from '@/api/keys';
 import * as onboarding from '@/api/onboarding';
 import * as comfyApi from '@/api/comfyui';
+import * as tuziAccount from '@/api/tuziAccount';
 import type { KeyModel, KeyView, RemoteModel } from '@/api/keys';
 import { ProviderDetailPage } from './ProviderDetailPage';
 import { forgetPreview } from './modelStore';
@@ -36,6 +37,15 @@ vi.mock('@/api/comfyui', async original => ({
 vi.mock('@/api/gateway', async original => ({
   ...await original<typeof import('@/api/gateway')>(),
   fetchGatewayMembers: vi.fn().mockResolvedValue({ members: [], unavailable_routes: [] }),
+}));
+vi.mock('@/api/tuziAccount', async original => ({
+  ...await original<typeof import('@/api/tuziAccount')>(),
+  fetchTuziAccountStatus: vi.fn().mockResolvedValue({
+    logged_in: false, pending: false, authorize_url: null, username: null, error: null,
+  }),
+  startTuziAccountLogin: vi.fn(),
+  cancelTuziAccountLogin: vi.fn(),
+  logoutTuziAccount: vi.fn(),
 }));
 // 单价接口另有测试；这里只看开关与分段。
 vi.mock('@/lib/useModelPickerMetrics', () => ({ useModelPickerMetrics: () => ({ prices: {}, durations: {} }) }));
@@ -662,4 +672,44 @@ it('开关不让行跳段：关掉已启用的系列仍留在已启用段、开�
   fireEvent.change(within(area).getByRole('textbox', { name: '搜索模型' }), { target: { value: 'gpt image 2' } });
   await waitFor(() => expect(enabledSection()).toBeUndefined());
   expect(within(area).getByRole('switch', { name: '启用 GPT Image 2' })).not.toBeChecked();
+});
+
+it('Tuzi 详情页支持 OAuth 登录查余额：授权完成后刷新页头账户余额，退出后恢复未登录', async () => {
+  const openSpy = vi.spyOn(window, 'open').mockReturnValue(null);
+  try {
+    vi.mocked(tuziAccount.fetchTuziAccountStatus)
+      .mockResolvedValueOnce({ logged_in: false, pending: false, authorize_url: null, username: null, error: null })
+      .mockResolvedValue({ logged_in: true, pending: false, authorize_url: null, username: '小郑', error: null });
+    vi.mocked(tuziAccount.startTuziAccountLogin).mockResolvedValueOnce({
+      logged_in: false, pending: true, authorize_url: 'https://api.tu-zi.com/mcp/authorize?state=1', username: null, error: null,
+    });
+    vi.mocked(tuziAccount.logoutTuziAccount).mockResolvedValueOnce({
+      logged_in: false, pending: false, authorize_url: null, username: null, error: null,
+    });
+    vi.mocked(keys.fetchKeyBalance)
+      .mockResolvedValueOnce({ value: null, unit: null, detail: '令牌不限额度', at: '2026-12-09T06:00:00Z' })
+      .mockResolvedValueOnce({ value: 88.5, unit: 'cny', detail: '兔子账号 · 小郑', at: '2026-12-09T06:01:00Z' })
+      .mockResolvedValueOnce({ value: null, unit: null, detail: '令牌不限额度', at: '2026-12-09T06:02:00Z' });
+
+    renderDetail(tuzi());
+    const loginBtn = await screen.findByRole('button', { name: '登录查余额' });
+    fireEvent.click(loginBtn);
+
+    await waitFor(() => expect(openSpy).toHaveBeenCalledWith(
+      'https://api.tu-zi.com/mcp/authorize?state=1', '_blank', 'noopener,noreferrer',
+    ));
+    expect(await screen.findByText('等待网页授权')).toBeInTheDocument();
+
+    // 窗口重新获得焦点触发状态刷新，拿到已登录态后立刻刷新余额。
+    fireEvent(window, new Event('focus'));
+    expect(await screen.findByText('小郑')).toBeInTheDocument();
+    expect(await screen.findByText('¥88.50')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '退出登录' }));
+    const confirm = await screen.findByRole('alertdialog');
+    fireEvent.click(within(confirm).getByRole('button', { name: '退出登录' }));
+    expect(await screen.findByRole('button', { name: '登录查余额' })).toBeInTheDocument();
+  } finally {
+    openSpy.mockRestore();
+  }
 });
