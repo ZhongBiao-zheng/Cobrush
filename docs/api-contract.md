@@ -729,12 +729,11 @@ Input Connection。图片模型优先使用仍可路由的画布图片生成偏�
 初始尺寸；运行中及已完成节点冻结本次源 Version，历史产物不随上游变化。节点左侧展示源图，右侧保存用户选择的
 `alias + model` 与可选提示词。`POST
 /canvas/projects/{id}/runs/layer-decomposition` 只接受该节点的 `surface_node_id + expected_revision + alias + model`，
-服务端还会核对请求选择与节点已保存设置完全一致。只接受火山直连或明确使用 Ark 协议的 Seedream 5.5 / 5.0 Pro / Flash，
-绝不自动替换渠道或模型。比例固定为“智能”并继承输入图；分辨率默认 `auto`，可显式选择
-`1K / 1.5K / 2K`。调用固定提交单张源图、`layer_decomposition=true`、节点保存的 `size`、
-`output_format=png`、`response_format=b64_json` 与
-`watermark=false`，不自动回退到其他渠道或普通生图。Seedream 5.5 另可在节点保存 `max_images`（含底图的最多输出张数，2–100，界面给 10 / 30 / 60 / 100，缺省由厂商默认 30），提交时冻结进 `params.layer_max_images`，caller 只对 5.5 发 `layer_decomposition_options.max_images`（Ark 文档：5.0 Pro / Flash 不支持）。提交与完成事务都复用原 `layer_stack` 节点；完成后把背景图
-和全部透明 PNG（5.0 Pro / Flash 最多 16 张、5.5 最多 99 张）登记为不可变图片 Version，并保存厂商返回的 `z_index`、`name`、
+服务端还会核对请求选择与节点已保存设置完全一致。只接受火山直连或明确使用 Ark 协议的 Seedream 5.5 / 5.0 Pro / Flash，以及 Google 直连（`gemini-interactions`）或 EvoLink（`evolink`）下的 `gemini-nano-banana-3`，
+绝不自动替换渠道或模型（OpenRouter 仅单图输出，不支持拆层）。Seedream 比例固定为“智能”并继承输入图、分辨率支持
+`auto / 1K / 1.5K / 2K`，调用提交单张源图、`layer_decomposition=true`、`output_format=png`、`response_format=b64_json` 与
+`watermark=false`，Seedream 5.5 另可在节点保存 `max_images`（含底图的最多输出张数，2–100，界面给 10 / 30 / 60 / 100，缺省由厂商默认 30），提交时冻结进 `params.layer_max_images`，caller 只对 5.5 发 `layer_decomposition_options.max_images`（Ark 文档：5.0 Pro / Flash 不支持）。Nano Banana 3 界面提供 `auto / 1K / 2K`（`auto` 与 `1.5K` 均映射到 `2K`，最高 6 层，无 `max_images`），Google 直连按源图匹配最近比例、EvoLink 发 `size=auto`，两者均强制 `thinking_level=high`、不发 `background=transparent`（避免底图变透明），并把全画幅注册 PNG 的前景层按非透明 alpha 包围盒裁剪归一化后写入 `layer_decomposition_result`（底图缩放到源图尺寸，跳过全透明空层；Google 直连读超时 600s 且事后按实际返回张数结算 `actual_cost_cny`）。提交与完成事务都复用原 `layer_stack` 节点；完成后把背景图
+和全部透明 PNG（5.0 Pro / Flash 最多 16 张、5.5 最多 99 张、NB3 最多 5 张）登记为不可变图片 Version，并保存 `z_index`、`name`、
 `description`、`bounding_box`。底图使用普通 `job_output` 血缘，透明层使用带 `job_id + output_index` 的
 `layer_decomposition` 血缘；媒体读取和项目包导入导出均校验该索引与 Job 输出一致。图层栈按绝对 bbox
 重建原图，显隐只修改节点呈现状态，不改写产物字节或 Job 历史。
@@ -826,14 +825,11 @@ default Key、再按登记顺序选择首个支持至少一张参考图的图片
 机位参数、preset、真实 provider/alias/model 和受控最终 prompt 一并冻结。结果始终是独立图片节点及一条
 实际输入连接。
 
-`POST /canvas/projects/{id}/runs/upscale` 是「智能超清」（即梦 AI，req_key `jimeng_i2i_seed3_tilesr_cvtob`），只接受
-`surface_node_id / expected_revision / target(4K|8K) / detail(0–100，默认 50)`。提交前依次校验，任何一项不合格都不建任务：
-源图长边小于目标长边（4096 / 8192，否则 422 `canvas_upscale_not_needed`）；宽高比在 1:3 – 3:1 之间
-（否则 422 `canvas_upscale_ratio_unsupported`）；已填即梦密钥（否则 422 `canvas_smart_upscale_unconfigured`，
-前端给「填写密钥」打开密钥弹窗）。通过后把当前图片 Version 作为唯一 Snapshot input 冻结为 n=1 的图片 Run：
-Job 记在固定名字 `alias = 即梦智能超清`、`provider = custom` 下（不对应任何供应商 KEY），`params.resolution = target`、
-`params.smart_upscale_detail = detail`，`normalized_params` 记 `preset_id = canvas.smart_upscale` v1 与 `upscale_target`；
-结果是独立图片节点（不带生成草稿）及一条实际输入连接。浏览器不能传 prompt、alias、model 或其他参数。
+`POST /canvas/projects/{id}/runs/upscale` 是「智能超清」，接受 `surface_node_id / expected_revision / target(2K|4K|8K) / detail(0–100，默认 50) / engine(jimeng|gemini|evolink，默认 jimeng) / alias(可选)`。提交前依次校验，任何一项不合格都不建任务：
+- 即梦智能超清（`engine=jimeng`，req_key `jimeng_i2i_seed3_tilesr_cvtob`）：`target` 仅支持 `4K / 8K`，源图长边小于目标长边（4096 / 8192，否则 422 `canvas_upscale_not_needed`）；宽高比在 1:3 – 3:1 之间（否则 422 `canvas_upscale_ratio_unsupported`）；已填即梦密钥（否则 422 `canvas_smart_upscale_unconfigured`，前端给「填写密钥」打开密钥弹窗）。Job 记在固定名字 `alias = 即梦智能超清`、`provider = custom` 下，`params.resolution = target`、`params.smart_upscale_detail = detail`。
+- Nano Banana 3 原生超分（`engine=gemini` 走 Google 直连 `gemini-nano-banana-3` + `params.image_task="upscale"`；`engine=evolink` 走 EvoLink `gemini-nano-banana-3-upscale`，后者不暴露到常规生图模型选择）：`target` 支持 `2K / 4K / 8K`，校验边长 `16–16384px`、总像素 `≤ 8192²`、宽高比 `1:8 – 8:1`（否则 422 `canvas_upscale_ratio_unsupported`），按目标档位像素阈值校验是否需要放大（否则 422 `canvas_upscale_not_needed`）；`8K` 另要求原图达到 2K 级（`ceil(w/32)*ceil(h/32) > 2048` 或长边 `≥ 4096px`，否则 422 `canvas_upscale_8k_requires_2k`）。Google 直连只发图片块、`generation_config.image_config.task="upscale"`、`response_format={type:"image",image_size:target,mime_type:"image/png"}`（无文本、无 `aspect_ratio`、600s 读超时）；EvoLink 只发 `{model:"gemini-nano-banana-3-upscale",image_urls,quality:target}`（无 `prompt/size/background/mask_url/model_params`）。
+
+通过后把当前图片 Version 作为唯一 Snapshot input 冻结为 n=1 的图片 Run，`normalized_params` 记 `preset_id = canvas.smart_upscale` v1、`upscale_target`、`upscale_engine` 与 `upscale_alias`（失败节点重试时按原引擎和档位重提）；结果是独立图片节点（不带生成草稿）及一条实际输入连接。浏览器不能传 prompt 或 model。
 
 即梦密钥是工具密钥、不是供应商：存在 `keys.json` 的 `jimeng: { access_key_id, secret_access_key }`，不进供应商列表与模型选择。
 `GET /api/tool-keys/jimeng` 回 `{ configured, access_key_id_hint }`（Access Key ID 首尾各 4 位，Secret 永不回传）；

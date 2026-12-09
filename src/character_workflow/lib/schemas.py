@@ -295,7 +295,8 @@ class JobParams(BaseModel):
     output_format: Literal["gif"] | None = None
     frame_count: int | None = Field(default=None, ge=2, le=64)
     frame_duration_ms: int | None = Field(default=None, ge=20, le=2000)
-    # Seedream 5.0 Pro / Flash 图层拆分：caller 回写有序图层元数据，output_index 对齐 Job.output_paths。
+    image_task: Literal["upscale"] | None = None
+    # 图层拆分由 caller 回写有序元数据，output_index 对齐 Job.output_paths。
     layer_decomposition: bool | None = None
     # Seedream 5.5 图层拆分的最多输出张数（含底图）；不填由厂商默认 30。
     layer_max_images: int | None = Field(default=None, ge=2, le=LAYER_DECOMPOSITION_MAX_OUTPUTS)
@@ -760,8 +761,9 @@ class CanvasGenerationDefaults(BaseModel):
     music: CanvasMusicGenerationDefault = Field(default_factory=CanvasMusicGenerationDefault)
 
 
-# 即梦智能超清的档位（接口只支持 4K / 8K）；细节程度 0–100 由每次请求带上。
-CanvasUpscaleTarget = Literal["4K", "8K"]
+# 各引擎在提单时校验自己支持的档位。
+CanvasUpscaleTarget = Literal["2K", "4K", "8K"]
+CanvasUpscaleEngine = Literal["jimeng", "gemini", "evolink"]
 
 
 class CanvasUiPreferences(BaseModel):
@@ -2446,6 +2448,8 @@ class CanvasUpscaleRunCreate(BaseModel):
     surface_node_id: str = Field(min_length=1, max_length=120)
     expected_revision: int = Field(ge=0)
     target: CanvasUpscaleTarget
+    engine: CanvasUpscaleEngine = "jimeng"
+    alias: str | None = Field(default=None, min_length=1, max_length=120)
     # 细节生成程度（即梦 `scale`）：越高越允许补出新细节。
     detail: int = Field(default=50, ge=0, le=100)
 

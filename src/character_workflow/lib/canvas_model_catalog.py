@@ -1,5 +1,6 @@
 """Configured generation models exposed to Canvas tools."""
 from character_workflow.lib import keys
+from character_workflow.lib.smart_upscale import NB3_UPSCALE_EVOLINK_MODEL_ID
 from character_workflow.lib.audio_caps import audio_caps
 from character_workflow.lib.generation_pricing import estimate_submission
 from character_workflow.lib.image_size_catalog import (
@@ -23,6 +24,8 @@ def _image_dimensions(key, model):
 
 
 def model_configuration(alias: str, model_id: str, kind: str):
+    if model_id == NB3_UPSCALE_EVOLINK_MODEL_ID:
+        raise CanvasToolError("MODEL_UNAVAILABLE", "请从画布智能超清发起此任务", 422)
     key = keys.find_by_alias(alias)
     if key is not None and not key.enabled:
         raise CanvasToolError("MODEL_UNAVAILABLE", "供应商已停用", 422)

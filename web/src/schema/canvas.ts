@@ -48,8 +48,11 @@ export interface CanvasGenerationModelSelection {
   model: string;
 }
 
-/** 即梦智能超清的档位 ↔ schemas.py CanvasUpscaleTarget（接口只支持 4K / 8K）。 */
-export type CanvasUpscaleTarget = '4K' | '8K';
+/** 画布超清档位 ↔ schemas.py CanvasUpscaleTarget（即梦支持 4K / 8K，Nano Banana 3 支持 2K / 4K / 8K）。 */
+export type CanvasUpscaleTarget = '2K' | '4K' | '8K';
+
+/** 画布超清引擎 ↔ schemas.py CanvasUpscaleEngine。 */
+export type CanvasUpscaleEngine = 'jimeng' | 'gemini' | 'evolink';
 
 export type CanvasGenerationMode = 'text' | 'image' | 'video' | 'audio';
 

@@ -40,6 +40,7 @@ from character_workflow.lib.callers.mj_image import MIDJOURNEY_V1
 from viewer_server import new_api_site
 from character_workflow.lib.file_lock import file_lock
 from character_workflow.lib.job_runner import image_dimensions_from_bytes
+from character_workflow.lib.smart_upscale import NB3_UPSCALE_EVOLINK_MODEL_ID
 from character_workflow.lib.local_paths import data_root_file
 from character_workflow.lib.jobs import (
     _load_job, delete_failed_job, is_resumable_studio_job, job_lock, list_jobs, read_job,
@@ -2407,7 +2408,9 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
         # EvoLink shares /models across many endpoint contracts. Only the implemented
         # base model belongs in the generator; derivative IDs are internal edit actions.
         evolink_video = evolink and _is_evolink_kling_entry(mid)
-        if evolink and mid != "mj-v8.2" and not evolink_image_spec(mid) and not evolink_video:
+        if mid == NB3_UPSCALE_EVOLINK_MODEL_ID or (
+            evolink and mid != "mj-v8.2" and not evolink_image_spec(mid) and not evolink_video
+        ):
             excluded += 1
             continue
         native = _gemini_media_modality(mid) if google_direct else None
@@ -2904,6 +2907,8 @@ def _prepare_user_job(
         except (model_routes.NoSuchRouteError, model_routes.InsufficientBalanceError) as error:
             raise HTTPException(status_code=422, detail=str(error)) from None
         model_id = model_spec.id
+    if model_id == NB3_UPSCALE_EVOLINK_MODEL_ID:
+        raise HTTPException(422, detail="请从画布智能超清发起此任务")
     alias = key_row.alias
     if key_row.provider == "web_account":
         if studio_agent_session_id or body.studio_agent_session_id:
@@ -4410,6 +4415,8 @@ def post_canvas_upscale_run(
             payload.expected_revision,
             payload.target,
             payload.detail,
+            engine=payload.engine,
+            alias=payload.alias,
         )
     except KeyError:
         raise HTTPException(404, detail="找不到这个画布项目或图片节点") from None

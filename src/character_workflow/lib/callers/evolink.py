@@ -25,6 +25,13 @@ import requests
 
 from character_workflow.lib import keys, outbound_guard
 from character_workflow.lib.image_size_catalog import evolink_image_spec
+from character_workflow.lib.smart_upscale import (
+    NB3_UPSCALE_EVOLINK_MODEL_ID, NB3_UPSCALE_TARGETS, nb3_upscale_input_error,
+)
+from .layer_stack_output import (
+    build_nb3_layer_decomposition_prompt, map_nb3_layer_resolution,
+    write_registered_layer_decomposition_outputs,
+)
 from .image_edit import hard_mask_png
 from character_workflow.lib.callers import task_submission
 from character_workflow.lib.callers.image_output import write_image
@@ -222,7 +229,7 @@ def _download(url: str, *, limit: int = _OUTPUT_LIMIT) -> bytes:
     raise EvoLinkError(f"EvoLink 图片下载失败（{reason}）") from None
 
 
-def _read_input(value: str) -> tuple[bytes, tuple[int, int], str]:
+def _read_input(value: str, *, max_edge: int = 16000) -> tuple[bytes, tuple[int, int], str]:
     if value.startswith(("http://", "https://")):
         content = _download(value, limit=_INPUT_LIMIT)
     else:
@@ -233,7 +240,7 @@ def _read_input(value: str) -> tuple[bytes, tuple[int, int], str]:
             content = path.read_bytes()
         except OSError:
             raise EvoLinkError("EvoLink 无法读取参考图，请重新选择图片") from None
-    size, mime = _image_info(content)
+    size, mime = _image_info(content, max_edge=max_edge)
     return content, size, mime
 
 
@@ -455,8 +462,29 @@ def _edit_body(prompt: str, params: dict, key) -> dict:
             "canvas": canvas, "img_pos": position, "speed": "fast"}}
 
 
-def _is_nb3(model: str) -> bool:
-    return model == "gemini-nano-banana-3"
+def _nb3_canvas_body(model: str, prompt: str, params: dict, key, state: dict) -> dict:
+    refs = list(params.get("reference_images") or [])
+    source = params.get("source_image")
+    if source and source not in refs:
+        refs.insert(0, source)
+    if len(refs) != 1:
+        raise EvoLinkError("Nano Banana 3 图层拆分与超清需要一张原图")
+    upscale = model == NB3_UPSCALE_EVOLINK_MODEL_ID
+    content, size, mime = _read_input(str(refs[0]), max_edge=16384 if upscale else 16000)
+    if upscale:
+        target = str(params.get("resolution") or "2K").upper()
+        if target not in NB3_UPSCALE_TARGETS:
+            raise EvoLinkError("Nano Banana 3 超清只支持 2K / 4K / 8K")
+        if error := nb3_upscale_input_error(*size, target):
+            raise EvoLinkError(error[1])
+        body = {"model": model, "quality": target}
+    else:
+        state["source_size"] = list(size)  # Resume downloads without opening the original again.
+        body = {"model": model, "prompt": build_nb3_layer_decomposition_prompt(prompt),
+                "quality": map_nb3_layer_resolution(params.get("resolution") or params.get("size")),
+                "size": "auto", "model_params": {"thinking_level": "high"}}
+    body["image_urls"] = [_upload(content, mime, key)]
+    return body
 
 
 def _nb3_body(model: str, prompt: str, params: dict, key) -> dict:
@@ -533,7 +561,9 @@ def render(
     channel = channel_fingerprint(key)
     if state.get("channel") and state["channel"] != channel:
         raise EvoLinkError("EvoLink 原任务的密钥或 API 地址已改变，不能跨渠道恢复")
-    nb3 = _is_nb3(model)
+    upscale = model == NB3_UPSCALE_EVOLINK_MODEL_ID
+    nb3 = model == "gemini-nano-banana-3" or upscale
+    layers = model == "gemini-nano-banana-3" and params.get("layer_decomposition")
     if model != "mj-v8.2" and not nb3:
         raise EvoLinkError("当前 EvoLink 图片模型尚未接入")
 
@@ -560,7 +590,9 @@ def render(
         _integer(n, "单次张数", 1, 1 if nb3 else 4)
         if canceled():
             raise EvoLinkError("已停止，尚未提交 EvoLink 任务")
-        if nb3:
+        if layers or upscale:
+            body = _nb3_canvas_body(model, prompt, params, key, state)
+        elif nb3:
             body = _nb3_body(model, prompt, params, key)
         else:
             _validate_options(prompt, params, editing=bool(params.get("image_edit")))
@@ -630,7 +662,8 @@ def render(
                 if status == "completed":
                     state["terminal"] = "completed"
                     try:
-                        state["results"] = _result_urls(payload, max_results=14 if nb3 else 4)
+                        max_results = 1 if upscale else (14 if nb3 else 4)
+                        state["results"] = _result_urls(payload, max_results)
                     except EvoLinkError as error:
                         pause(str(error))
                     usage = payload.get("usage") or {}
@@ -651,6 +684,7 @@ def render(
     if on_phase:
         on_phase("downloading")
     paths = []
+    raw_layers = []
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=True)
     for index, url in enumerate(state["results"], 1):
@@ -659,9 +693,20 @@ def render(
         try:
             content = _download(url, limit=_OUTPUT_LIMIT if nb3 else 50 * 1024 * 1024)
             _image_info(content, max_edge=24000 if nb3 else 16000)
-            paths.append(str(write_image(directory, f"evolink-{index}", content)))
+            if layers:
+                raw_layers.append(content)
+            else:
+                paths.append(str(write_image(directory, f"evolink-{index}", content)))
         except (EvoLinkError, OSError):
             pause(f"EvoLink 已经出图，但第 {index} 张图片下载或保存失败")
+    if layers:
+        try:
+            paths, params["layer_decomposition_result"] = write_registered_layer_decomposition_outputs(
+                raw_layers, directory,
+                tuple(state["source_size"]) if state.get("source_size") else None,
+            )
+        except OSError:
+            pause("EvoLink 已经出图，但图层保存失败")
     params["actual_n"] = len(paths)
     if not nb3:
         params["n"] = len(paths)

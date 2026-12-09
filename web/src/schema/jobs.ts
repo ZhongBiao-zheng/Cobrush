@@ -62,6 +62,8 @@ export interface JobParams {
   reference_images?: string[];
   /** Canvas 局部编辑的服务端解析 mask 路径；浏览器不直接写入。 */
   mask_image?: string;
+  /** 图像任务类型（Nano Banana 3 直连原生超分设为 `upscale`）。 */
+  image_task?: 'upscale';
   /** GPT Image 2.6 标注层（官方 edits 的 markup）的服务端解析路径；浏览器不直接写入。 */
   markup_image?: string;
   image_edit?: Record<string, unknown>;

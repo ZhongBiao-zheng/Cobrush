@@ -109,6 +109,11 @@ def _plan_rate(item: dict | None, dimensions: tuple[int, int] | None) -> float |
     return rates.pop() if len(rates) == 1 and None not in rates else None
 
 
+def gemini_image_cost_cny(model_id: str, resolution: str, image_count: int) -> float | None:
+    rate = _PRICES["GEMINI_IMAGE_USD"].get(model_id, {}).get(resolution)
+    return None if rate is None else _priced(rate * image_count * _PRICES["GENERATION_USD_TO_CNY"])
+
+
 def layer_decomposition_cost_cny(provider: str | None, model_id: str, result: dict) -> float | None:
     """图层拆分完成后按厂商回传结算：每层按其输出尺寸计一张生成图，另加输入图费用。
 
@@ -290,8 +295,7 @@ def estimate_cost_cny(
         return None
     if host == "generativelanguage.googleapis.com":
         if kind == "image" and proto == "gemini-interactions":
-            rate = p["GEMINI_IMAGE_USD"].get(model_id, {}).get(resolution or "1K")
-            return None if rate is None else _priced(rate * count * p["GENERATION_USD_TO_CNY"])
+            return None if layer_decomposition else gemini_image_cost_cny(model_id, resolution or "1K", count)
         if kind == "video" and proto == "gemini-omni" and model_id == "gemini-omni-1.2-flash":
             rate = p["GEMINI_OMNI_1_2_USD_PER_SECOND"].get((resolution or "720p").lower())
             seconds = 10 if duration is None else duration

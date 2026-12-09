@@ -34,6 +34,7 @@ import type {
   CanvasReproduceResponse,
   CanvasRun,
   CanvasUpload,
+  CanvasUpscaleEngine,
   CanvasUpscaleTarget,
 } from '@/schema/canvas';
 
@@ -697,8 +698,12 @@ export interface CanvasUpscaleRunPayload {
   surface_node_id: string;
   expected_revision: number;
   target: CanvasUpscaleTarget;
-  /** 细节程度 0–100。 */
+  /** 细节程度 0–100（仅即梦智能超清生效）。 */
   detail: number;
+  /** 超清引擎；缺省为即梦智能超清。 */
+  engine?: CanvasUpscaleEngine;
+  /** 使用 Nano Banana 3 超清时指定的供应商别名。 */
+  alias?: string;
 }
 
 export function submitCanvasUpscaleRun(

@@ -84,7 +84,7 @@ import {
 import { CanvasImageToolbarPreferencesDialog } from '@/components/canvas/CanvasImageToolbarPreferencesDialog';
 import {
   LAYER_MAX_IMAGES_DEFAULT, LAYER_MAX_IMAGES_OPTIONS, layerDecompositionMaxOutputs,
-  layerDecompositionModelChoices, supportsLayerMaxImages,
+  layerDecompositionModelChoices, layerDecompositionResolutions, supportsLayerMaxImages,
 } from '@/components/canvas/canvasLayerDecomposition';
 import {
   CanvasAudioSettings,
@@ -121,7 +121,12 @@ import { localComfyUrl, useComfyStatus } from '@/lib/useComfyStatus';
 import { audioUnitPriceLabel, formatGenerationCost } from '@/lib/generationCost';
 import { CANVAS_SAVE_ASSET_TEXT, CANVAS_SHARE_TEXT, IMAGE_TOOLBAR_INLINE_LIMIT, orderedCanvasImageTools } from '@/components/canvas/canvasImageToolbar';
 import { CanvasSmartUpscalePopover } from '@/components/canvas/CanvasSmartUpscalePopover';
-import { SMART_UPSCALE_TARGETS, smartUpscaleAspectSupported } from '@/lib/smartUpscale';
+import {
+  upscaleAspectSupportedForEngine,
+  upscaleEngineOptions,
+  upscaleTargetsForEngine,
+  upscaleTargetStatus,
+} from '@/lib/smartUpscale';
 import { useJimengKeyStatus } from '@/lib/jimengKey';
 import { isUploadedImageMaterialNode } from '@/components/canvas/canvasNodePanelInteraction';
 import { providerForAlias, routeChannel, selectionImageCaps, storedAlias } from '@/lib/modelRoutes';
@@ -158,6 +163,7 @@ import type {
   CanvasPoint,
   CanvasSize,
   CanvasUiPreferences,
+  CanvasUpscaleEngine,
   CanvasUpscaleTarget,
   CanvasVideoFrameSlot,
 } from '@/schema/canvas';
@@ -335,7 +341,12 @@ export interface CanvasNodeContextValue {
   openImageEdit?: (nodeId: string) => void;
   submitImageEdit?: (nodeId: string) => Promise<boolean>;
   openAngle: (node: CanvasContentNode) => void;
-  upscaleImage: (node: CanvasContentNode, target: CanvasUpscaleTarget, detail: number) => void;
+  upscaleImage: (
+    node: CanvasContentNode,
+    target: CanvasUpscaleTarget,
+    detail: number,
+    options?: { engine: CanvasUpscaleEngine; alias?: string },
+  ) => void;
   /** 打开即梦密钥弹窗（智能超清还没配密钥时用）。 */
   configureSmartUpscale?: () => void;
   createCompareNode?: (node: CanvasContentNode, source: CanvasCompareSource) => void;
@@ -2202,8 +2213,13 @@ function ImageNodeToolbar({
   const resizeUnlocked = node.data.display.free_resize;
   const imageContent = content?.kind === 'image' ? content : undefined;
   const currentVersionId = imageContent?.version_id;
-  const sourceLongEdge = Math.max(imageContent?.width ?? 0, imageContent?.height ?? 0);
+  const sourceWidth = imageContent?.width ?? 0;
+  const sourceHeight = imageContent?.height ?? 0;
   const jimengKey = useJimengKeyStatus();
+  const upscaleEngines = useMemo(
+    () => upscaleEngineOptions(context.keys, jimengKey?.configured !== false),
+    [context.keys, jimengKey?.configured],
+  );
   // 本机不支持抠图时不列抠图，后面的工具顺延（默认顺延出裁剪）；共享画布只读或隐藏宿主专属项时同步过滤。
   const readOnlyAllowed: ReadonlySet<CanvasImageQuickToolId> = new Set(['info', 'download', 'copyPrompt']);
   const definitions = orderedCanvasImageTools(context.canvasUiPreferences.image_toolbar.tool_ids)
@@ -2259,14 +2275,21 @@ function ImageNodeToolbar({
       run: () => openToolPopover(toolPopoverRef.current === 'split' ? null : 'split'),
     };
     if (definition.id === 'upscale') {
-      const reachable = SMART_UPSCALE_TARGETS.some(target => target.longEdge > sourceLongEdge);
-      const ratioOk = !imageContent?.width || !imageContent.height
-        || smartUpscaleAspectSupported(imageContent.width, imageContent.height);
+      const hasNb3Engine = upscaleEngines.some(item => item.engine !== 'jimeng');
+      const hasDims = sourceWidth > 0 && sourceHeight > 0;
+      const candidateEngines = upscaleEngines.length > 0
+        ? upscaleEngines
+        : [{ id: 'jimeng', engine: 'jimeng' as const, label: '即梦智能超清' }];
+      const ratioOk = !hasDims
+        || candidateEngines.some(item => upscaleAspectSupportedForEngine(item.engine, sourceWidth, sourceHeight));
+      const reachable = !hasDims
+        || candidateEngines.some(item => upscaleTargetsForEngine(item.engine)
+          .some(target => upscaleTargetStatus(item.engine, target, sourceWidth, sourceHeight).allowed));
       action = {
         ...common,
         label: !currentVersionId ? `智能超清 ${node.title}`
-          : !reachable ? `${node.title} 已达 8K`
-            : !ratioOk ? `${node.title} 比例需在 1:3 – 3:1 之间`
+          : !ratioOk ? `${node.title} 比例需在 ${hasNb3Engine ? '1:8 – 8:1' : '1:3 – 3:1'} 之间`
+            : !reachable ? `${node.title} 已达 8K`
               : `智能超清 ${node.title}`,
         icon: <Icon />,
         disabled: !currentVersionId || submitting || replacing || !reachable || !ratioOk,
@@ -2454,10 +2477,17 @@ function ImageNodeToolbar({
         onReturnFocus={returnPopoverFocus}
         onSubmit={operation => { openToolPopover(null); context.splitImage(node, operation); }}
         onCustom={() => { openToolPopover(null); context.openMediaOperation(node, 'split'); }} /> : null}
-      {toolPopover === 'upscale' && <CanvasSmartUpscalePopover sourceLongEdge={sourceLongEdge}
-        configured={jimengKey?.configured !== false}
+      {toolPopover === 'upscale' && <CanvasSmartUpscalePopover
+        sourceWidth={sourceWidth}
+        sourceHeight={sourceHeight}
+        engines={upscaleEngines}
+        configured={upscaleEngines.length > 0}
         onReturnFocus={returnPopoverFocus}
-        onSubmit={(target, detail) => { openToolPopover(null); context.upscaleImage(node, target, detail); }}
+        onSubmit={(target, detail, options) => {
+          openToolPopover(null);
+          if (options) context.upscaleImage(node, target, detail, options);
+          else context.upscaleImage(node, target, detail);
+        }}
         onConfigure={() => { openToolPopover(null); context.configureSmartUpscale?.(); }} />}
       <CanvasImageToolbarPreferencesDialog
         open={settingsOpen}
@@ -4058,7 +4088,12 @@ export function CanvasLayerStackSurface({
                   menuDirection="down"
                   onSelect={choice => {
                     context.recordHistory();
-                    updateDraft({ alias: choice.key.alias, model: choice.model.id });
+                    const nextResolutions = layerDecompositionResolutions(choice.model.id);
+                    updateDraft({
+                      alias: choice.key.alias,
+                      model: choice.model.id,
+                      ...(nextResolutions.includes(node.data.resolution) ? {} : { resolution: '2K' }),
+                    });
                   }}
                 />
               </span>
@@ -4088,17 +4123,23 @@ export function CanvasLayerStackSurface({
             </div>
             <div className="space-y-1.5 text-xs text-muted-foreground">
               <span>分辨率</span>
-              <Segmented aria-label="选择拆分分辨率" className="grid grid-cols-4 rounded-lg bg-popover p-0.5">
-                {(['auto', '1K', '1.5K', '2K'] as const).map(resolution => (
-                  <SegmentedItem key={resolution} value={String(resolution)} selected={node.data.resolution === resolution} disabled={busy} onSelect={() => {
-                      if (node.data.resolution === resolution) return;
-                      context.recordHistory();
-                      updateDraft({ resolution });
-                    }} className="nodrag h-8 rounded-md px-1 text-center text-sm text-foreground transition-colors hover:bg-secondary/60 disabled:opacity-50">
-                    {resolution === 'auto' ? '智能' : resolution}
-                  </SegmentedItem>
-                ))}
-              </Segmented>
+              {(() => {
+                const resolutions = layerDecompositionResolutions(node.data.model);
+                const selectedResolution = resolutions.includes(node.data.resolution) ? node.data.resolution : '2K';
+                return (
+                  <Segmented aria-label="选择拆分分辨率" className={cn('grid rounded-lg bg-popover p-0.5', resolutions.length === 3 ? 'grid-cols-3' : 'grid-cols-4')}>
+                    {resolutions.map(resolution => (
+                      <SegmentedItem key={resolution} value={String(resolution)} selected={selectedResolution === resolution} disabled={busy} onSelect={() => {
+                          if (node.data.resolution === resolution) return;
+                          context.recordHistory();
+                          updateDraft({ resolution });
+                        }} className="nodrag h-8 rounded-md px-1 text-center text-sm text-foreground transition-colors hover:bg-secondary/60 disabled:opacity-50">
+                        {resolution === 'auto' ? '智能' : resolution}
+                      </SegmentedItem>
+                    ))}
+                  </Segmented>
+                );
+              })()}
             </div>
             {supportsLayerMaxImages(node.data.model) && (
               <LayerMaxImagesPicker

@@ -496,3 +496,112 @@ def test_canvas_keeps_background_only_for_supported_models():
         "background": "transparent", "thinking_level": "high",
     }
     assert _image_control_params(openrouter, model("google/gemini-nano-banana-3"), params) == {}
+
+
+@pytest.mark.parametrize("provider,host,protocol,allowed", [
+    ("custom", "generativelanguage.googleapis.com", None, True),
+    ("custom", "relay.example", "gemini-interactions", True),
+    ("custom", "relay.example", None, False),
+    ("evolink", "api.evolink.ai", None, True),
+    ("evolink", "api.evolink.ai", "evolink", True),
+    ("evolink", "api.evolink.ai", "ark", False),
+    ("openrouter", "generativelanguage.googleapis.com", "gemini-interactions", False),
+])
+def test_nb3_layer_model_channels(provider, host, protocol, allowed):
+    from character_workflow.lib.callers.openai_image import supports_layer_decomposition, supports_layer_max_images
+
+    model = "gemini-nano-banana-3"
+    key = KeySpec(alias="test", provider=provider, base_url=f"https://{host}", created_at="today",
+                  models=[ModelSpec(id=model, name=model, modality="image", protocol=protocol)])
+    assert supports_layer_decomposition(key, model) is allowed
+    assert not supports_layer_max_images(model)
+
+
+@pytest.mark.parametrize("provider,host", [("custom", "generativelanguage.googleapis.com"),
+                                          ("evolink", "api.evolink.ai")])
+def test_nb3_layer_canvas_run_registers_returned_layers(monkeypatch, provider, host):
+    from character_workflow.lib.canvas_runs import run_canvas_job
+    from character_workflow.lib.callers import gemini_interactions
+    from tests.test_evolink import wire, Response, success
+
+    model = "gemini-nano-banana-3"
+    write_keys_db(KeysDB(keys=[KeySpec(
+        alias="test", provider=provider, base_url=f"https://{host}", access_key="test", created_at="today",
+        models=[ModelSpec(id=model, name=model, modality="image")],
+    )]))
+    if provider == "custom":
+        monkeypatch.setattr(gemini_interactions, "_results", lambda *a, **kw: iter([PNG, PNG]))
+    else:
+        wire(monkeypatch, polls=[Response(success(2))], downloads=[Response(content=PNG)] * 2)
+    project, current, _ = _project_with_decomposition_node(alias="test", model=model, resolution="1.5K")
+    job, _ = submit_layer_decomposition_run(project.project_id, "layer-stack", current.revision, "test", model)
+    assert job.params.layer_decomposition and job.params.layer_max_images is None
+    result = run_canvas_job(job.job_id)
+    assert result.status == JobStatus.DONE, result.error
+    assert result.params.layer_decomposition_result.usage.generated_images == 2
+    document = read_canvas_document(project.project_id)
+    stack = next(node.data for node in document.nodes if node.id == "layer-stack")
+    assert stack.active_run_id is None and stack.base_version_id in document.content_versions
+    assert len(stack.layers) == 1 and stack.layers[0].version_id in document.content_versions
+
+
+def _layer_png(image):
+    stream = BytesIO()
+    image.save(stream, "PNG")
+    return stream.getvalue()
+
+
+def test_nb3_layer_registration_rescales_and_crops_nonempty_layers(tmp_path):
+    from PIL import Image
+    from character_workflow.lib.callers.layer_stack_output import write_registered_layer_decomposition_outputs
+
+    base = _layer_png(Image.new("RGB", (32, 16), "blue"))
+    empty = Image.new("RGBA", (64, 32))
+    front = empty.copy()
+    front.paste((255, 0, 0, 255), (16, 8, 32, 24))
+    front.putpixel((0, 0), (0, 0, 0, 2))
+    paths, result = write_registered_layer_decomposition_outputs(
+        [base, _layer_png(empty), _layer_png(front)], tmp_path, (64, 32))
+    assert paths == [str(tmp_path / "v1.png"), str(tmp_path / "v2.png")]
+    assert Image.open(paths[0]).size == (64, 32)
+    assert Image.open(paths[1]).size == (16, 16)
+    background, foreground = result["outputs"]
+    assert background["bounding_box"] is None and background["z_index"] == 0
+    assert foreground["z_index"] == foreground["output_index"] == 1
+    assert foreground["bounding_box"] == {"absolute": [16, 8, 32, 24], "normalized": [250, 250, 500, 750]}
+    assert result["usage"]["generated_images"] == 3
+
+
+def test_nb3_layer_registration_preserves_faint_single_pixel_at_edge(tmp_path):
+    from PIL import Image
+    from character_workflow.lib.callers.layer_stack_output import write_registered_layer_decomposition_outputs
+
+    front = Image.new("RGBA", (3000, 32))
+    front.putpixel((2999, 31), (255, 0, 0, 1))
+    _, result = write_registered_layer_decomposition_outputs(
+        [_layer_png(Image.new("RGB", front.size)), _layer_png(front)], tmp_path)
+    assert result["outputs"][1]["bounding_box"]["normalized"] == [999, 969, 1000, 1000]
+
+
+@pytest.mark.parametrize("count,message", [(1, "模型只返回了单张图片"), (2, "拆分结果中没有有效前景图层")])
+def test_nb3_layer_registration_rejects_missing_foreground(tmp_path, count, message):
+    from PIL import Image
+    from character_workflow.lib.callers.layer_stack_output import write_registered_layer_decomposition_outputs
+
+    with pytest.raises(ValueError, match=message):
+        write_registered_layer_decomposition_outputs([_layer_png(Image.new("RGBA", (4, 4)))] * count, tmp_path)
+
+
+def test_nb3_resizes_registered_foreground_before_computing_its_bounds(tmp_path):
+    from PIL import Image
+    from character_workflow.lib.callers.layer_stack_output import write_registered_layer_decomposition_outputs
+
+    base = Image.new("RGBA", (40, 40), (10, 20, 30, 255))
+    front = Image.new("RGBA", (8, 8))
+    front.paste((10, 20, 30, 255), (2, 3, 4, 5))
+    paths, result = write_registered_layer_decomposition_outputs([_layer_png(base), _layer_png(front)], tmp_path)
+    resized = front.resize(base.size, Image.Resampling.LANCZOS)
+    bounds = resized.getchannel("A").point(lambda a: 255 if a > 2 else 0).getbbox()
+    assert result["outputs"][1]["bounding_box"]["absolute"] == list(bounds)
+    with Image.open(paths[1]) as output:
+        assert output.tobytes() == resized.crop(bounds).tobytes()

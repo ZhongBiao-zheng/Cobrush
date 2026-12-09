@@ -494,11 +494,13 @@ def supports_layer_max_images(model: str) -> bool:
 
 
 def supports_layer_decomposition(key, model: str) -> bool:
-    """图层拆分唯一判据：Seedream 5.0 Pro / Flash / 5.5 且实际走 Ark 协议（火山直连或已解析为 ark 的网关）。
+    """图层拆分支持 Ark Seedream 和 Google 直连 / EvoLink Nano Banana 3。
 
     canvas_runs 的模型筛选与 render 的出站门禁都调这里，不各写一份。前端
     web/src/components/canvas/canvasLayerDecomposition.ts 是同一真值表的 TS 版。
     """
+    if key.provider == "openrouter":
+        return False
     if key.provider == "atelier":
         from types import SimpleNamespace
         spec = next((item for item in key.models if item.id == model), None)
@@ -507,6 +509,11 @@ def supports_layer_decomposition(key, model: str) -> bool:
                             models=[SimpleNamespace(id=m.model_id, protocol=m.protocol)]), m.model_id,
         ) for m in spec.via)
     normalized = normalized_model_id(model)
+    if normalized == "gemini-nano-banana-3":
+        if key.provider == "evolink":
+            spec = next((m for m in key.models if m.id == model), None)
+            return spec is None or spec.protocol in {None, "evolink"}
+        return _google_image_channel(_effective_image_protocol(key, model), key.base_url)
     if not any(family in normalized for family in LAYER_DECOMPOSITION_FAMILIES):
         return False
     return key.provider == "seedream" or _effective_image_protocol(key, model) == "ark"

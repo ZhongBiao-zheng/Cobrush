@@ -6,6 +6,10 @@ import io
 from pathlib import Path
 
 from character_workflow.lib import keys, net_env
+from .layer_stack_output import (
+    build_nb3_layer_decomposition_prompt, map_nb3_layer_resolution,
+    write_registered_layer_decomposition_outputs,
+)
 from .image_registry import PartialImageBatch
 from .image_output import write_image
 from .image_edit import hard_mask_png
@@ -17,7 +21,7 @@ from .task_submission import SubmissionUnconfirmed, submit_task
 
 
 def _input(prompt, paths):
-    blocks = [{"type": "text", "text": prompt}]
+    blocks = [] if prompt is None else [{"type": "text", "text": prompt}]
     for path in paths:
         prefix, data = _image_data_url(str(path)).split(",", 1)
         blocks.append({"type": "image", "mime_type": prefix[5:].split(";")[0], "data": data})
@@ -78,20 +82,80 @@ def _results(alias, model, blocks, fmt, attempt, on_submission, timeout, **optio
         raise receipt.unconfirmed("Google 已响应，缺少预期的生成产物。")
 
 
+def _render_nb3_canvas_task(prompt, model, alias, refs, directory, params, record, timeout):
+    from PIL import Image
+    from character_workflow.lib.generation_pricing import gemini_image_cost_cny
+    from character_workflow.lib.image_size_catalog import gemini_image_options
+    from character_workflow.lib.smart_upscale import NB3_UPSCALE_TARGETS, nb3_upscale_input_error
+    from character_workflow.lib.video_caps import nearest_ratio
+
+    model_id = normalized_model_id(model)
+    if model_id != "gemini-nano-banana-3" or len(refs) != 1:
+        raise ValueError("图层拆分与原生超清需要 Nano Banana 3 模型和一张原图")
+    if str(refs[0]).startswith(("http://", "https://", "data:")):
+        raise ValueError("请选择本地原图")
+    with Image.open(refs[0]) as source:
+        source_size = source.size
+    fmt = {"type": "image", "mime_type": "image/png"}
+    upscale = params.get("image_task") == "upscale"
+    if upscale:
+        resolution = params.get("resolution")
+        if resolution not in NB3_UPSCALE_TARGETS:
+            raise ValueError("Nano Banana 3 超清只支持 2K / 4K / 8K")
+        if error := nb3_upscale_input_error(*source_size, resolution):
+            raise ValueError(error[1])
+        blocks = _input(None, refs)
+        config = {"image_config": {"task": "upscale"}}
+    else:
+        resolution = map_nb3_layer_resolution(params.get("resolution") or params.get("size"))
+        fmt["aspect_ratio"] = nearest_ratio(*source_size, tuple(gemini_image_options(model_id)["ratios"]))
+        blocks = _input(build_nb3_layer_decomposition_prompt(prompt), refs)
+        config = {"thinking_level": "high"}
+    fmt["image_size"] = resolution
+    if timeout == net_env.DEFAULT_TIMEOUT:
+        timeout = (net_env.DEFAULT_TIMEOUT[0], 600.0)
+    results = _results(alias, model, blocks, fmt, 1, record, timeout, generation_config=config)
+    if upscale:
+        paths = [str(write_image(directory, "v1", next(results)))]
+    else:
+        raw_images = list(results)
+        paths, result = write_registered_layer_decomposition_outputs(raw_images, directory, source_size)
+        params["layer_decomposition_result"] = result
+        params["actual_cost_cny"] = gemini_image_cost_cny(model_id, resolution, len(raw_images))
+    params["actual_n"] = len(paths)
+    return paths
+
+
 def render(*, prompt, model, alias, output_dir, params=None, n=1, size=None,
            on_params_changed=None, should_cancel=None, timeout=net_env.DEFAULT_TIMEOUT, **kwargs):
     from character_workflow.lib.image_size_catalog import gemini_image_options, gemini_reference_limit
 
     params = params if params is not None else {}
+    refs = list(params.get("reference_images") or kwargs.get("reference_images") or [])
+    source = params.get("source_image") or kwargs.get("source_image")
+    if source:
+        refs = list(dict.fromkeys([source, *refs]))
+    directory = Path(output_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+
+    def record(attempt):
+        history = params.get("video_submission_attempts") or []
+        params["video_submission_attempts"] = [r for r in history if r["attempt"] != attempt["attempt"]] + [attempt]
+        if on_params_changed:
+            on_params_changed()
+
+    if params.get("image_task") == "upscale" or params.get("layer_decomposition"):
+        if should_cancel and should_cancel():
+            raise ValueError("生成已按请求停止")
+        paths = _render_nb3_canvas_task(prompt, model, alias, refs, directory, params, record, timeout)
+        if on_params_changed:
+            on_params_changed()
+        return paths
     options = gemini_image_options(model)
     ratio = params.get("ratio") or size or "1:1"
     resolution = params.get("resolution") or "1K"
     if not options or ratio not in options["ratios"] or resolution not in options["resolutions"]:
         raise ValueError("当前 Gemini 模型不支持所选比例或分辨率")
-    refs = list(params.get("reference_images") or kwargs.get("reference_images") or [])
-    source = params.get("source_image") or kwargs.get("source_image")
-    if source:
-        refs = list(dict.fromkeys([source, *refs]))
     limit = gemini_reference_limit(model)
     if limit is not None and len(refs) > limit:
         raise ValueError(f"当前 Gemini 模型最多使用 {limit} 张参考图")
@@ -116,16 +180,7 @@ def render(*, prompt, model, alias, output_dir, params=None, n=1, size=None,
         request_options["generation_config"] = {"thinking_level": level}
     if timeout == net_env.DEFAULT_TIMEOUT and (resolution in {"4K", "8K"} or level == "high"):
         timeout = (net_env.DEFAULT_TIMEOUT[0], 600.0)
-    directory = Path(output_dir)
-    directory.mkdir(parents=True, exist_ok=True)
     paths = []
-
-    def record(attempt):
-        history = params.get("video_submission_attempts") or []
-        params["video_submission_attempts"] = [r for r in history if r["attempt"] != attempt["attempt"]] + [attempt]
-        if on_params_changed:
-            on_params_changed()
-
     for i in range(1, n + 1):
         try:
             if should_cancel and should_cancel():

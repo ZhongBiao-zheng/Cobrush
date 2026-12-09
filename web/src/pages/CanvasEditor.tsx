@@ -263,6 +263,7 @@ import type {
   CanvasSize,
   CanvasTextVersion,
   CanvasUiPreferences,
+  CanvasUpscaleEngine,
   CanvasUpscaleTarget,
   CanvasVideoFrameSlot,
 } from '@/schema/canvas';
@@ -5784,6 +5785,7 @@ function CanvasEditorInner({
     node: CanvasContentNode,
     target: CanvasUpscaleTarget,
     detail: number,
+    options: { engine?: CanvasUpscaleEngine; alias?: string } | undefined,
     stillWanted: () => boolean,
   ): Promise<boolean> => {
     if (runSubmissionInFlight.current) return false;
@@ -5802,6 +5804,8 @@ function CanvasEditorInner({
         expected_revision: serverRevision.current,
         target,
         detail,
+        ...(options?.engine ? { engine: options.engine } : {}),
+        ...(options?.alias ? { alias: options.alias } : {}),
       });
       mergeSubmittedRunDocument(run.document, run.job, dirtyAtSubmission);
       applyLocalJob(run.job);
@@ -5813,7 +5817,7 @@ function CanvasEditorInner({
       const message = (submitError as Error).message;
       setError(message);
       const code = submitError instanceof ApiError ? submitError.code : null;
-      setErrorAction(code === 'canvas_smart_upscale_unconfigured'
+      setErrorAction(code === 'canvas_smart_upscale_unconfigured' && (!options?.engine || options.engine === 'jimeng')
         ? { message, label: '填写密钥', run: () => { setError(null); configureSmartUpscale(); } }
         : null);
       return false;
@@ -5835,11 +5839,16 @@ function CanvasEditorInner({
     persistNow,
     projectId,
   ]);
-  const upscaleImage = useCallback((node: CanvasContentNode, target: CanvasUpscaleTarget, detail: number): Promise<boolean> => queueSubmission(
+  const upscaleImage = useCallback((
+    node: CanvasContentNode,
+    target: CanvasUpscaleTarget,
+    detail: number,
+    options?: { engine?: CanvasUpscaleEngine; alias?: string },
+  ): Promise<boolean> => queueSubmission(
     node.id,
-    stillWanted => upscaleImageNow(node, target, detail, stillWanted),
+    stillWanted => upscaleImageNow(node, target, detail, options, stillWanted),
     false,
-    `upscale:${node.id}:${target}`,
+    `upscale:${node.id}:${options?.engine ?? 'jimeng'}:${target}`,
   ), [queueSubmission, upscaleImageNow]);
 
   const executeMediaOperation = useCallback(async (
@@ -6522,8 +6531,11 @@ function CanvasEditorInner({
     const smartUpscaleRetry = action.kind === 'retry' ? smartUpscaleRetryChoice(job) : null;
     const failedCandidate = job.canvas_run?.candidates[0];
     if (smartUpscaleRetry && surface.type === 'image') {
-      // 智能超清的结果节点没有生成草稿：按原档位与细节重提，提交成功后收起这一张失败结果。
-      void upscaleImage(surface, smartUpscaleRetry.target, smartUpscaleRetry.detail).then(submitted => {
+      // 智能超清的结果节点没有生成草稿：按原引擎、档位与细节重提，提交成功后收起这一张失败结果。
+      const retryOptions = smartUpscaleRetry.engine && smartUpscaleRetry.engine !== 'jimeng'
+        ? { engine: smartUpscaleRetry.engine, alias: smartUpscaleRetry.alias }
+        : undefined;
+      void upscaleImage(surface, smartUpscaleRetry.target, smartUpscaleRetry.detail, retryOptions).then(submitted => {
         if (submitted && failedCandidate) void dismissCandidate(job.canvas_run!.run_id, failedCandidate.candidate_id);
       });
       return;

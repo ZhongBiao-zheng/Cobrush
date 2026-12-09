@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import math
+
 SMART_UPSCALE_MODEL_ID = "jimeng_i2i_seed3_tilesr_cvtob"
 # 火山视觉 OpenAPI，AK/SK 签名（Region cn-north-1、Service cv）。密钥存在 keys.json 的 `jimeng`，不是供应商。
 SMART_UPSCALE_HOST = "visual.volcengineapi.com"
@@ -29,3 +31,31 @@ def is_smart_upscale_model(model_id: str | None) -> bool:
 
 def aspect_supported(width: int, height: int) -> bool:
     return min(width, height) > 0 and max(width, height) <= SMART_UPSCALE_MAX_ASPECT * min(width, height)
+
+
+NB3_UPSCALE_EVOLINK_MODEL_ID = "gemini-nano-banana-3-upscale"
+NB3_UPSCALE_TARGETS = ("2K", "4K", "8K")
+NB3_UPSCALE_MIN_TARGET_PIXELS = {"2K": 3_900_000, "4K": 15_500_000, "8K": 62_000_000}
+NB3_UPSCALE_SIZE_ERROR = "Nano Banana 3 超清要求原图单边 16–16384px、总像素 ≤ 8192²、宽高比 1:8–8:1。"
+NB3_UPSCALE_8K_ERROR = "Nano Banana 3 超清到 8K 需要 2K 以上原图，请先超清到 2K 或 4K。"
+
+
+def nb3_upscale_dimensions_supported(width: int, height: int) -> bool:
+    return (min(width, height) >= 16 and max(width, height) <= 16384
+            and width * height <= 8192 ** 2 and max(width, height) <= 8 * min(width, height))
+
+
+def nb3_upscale_8k_input_supported(width: int, height: int) -> bool:
+    return math.ceil(width / 32) * math.ceil(height / 32) > 2048 or max(width, height) >= 4096
+
+
+def nb3_upscale_needed(width: int, height: int, target: str) -> bool:
+    return width * height < NB3_UPSCALE_MIN_TARGET_PIXELS[target]
+
+
+def nb3_upscale_input_error(width: int, height: int, target: str) -> tuple[str, str] | None:
+    if not nb3_upscale_dimensions_supported(width, height):
+        return "canvas_upscale_ratio_unsupported", NB3_UPSCALE_SIZE_ERROR
+    if target == "8K" and not nb3_upscale_8k_input_supported(width, height):
+        return "canvas_upscale_8k_requires_2k", NB3_UPSCALE_8K_ERROR
+    return None

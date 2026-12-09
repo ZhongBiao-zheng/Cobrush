@@ -11,7 +11,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
+from character_workflow.lib.smart_upscale import NB3_UPSCALE_EVOLINK_MODEL_ID
 from character_workflow.lib import data_root
 from character_workflow.lib.collab_borrow import (
     BorrowedGeneration, candidate_costs, is_borrowed, mark_borrowed_result, staged_canvas_name,
@@ -506,7 +508,7 @@ def _resolve_layer_decomposition_model(alias: str, model_id: str) -> tuple[KeySp
         return key, model
     raise CanvasRunCommandError(
         "canvas_layer_decomposition_model_invalid",
-        "所选模型不可用于图层拆分，请重新选择 Ark 协议下的 Seedream 5.5、5.0 Pro 或 Flash。",
+        "请重新选择 Ark 协议的 Seedream 5.5、5.0 Pro、Flash，或 Nano Banana 3（Google 直连 / EvoLink）。",
     )
 
 
@@ -515,6 +517,8 @@ def _supports_canvas_image_generation(key: KeySpec, model: ModelSpec) -> bool:
 
     key, model = size_channel(key, model)
 
+    if model.id == NB3_UPSCALE_EVOLINK_MODEL_ID:
+        return False
     if model_modality(model, key) != "image" or key.provider == "nano_banana":
         return False
     if key.provider in {"jimeng_cli", "pippit_cli", "web_account"}:
@@ -706,6 +710,8 @@ def _resolve_key_and_model(
         model = next((item for item in key.active_models if item.id == draft.model), None)
         if model is None:
             raise ValueError("所选模型不属于当前密钥")
+    if model.id == NB3_UPSCALE_EVOLINK_MODEL_ID:
+        raise ValueError("请从画布智能超清发起此任务")
     kind = JobKind(model_modality(model, key))
     if kind.value != draft.mode:
         raise ValueError("所选模型与节点生成类型不匹配")
@@ -2096,7 +2102,7 @@ def submit_layer_decomposition_run(
     model_id: str,
     *, borrow: BorrowedGeneration | None = None,
 ) -> tuple[Job, CanvasDocument]:
-    """Freeze one configured layer-stack node into a Seedream decomposition Run."""
+    """Freeze one configured layer-stack node into a decomposition Run."""
     with file_lock(canvas_project_lock_path(project_id)):
         recover_canvas_transactions_unlocked(project_id)
         current = _read_document_unlocked(project_id)
@@ -2687,19 +2693,42 @@ def _resolve_smart_upscale_key() -> tuple[KeySpec, ModelSpec]:
     return key, model
 
 
+def _resolve_nb3_upscale_key(engine: str, alias: str | None) -> tuple[KeySpec, ModelSpec]:
+    for key in read_keys_db().keys:
+        if not key.enabled or (alias is not None and key.alias != alias):
+            continue
+        if engine == "evolink" and key.provider == "evolink":
+            return key, ModelSpec(name="Nano Banana 3 超清", id=NB3_UPSCALE_EVOLINK_MODEL_ID,
+                                  modality="image", protocol="evolink", input_modalities=["image"])
+        if engine == "gemini" and key.provider not in {"openrouter", "evolink", "atelier"}:
+            is_google = urlsplit(key.base_url or "").hostname == "generativelanguage.googleapis.com"
+            for model in key.active_models:
+                if model.id == "gemini-nano-banana-3" and (is_google or model.protocol == "gemini-interactions"):
+                    return key, model
+    message = "未配置 EvoLink 密钥。" if engine == "evolink" else "未配置 Google Gemini 直连的 Nano Banana 3 密钥。"
+    raise CanvasRunCommandError("canvas_smart_upscale_unconfigured", message)
+
+
 def _plan_smart_upscale_unlocked(
     project_id: str,
     current: CanvasDocument,
     surface_node_id: str,
     target: str,
     detail: int,
+    engine: str,
+    alias: str | None,
 ) -> tuple[CanvasImageNode, list[CanvasSnapshotInput], KeySpec, ModelSpec, JobParams]:
     """智能超清的源图、KEY 与参数（提交前全部校验完，任何一项不合格都不建任务、不计费）。"""
-    from character_workflow.lib.smart_upscale import SMART_UPSCALE_LONG_EDGES, aspect_supported
+    from character_workflow.lib.smart_upscale import (
+        NB3_UPSCALE_TARGETS, SMART_UPSCALE_LONG_EDGES, SMART_UPSCALE_TARGETS, aspect_supported,
+        nb3_upscale_input_error, nb3_upscale_needed,
+    )
 
-    long_edge = SMART_UPSCALE_LONG_EDGES.get(target)
-    if long_edge is None:
-        raise CanvasRunCommandError("canvas_upscale_target_invalid", "智能超清只支持 4K / 8K。")
+    if engine not in {"jimeng", "gemini", "evolink"}:
+        raise CanvasRunCommandError("canvas_upscale_engine_invalid", "未知的智能超清引擎。")
+    targets = SMART_UPSCALE_TARGETS if engine == "jimeng" else NB3_UPSCALE_TARGETS
+    if target not in targets:
+        raise CanvasRunCommandError("canvas_upscale_target_invalid", f"智能超清只支持 {' / '.join(targets)}。")
     surface = next((node for node in current.nodes if node.id == surface_node_id), None)
     if not isinstance(surface, CanvasImageNode) or not surface.data.current_version_id:
         raise CanvasRunCommandError(
@@ -2726,19 +2755,28 @@ def _plan_smart_upscale_unlocked(
 
         with Image.open(paths["image"][0]) as image:
             width, height = image.size
-    if max(width, height) >= long_edge:
-        raise CanvasRunCommandError(
-            "canvas_upscale_not_needed",
-            f"原图长边已达到 {max(width, height)}px，不需要超清到 {target}。",
-        )
-    if not aspect_supported(width, height):
-        raise CanvasRunCommandError(
-            "canvas_upscale_ratio_unsupported",
-            "原图宽高比超出 1:3 – 3:1，智能超清不支持。",
-        )
-    key, model = _resolve_smart_upscale_key()
-    job_params = JobParams(n=1, resolution=target, smart_upscale_detail=detail,
-                           reference_images=paths["image"])
+    if engine == "jimeng":
+        if max(width, height) >= SMART_UPSCALE_LONG_EDGES[target]:
+            raise CanvasRunCommandError(
+                "canvas_upscale_not_needed",
+                f"原图长边已达到 {max(width, height)}px，不需要超清到 {target}。",
+            )
+        if not aspect_supported(width, height):
+            raise CanvasRunCommandError(
+                "canvas_upscale_ratio_unsupported",
+                "原图宽高比超出 1:3 – 3:1，智能超清不支持。",
+            )
+        key, model = _resolve_smart_upscale_key()
+        job_params = JobParams(n=1, resolution=target, smart_upscale_detail=detail,
+                               reference_images=paths["image"])
+    else:
+        if not nb3_upscale_needed(width, height, target):
+            raise CanvasRunCommandError("canvas_upscale_not_needed", f"原图像素已达到 {target}，无需超清。")
+        if error := nb3_upscale_input_error(width, height, target):
+            raise CanvasRunCommandError(*error)
+        key, model = _resolve_nb3_upscale_key(engine, alias)
+        job_params = JobParams(n=1, resolution=target, reference_images=paths["image"],
+                               image_task="upscale" if engine == "gemini" else None)
     return surface, inputs, key, model, job_params
 
 
@@ -2748,15 +2786,17 @@ def submit_upscale_run(
     expected_revision: int,
     target: str,
     detail: int,
+    engine: str = "jimeng",
+    alias: str | None = None,
 ) -> tuple[Job, CanvasDocument]:
-    """Freeze one owned image into a 即梦智能超清 Run at the requested resolution."""
+    """Freeze one owned image into an upscale Run at the requested resolution."""
     with file_lock(canvas_project_lock_path(project_id)):
         recover_canvas_transactions_unlocked(project_id)
         current = _read_document_unlocked(project_id)
         if current.revision != expected_revision:
             raise RuntimeError(f"revision_conflict:{current.revision}")
         surface, inputs, key, model, job_params = _plan_smart_upscale_unlocked(
-            project_id, current, surface_node_id, target, detail,
+            project_id, current, surface_node_id, target, detail, engine, alias,
         )
         normalized = job_params.model_dump(mode="json", exclude_none=True)
         normalized.pop("reference_images", None)
@@ -2764,6 +2804,8 @@ def submit_upscale_run(
             "preset_id": _SMART_UPSCALE_PRESET_ID,
             "preset_version": _SMART_UPSCALE_PRESET_VERSION,
             "upscale_target": target,
+            "upscale_engine": engine,
+            "upscale_alias": key.alias,
         })
         return _commit_frozen_run(
             project_id,
@@ -2774,7 +2816,7 @@ def submit_upscale_run(
             JobKind.IMAGE,
             mode="image",
             # 不发给厂商（智能超清不吃提示词），只让生成记录与历史里看得出这是哪一档超清。
-            final_prompt=f"智能超清 {target}",
+            final_prompt=f"智能超清 {target}" if engine == "jimeng" else f"Nano Banana 3 超清 {target}",
             input_policy="all_connected",
             normalized=normalized,
             job_params=job_params,

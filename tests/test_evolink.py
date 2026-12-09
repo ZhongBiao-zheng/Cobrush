@@ -700,3 +700,75 @@ def test_nb3_canvas_mask_edit_persists_original_order_before_polling(monkeypatch
     recorded_mask = next(item["path"] for item in params["edit_inputs"] if item["role"] == "mask")
     assert Path(recorded_mask).read_bytes() == base64.b64decode(
         posted[1][1]["json"]["base64_data"].split(",", 1)[1])
+
+
+def test_nb3_decomposition_persists_layers_and_resumes_without_source(key, monkeypatch, tmp_path):
+    model = "gemini-nano-banana-3"
+    src = tmp_path / "source.png"
+    src.write_bytes(image_bytes((96, 64)))
+    params = {"layer_decomposition": True, "size": "1.5K", "reference_images": [str(src)],
+              "background": "transparent", "thinking_level": "minimal"}
+    posted, _ = wire(monkeypatch, polls=[Response(success(6, usage={"cost": {"usd": 0.3}}))])
+    snapshots, costs = [], []
+    options = dict(model=model, prompt="", alias="evo", params=params, output_dir=tmp_path,
+                   on_params_changed=lambda: snapshots.append(copy.deepcopy(params)), on_cost_usd=costs.append)
+    paths = evolink.render(**options)
+    upload, submit = posted
+    assert upload[0] == evolink.UPLOAD_URL
+    body = submit[1]["json"]
+    assert "3-6" in body["prompt"] and "opaque" in body["prompt"] and "transparent" in body["prompt"]
+    assert body == {"model": model, "prompt": body["prompt"], "quality": "2K", "size": "auto",
+                    "image_urls": ["https://files.evolink.ai/a.png"], "model_params": {"thinking_level": "high"}}
+    final = snapshots[-1]
+    assert final["actual_n"] == len(paths) == len(final["layer_decomposition_result"]["outputs"]) == 6
+    assert Image.open(paths[0]).size == (96, 64)
+    assert final["layer_decomposition_result"]["outputs"][1]["bounding_box"]["absolute"] == [0, 0, 96, 64]
+    assert costs == [0.3]
+    src.unlink()
+    assert evolink.render(**options) == paths
+    assert len(posted) == 2
+
+
+@pytest.mark.parametrize("size,target,accepted", [((1024, 1024), "8K", False),
+                                                  ((2048, 2048), "8K", True),
+                                                  ((128, 16), None, True),
+                                                  ((144, 16), "2K", False)])
+def test_nb3_upscale_wire_and_recovery(key, monkeypatch, tmp_path, size, target, accepted):
+    from character_workflow.lib.smart_upscale import NB3_UPSCALE_EVOLINK_MODEL_ID
+    src = tmp_path / "source.png"
+    src.write_bytes(image_bytes(size))
+    params = {"resolution": target, "reference_images": [str(src)], "mask_image": "unused.png",
+              "size": "auto", "background": "transparent", "thinking_level": "high"}
+    posted, _ = wire(monkeypatch, polls=[Response(success(1, usage={"cost": {"usd": 0.12}}))])
+    options = dict(model=NB3_UPSCALE_EVOLINK_MODEL_ID, prompt="ignored", alias="evo",
+                   params=params, output_dir=tmp_path)
+    if not accepted:
+        with pytest.raises(evolink.EvoLinkError, match="需要 2K|宽高比"):
+            evolink.render(**options)
+        assert not posted
+        return
+    costs = []
+    paths = evolink.render(**options, on_cost_usd=costs.append)
+    assert len(paths) == params["actual_n"] == 1
+    assert costs == [0.12]
+    assert posted[1][1]["json"] == {"model": NB3_UPSCALE_EVOLINK_MODEL_ID, "quality": target or "2K",
+                                    "image_urls": ["https://files.evolink.ai/a.png"]}
+    src.unlink()
+    assert evolink.render(**options) == paths
+    assert len(posted) == 2
+
+
+def test_upscale_model_is_hidden_even_when_manually_configured():
+    from character_workflow.lib import keys
+    from character_workflow.lib.canvas_model_catalog import model_rows
+    from character_workflow.lib.canvas_runs import _supports_canvas_image_generation
+    from character_workflow.lib.image_size_catalog import evolink_image_spec
+    from character_workflow.lib.smart_upscale import NB3_UPSCALE_EVOLINK_MODEL_ID
+
+    model = keys.ModelSpec(id=NB3_UPSCALE_EVOLINK_MODEL_ID, name="超清", modality="image", protocol="evolink")
+    key = keys.KeySpec(alias="evo", provider="evolink", base_url=evolink.DEFAULT_BASE_URL,
+                       created_at="today", access_key="test", models=[model])
+    keys.add_key(key)
+    assert not evolink_image_spec(model.id)
+    assert not _supports_canvas_image_generation(key, model)
+    assert model_rows("image") == []

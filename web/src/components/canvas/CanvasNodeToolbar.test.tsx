@@ -1407,3 +1407,68 @@ it('opens the 即梦 key dialog when the key is not configured', async () => {
   expect(context.configureSmartUpscale).toHaveBeenCalled();
   expect(context.upscaleImage).not.toHaveBeenCalled();
 });
+
+it('switches between 即梦 and Nano Banana 3 engines with 2K/4K/8K rules', async () => {
+  const image = { ...nodes[1], data: { ...nodes[1].data, current_version_id: 'version-image' } } as CanvasNode;
+  setJimengKeyStatus({ configured: true, access_key_id_hint: 'AKLT…0001' });
+  const context = nodeContext({
+    keys: [
+      {
+        alias: 'Google Gemini', provider: 'custom', base_url: 'https://generativelanguage.googleapis.com/v1beta/openai',
+        access_key: '***', secret_key: null, capabilities: [], notes: '', created_at: '',
+        models: [{ id: 'gemini-nano-banana-3', name: 'Nano Banana 3', modality: 'image', protocol: 'gemini-interactions' }],
+      },
+    ],
+    resolveVersion: versionResolver({
+      'version-image': {
+        version_id: 'version-image', kind: 'image', created_at: '2026-12-01T00:00:00Z', sha256: 'c'.repeat(64),
+        origin: { kind: 'upload', upload_id: 'upload-image' }, path: 'uploads/upload-image.png',
+        mime_type: 'image/png', bytes: 42, width: 1024, height: 1024, duration_ms: null,
+      },
+    }),
+  });
+  render(<CanvasNodeContext.Provider value={context}><NodeCard data={{ domain: image }} selected /></CanvasNodeContext.Provider>);
+  const toolbar = screen.getByRole('toolbar', { name: '图片 节点工具' });
+  fireEvent.click(within(toolbar).getByRole('button', { name: '智能超清 图片' }));
+  const popover = await screen.findByRole('dialog', { name: '智能超清' });
+  fireEvent.click(within(popover).getByRole('radio', { name: 'Nano Banana 3（Google）' }));
+  expect(within(popover).queryByRole('slider')).not.toBeInTheDocument();
+  expect(within(popover).getByRole('radio', { name: '2K' })).toBeEnabled();
+  expect(within(popover).getByRole('radio', { name: '4K' })).toBeEnabled();
+  expect(within(popover).getByRole('radio', { name: '8K 需 2K 以上原图' })).toBeDisabled();
+  fireEvent.click(within(popover).getByRole('radio', { name: '2K' }));
+  fireEvent.click(within(popover).getByRole('button', { name: '超清' }));
+  expect(context.upscaleImage).toHaveBeenCalledWith(image, '2K', expect.any(Number), {
+    engine: 'gemini',
+    alias: 'Google Gemini',
+  });
+});
+
+it('enables 1:4 wide images for Nano Banana 3 while disabling 即梦 engine inside popover', async () => {
+  const image = { ...nodes[1], data: { ...nodes[1].data, current_version_id: 'version-image' } } as CanvasNode;
+  setJimengKeyStatus({ configured: true, access_key_id_hint: 'AKLT…0001' });
+  const context = nodeContext({
+    keys: [
+      {
+        alias: 'EvoLink', provider: 'evolink', base_url: 'https://api.evolink.ai/v1',
+        access_key: '***', secret_key: null, capabilities: [], notes: '', created_at: '',
+        models: [{ id: 'mj-v8.2', name: 'Midjourney V8.2', modality: 'image', protocol: 'evolink' }],
+      },
+    ],
+    resolveVersion: versionResolver({
+      'version-image': {
+        version_id: 'version-image', kind: 'image', created_at: '2026-12-01T00:00:00Z', sha256: 'c'.repeat(64),
+        origin: { kind: 'upload', upload_id: 'upload-image' }, path: 'uploads/upload-image.png',
+        mime_type: 'image/png', bytes: 42, width: 1200, height: 300, duration_ms: null,
+      },
+    }),
+  });
+  render(<CanvasNodeContext.Provider value={context}><NodeCard data={{ domain: image }} selected /></CanvasNodeContext.Provider>);
+  const toolbar = screen.getByRole('toolbar', { name: '图片 节点工具' });
+  const trigger = within(toolbar).getByRole('button', { name: '智能超清 图片' });
+  expect(trigger).toBeEnabled();
+  fireEvent.click(trigger);
+  const popover = await screen.findByRole('dialog', { name: '智能超清' });
+  expect(within(popover).getByRole('radio', { name: '即梦智能超清（当前比例不支持）' })).toBeDisabled();
+  expect(within(popover).getByRole('radio', { name: 'Nano Banana 3（EvoLink）' })).toHaveAttribute('aria-checked', 'true');
+});

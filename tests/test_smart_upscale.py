@@ -396,3 +396,91 @@ def test_second_job_waits_locally_without_calling_jimeng(jimeng, tmp_path, monke
     second.join(5)
     assert [call["action"] for call in calls].count("CVSync2AsyncSubmitTask") == 2
     assert phases[-1] == "downloading" and not jimeng_upscale._slot.locked()
+
+
+@pytest.fixture
+def nb3_keys():
+    from character_workflow.lib.keys import KeySpec, ModelSpec
+
+    google = KeySpec(alias="google", provider="custom", base_url="https://generativelanguage.googleapis.com",
+                     models=[ModelSpec(id="gemini-nano-banana-3", name="NB3", modality="image")],
+                     access_key="test", created_at="today")
+    evo = KeySpec(alias="evo", provider="evolink", base_url="https://api.evolink.ai",
+                  access_key="test", created_at="today")
+    entries = [google.model_copy(update={"alias": "relay", "base_url": "https://relay.example"}),
+               google.model_copy(update={"alias": "disabled", "enabled": False}), google, evo,
+               google.model_copy(update={"alias": "other-google"}), evo.model_copy(update={"alias": "other-evo"})]
+    write_keys_db(KeysDB(keys=entries))
+
+
+@pytest.mark.parametrize("engine,base_alias", [("gemini", "google"), ("evolink", "evo")])
+@pytest.mark.parametrize("target,explicit_alias", [("2K", False), ("4K", True), ("8K", False)])
+def test_nb3_upscale_canvas_submit(nb3_keys, engine, base_alias, target, explicit_alias):
+    size = (2048, 1536) if target == "8K" else (1024, 128)
+    project_id, document = _project_with_image(*size)
+    alias = f"other-{base_alias}" if explicit_alias else None
+    job, _ = submit_upscale_run(project_id, "source-image", document.revision, target, 50,
+                                engine=engine, alias=alias)
+    assert job.alias == (alias or base_alias)
+    assert job.model == ("gemini-nano-banana-3" if engine == "gemini" else "gemini-nano-banana-3-upscale")
+    assert job.prompt == f"Nano Banana 3 超清 {target}"
+    assert job.params.resolution == target and job.params.n == 1
+    assert job.params.image_task == ("upscale" if engine == "gemini" else None)
+    assert job.params.smart_upscale_detail is None and len(job.params.reference_images) == 1
+    normalized = job.canvas_run.snapshot.normalized_params
+    assert normalized["upscale_engine"] == engine and normalized["upscale_alias"] == job.alias
+    assert normalized["preset_id"] == "canvas.smart_upscale" and normalized["upscale_target"] == target
+
+
+@pytest.mark.parametrize("engine,target,alias,size,code", [
+    ("jimeng", "2K", None, (512, 512), "canvas_upscale_target_invalid"),
+    ("jimeng", "4K", None, (1024, 128), "canvas_upscale_ratio_unsupported"),
+    ("gemini", "8K", None, (1024, 1024), "canvas_upscale_8k_requires_2k"),
+    ("evolink", "8K", None, (1024, 1024), "canvas_upscale_8k_requires_2k"),
+    ("gemini", "2K", None, (2000, 1950), "canvas_upscale_not_needed"),
+    ("evolink", "4K", None, (1025, 128), "canvas_upscale_ratio_unsupported"),
+    ("gemini", "4K", "disabled", (512, 512), "canvas_smart_upscale_unconfigured"),
+    ("gemini", "4K", "relay", (512, 512), "canvas_smart_upscale_unconfigured"),
+    ("evolink", "4K", "google", (512, 512), "canvas_smart_upscale_unconfigured"),
+])
+def test_upscale_validation_precedes_job_creation(nb3_keys, engine, target, alias, size, code):
+    from character_workflow.lib.jobs import list_jobs
+    project_id, document = _project_with_image(*size)
+    with pytest.raises(CanvasRunCommandError) as raised:
+        submit_upscale_run(project_id, "source-image", document.revision, target, 50, engine=engine, alias=alias)
+    assert raised.value.code == code
+    assert not list_jobs()
+
+
+def test_nb3_upscale_dimensions_and_tier_boundaries():
+    from character_workflow.lib.smart_upscale import (
+        nb3_upscale_8k_input_supported, nb3_upscale_dimensions_supported,
+    )
+    assert nb3_upscale_dimensions_supported(16384, 4096)
+    assert not nb3_upscale_dimensions_supported(16385, 4096)
+    assert not nb3_upscale_dimensions_supported(16384, 4097)
+    assert not nb3_upscale_dimensions_supported(15, 120)
+    assert not nb3_upscale_8k_input_supported(2048, 1024)
+    assert nb3_upscale_8k_input_supported(2048, 1025)
+    assert nb3_upscale_8k_input_supported(4096, 512)
+
+
+def test_upscale_route_freezes_engine_and_alias(nb3_keys, monkeypatch):
+    from viewer_server import routes
+    project_id, document = _project_with_image(512, 512)
+    monkeypatch.setattr(routes, "_run_canvas_job_safely", lambda _: None)
+    client = TestClient(app=build_app(), base_url="http://127.0.0.1")
+    response = client.post(f"/api/canvas/projects/{project_id}/runs/upscale", json={
+        "expected_revision": document.revision, "surface_node_id": "source-image", "target": "2K",
+        "engine": "evolink", "alias": "other-evo",
+    })
+    assert response.status_code == 201, response.text
+    assert response.json()["job"]["canvas_run"]["snapshot"]["normalized_params"]["upscale_alias"] == "other-evo"
+
+
+def test_default_upscale_engine_is_recorded_for_retry():
+    set_jimeng_credentials(CREDS)
+    project_id, document = _project_with_image(512, 512)
+    job, _ = submit_upscale_run(project_id, "source-image", document.revision, "4K", 50)
+    normalized = job.canvas_run.snapshot.normalized_params
+    assert normalized["upscale_engine"] == "jimeng" and normalized["upscale_alias"] == SMART_UPSCALE_ALIAS
