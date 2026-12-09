@@ -32,6 +32,10 @@ export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = {
 
 /** 新版在前，最新日志必须覆盖插件当前版本。 */
 export const CHANGELOG: ChangelogEntry[] = [
+  { version: '5.156.3', date: '2026-12-09', headline: '更新与安装包改从公开发布仓库 Cobrush-releases 获取，源码安装与插件市场停止更新', changes: [
+    { kind: 'fix', text: '应用内更新、安装包下载与模型公告改从公开发布仓库 Cobrush-releases 获取（GitHub 与 CNB 国内镜像各一份），之后的版本都从这里发布；「关于」里的项目链接也指向它。' },
+    { kind: 'fix', text: '源码安装（git clone 加一键启动器）与 Claude Code 插件市场停止更新，源码版启动时提示改用安装包；接入 Claude Code 改用「设置 → 本机 Agent 连接」复制的命令，设置页不再显示「已通过插件接入」。' },
+  ] },
   { version: '5.156.2', date: '2026-12-09', headline: '兔子支持账号登录查余额与 Nano Banana 3 分档，修复公告一键添加和画布图层拆分结果未挂载', changes: [
     { kind: 'feat', text: '兔子供应商支持登录兔子账号并直接显示真实账户余额（未登录时沿用令牌额度查询）；同步补齐兔子 Nano Banana 3 的 1K / 2K / 4K 清晰度档位与阶梯估价。' },
     { kind: 'fix', text: '修复模型公告「添加到供应商」高并发导致拉取全部失败的问题，弹窗只列出拉取成功且匹配到的供应商，并兼容 models/ 前缀避免重复添加。' },

@@ -1,3 +1,9 @@
+## 更新地址变更（5.156.3 起）
+
+- 安装包、应用内更新与模型公告改从公开发布仓库获取：[GitHub](https://github.com/ZhongBiao-zheng/Cobrush-releases/releases/latest)，国内镜像 [CNB](https://cnb.cool/ZhongBiao-zheng/Cobrush-releases/-/releases/latest)。已装安装包的升到本版后自动改读新地址，不用做别的。
+- 源码安装（`git clone` 加一键启动器）停止更新，请改用安装包，数据目录沿用。
+- Claude Code 插件市场停止更新：先运行 `claude plugin uninstall game-atelier@atelier` 和 `claude plugin marketplace remove atelier`，再在应用「设置 → 本机 Agent 连接」点「复制命令」，到终端运行。
+
 ## Cobrush 5.144.0
 
 - **改名 Cobrush。** 桌面版直接运行新安装包即可替换旧的 Atelier，作品、设置和运行环境都保留；Mac 上装好后可把「应用程序」里的旧 Atelier 移到废纸篓。Windows 上不要先卸载 Atelier，否则运行环境需要重新下载。
