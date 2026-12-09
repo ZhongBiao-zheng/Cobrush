@@ -1,10 +1,10 @@
-"""模型公告源：随安装包打包一份，启动后再从 main 分支拉最新的同一个文件，只发公告不用发版。
+"""模型公告源：随安装包打包一份，启动后再从公开发布仓库拉最新的同一个文件，只发公告不用发版。
 
 数据文件 `character_workflow/data/announcements.json`（新的在前）。每条的 `version` 是能看到这条公告
 所需的最低版本：模型要改代码才能用，就随那一版发，填那一版；只发公告不改代码，填当时已发布的最新版本。
 本机版本低于 `version` 的公告不返回 —— 老客户端还没有那份能力登记，「快速添加」加进去也用不对。
 
-远程源只认仓库自己的两个 raw 地址（先 CNB 后 GitHub），校验通过才写缓存；拉取失败用上次缓存，
+远程源只认公开发布仓库的两个 raw 地址（先 CNB 后 GitHub），校验通过才写缓存；拉取失败用上次缓存，
 没有缓存用打包的那份。远程内容只当数据：文本由前端转义渲染，图片只收 https 外链。
 """
 from __future__ import annotations
@@ -22,10 +22,10 @@ from character_workflow.lib import data_root
 from character_workflow.lib.atomic_io import atomic_write_json
 
 SYNC_INTERVAL_SECONDS = 6 * 3600
-_PATH = "src/character_workflow/data/announcements.json"
+# 公开发布仓库根目录的副本，由 sync-public-repo.yml 从本仓库的数据文件同步（ADR-0053）。
 REMOTE_URLS = (
-    f"https://cnb.cool/ZhongBiao-zheng/Cobrush/-/git/raw/main/{_PATH}",
-    f"https://raw.githubusercontent.com/ZhongBiao-zheng/Cobrush/main/{_PATH}",
+    "https://cnb.cool/ZhongBiao-zheng/Cobrush-releases/-/git/raw/main/announcements.json",
+    "https://raw.githubusercontent.com/ZhongBiao-zheng/Cobrush-releases/main/announcements.json",
 )
 _TIMEOUT = 15
 _log = logging.getLogger(__name__)

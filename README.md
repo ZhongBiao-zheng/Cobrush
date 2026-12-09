@@ -2,7 +2,7 @@
 
 一起创作的 AI 画布：模型、画布、素材，团队里随手共享。
 
-[![Release](https://img.shields.io/github/v/release/ZhongBiao-zheng/Cobrush?label=版本)](https://github.com/ZhongBiao-zheng/Cobrush/releases/latest) [![平台](https://img.shields.io/badge/平台-macOS%20%7C%20Windows%20%7C%20Linux-blue)](https://github.com/ZhongBiao-zheng/Cobrush/releases/latest)
+[![Release](https://img.shields.io/github/v/release/ZhongBiao-zheng/Cobrush-releases?label=版本)](https://github.com/ZhongBiao-zheng/Cobrush-releases/releases/latest) [![平台](https://img.shields.io/badge/平台-macOS%20%7C%20Windows%20%7C%20Linux-blue)](https://github.com/ZhongBiao-zheng/Cobrush-releases/releases/latest)
 
 **简体中文** · [English](README.en.md)
 
@@ -12,19 +12,15 @@ Cobrush 装在你自己的电脑上：在画布里摆素材、连节点，调用
 
 ### 方式一：安装包（推荐）
 
-1. 在 [Releases](https://github.com/ZhongBiao-zheng/Cobrush/releases/latest) 下载对应平台的安装包：`GameAtelier-<版本>-windows-x64.zip`、`-macos-arm64.tar.gz` 或 `-linux-x64.tar.gz`。
+1. 在 [Releases](https://github.com/ZhongBiao-zheng/Cobrush-releases/releases/latest)（国内镜像 [CNB](https://cnb.cool/ZhongBiao-zheng/Cobrush-releases/-/releases/latest)）下载对应平台的安装包：`GameAtelier-<版本>-windows-x64.zip`、`-macos-arm64.tar.gz` 或 `-linux-x64.tar.gz`。
 2. 完整解压到一个可写目录。
 3. 双击根目录的「启动」。
 
 无需安装 Git、uv、Python 或 Node。之后的版本在应用内更新。目录结构与更换目录的注意事项见 [`docs/release-notes.md`](docs/release-notes.md)。
 
-### 方式二：源码版（要看 / 改代码）
+### 源码版已停止更新
 
-```bash
-git clone https://cnb.cool/ZhongBiao-zheng/Cobrush.git   # 国内镜像，与 GitHub main 同步
-```
-
-双击对应系统的一键启动器：`Mac一键启动.command`、`Windows一键启动.bat` 或 `Linux一键启动.desktop`。启动器会准备运行环境并检查更新。
+源码安装（`git clone` 加一键启动器）不再更新，请改用上面的安装包，数据目录沿用（[ADR-0053](docs/adr/0053-private-source-public-releases-repo.md)）。
 
 ### 可选：接入 Claude Code / Codex
 
@@ -123,27 +119,6 @@ claude --plugin-dir .
 | 另一个页面正在编辑 | 先保留旧页草稿，再显式接管；不同时编辑两份页面 |
 | API Key 填错 | 在 Web 设置页更新或删除后重新添加 |
 | 旧 server.pid 残留 | 启动时自动探活并清理 |
-| 更新被 `web/dist` 本地改动挡住 | 双击 `Mac一键修复.command` 或 `Windows一键修复.bat` |
-
-### 一键更新 / 修复
-
-源码版仓库会保留一份已经构建好的 `web/dist`，因此新下载或 `git clone` 的用户不需要安装 Node / pnpm；一键启动只读取这份发布文件，不会在启动时重新构建或改写它。
-
-一键启动与 Skill 共用数据目录内的 `.venv`（默认 `~/game-atelier/.venv`）。首次启动自动准备环境；之后只有 `pyproject.toml`、`uv.lock`、`.python-version` 或源码安装路径变化才同步依赖，普通源码更新和重复启动不会重新安装。需要同步时会先停止占用该环境的本机服务，避免 Windows 文件锁阻止安装；安装失败会中止启动，不再提示“沿用现有环境”。
-
-Python 安装包默认走 npmmirror，Python 依赖包及构建工具默认走清华镜像；`uv.lock` 中的下载地址也使用该镜像，按锁定版本安装，启动时不改写锁文件。已有环境升级到这套启动流程后会同步一次。
-
-如果旧版一键启动曾经留下 `web/dist` 改动，直接双击对应系统的“一键修复”脚本。脚本会先自检，只还原可再生成的 `web/dist`，再执行 fast-forward 更新；项目资产、配置和其他源码改动都不会被清理。
-
-也可以在项目根目录手动执行同样的安全恢复：
-
-```bash
-git restore --source=HEAD --staged --worktree -- web/dist
-git clean -fd -- web/dist
-git pull --ff-only
-```
-
-旧版 Git 没有 `git restore` 时，第一行改用 `git checkout HEAD -- web/dist`。ZIP 下载版不含 Git 历史，不能原地更新；请重新下载最新版，已有项目资产仍保存在独立的数据目录中。
 
 ---
 

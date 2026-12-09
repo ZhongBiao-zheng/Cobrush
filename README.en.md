@@ -2,7 +2,7 @@
 
 The AI canvas for creating together: share models, canvases and assets with your team.
 
-[![Release](https://img.shields.io/github/v/release/ZhongBiao-zheng/Cobrush?label=version)](https://github.com/ZhongBiao-zheng/Cobrush/releases/latest) [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue)](https://github.com/ZhongBiao-zheng/Cobrush/releases/latest)
+[![Release](https://img.shields.io/github/v/release/ZhongBiao-zheng/Cobrush-releases?label=version)](https://github.com/ZhongBiao-zheng/Cobrush-releases/releases/latest) [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue)](https://github.com/ZhongBiao-zheng/Cobrush-releases/releases/latest)
 
 [简体中文](README.md) · **English**
 
@@ -15,21 +15,15 @@ Cobrush runs on your own computer: lay out assets and connect nodes on a canvas,
 
 ### Option 1: Release package (recommended)
 
-1. Download the package for your platform from [Releases](https://github.com/ZhongBiao-zheng/Cobrush/releases/latest): `GameAtelier-<version>-windows-x64.zip`, `-macos-arm64.tar.gz` or `-linux-x64.tar.gz`.
+1. Download the package for your platform from [Releases](https://github.com/ZhongBiao-zheng/Cobrush-releases/releases/latest) (mirror in mainland China: [CNB](https://cnb.cool/ZhongBiao-zheng/Cobrush-releases/-/releases/latest)): `GameAtelier-<version>-windows-x64.zip`, `-macos-arm64.tar.gz` or `-linux-x64.tar.gz`.
 2. Extract the whole archive into a writable folder.
 3. Double-click 「启动」 (Start) in the extracted folder.
 
 No Git, uv, Python or Node needed. Later versions update inside the app. Folder layout and how to move the install folder: [`docs/release-notes.md`](docs/release-notes.md) (Chinese).
 
-### Option 2: Source (to read or change the code)
+### Source installs no longer update
 
-```bash
-git clone https://github.com/ZhongBiao-zheng/Cobrush.git
-# Mirror in mainland China, synced with GitHub main:
-# git clone https://cnb.cool/ZhongBiao-zheng/Cobrush.git
-```
-
-Double-click the launcher for your system: `Mac一键启动.command`, `Windows一键启动.bat` or `Linux一键启动.desktop`. The launcher prepares the runtime and checks for updates.
+Installing from source (`git clone` plus the one-click launcher) no longer receives updates. Switch to the release package above; it keeps using your data folder ([ADR-0053](docs/adr/0053-private-source-public-releases-repo.md), Chinese).
 
 ### Optional: connect Claude Code / Codex
 
@@ -128,27 +122,6 @@ Add keys on the settings page of the web UI. In a conversation you can switch by
 | Another page is editing | Keep the old page's draft first, then take over explicitly; do not edit in two pages at once |
 | Wrong API key | Update it, or delete and add it again, on the web settings page |
 | Stale server.pid | Detected and cleaned up at startup |
-| Update blocked by local changes in `web/dist` | Double-click `Mac一键修复.command` or `Windows一键修复.bat` |
-
-### One-click update / repair
-
-The source repository keeps a prebuilt `web/dist`, so a fresh download or `git clone` does not need Node / pnpm. The one-click launcher only reads these built files; it never rebuilds or rewrites them at startup.
-
-The one-click launcher and the skills share the `.venv` inside the data folder (default `~/game-atelier/.venv`). The first launch prepares it; after that, dependencies sync only when `pyproject.toml`, `uv.lock`, `.python-version` or the source install path changes, so ordinary source updates and repeated launches do not reinstall. Before syncing, local services that hold the environment are stopped so Windows file locks do not block the install; a failed install stops the launch instead of carrying on with the old environment.
-
-Python itself downloads from npmmirror, and Python packages and build tools from the Tsinghua mirror; the download URLs in `uv.lock` point to that mirror too. Installs follow the locked versions, and the lock file is never rewritten at startup. An existing environment syncs once after moving to this launch flow.
-
-If an old one-click launcher left changes in `web/dist`, double-click the "one-click repair" script for your system. It checks itself first, restores only the regenerable `web/dist`, then runs a fast-forward update; project assets, settings and any other source changes are left alone.
-
-You can run the same safe recovery by hand in the project root:
-
-```bash
-git restore --source=HEAD --staged --worktree -- web/dist
-git clean -fd -- web/dist
-git pull --ff-only
-```
-
-On older Git without `git restore`, replace the first line with `git checkout HEAD -- web/dist`. A ZIP download has no Git history and cannot update in place; download the latest version again. Your project assets stay in the separate data folder.
 
 ---
 

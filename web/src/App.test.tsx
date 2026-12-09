@@ -101,7 +101,7 @@ describe('App onboarding gate', () => {
     render(<App />);
     for (const link of await screen.findAllByText('有新版本 9.0.0')) {
       expect(link).toHaveAttribute(
-        'href', 'https://github.com/ZhongBiao-zheng/Cobrush/releases/tag/v9.0.0',
+        'href', 'https://github.com/ZhongBiao-zheng/Cobrush-releases/releases/tag/v9.0.0',
       );
     }
   });

@@ -1,4 +1,4 @@
-"""正式 Release 发现、限时缓存和只更新 tag 的源码启动器。"""
+"""正式 Release 发现与限时缓存。源码启动器的自动更新已退役（ADR-0053）。"""
 import importlib.util
 import io
 import json
@@ -161,133 +161,8 @@ def test_slow_response_cannot_exceed_total_budget_or_write_late_cache(update_env
     assert bootstrap._read_update_cache()["release"] is None  # 迟到的结果不写缓存
 
 
-def load_updater(monkeypatch, repo):
-    monkeypatch.setitem(sys.modules, "bootstrap", bootstrap)
-    spec = importlib.util.spec_from_file_location("self_update", REPO_ROOT / "scripts/self_update.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    monkeypatch.setattr(module, "REPO", repo)
-    # 一键启动不读缓存、每次实查：查询源固定到本地测试仓库，不碰真实网络。
-    origin = subprocess.check_output(["git", "remote", "get-url", "origin"], cwd=repo, text=True).strip()
-    monkeypatch.setattr(bootstrap, "CNB_URL", origin)
-    monkeypatch.setattr(bootstrap, "GITHUB_URL", origin)
-    monkeypatch.setattr(bootstrap, "LATEST_RELEASE_URL", "http://127.0.0.1:9/releases/latest")
-    return module
-
-
 def git(repo, *args):
     return subprocess.check_output(["git", *args], cwd=repo, text=True, encoding="utf-8").strip()
-
-
-@pytest.fixture
-def source_repos(tmp_path):
-    remote = tmp_path / "remote.git"
-    subprocess.run(["git", "init", "--bare", str(remote)], check=True, capture_output=True)
-    producer = tmp_path / "producer"
-    producer.mkdir()
-    git(producer, "init", "-b", "main")
-    git(producer, "config", "user.email", "test@example.invalid")
-    git(producer, "config", "user.name", "Test")
-    (producer / ".claude-plugin").mkdir()
-    (producer / "web/dist").mkdir(parents=True)
-    (producer / "web/dist/index.html").write_text("initial")
-    (producer / ".claude-plugin/plugin.json").write_text('{"version":"5.127.0"}')
-    git(producer, "add", ".")
-    git(producer, "commit", "-m", "initial")
-    git(producer, "remote", "add", "origin", str(remote))
-    git(producer, "push", "-u", "origin", "main")
-    local = tmp_path / "client"
-    subprocess.run(["git", "clone", "-b", "main", str(remote), str(local)], check=True, capture_output=True)
-    (producer / ".claude-plugin/plugin.json").write_text('{"version":"5.128.0"}')
-    git(producer, "commit", "-am", "release")
-    git(producer, "tag", "v5.128.0")
-    released = git(producer, "rev-parse", "HEAD")
-    (producer / "unreleased.txt").write_text("must not update to main")
-    git(producer, "add", ".")
-    git(producer, "commit", "-m", "unreleased")
-    git(producer, "push", "origin", "main", "v5.128.0")
-    return local, remote, released
-
-
-def test_source_updates_only_to_published_tag_not_newer_main(source_repos, update_env, monkeypatch):
-    local, remote, released = source_repos
-    updater = load_updater(monkeypatch, local)
-    # 缓存里是一小时前「已是最新」的结果：一键启动必须实查，不能被缓存挡住新发布的版本。
-    seed_cache(tag="v5.127.0", age=3600)
-    monkeypatch.setattr(bootstrap, "CNB_URL", str(remote))
-    assert updater.main() == 10
-    assert git(local, "rev-parse", "HEAD") == released
-    assert not (local / "unreleased.txt").exists()
-    assert git(local, "branch", "--show-current") == "main"
-    monkeypatch.setattr(updater, "fetch", lambda *a: pytest.fail("同版本不能fetch"))
-    assert updater.main() == 0
-
-
-def test_source_offline_does_not_fetch_or_restore(source_repos, update_env, monkeypatch, capsys):
-    local, _, _ = source_repos
-    updater = load_updater(monkeypatch, local)
-    monkeypatch.setattr(bootstrap, "_fetch_latest_release", lambda *a: (None, "offline"))
-    monkeypatch.setattr(updater, "fetch", lambda *a: pytest.fail("离线不能fetch"))
-    monkeypatch.setattr(updater, "restore_dist", lambda: pytest.fail("离线不改产物"))
-    assert updater.main() == 0
-    assert "无法检查更新：offline" in capsys.readouterr().err
-
-
-def test_source_other_branch_is_not_auto_merged(source_repos, update_env, monkeypatch):
-    local, _, _ = source_repos
-    git(local, "switch", "-c", "dev")
-    updater = load_updater(monkeypatch, local)
-    seed_cache()
-    monkeypatch.setattr(updater, "ask", lambda *a: "2")
-    monkeypatch.setattr(updater, "fetch", lambda *a: pytest.fail("不应fetch"))
-    assert updater.main() == 0
-    assert git(local, "branch", "--show-current") == "dev"
-
-
-def test_source_blocks_conflicts_then_stashes_only_named_files(source_repos, update_env, monkeypatch):
-    local, remote, released = source_repos
-    git(local, "config", "user.email", "test@example.invalid")
-    git(local, "config", "user.name", "Test")
-    updater = load_updater(monkeypatch, local)
-    seed_cache()
-    monkeypatch.setattr(bootstrap, "CNB_URL", str(remote))
-    (local / ".claude-plugin/plugin.json").write_text('{"version":"5.127.0","local":true}')
-    (local / "notes.txt").write_text("keep")
-    monkeypatch.setattr(updater, "ask", lambda *a: "2")
-    assert updater.main() == 0
-    monkeypatch.setattr(updater, "ask", lambda *a: "1")
-    assert updater.main() == 10
-    assert git(local, "rev-parse", "HEAD") == released
-    assert (local / "notes.txt").read_text() == "keep"
-    assert "local" in git(local, "show", "stash@{0}:.claude-plugin/plugin.json")
-
-
-def test_source_diverged_commits_are_not_overwritten(source_repos, update_env, monkeypatch, capsys):
-    local, remote, _ = source_repos
-    git(local, "config", "user.email", "test@example.invalid")
-    git(local, "config", "user.name", "Test")
-    (local / "local-work.txt").write_text("keep my commit")
-    git(local, "add", ".")
-    git(local, "commit", "-m", "local work")
-    before = git(local, "rev-parse", "HEAD")
-    updater = load_updater(monkeypatch, local)
-    seed_cache()
-    monkeypatch.setattr(bootstrap, "CNB_URL", str(remote))
-    assert updater.main() == 0
-    assert git(local, "rev-parse", "HEAD") == before
-    assert "无法自动更新" in capsys.readouterr().out
-
-
-def test_source_rejects_tag_manifest_mismatch(source_repos, update_env, monkeypatch, capsys):
-    local, remote, _ = source_repos
-    subprocess.run(["git", "--git-dir", str(remote), "tag", "v5.129.0", "main"], check=True)
-    updater = load_updater(monkeypatch, local)
-    seed_cache(tag="v5.129.0")
-    monkeypatch.setattr(bootstrap, "CNB_URL", str(remote))
-    before = git(local, "rev-parse", "HEAD")
-    assert updater.main() == 0
-    assert git(local, "rev-parse", "HEAD") == before
-    assert "tag 与发布版本不一致" in capsys.readouterr().out
 
 
 @pytest.fixture
@@ -334,16 +209,11 @@ def test_version_line_transition_client_sees_new_release(update_env, monkeypatch
 def test_version_line_new_client_does_not_offer_legacy_downgrade(
     version_line_repos, update_env, monkeypatch,
 ):
-    local, remote = version_line_repos
-    updater = load_updater(monkeypatch, local)
-    git(local, "fetch", "origin", "tag", "v0.5.134")
-    git(local, "merge", "--ff-only", "v0.5.134")
+    _, remote = version_line_repos
     monkeypatch.setattr(bootstrap, "_current_version", lambda: "0.5.134")
     monkeypatch.setattr(bootstrap, "CNB_URL", str(remote))
     assert bootstrap.update_info() == {"current": "0.5.134", "latest": "0.5.134",
                                       "update_available": False, "dismissed": False}
-    monkeypatch.setattr(updater, "fetch", lambda *a: pytest.fail("不得降级或重复更新"))
-    assert updater.main() == 0
 
 
 def test_version_line_old_clients_can_reach_transition_release(update_env, monkeypatch):
@@ -359,34 +229,6 @@ def test_version_line_old_clients_can_reach_transition_release(update_env, monke
         return tuple(int(part) for part in tag[1:].split("."))
     assert max(tags, key=old_rank) == "v5.133.0"
     assert old_rank("v5.133.0") > old_rank("v5.132.0")
-
-
-def test_version_line_source_launcher_updates_transition_copy(
-    version_line_repos, update_env, monkeypatch, capsys,
-):
-    local, _ = version_line_repos
-    updater = load_updater(monkeypatch, local)
-    assert updater.main() == 10
-    assert updater.version_at("HEAD") == "0.5.134"
-    assert "发现新版本 5.133.0 → 0.5.134" in capsys.readouterr().out
-
-
-def test_version_line_source_launcher_rechecks_main_after_branch_switch(
-    version_line_repos, update_env, monkeypatch, capsys,
-):
-    local, _ = version_line_repos
-    git(local, "config", "user.email", "test@example.invalid")
-    git(local, "config", "user.name", "Test")
-    git(local, "switch", "-c", "dev")
-    (local / ".claude-plugin/plugin.json").write_text('{"version":"0.5.133"}')
-    git(local, "commit", "-am", "development numbering")
-    updater = load_updater(monkeypatch, local)
-    monkeypatch.setattr(updater, "ask", lambda *a: "1")
-    # 第一次比较处于新号段；切回 main 的 5.133.0 后第二次比较也必须允许更新。
-    assert updater.main() == 10
-    assert git(local, "branch", "--show-current") == "main"
-    assert updater.version_at("HEAD") == "0.5.134"
-    assert "发现新版本 5.133.0 → 0.5.134" in capsys.readouterr().out
 
 
 def test_cache_only_lookup_never_touches_the_network(update_env, monkeypatch):

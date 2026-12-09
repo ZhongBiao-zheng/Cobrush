@@ -1,0 +1,57 @@
+name: Sync public releases repo
+
+# 公开发布仓库 Cobrush-releases 的默认分支只放 README、LICENSE、announcements.json（ADR-0053）。
+# 提交只在它自己的检出里生成，推送前由 scripts/check_public_tree.py 核对根目录白名单；
+# 严禁从本仓库向公开仓库 git push（会带出全部源码历史）。CNB 的同名仓库跟随 GitHub，强推覆盖。
+on:
+  push:
+    branches: [main]
+    paths:
+      - src/character_workflow/data/announcements.json
+      - LICENSE
+      - .github/public-repo/**
+      - .github/workflows/sync-public-repo.yml
+      - scripts/check_public_tree.py
+  workflow_dispatch:
+
+concurrency:
+  group: sync-public-repo
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: source
+      - name: Commit allowed files to Cobrush-releases
+        env:
+          PUBLIC_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+        run: |
+          git clone "https://x-access-token:${PUBLIC_TOKEN}@github.com/ZhongBiao-zheng/Cobrush-releases.git" public
+          cd public
+          git checkout -B main
+          cp ../source/.github/public-repo/README.md README.md
+          cp ../source/LICENSE LICENSE
+          cp ../source/src/character_workflow/data/announcements.json announcements.json
+          git add -A
+          python3 ../source/scripts/check_public_tree.py --repo . --ref "$(git write-tree)"
+          if git diff --cached --quiet; then
+            echo "公开仓库无变化"
+          else
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit --quiet -m "同步公告与说明"
+            git push origin HEAD:refs/heads/main
+          fi
+      - name: Mirror main to CNB Cobrush-releases
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+        run: |
+          cd public
+          python3 ../source/scripts/check_public_tree.py --repo . --ref HEAD
+          git push --force "https://cnb:${CNB_TOKEN}@cnb.cool/ZhongBiao-zheng/Cobrush-releases.git" HEAD:refs/heads/main

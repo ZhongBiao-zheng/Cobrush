@@ -1,6 +1,7 @@
 name: Sync CNB mirror
 
 # main 保留国内代码镜像供浏览/首次安装；更新只读取经 release 门禁批准的 tag。
+# 源码镜像只在过渡期保留，阶段二随源码仓库转私有停掉（ADR-0053）。
 # 镜像只跟随 GitHub，不在 CNB 上直接提交，所以强推覆盖。
 on:
   push:
@@ -39,28 +40,52 @@ jobs:
         run: |
           git push --force "https://cnb:${CNB_TOKEN}@cnb.cool/ZhongBiao-zheng/Cobrush.git" HEAD:refs/heads/main
 
+  # 过渡期双发（ADR-0053）：旧源码仓库 Cobrush 从本仓库推 tag；公开发布仓库 Cobrush-releases 只从 GitHub 上的
+  # 同名公开仓库镜像 main 与 tag（tag 由 release.yml 的 publish-public 在它自己的提交上创建），不从本仓库推送。
   release:
     if: inputs.release_tag != ''
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        repo: [Cobrush, Cobrush-releases]
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Download published assets and mirror the approved tag
+      - name: Mirror the approved tag to the old source mirror
+        if: matrix.repo == 'Cobrush'
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: git push "https://cnb:${CNB_TOKEN}@cnb.cool/ZhongBiao-zheng/Cobrush.git" "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+      - name: Mirror the public releases repo from GitHub
+        if: matrix.repo == 'Cobrush-releases'
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          git clone --quiet --bare https://github.com/ZhongBiao-zheng/Cobrush-releases.git public.git
+          python3 scripts/check_public_tree.py --repo public.git --ref refs/heads/main
+          python3 scripts/check_public_tree.py --repo public.git --ref "refs/tags/$RELEASE_TAG"
+          git -C public.git push --force "https://cnb:${CNB_TOKEN}@cnb.cool/ZhongBiao-zheng/Cobrush-releases.git" \
+            refs/heads/main:refs/heads/main "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+      - name: Download published assets and create the CNB release
         env:
           GH_TOKEN: ${{ github.token }}
           CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
           RELEASE_TAG: ${{ inputs.release_tag }}
+          CNB_REPO: ${{ matrix.repo }}
         run: |
           gh release download "$RELEASE_TAG" --dir bundles
           # 说明与 GitHub Release 一致（走快速通道时在最前面指向带安装包的版本，ADR-0047）。
           gh release view "$RELEASE_TAG" --json body --jq .body > release-notes.md
-          git push "https://cnb:${CNB_TOKEN}@cnb.cool/ZhongBiao-zheng/Cobrush.git" "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
           python - <<'PY'
           import json, os, urllib.request, urllib.error
           from urllib.parse import quote
           from pathlib import Path
-          base = 'https://api.cnb.cool/ZhongBiao-zheng/Cobrush/-/releases'
+          repo = os.environ['CNB_REPO']
+          base = f'https://api.cnb.cool/ZhongBiao-zheng/{repo}/-/releases'
           # CNB OpenAPI 要求该 Accept，缺了返回 406。
           headers = {'Authorization': 'Bearer ' + os.environ['CNB_TOKEN'], 'Content-Type': 'application/json',
                      'Accept': 'application/vnd.cnb.api+json'}
@@ -70,10 +95,10 @@ jobs:
           except urllib.error.HTTPError as error:
               if error.code != 404:
                   raise RuntimeError(f'CNB release lookup failed: HTTP {error.code}') from None
-              # 说明里指向 GitHub Release 页的链接换成 CNB 的同一页，国内用户不用跳 GitHub。
+              # 说明里指向 GitHub Release 页的链接换成本仓库在 CNB 上的同一页，国内用户不用跳 GitHub。
               notes = Path('release-notes.md').read_text().replace(
                   'https://github.com/ZhongBiao-zheng/Cobrush/releases/',
-                  'https://cnb.cool/ZhongBiao-zheng/Cobrush/-/releases/')
+                  f'https://cnb.cool/ZhongBiao-zheng/{repo}/-/releases/')
               body = json.dumps({'tag_name': tag, 'name': 'Cobrush ' + tag,
                                  'body': notes, 'make_latest': 'true'}).encode()
               urllib.request.urlopen(urllib.request.Request(base, data=body, headers=headers), timeout=30).close()
@@ -86,7 +111,7 @@ jobs:
           PLUGIN_TAG: ${{ inputs.release_tag }}
           CNB_API_ENDPOINT: https://api.cnb.cool
           CNB_WEB_ENDPOINT: https://cnb.cool
-          CNB_REPO_SLUG: ZhongBiao-zheng/Cobrush
+          CNB_REPO_SLUG: ZhongBiao-zheng/${{ matrix.repo }}
           CNB_IS_TAG: 'true'
           PLUGIN_ATTACHMENTS: './bundles/*'
         run: |

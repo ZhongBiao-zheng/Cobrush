@@ -1,7 +1,7 @@
 {
   "sources": [
-    {"id": "cnb", "base": "https://cnb.cool/ZhongBiao-zheng/Cobrush/-/releases", "direct_first": true},
-    {"id": "github", "base": "https://github.com/ZhongBiao-zheng/Cobrush/releases"}
+    {"id": "cnb", "base": "https://cnb.cool/ZhongBiao-zheng/Cobrush-releases/-/releases", "direct_first": true},
+    {"id": "github", "base": "https://github.com/ZhongBiao-zheng/Cobrush-releases/releases"}
   ],
   "asset": "GameAtelier-{version}-{platform}{ext}",
   "app_asset": "GameAtelier-{version}-{platform}-app{ext}",

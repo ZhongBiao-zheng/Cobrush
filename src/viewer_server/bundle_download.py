@@ -32,7 +32,8 @@ from viewer_server import python_layer
 RELEASE = json.loads((Path(__file__).with_name("release_sources.json")).read_text(encoding="utf-8"))
 SOURCES = [source["base"] for source in RELEASE["sources"]]
 CNB = next(source["base"] for source in RELEASE["sources"] if source["id"] == "cnb")
-GITHUB_LATEST = "https://api.github.com/repos/ZhongBiao-zheng/Cobrush/releases/latest"
+CNB_TAG_PATH = urllib.parse.urlsplit(CNB).path + "/tag/"
+GITHUB_LATEST = "https://api.github.com/repos/ZhongBiao-zheng/Cobrush-releases/releases/latest"
 VERSION = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)\Z")
 MAX_ARCHIVE = 2 * 1024**3
 MAX_UNPACKED = 4 * 1024**3
@@ -129,7 +130,7 @@ def _latest_from(opener, url: str, feed: str | None) -> str:
         location = urllib.parse.urljoin(request.full_url, error.headers.get("Location", ""))
         parsed = urllib.parse.urlsplit(location)
         if not feed and (parsed.scheme != "https" or parsed.netloc != "cnb.cool"
-                         or not parsed.path.startswith("/ZhongBiao-zheng/Cobrush/-/releases/tag/")):
+                         or not parsed.path.startswith(CNB_TAG_PATH)):
             raise ValueError("CNB 版本跳转地址无效。") from None
         return _tag_from_url(location)
 

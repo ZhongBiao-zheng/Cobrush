@@ -28,7 +28,7 @@ export function downloadProgress(state: UpdateState | null): { version: string; 
   }
   return { version: state.to, percent, remaining };
 }
-const releaseUrl = (version: string) => `https://github.com/ZhongBiao-zheng/Cobrush/releases/tag/v${encodeURIComponent(version)}`;
+const releaseUrl = (version: string) => `https://github.com/ZhongBiao-zheng/Cobrush-releases/releases/tag/v${encodeURIComponent(version)}`;
 const KIND_ORDER: ChangeKind[] = ['feat', 'fix'];
 
 /** 把多版本更新日志按「新增 / 修复」聚合，保留每条对应的版本号（新版在前）。 */
@@ -290,8 +290,8 @@ export function UpdateButton({ mobile = false }: { mobile?: boolean }) {
   }
   if (!latest) return null;
   const wrapper = mobile ? 'flex justify-end px-3 pb-2 sm:hidden' : 'hidden sm:contents';
-  // 源码版：链到新版本自己的发布说明（本地更新日志只到当前版本）；更新靠重新运行一键启动器。
-  if (mode === 'source') return <span className={wrapper}><Hint label="查看更新内容；重新运行一键启动器即可更新"><a href={releaseUrl(latest)} target="_blank" rel="noopener noreferrer"
+  // 源码版：源码安装已退役（ADR-0053），链到新版本的发布页，从那里下载安装包。
+  if (mode === 'source') return <span className={wrapper}><Hint label="源码版已停止更新，请下载安装包"><a href={releaseUrl(latest)} target="_blank" rel="noopener noreferrer"
     className="shrink-0 rounded-full px-3 py-2 text-xs text-primary hover:bg-secondary/60">新版本 {latest}</a></Hint></span>;
   return <span className={wrapper}><a href={releaseUrl(latest)} target="_blank" rel="noopener noreferrer" className="shrink-0 rounded-full px-3 py-2 text-xs text-primary hover:bg-secondary/60">有新版本 {latest}</a></span>;
 }
