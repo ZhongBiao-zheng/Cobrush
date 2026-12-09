@@ -12,6 +12,10 @@ on:
         description: 补同步已发布 GitHub Release 的 tag（例如 v5.128.0）；留空则同步 main
         type: string
         required: false
+      repos:
+        description: 只补同步这些 CNB 仓库（JSON 数组，例如 ["Cobrush-releases"]）；留空两个都同步
+        type: string
+        required: false
   workflow_call:
     inputs:
       release_tag:
@@ -48,7 +52,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        repo: [Cobrush, Cobrush-releases]
+        repo: ${{ fromJSON(inputs.repos || '["Cobrush", "Cobrush-releases"]') }}
     steps:
       - uses: actions/checkout@v4
         with:

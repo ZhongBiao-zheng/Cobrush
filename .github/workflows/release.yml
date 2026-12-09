@@ -380,37 +380,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: gh release upload "$RELEASE_TAG" installers/* --repo "$GITHUB_REPOSITORY"
-  # 过渡期双发（ADR-0053）：同一批附件再发到公开发布仓库 Cobrush-releases。tag 由 gh 在它自己的提交上创建，
-  # 不从本仓库向它 git push；建 Release 前核对它的根目录白名单。跨仓库写权限只在这一步注入。
+  # 过渡期双发（ADR-0053）：同一批附件再发到公开发布仓库 Cobrush-releases，见 publish-public.yml。
   publish-public:
     if: always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.publish.result == 'success'
     needs: [publish, publish-desktop]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Publish the same release to Cobrush-releases
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
-          PUBLIC_REPO: ZhongBiao-zheng/Cobrush-releases
-        run: |
-          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir assets
-          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body \
-            | sed "s#github.com/$GITHUB_REPOSITORY/releases/#github.com/$PUBLIC_REPO/releases/#g" > notes.md
-          git clone --quiet "https://github.com/$PUBLIC_REPO.git" public
-          python3 scripts/check_public_tree.py --repo public --ref HEAD
-      - name: Create or complete the public release
-        env:
-          GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
-          RELEASE_TAG: ${{ github.ref_name }}
-          PUBLIC_REPO: ZhongBiao-zheng/Cobrush-releases
-        run: |
-          if gh release view "$RELEASE_TAG" --repo "$PUBLIC_REPO" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" assets/* --repo "$PUBLIC_REPO" --clobber
-          else
-            gh release create "$RELEASE_TAG" assets/* --repo "$PUBLIC_REPO" --target "$(git -C public rev-parse HEAD)" \
-              --title "Cobrush $RELEASE_TAG" --notes-file notes.md
-          fi
+    uses: ./.github/workflows/publish-public.yml
+    with:
+      release_tag: ${{ github.ref_name }}
+    secrets: inherit
   mirror:
     # 等安装器上传结束（成功或失败）再同步，CNB 拿到的附件与 GitHub 一致；压缩包发布失败才不同步。
     # 公开发布仓库的 CNB 镜像从 GitHub 的 Cobrush-releases 取 tag，所以也等 publish-public。

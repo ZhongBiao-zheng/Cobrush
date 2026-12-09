@@ -1,0 +1,56 @@
+name: Publish to public releases repo
+
+# 过渡期双发（ADR-0053）：把源码仓库某个已发布 Release 的附件与说明原样发到公开发布仓库 Cobrush-releases。
+# tag 由 gh 在它自己的提交上创建，不从本仓库向它 git push；建 Release 前核对它的根目录白名单。
+# release.yml 发布后调用；失败时用 `gh workflow run publish-public.yml -f release_tag=vX` 从 main 补发。
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 要补发的已发布 tag（例如 v5.156.3）
+        type: string
+        required: true
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        required: true
+    secrets:
+      RELEASES_REPO_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      PUBLIC_REPO: ZhongBiao-zheng/Cobrush-releases
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the published release and check the public tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # 放在 runner 临时目录：检出里的同名目录（如 assets/）会被当成附件一起上传。
+        run: |
+          WORK="$RUNNER_TEMP/public-release"
+          mkdir -p "$WORK/files"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$WORK/files"
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body \
+            | sed "s#github.com/$GITHUB_REPOSITORY/releases/#github.com/$PUBLIC_REPO/releases/#g" > "$WORK/notes.md"
+          git clone --quiet "https://github.com/$PUBLIC_REPO.git" "$WORK/public"
+          python3 scripts/check_public_tree.py --repo "$WORK/public" --ref HEAD
+      - name: Create or complete the public release
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+        run: |
+          WORK="$RUNNER_TEMP/public-release"
+          if gh release view "$RELEASE_TAG" --repo "$PUBLIC_REPO" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$WORK"/files/* --repo "$PUBLIC_REPO" --clobber
+            gh release edit "$RELEASE_TAG" --repo "$PUBLIC_REPO" --draft=false
+          else
+            gh release create "$RELEASE_TAG" "$WORK"/files/* --repo "$PUBLIC_REPO" \
+              --target "$(git -C "$WORK/public" rev-parse HEAD)" --title "Cobrush $RELEASE_TAG" --notes-file "$WORK/notes.md"
+          fi
