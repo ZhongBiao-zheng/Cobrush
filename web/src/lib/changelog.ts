@@ -32,6 +32,14 @@ export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = {
 
 /** 新版在前，最新日志必须覆盖插件当前版本。 */
 export const CHANGELOG: ChangelogEntry[] = [
+  { version: '5.156.0', date: '2026-12-09', headline: '资产库内联重构与分类排版上线，参考图扇形展开、隐藏内容同步历史', changes: [
+    { kind: 'feat', text: '资产库文件夹支持按「文本 / 图片 / 视频 / 音频」分类筛选与分区展示，各类型采用专属排版（文本通栏卡片、图片原比例瀑布流、视频 16:9 网格、音频横条波形与内联试听）；「生成历史」只保留图片、视频、音频产物。' },
+    { kind: 'feat', text: '新建/编辑主体、选图、新建文件夹、重命名与移动/加入文件夹全部收进资产面板内部，不再跳出外部抽屉或弹窗；素材库首页系统入口收成单行三列，「我的文件夹」改横向紧凑卡片。' },
+    { kind: 'feat', text: '创作台参考图堆叠悬停时改为水平扇形展开且不推挤输入文字，2–3 张点击原地横向展开，4 张及以上向上展开抽屉。' },
+    { kind: 'feat', text: '模型搜索支持容错匹配，视频模型列表按每秒单价显示；生成估价收进提交按钮悬停提示，设置侧栏「通用」锚定下方并支持子项向上动态展开与手动收起。' },
+    { kind: 'fix', text: '在首页隐藏作品或在画布「遮盖内容」后，资产库「生成历史」同步隐藏并实时刷新（撤销后即时恢复）。' },
+    { kind: 'fix', text: '打通首页从资产库导入素材，移除资产库文件夹与模板拖拽缩放时的回弹延迟，修复二级标签方框及按 Shift 切换输入法误出焦点框的问题。' },
+  ] },
   { version: '5.155.0', date: '2026-12-08', headline: '新增网页账号和九个平台，即梦每日积分在 Cobrush 里登录后自动领取', changes: [
     { kind: 'feat', text: '网页账号：用已登录的 ChatGPT、Gemini、Grok、豆包、DeepSeek、Muse 网页版对话和出图；豆包网页能出视频，Google Flow 支持图片编辑和参考图生成视频。' },
     { kind: 'feat', text: '新接入 Gemini 官方（Nano Banana 图片、Omni 视频）、xAI、MiniMax H3、阿里百炼、魔搭（含 LoRA）、Agnes、RunningHub 工作流与 AI 应用、豆包语音和本机 Ollama。' },
