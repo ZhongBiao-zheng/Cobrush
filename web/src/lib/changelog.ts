@@ -32,6 +32,11 @@ export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = {
 
 /** 新版在前，最新日志必须覆盖插件当前版本。 */
 export const CHANGELOG: ChangelogEntry[] = [
+  { version: '5.156.4', date: '2026-12-09', headline: '优化顶栏更新体验与通用设置宽屏排版，修复 Windows 后台操作弹出终端窗口', changes: [
+    { kind: 'fix', text: '顶栏更新入口移至资产库左侧避免图标跳动，全程展示「准备下载 → 下载中（实时速度）→ 校验中… → 立即重启」；补丁版点「立即重启」直接切版，功能版先展示更新内容再确认重启，不再打断进行中的创作。' },
+    { kind: 'fix', text: '通用、存储与外部工具设置页统一居中排版并与标题左缘齐平，通用页收口为外观、常规、连接与排查、关于四个分组，主题色色卡改为 8 列单行排列消除换行留白。' },
+    { kind: 'fix', text: '修复 Windows 桌面端打开「团队网关」、执行应用内更新、启停服务及选择文件夹时弹出黑色终端窗口的问题。' },
+  ] },
   { version: '5.156.3', date: '2026-12-09', headline: '更新与安装包改从公开发布仓库 Cobrush-releases 获取，源码安装与插件市场停止更新', changes: [
     { kind: 'fix', text: '应用内更新、安装包下载与模型公告改从公开发布仓库 Cobrush-releases 获取（GitHub 与 CNB 国内镜像各一份），之后的版本都从这里发布；「关于」里的项目链接也指向它。' },
     { kind: 'fix', text: '源码安装（git clone 加一键启动器）与 Claude Code 插件市场停止更新，源码版启动时提示改用安装包；接入 Claude Code 改用「设置 → 本机 Agent 连接」复制的命令，设置页不再显示「已通过插件接入」。' },
