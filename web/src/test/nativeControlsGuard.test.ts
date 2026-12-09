@@ -28,6 +28,8 @@ const PAGES = FILES.filter(({ rel }) => !rel.startsWith('components/ui/') && !PL
 
 // 棘轮基线（2026-10-30）：bare 含 2026-10-30 从原生 button 迁来的 Button variant="bare"
 const BARE_CONTROL_BASELINE = 151;
+// 棘轮基线（2026-12-09）：原生 <details> 存量（StoryboardScript / CanvasEditorViews），新代码改用 Disclosure
+const NATIVE_DETAILS_BASELINE = 2;
 
 const ARBITRARY_SPACING = /(?<![\w-])-?(?:p[xytrbl]?|m[xytrbl]?|gap(?:-[xy])?|space-[xy])-\[/g;
 
@@ -57,6 +59,30 @@ describe('原生控件守卫（DESIGN.md § 组件）', () => {
       });
     }
     expect(hits, `用 Input / Textarea / Select / Checkbox / RadioGroup / Slider / FileInput / Button / Label：\n${hits.join('\n')}`).toEqual([]);
+  });
+
+  it('原生 <details> 只减不增（新代码改用 components/ui 的 Disclosure）', () => {
+    const hits: string[] = [];
+    for (const { rel, file } of PAGES) {
+      jsxElements(file, node => {
+        if (node.tagName.getText(file) === 'details') hits.push(where(file, rel, node));
+      });
+    }
+    expectRatchet(hits.length, NATIVE_DETAILS_BASELINE, '原生 <details>', hits);
+  });
+
+  it('禁止 type="password"，敏感凭证统一使用 SecretInput', () => {
+    const hits: string[] = [];
+    for (const { rel, file } of FILES) {
+      jsxElements(file, node => {
+        const isPassword = node.attributes.properties.some(attribute => ts.isJsxAttribute(attribute)
+          && attribute.name.getText(file) === 'type'
+          && attribute.initializer !== undefined && ts.isStringLiteral(attribute.initializer)
+          && attribute.initializer.text === 'password');
+        if (isPassword) hits.push(where(file, rel, node));
+      });
+    }
+    expect(hits, `用 components/ui/secret-input 的 SecretInput（禁 type="password"）：\n${hits.join('\n')}`).toEqual([]);
   });
 
   it('页面不用原生 title 提示，改用 Hint', () => {

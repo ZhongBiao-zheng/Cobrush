@@ -20,7 +20,7 @@ Cobrush 装在你自己的电脑上：在画布里摆素材、连节点，调用
 
 ### 源码版已停止更新
 
-源码安装（`git clone` 加一键启动器）不再更新，请改用上面的安装包，数据目录沿用（[ADR-0053](docs/adr/0053-private-source-public-releases-repo.md)）。
+源码安装（`git clone` 加一键启动器）不再更新，请改用上面的安装包，数据目录沿用。
 
 ### 可选：接入 Claude Code / Codex
 
@@ -70,7 +70,7 @@ claude plugin marketplace remove atelier
 └── .config/keys.json        # 模型服务配置
 ```
 
-旧工坊的 characters/、projects/ 原文件保留，可手动归档。退役说明见 [ADR-0027](docs/adr/0027-canvas-project-is-the-project.md)。
+旧工坊的 characters/、projects/ 原文件保留，可手动归档；项目已统一到画布（见 [CONTEXT.md](CONTEXT.md)）。
 
 ## 支持的图像服务
 

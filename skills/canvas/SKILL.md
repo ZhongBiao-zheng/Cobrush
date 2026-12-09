@@ -16,8 +16,7 @@ triggers:
 
 ## 定位
 
-画布是 server 持有、带 revision 的活文档，本 Skill 通过 Cobrush MCP 工具操作画布
-（契约见 `docs/contracts/canvas-mcp.md`）。没有 CLI 路径，不读写画布文件，不改 Job。
+画布是 server 持有、带 revision 的活文档，本 Skill 通过 Cobrush MCP 工具操作画布。没有 CLI 路径，不读写画布文件，不改 Job。
 工具不可见时，让用户新开一个会话（插件自带的 MCP 只在会话启动时加载，`/reload-plugins` 不生效）；工具返回 `CREDENTIALS_INVALID`
 时，指用户去本机 Cobrush「设置 → Agent 连接」打开开关（含全部画布与画布操作），
 配置方法见 `docs/mcp-local-client.md`；停在授权环节，不改走 shell。
@@ -62,8 +61,7 @@ triggers:
 ## 生成：先确认卡，再看能力
 
 1. 发起前打确认卡给用户：画布名、生成面节点、模型 alias / model、prompt 摘要、接入的素材节点列表、
-   数量与参数、费用状态（本地未核价即写「费用待确认」）。有 `show_widget` 时按 `docs/references/card-widget.md` 第三节
-   渲染成卡片（按钮「出图 / 要改 / 先不出」，回话按下一条判定）。
+   数量与参数、费用状态（本地未核价即写「费用待确认」）。客户端支持 `show_widget` 时渲染为带「出图 / 要改 / 先不出」按钮的交互卡片，否则输出纯文本确认卡。
 2. 等用户明确肯定（出图 / 可以 / 走）。沉默、模糊、「再想想」都不推进；模糊用 AskUserQuestion 二选一。
 3. 授权含 `canvas_generate` → 调 `canvas_run`（surface_node_id + 当前 revision + requested_count）。
    多个已配置的节点要一起出图时，在同一张确认卡列清每项和合计数量。确认后调用 `canvas_run_batch`，
@@ -95,7 +93,7 @@ triggers:
 下一步可直接说的话：
 ```
 
-客户端有 `show_widget` 时按 `docs/references/card-widget.md` 第三节把这套渲染成卡片，「下一步可直接说的话」每条一个按钮；没有就原样文本。
+客户端支持 `show_widget` 时可将七件套渲染为卡片（「下一步可直接说的话」每条一个按钮），否则原样文本。
 
 状态区分「已改画布（revision N）/ 待你确认出图 / 生成中 / 已生成」，不把建议写成已执行。
 
