@@ -224,6 +224,12 @@
     --home-dot-base: var(--background);
     --home-dot-wave: oklch(from var(--primary) 0.75 min(c, 0.17) h);
   }
+  /* 浅色首页点阵波纹（HomeAsciiRipple）：中性墨色与克制透明度，仅在浅色主题主页挂载。 */
+  .home-ascii-ripple {
+    --home-ripple-ink: var(--foreground);
+    color: var(--home-ripple-ink);
+    opacity: 0.2;
+  }
   /* 首页标题前的小球（HomeMascot）：白色球体，左上受光、右下暗部，暗部边缘带一点主题色反光。
      脸（两只眼睛）是贴在球面上的一张平面：球心为原点 rotateY/rotateX 后 translateZ 半径（0.575em），
      球给 perspective、按圆裁切，转到边上的眼睛自然被压扁、出界的部分被球边挡住。

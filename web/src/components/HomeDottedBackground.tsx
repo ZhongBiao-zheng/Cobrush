@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import DotGrid from '@/components/reactbits/DotGrid';
+import { HomeAsciiRipple } from '@/components/HomeAsciiRipple';
 import { HomeDotGhost } from '@/components/HomeDotGhost';
+import { useTheme } from '@/lib/theme';
 
 /**
  * 首页波点背景：React Bits 官方 DotGrid（WebGL2），用法照 reactbits.dev 首页 Hero
@@ -156,11 +158,45 @@ function useIdle() {
   return { idle, pointerRef };
 }
 
-export function HomeDottedBackground({ className, paused = false }: { className?: string; paused?: boolean }) {
+function HomeDarkDotBackground({ paused }: { paused: boolean }) {
   const [hover] = useState(() => window.matchMedia?.('(hover: hover) and (pointer: fine)').matches ?? false);
   const [reduced] = useState(() => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
   const colors = useDotColors(reduced);
   const { idle, pointerRef } = useIdle();
+
+  return (
+    <>
+      {colors && hover && (
+        <DotGrid
+          dpr={Math.min(window.devicePixelRatio || 1, 1.5)}
+          dotSize={DOT.size}
+          gap={DOT.gap}
+          baseColor={colors.base}
+          activeColor={colors.active}
+          proximity={DOT.radius}
+          strength={1.15}
+          bounce={0.7}
+          tension={0.35}
+          swell={1.4}
+          stretch={0.5}
+          glow={0.15}
+          opacity={0.55}
+          shockRadius={380}
+          shockStrength={4}
+          intro={false}
+          mouseInteraction={!idle}
+          paused={paused}
+        />
+      )}
+      {colors && hover && (
+        <HomeDotGhost active={idle && !paused && !reduced} start={pointerRef} color={colors.active} dot={DOT} />
+      )}
+    </>
+  );
+}
+
+export function HomeDottedBackground({ className, paused = false }: { className?: string; paused?: boolean }) {
+  const theme = useTheme();
 
   return (
     <div
@@ -168,31 +204,9 @@ export function HomeDottedBackground({ className, paused = false }: { className?
       className={['pointer-events-none absolute inset-0 overflow-clip', className].filter(Boolean).join(' ')}
     >
       <div className="sticky top-0 h-dvh w-full">
-        {colors && hover && (
-          <DotGrid
-            dpr={Math.min(window.devicePixelRatio || 1, 1.5)}
-            dotSize={DOT.size}
-            gap={DOT.gap}
-            baseColor={colors.base}
-            activeColor={colors.active}
-            proximity={DOT.radius}
-            strength={1.15}
-            bounce={0.7}
-            tension={0.35}
-            swell={1.4}
-            stretch={0.5}
-            glow={0.15}
-            opacity={0.55}
-            shockRadius={380}
-            shockStrength={4}
-            intro={false}
-            mouseInteraction={!idle}
-            paused={paused}
-          />
-        )}
-        {colors && hover && (
-          <HomeDotGhost active={idle && !paused && !reduced} start={pointerRef} color={colors.active} dot={DOT} />
-        )}
+        {theme === 'light'
+          ? <HomeAsciiRipple paused={paused} />
+          : <HomeDarkDotBackground paused={paused} />}
       </div>
     </div>
   );
