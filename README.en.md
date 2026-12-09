@@ -27,29 +27,13 @@ Installing from source (`git clone` plus the one-click launcher) no longer recei
 
 ### Optional: connect Claude Code / Codex
 
-Install this only if you want an external agent to work on your local canvas. From the plugin marketplace:
+Connect one only if you want an external agent to work on your local canvas. In the app, open Settings → Local agent connection: for Claude Code click "Copy command" and run it in a terminal; Codex and other clients can write the config in one click. See the [local MCP guide](docs/mcp-local-client.md) (Chinese).
+
+If you installed the `game-atelier` plugin from the plugin marketplace before, that channel no longer updates. Remove it, then connect as above:
 
 ```bash
-claude plugin marketplace add ZhongBiao-zheng/Cobrush
-claude plugin install game-atelier@atelier
-```
-
-Or, in the source folder, run the install script. It detects the agents installed on this machine (Claude Code / Codex) and links the skills into them:
-
-```bash
-# macOS / Linux
-./install.sh
-
-# Windows (PowerShell)
-powershell -ExecutionPolicy Bypass -File .\install.ps1
-```
-
-The script reports each agent as installed or skipped; restart the agent afterwards. Run the script again after updating the source; the one-click launcher does this for you. Add `--uninstall` to remove.
-
-To load the plugin for the current session only, without installing:
-
-```bash
-claude --plugin-dir .
+claude plugin uninstall game-atelier@atelier
+claude plugin marketplace remove atelier
 ```
 
 > Step-by-step Windows guide: [`docs/windows-install-checklist.md`](docs/windows-install-checklist.md) (Chinese).
@@ -60,21 +44,14 @@ claude --plugin-dir .
 
 ## First launch
 
-A local page opens in your browser; follow it to finish setup (with Claude Code connected you can also run `/game-atelier:viewer-server`):
+A local page opens in your browser; follow it to finish setup:
 
 1. **Data folder** — defaults to `~/game-atelier/` (you can choose another)
-2. **Python environment** — bundled in the release package; the source version creates `.venv` inside the data folder automatically
+2. **Python environment** — bundled in the release package
 3. **API key** — add an image provider key on the settings page of the local web UI
 4. **Agent access** — Settings → Local agent connection: pick projects and capabilities, then configure Codex / Claude following the [local MCP guide](docs/mcp-local-client.md) (Chinese)
 
 External agents work on projects through the `canvas_*` MCP tools and must get explicit confirmation before any paid generation. Credentials stay in protected files on your machine.
-
-## Agent commands (with Claude Code connected)
-
-| Command | What it does |
-|---|---|
-| `/game-atelier:viewer-server` | Start Cobrush locally |
-| `/game-atelier:canvas` | Edit a project canvas through the authorized tools |
 
 ## Typical loop
 

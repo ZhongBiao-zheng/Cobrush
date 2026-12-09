@@ -39,29 +39,25 @@ export function AgentClientCard({ row, connectedAt, busy, onWrite }: {
         {connectedAt ? `已连接 · ${new Date(connectedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '等待连接'}
       </span>
     </div>
-    {row.mode === 'plugin' ? (
-      <p className="text-xs text-muted-foreground">已通过插件接入</p>
-    ) : <>
-      {row.warning
-        ? <p role="note" className="text-xs text-destructive">{row.warning}</p>
-        : row.path
-          ? <div className="flex min-w-0 items-center gap-2 text-xs">
-            <Hint label={row.path}><span className="flex min-w-0 flex-1 font-mono">
-              <span className="min-w-0 truncate">{shortPath(row.path).dir}</span>
-              <span className="shrink-0">{shortPath(row.path).name}</span>
-            </span></Hint>
-            {row.written && <span className="flex shrink-0 items-center gap-1 text-muted-foreground"><CheckIcon size="sm" aria-hidden />已写入</span>}
-          </div>
-          : <p className="text-xs text-muted-foreground">{PASTE_HINT[row.id]}</p>}
-      <div className="mt-auto flex flex-wrap gap-2">
-        {row.mode === 'write' && !row.written && (
-          <Button size="sm" disabled={busy} onClick={() => onWrite(row.id)}>写入配置</Button>
-        )}
-        <Button size="sm" variant="secondary" onClick={() => copy(row.snippet)}>
-          {copyState === 'copied' ? '已复制' : copyState === 'failed' ? '复制失败'
-            : row.id === 'claude-code' ? '复制命令' : '复制配置'}
-        </Button>
-      </div>
-    </>}
+    {row.warning
+      ? <p role="note" className="text-xs text-destructive">{row.warning}</p>
+      : row.path
+        ? <div className="flex min-w-0 items-center gap-2 text-xs">
+          <Hint label={row.path}><span className="flex min-w-0 flex-1 font-mono">
+            <span className="min-w-0 truncate">{shortPath(row.path).dir}</span>
+            <span className="shrink-0">{shortPath(row.path).name}</span>
+          </span></Hint>
+          {row.written && <span className="flex shrink-0 items-center gap-1 text-muted-foreground"><CheckIcon size="sm" aria-hidden />已写入</span>}
+        </div>
+        : <p className="text-xs text-muted-foreground">{PASTE_HINT[row.id]}</p>}
+    <div className="mt-auto flex flex-wrap gap-2">
+      {row.mode === 'write' && !row.written && (
+        <Button size="sm" disabled={busy} onClick={() => onWrite(row.id)}>写入配置</Button>
+      )}
+      <Button size="sm" variant="secondary" onClick={() => copy(row.snippet)}>
+        {copyState === 'copied' ? '已复制' : copyState === 'failed' ? '复制失败'
+          : row.id === 'claude-code' ? '复制命令' : '复制配置'}
+      </Button>
+    </div>
   </section>;
 }

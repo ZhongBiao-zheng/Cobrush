@@ -24,29 +24,13 @@ Cobrush 装在你自己的电脑上：在画布里摆素材、连节点，调用
 
 ### 可选：接入 Claude Code / Codex
 
-让外部 Agent 操作本机画布时再装。通过插件市场安装：
+让外部 Agent 操作本机画布时再接：在应用里打开「设置 → 本机 Agent 连接」，Claude Code 点「复制命令」在终端运行，Codex 等客户端可一键写入配置。详见[本机 MCP 说明](docs/mcp-local-client.md)。
+
+以前通过插件市场装过 `game-atelier` 插件的，插件渠道已停止更新，先移除再按上面重新接入：
 
 ```bash
-claude plugin marketplace add ZhongBiao-zheng/Cobrush
-claude plugin install game-atelier@atelier
-```
-
-或在源码版目录运行安装脚本，自动检测本机已装的代理（Claude Code / Codex），把 Skill 软链过去：
-
-```bash
-# macOS / Linux
-./install.sh
-
-# Windows（PowerShell）
-powershell -ExecutionPolicy Bypass -File .\install.ps1
-```
-
-脚本会报告每个代理「装好了 / 没检测到跳过」，重启代理后生效。以后更新源码后请再运行一次安装脚本；一键启动器会自动执行这一步。卸载加 `--uninstall`。
-
-也可只在当前会话临时加载（不落地）：
-
-```bash
-claude --plugin-dir .
+claude plugin uninstall game-atelier@atelier
+claude plugin marketplace remove atelier
 ```
 
 > Windows 同事详细步骤见 [`docs/windows-install-checklist.md`](docs/windows-install-checklist.md)。
@@ -57,21 +41,14 @@ claude --plugin-dir .
 
 ## 首次启动
 
-启动后浏览器会打开本地页面，按指引完成初始化（已接入 Claude Code 的也可运行 `/game-atelier:viewer-server` 启动）：
+启动后浏览器会打开本地页面，按指引完成初始化：
 
 1. **数据目录** — 默认 `~/game-atelier/`（可自定义）
-2. **Python 环境** — 安装包自带；源码版在数据目录内自动创建 `.venv`，无需手动安装依赖
+2. **Python 环境** — 安装包自带
 3. **API Key** — 打开本地 Web UI，在设置页添加图像服务 Key
 4. **Agent 授权** — 设置 → 本机 Agent 连接，选择项目与能力；按[本机 MCP 说明](docs/mcp-local-client.md)配置 Codex / Claude
 
 外部 Agent 通过 `canvas_*` MCP 工具操作项目；计费生成前需明确确认。凭据只保存在本地受保护的文件中。
-
-## Agent 命令（接入 Claude Code 后可用）
-
-| 命令 | 用途 |
-|---|---|
-| `/game-atelier:viewer-server` | 启动本地 Cobrush |
-| `/game-atelier:canvas` | 通过已授权工具编辑项目画布 |
 
 ## 典型工作循环
 

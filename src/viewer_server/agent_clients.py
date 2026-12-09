@@ -8,7 +8,7 @@
 - 运行包按版本目录存放解释器，更新器只留三个版本：服务每次启动（开关打开时）把各客户端里已有的
   我们那一条改写成本次的解释器。条目不存在不新建（用户删掉就是不要了）。
 - 只提供「复制」的客户端：Claude Code（运行中会整体重写 ~/.claude.json，我们写进去可能被覆盖；
-  装了 Atelier 插件时已经接入）、TRAE（官方文档没写全局配置文件位置）、WorkBuddy（查不到官方路径）。
+  插件渠道已随源码安装退役，ADR-0053）、TRAE（官方文档没写全局配置文件位置）、WorkBuddy（查不到官方路径）。
 """
 from __future__ import annotations
 
@@ -78,19 +78,6 @@ def config_path(client: str) -> Path | None:
             return _appdata() / "Claude" / "claude_desktop_config.json"
         return _home() / ".config" / "Claude" / "claude_desktop_config.json"
     return None
-
-
-def claude_code_plugin_installed() -> bool:
-    """装了 Atelier 插件的 Claude Code 已经带着同一个 MCP（插件 mcpServers.atelier），不用再配。"""
-    claude = _home() / ".claude"
-    if (claude / "skills" / "game-atelier").exists():
-        return True
-    try:
-        plugins = json.loads((claude / "plugins" / "installed_plugins.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    names = plugins.get("plugins") if isinstance(plugins, dict) else None
-    return isinstance(names, dict) and any(str(name).split("@", 1)[0] == "game-atelier" for name in names)
 
 
 # ── 复制用的配置片段 ──────────────────────────────────────────────────────────────
@@ -251,8 +238,6 @@ def status(python: str) -> list[dict[str, Any]]:
     for client in CLIENT_IDS:
         path = config_path(client)
         mode = "write" if client in WRITABLE else "copy"
-        if client == "claude-code" and claude_code_plugin_installed():
-            mode = "plugin"
         written = False
         if path is not None and path.is_file():
             command, args = launch(python, client)

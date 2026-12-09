@@ -148,13 +148,3 @@ def test_trae_warns_when_the_command_has_a_space():
     assert next(r for r in agent_clients.status("/venv/bin/python") if r["id"] == "trae")["warning"] is None
 
 
-@pytest.mark.parametrize("layout", ["skills", "plugins"])
-def test_claude_code_with_the_plugin_needs_nothing(isolated_data_root, layout):
-    claude = _home() / ".claude"
-    if layout == "skills":
-        (claude / "skills" / "game-atelier").mkdir(parents=True)
-    else:
-        (claude / "plugins").mkdir(parents=True)
-        (claude / "plugins" / "installed_plugins.json").write_text(
-            json.dumps({"version": 2, "plugins": {"game-atelier@local": [{}]}}))
-    assert next(r for r in agent_clients.status("/p") if r["id"] == "claude-code")["mode"] == "plugin"

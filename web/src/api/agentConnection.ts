@@ -3,8 +3,8 @@ import { requestJson } from '@/api/http';
 /** 与服务端 viewer_server.agent_clients.CLIENT_IDS 同序。 */
 export const AGENT_CLIENTS = ['claude-code', 'codex', 'cursor', 'claude-desktop', 'trae', 'workbuddy'] as const;
 export type AgentClient = typeof AGENT_CLIENTS[number];
-/** write：一键写入；copy：只给配置片段；plugin：Claude Code 已装 Atelier 插件。 */
-export type AgentClientMode = 'write' | 'copy' | 'plugin';
+/** write：一键写入；copy：只给配置片段。 */
+export type AgentClientMode = 'write' | 'copy';
 export interface AgentClientRow {
   id: AgentClient;
   mode: AgentClientMode;
@@ -34,7 +34,7 @@ function parse(value: unknown): AgentStatus {
   const connectionsOk = typeof connections === 'object' && connections !== null && !Array.isArray(connections)
     && Object.entries(connections).every(([key, at]) => isClient(key) && typeof at === 'string');
   const clientsOk = Array.isArray(status?.clients) && status.clients.every(row => row !== null && typeof row === 'object'
-    && isClient(row.id) && ['write', 'copy', 'plugin'].includes(row.mode)
+    && isClient(row.id) && ['write', 'copy'].includes(row.mode)
     && (row.path === null || typeof row.path === 'string') && typeof row.written === 'boolean'
     && typeof row.snippet === 'string' && (row.warning === null || typeof row.warning === 'string'));
   if (typeof status?.enabled !== 'boolean' || !connectionsOk || !clientsOk || typeof status.credential_path !== 'string'
