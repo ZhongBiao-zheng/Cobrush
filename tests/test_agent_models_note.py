@@ -52,3 +52,23 @@ def test_disallowed_model_error_lists_available(monkeypatch):
     item = studio_agent.Generation(kind="image", alias="OpenAI-HK", model="gpt-image-2.6-flare", prompt="猫")
     with pytest.raises(ValueError, match="可用：Tuzi / gpt-image-2.6-flare"):
         studio_agent.check_models([item], runtime.ModelScope())
+
+
+def test_models_note_exposes_transparent_background_and_thinking_level():
+    nb3_row = {
+        "alias": "Google Gemini", "model": "gemini-nano-banana-3", "kind": "image",
+        "capabilities": {
+            "count": {"min": 1, "max": 4},
+            "ratio": ["1:1", "4:3"],
+            "resolution": ["1K", "2K", "4K", "8K"],
+            "quality": None,
+            "complexity": None,
+            "thinking_level": ["minimal", "medium", "high"],
+            "transparent_background": True,
+            "duration": None,
+        },
+    }
+    note = runtime.models_note({"image": [nb3_row]}, [])
+    assert note is not None
+    assert "background transparent" in note
+    assert "thinking_level minimal/medium/high" in note

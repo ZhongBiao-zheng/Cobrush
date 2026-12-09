@@ -110,7 +110,7 @@ def _plan_rate(item: dict | None, dimensions: tuple[int, int] | None) -> float |
 
 
 def gemini_image_cost_cny(model_id: str, resolution: str, image_count: int) -> float | None:
-    rate = _PRICES["GEMINI_IMAGE_USD"].get(model_id, {}).get(resolution)
+    rate = _PRICES["GEMINI_IMAGE_USD"].get(model_id.removeprefix("models/"), {}).get(resolution)
     return None if rate is None else _priced(rate * image_count * _PRICES["GENERATION_USD_TO_CNY"])
 
 
@@ -294,9 +294,10 @@ def estimate_cost_cny(
     if proto in {"modelscope-image", "modelscope-video"}:
         return None
     if host == "generativelanguage.googleapis.com":
-        if kind == "image" and proto == "gemini-interactions":
-            return None if layer_decomposition else gemini_image_cost_cny(model_id, resolution or "1K", count)
-        if kind == "video" and proto == "gemini-omni" and model_id == "gemini-omni-1.2-flash":
+        bare = model_id.removeprefix("models/")
+        if kind == "image" and (proto == "gemini-interactions" or (not proto and bare in p["GEMINI_IMAGE_USD"])):
+            return None if layer_decomposition else gemini_image_cost_cny(bare, resolution or "1K", count)
+        if kind == "video" and (proto == "gemini-omni" or not proto) and bare == "gemini-omni-1.2-flash":
             rate = p["GEMINI_OMNI_1_2_USD_PER_SECOND"].get((resolution or "720p").lower())
             seconds = 10 if duration is None else duration
             return None if rate is None or seconds <= 0 else _priced(rate * seconds * count * p["GENERATION_USD_TO_CNY"])

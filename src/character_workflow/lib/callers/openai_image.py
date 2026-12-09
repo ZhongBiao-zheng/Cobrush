@@ -465,7 +465,11 @@ def resolve_image_protocol(provider: str, base_url: str | None, model: str) -> s
     from .openai_compat import is_modelscope
     if is_modelscope(base_url):
         return "modelscope-image"
-    from character_workflow.lib.image_size_catalog import evolink_image_spec
+    from character_workflow.lib.image_size_catalog import evolink_image_spec, gemini_image_options
+    if (provider != "openrouter"
+            and (urlsplit(base_url or "").hostname or "").lower() == "generativelanguage.googleapis.com"
+            and gemini_image_options(model)):
+        return "gemini-interactions"
     if provider == "evolink" and (model == "mj-v8.2" or evolink_image_spec(model)):
         return "evolink"
     if (provider == "tokendance" or _is_tokendance_gateway(base_url)) and (

@@ -1,6 +1,6 @@
 ---
 name: model-nano-banana
-description: Nano Banana / Gemini 图像系列（模型名含 nano-banana 或 gemini 图像）的提示词写法：完整句子描述、对话式改图、多图参考与身份锁、擅长的任务。给这类模型写提示词前读。
+description: Nano Banana / Gemini 图像写法与参数：完整句子描述、对话改图、多图参考，及 NB3 原生透明背景、思考等级与 8K。用这类模型前读。
 metadata:
   title: Nano Banana 写法
   picker: hidden
@@ -8,7 +8,13 @@ metadata:
 
 # Nano Banana / Gemini 图像写法
 
-适用：模型名含 `nano-banana`，或 Gemini 的图像模型。核对日期 2026-10；来源等级的含义见 prompt-method。
+适用：模型名含 `nano-banana`，或 Gemini 的图像模型。核对日期 2026-12；来源等级的含义见 prompt-method。
+
+## Nano Banana 3 专属参数
+- **原生透明背景**：Google 直连与 EvoLink 渠道的 `Nano Banana 3` 支持直接输出带真实 Alpha 通道的 RGBA PNG，传 `params.background="transparent"` 即可；**禁止**在提示词里写「棋盘格 / 灰白格子 / transparent checkerboard」，否则模型会把格子画成像素。[官方]
+- **思考等级**：Google 直连（Nano Banana 3 / 2.1）与 EvoLink（Nano Banana 3）支持 `params.thinking_level`（`minimal` / `medium` / `high`）；复杂构图、长文字排版或精细多图参考优先用 `high`。[官方]
+- **高分辨率与极端画幅**：支持 `1K / 2K / 4K / 8K` 与 `1:4 / 4:1 / 1:8 / 8:1` 等画幅（以可用模型列表为准）。[官方]
+- **旧代与 OpenRouter 限制**：`Gemini 3 Pro Image`、`Gemini 3.1 Flash Image` 及 OpenRouter 渠道不支持原生透明背景参数，不能靠提示词伪造透明通道。[实测]
 
 ## 写法
 - 用自然语言的完整句子描述场景，不堆关键词。[官方]

@@ -52,8 +52,9 @@ def wan26_sizes() -> dict[str, str]:
 
 def gemini_reference_limit(model: str) -> int | None:
     # NB3 explicitly supports 14 on OpenRouter as well. Other model slugs retain their channel limits.
-    tail = model.rsplit("/", 1)[-1]
-    return _CATALOG["gemini_reference_limits"].get(tail if tail == "gemini-nano-banana-3" else model)
+    bare = model.removeprefix("models/")
+    tail = bare.rsplit("/", 1)[-1]
+    return _CATALOG["gemini_reference_limits"].get(tail if tail == "gemini-nano-banana-3" else bare)
 
 
 def agnes_image_options() -> dict[str, list[str]]:
@@ -61,7 +62,7 @@ def agnes_image_options() -> dict[str, list[str]]:
 
 
 def gemini_image_options(model: str) -> dict[str, list[str]]:
-    return _CATALOG["gemini_native"].get(model, {})
+    return _CATALOG["gemini_native"].get(model.removeprefix("models/"), {})
 
 
 def image_size_options(provider: str, base_url: str | None, model: str) -> dict[str, list[str]]:

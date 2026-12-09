@@ -451,3 +451,12 @@ def test_outer_turn_exception_records_type_without_private_details(studio, monke
     row = settle(api, url)
     assert row["status"] == "interrupted"
     assert "LookupError" in row["error"] and "private vendor payload" not in row["error"]
+
+
+def test_unpriced_auto_approval_omits_zero_turn_estimate(studio, monkeypatch):
+    api, url, vendor, _ = studio
+    monkeypatch.setattr(cost, "_estimate", lambda *args: None)
+    send(api, url, vendor, "run_generation", IMAGE)
+    [approval] = settle(api, url)["pending_approvals"]
+    assert "未计价" in approval["summary"]
+    assert "本轮已提交预计" not in approval["summary"]

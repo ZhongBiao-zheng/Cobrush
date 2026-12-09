@@ -807,7 +807,11 @@ def _transparency(path: Path) -> dict:
 
     with Image.open(path) as image:
         if "A" not in image.getbands():
-            return {"name": "transparency", "actual": "无透明通道", "ok": None}
+            return {
+                "name": "transparency",
+                "actual": "无透明通道（仅带 background transparent 能力的模型可原生出透明底，不支持该能力的模型勿重出）",
+                "ok": None,
+            }
         alpha = image.getchannel("A")
         histogram = alpha.histogram()
         opaque = 1 - histogram[0] / max(1, alpha.width * alpha.height)

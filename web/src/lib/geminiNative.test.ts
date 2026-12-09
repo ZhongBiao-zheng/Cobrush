@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { estimateGenerationCost } from './generationCost';
 import { imageControlCaps } from './imageControlCaps';
 import { normalizeImageSizeParams } from './imageSizeMode';
+import { modelDisplayName } from './modelCatalog';
 import { videoControlCaps, videoFrameDurationError } from './videoControlCaps';
 
 describe('Google 官方生成控件', () => {
@@ -54,5 +56,26 @@ describe('Google 官方生成控件', () => {
     expect(videoControlCaps('gemini-omni-1.2-flash', 'gemini-omni')).toMatchObject({ maxFrames: 2, maxRefImages: 6 });
     expect(videoFrameDurationError('gemini-omni', true, 12)).toContain('10 秒');
     expect(videoFrameDurationError('gemini-omni', false, 12)).toBeNull();
+  });
+
+  it('兼容已落盘带 models/ 前缀与空协议的 Google 直连配置', () => {
+    expect(caps('models/gemini-nano-banana-3')).toMatchObject({
+      resolutions: ['1K', '2K', '4K', '8K'],
+      qualities: null,
+      transparentBackground: true,
+      thinkingLevels: ['minimal', 'medium', 'high'],
+      maxRefImages: 14,
+    });
+    expect(estimateGenerationCost({
+      kind: 'image',
+      provider: { provider: 'custom', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' },
+      model: { id: 'models/gemini-nano-banana-3', protocol: null },
+      resolution: '2K',
+      count: 1,
+    })).toBeCloseTo(0.3528, 4);
+    expect(modelDisplayName({ id: 'models/gemini-3.8-flash', name: 'models/gemini-3.8-flash' })).toBe('gemini-3.8-flash');
+    expect(modelDisplayName({ id: 'models/gemini-nano-banana-3', name: 'models/gemini-nano-banana-3' })).toBe('Nano Banana 3');
+    expect(modelDisplayName({ id: 'gemini-nano-banana-3', name: 'models/gemini-nano-banana-3' })).toBe('Nano Banana 3');
+    expect(modelDisplayName({ id: 'gemini-3-pro-image', name: 'models/gemini-3-pro-image' })).toBe('Nano Banana Pro');
   });
 });

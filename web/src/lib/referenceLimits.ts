@@ -26,9 +26,10 @@ export function maxReferenceImages(modelId?: string | null): number {
   if (/^minimax-h3-image(?:-highspeed)?$/i.test(modelId ?? '')) return 16;
   const native = (catalog.dashscope as Record<string, { refs: number }>)[modelId ?? ''];
   if (native) return native.refs;
-  const tail = (modelId ?? '').split('/').at(-1) ?? '';
+  const bare = (modelId ?? '').replace(/^models\//, '');
+  const tail = bare.split('/').at(-1) ?? '';
   const limit = (catalog.gemini_reference_limits as Record<string, number>)[
-    tail === 'gemini-nano-banana-3' ? tail : (modelId ?? '')
+    tail === 'gemini-nano-banana-3' ? tail : bare
   ];
   if (typeof limit === 'number') return limit;
   return FAMILY_LIMITS[imageFamily(modelId)];

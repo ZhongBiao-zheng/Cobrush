@@ -330,11 +330,12 @@ export function estimateGenerationCost(request: GenerationCostRequest): number |
   if (request.model.protocol === 'modelscope-image' || request.model.protocol === 'modelscope-video') return null;
   if (hostname(request.provider.baseUrl) === 'generativelanguage.googleapis.com') {
     const { id, protocol } = request.model;
-    if (request.kind === 'image' && protocol === 'gemini-interactions') {
-      const rate = GEMINI_IMAGE_USD[id]?.[request.resolution ?? '1K'];
+    const bare = id.replace(/^models\//, '');
+    if (request.kind === 'image' && (protocol === 'gemini-interactions' || (!protocol && bare in GEMINI_IMAGE_USD))) {
+      const rate = GEMINI_IMAGE_USD[bare]?.[request.resolution ?? '1K'];
       return rate == null ? null : priced(rate * GENERATION_USD_TO_CNY * safeCount(request.count));
     }
-    if (request.kind === 'video' && protocol === 'gemini-omni' && id === 'gemini-omni-1.2-flash') {
+    if (request.kind === 'video' && (protocol === 'gemini-omni' || !protocol) && bare === 'gemini-omni-1.2-flash') {
       const rate = GEMINI_OMNI_1_2_USD_PER_SECOND[(request.resolution ?? '720p').toLowerCase()];
       const seconds = request.duration ?? 10;
       return rate == null || seconds <= 0 ? null : priced(rate * seconds * GENERATION_USD_TO_CNY * safeCount(request.count));

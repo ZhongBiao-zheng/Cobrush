@@ -504,7 +504,8 @@ export function CanvasAgentPanel({
   // 已结束的每一轮（一条用户消息到下一条之前）：最后一条回复下面挂复制与用时。进行中的那一轮不挂。
   const turnFooters = buildTurnFooters(messages, running || awaiting || sending);
   const streamBody = running && streaming ? parseAgentReply(streaming).body || streaming : '';
-  const workingPhase = agentWorkingPhase(Boolean(streamBody));
+  const generating = detachable || Boolean(tool?.running && (tool.name === 'run_generation' || tool.name === 'run_generations' || tool.name === 'run_group'));
+  const workingPhase = agentWorkingPhase(Boolean(streamBody), generating);
 
   // 一轮结束：流式块的槽位交给最终回复，状态行的槽位交给它下面的复制行（见 useAgentStreamHandoff）——
   // 正文接着由同一个流式实例画、已显影的词不重播；底部状态行原位换成「已完成 · 用时」那一行，列表不跳。

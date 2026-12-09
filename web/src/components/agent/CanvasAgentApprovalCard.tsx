@@ -65,7 +65,7 @@ function generationDependencies(approvals: CanvasAgentApproval[]): Map<string, s
 /** 本轮已提交的金额与确认金额：单次和批量生成都一直留在卡上；children 排在两行之间（批量的合计）。 */
 function CostNotes({ data, amount, children }: { data: CanvasAgentBatchItems; amount: number | null; children?: ReactNode }) {
   return <>
-    {data.turn_estimate_cny != null && <p className="text-muted-foreground">本轮已提交预计 {formatGenerationCost(data.turn_estimate_cny)}</p>}
+    {data.turn_estimate_cny != null && data.turn_estimate_cny > 0 && <p className="text-muted-foreground">本轮已提交预计 {formatGenerationCost(data.turn_estimate_cny)}</p>}
     {children}
     {amount !== null && amount + (data.turn_estimate_cny ?? 0) > data.confirm_above_cny && (
       <p className="text-muted-foreground">{`超过确认金额 ${formatGenerationCost(data.confirm_above_cny)}`}</p>

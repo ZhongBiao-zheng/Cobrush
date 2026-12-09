@@ -2703,7 +2703,7 @@ def _resolve_nb3_upscale_key(engine: str, alias: str | None) -> tuple[KeySpec, M
         if engine == "gemini" and key.provider not in {"openrouter", "evolink", "atelier"}:
             is_google = urlsplit(key.base_url or "").hostname == "generativelanguage.googleapis.com"
             for model in key.active_models:
-                if model.id == "gemini-nano-banana-3" and (is_google or model.protocol == "gemini-interactions"):
+                if model.id.removeprefix("models/") == "gemini-nano-banana-3" and (is_google or model.protocol == "gemini-interactions"):
                     return key, model
     message = "未配置 EvoLink 密钥。" if engine == "evolink" else "未配置 Google Gemini 直连的 Nano Banana 3 密钥。"
     raise CanvasRunCommandError("canvas_smart_upscale_unconfigured", message)
@@ -3213,7 +3213,7 @@ def _uses_incremental_candidates(job: Job) -> bool:
     from character_workflow.lib.callers.openai_image import image_family
 
     # Interactions batches already persist each submission and may return several images per call.
-    if job.model == "gemini-nano-banana-3":
+    if job.model.removeprefix("models/") == "gemini-nano-banana-3":
         from character_workflow.lib.keys import find_by_alias
         key = find_by_alias(job.alias or "")
         if key and any(m.id == job.model and m.protocol == "gemini-interactions" for m in key.models):

@@ -188,8 +188,10 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
                         limits = {"image": max(refs.get("image", 0), caps["max_frames"]),
                                   "video": refs.get("video", 0), "audio": refs.get("audio", 0)}
                 quality = complexity = None
+            raw_name = model.name or model.id
+            display_name = raw_name.removeprefix("models/") if raw_name == model.id else raw_name
             rows.append({"alias": key.alias, "provider": key.provider, "model": model.id,
-                         "name": model.name, "kind": kind, "protocol": configured.protocol,
+                         "name": display_name, "kind": kind, "protocol": configured.protocol,
                          "reference_limits": limits, "estimated_cost_cny": price,
                          "capabilities": {**({"tasks": list(audio.tasks)} if audio else {}),
                                           "count": count, "quality": quality,

@@ -133,6 +133,9 @@ def resolve_protocol(provider: str, base_url: str | None, model: str) -> str | N
     if is_modelscope(base_url):
         return "modelscope-video"
     m = (model or "").lower()
+    if ((urlsplit(str(base_url or "")).hostname or "").lower() == "generativelanguage.googleapis.com"
+            and m.removeprefix("models/") == "gemini-omni-1.2-flash"):
+        return "gemini-omni"
     if provider == "jimeng_cli":
         return "jimeng_cli"
     if provider == "seedance":

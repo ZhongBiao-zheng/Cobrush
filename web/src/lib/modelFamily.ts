@@ -12,7 +12,7 @@
 import catalog from '../../../src/character_workflow/image_size_catalog.json';
 
 export function isGeminiNativeImage(id?: string | null): boolean {
-  return Object.hasOwn(catalog.gemini_native, id ?? '');
+  return Object.hasOwn(catalog.gemini_native, (id ?? '').replace(/^models\//, ''));
 }
 
 export type ImageFamily = 'gpt-image' | 'nano-banana' | 'seedream' | 'midjourney' | 'standard';

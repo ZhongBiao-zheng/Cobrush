@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
-import { CheckIcon, CopyIcon, EditIcon, ErrorIcon, ThinkingIcon } from '@/components/ui/icons';
+import { CheckIcon, CopyIcon, EditIcon, ErrorIcon, ImageIcon, ThinkingIcon } from '@/components/ui/icons';
 import { SwapIcon } from '@/components/ui/swap-icon';
 import { Hint } from '@/components/ui/tooltip';
 import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, MOTION_STAGGER, motionAvailable, prefersReducedMotion, shakeOnError, useAnimateOnChange } from '@/lib/motion';
@@ -33,11 +33,11 @@ function useNow() {
   return now;
 }
 
-/** 进行中的说法：还没有文字时是「思考中…」（状态字带扫光），文字开始流出后是「输出中…」（静止，视线交给正文）。 */
-export function agentWorkingPhase(streaming: boolean): { label: string; icon: ReactNode; shimmer: boolean } {
-  return streaming
-    ? { label: '输出中…', icon: <EditIcon size="sm" />, shimmer: false }
-    : { label: '思考中…', icon: <ThinkingIcon size="sm" />, shimmer: true };
+/** 进行中的说法：文字开始流出后是「输出中…」（静止，视线交给正文）；等待生成任务完成时是「生成中…」；其余是「思考中…」（均带扫光）。 */
+export function agentWorkingPhase(streaming: boolean, generating = false): { label: string; icon: ReactNode; shimmer: boolean } {
+  if (streaming) return { label: '输出中…', icon: <EditIcon size="sm" />, shimmer: false };
+  if (generating) return { label: '生成中…', icon: <ImageIcon size="sm" />, shimmer: true };
+  return { label: '思考中…', icon: <ThinkingIcon size="sm" />, shimmer: true };
 }
 
 /** 处理中：图标 + 状态字（shimmer 时带一道扫光，减弱动态效果时静止）+ 走的秒数（同色副信息，靠间距分开）。 */

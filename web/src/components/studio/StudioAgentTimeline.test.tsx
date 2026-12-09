@@ -178,3 +178,11 @@ it('正常结束但程序核对到生成失败：标题写「生成失败」，�
   view.rerender(<TurnCards agent={{ ...agent }} jobs={[]} renderJobs={() => null} />);
   expect(screen.getByRole('button', { name: /^部分失败/ })).toBeInTheDocument();
 });
+
+it('运行中且已有生成任务执行时，状态行显示「生成中…」而非「思考中…」', () => {
+  const agent = makeAgent('running');
+  const pendingJob = { ...jobs[0], status: 'pending' } as Job;
+  render(<TurnCards agent={agent} jobs={[pendingJob]} renderJobs={() => <div>占位</div>} />);
+  expect(screen.getByRole('button', { name: /^生成中/ })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /^思考中/ })).toBeNull();
+});

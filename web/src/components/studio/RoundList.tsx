@@ -329,6 +329,49 @@ function SpecChips({ config, reuseParameter, testId, children }: {
   );
 }
 
+/** 嵌在 Agent 回合里的作品区顶栏：精简展示本批所用的模型与关键生成参数（不重复提示词或张数）。 */
+function EmbeddedSpecMeta({ rounds, gridCountLabel }: { rounds: TimelineRound[]; gridCountLabel?: string }) {
+  const configs = rounds.flatMap(r => (r.kind === 'agent' || !r.config ? [] : [r.config]));
+  const models = new Map<string, RoundConfig>();
+  for (const cfg of configs) {
+    const label = cfg.provider === 'chatgpt' ? 'GPT Image' : modelDisplayName({ id: cfg.model, name: cfg.modelName });
+    if (!models.has(label)) models.set(label, cfg);
+  }
+  const shared = (pick: (cfg: RoundConfig) => string | undefined): string | undefined => {
+    if (configs.length === 0) return undefined;
+    const first = pick(configs[0]);
+    if (!first) return undefined;
+    return configs.every(cfg => pick(cfg) === first) ? first : undefined;
+  };
+  const sharedTags = [
+    shared(cfg => (cfg.kind === 'video'
+      ? cfg.ratio && ratioLabel(cfg.ratio)
+      : cfg.sizeMode === 'auto' || cfg.ratio || cfg.size
+        ? imageSizeSummary({ size_mode: cfg.sizeMode ?? (!cfg.ratio && cfg.size !== 'auto' ? 'custom' : undefined), size: cfg.size, ratio: cfg.ratio })
+        : undefined)),
+    shared(cfg => (cfg.kind === 'video' ? cfg.videoResolution : cfg.resolution)),
+    shared(cfg => (cfg.kind === 'video' && cfg.duration != null ? `${cfg.duration}s` : undefined)),
+    shared(cfg => (cfg.kind !== 'video' && cfg.thinking_level ? `思考 ${THINKING_LEVEL_LABELS[cfg.thinking_level]}` : undefined)),
+    shared(cfg => (cfg.kind !== 'video' && cfg.background === 'transparent' ? '透明背景' : undefined)),
+  ].filter((tag): tag is string => Boolean(tag));
+
+  if (models.size === 0 && !gridCountLabel) return null;
+  return (
+    <div data-testid="embedded-spec-meta" className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+      {[...models.entries()].map(([label, cfg]) => (
+        <MetaTag key={label} className="text-foreground">
+          {cfg.model?.startsWith('comfyui-')
+            ? <WorkflowIcon size="sm" aria-hidden />
+            : <ModelLogo brand={modelBrand(cfg.model)} provider={cfg.provider ? { provider: cfg.provider, alias: cfg.alias ?? undefined } : null} size="sm" />}
+          {label}
+        </MetaTag>
+      ))}
+      {sharedTags.map(tag => <MetaTag key={tag}>{tag}</MetaTag>)}
+      {gridCountLabel && <span className="ml-auto text-xs tabular-nums text-muted-foreground">{gridCountLabel}</span>}
+    </div>
+  );
+}
+
 /** 来源提示词资产：描边标签，和实底的参数标签区分开。 */
 function SourceChip({ title, testId }: { title: string; testId?: string }) {
   return (
@@ -700,7 +743,7 @@ export function RoundList({
     <>
       <div
         data-testid="studio-round-list"
-        className={embedded ? "w-full space-y-2 text-left" : "content-swap-in mx-auto mt-8 w-full min-w-0 max-w-[1024px] space-y-8 text-left"}
+        className={embedded ? "w-full space-y-2 text-left" : "content-swap-in mx-auto mt-8 mb-auto w-full min-w-0 max-w-[1024px] space-y-8 text-left"}
       >
         {hasEarlierHistory && (
           <div
@@ -710,10 +753,15 @@ export function RoundList({
             className="h-px w-full"
           />
         )}
-        {embedded && embeddedLayout === 'grid' && (
-          <p className="text-xs tabular-nums text-muted-foreground">{batch.completed === batch.planned
-            ? `共 ${batch.completed} ${batch.includesVideo ? '件' : '张'}作品`
-            : `已产出 ${batch.completed} / ${batch.planned}`}</p>
+        {embedded && (
+          <EmbeddedSpecMeta
+            rounds={rounds}
+            gridCountLabel={embeddedLayout === 'grid'
+              ? (batch.completed === batch.planned
+                ? `共 ${batch.completed} ${batch.includesVideo ? '件' : '张'}作品`
+                : `已产出 ${batch.completed} / ${batch.planned}`)
+              : undefined}
+          />
         )}
         {embedded ? <MediaActivationBoundary enabled={embeddedNeedsMediaActivation}>
           {/* 同一个网格里的占位格、失败格、结果格一套进退场：新格淡入，删掉的格淡出缩小，其余格用弹簧补位。 */}
@@ -876,8 +924,8 @@ function PendingBatch({
           ))}
         </div>
         {showActions && <div className={ROUND_ACTIONS_CLASS + (embedded ? " basis-full" : "")}>
-          <ActionButton onClick={() => { void onReEdit?.(round.config, round.jobId); }}>重新编辑</ActionButton>
-          <RegenerateButton config={round.config} hint={regenerateHint} onClick={() => { void onRegenerate?.(round.config); }} />
+          {!embedded && <ActionButton onClick={() => { void onReEdit?.(round.config, round.jobId); }}>重新编辑</ActionButton>}
+          {!embedded && <RegenerateButton config={round.config} hint={regenerateHint} onClick={() => { void onRegenerate?.(round.config); }} />}
           {cancel}
           <Hint label="耗时 · 提交时间"><p data-testid="pending-run-meta" className={ROUND_RUN_META_CLASS}>
             {elapsedSec}s · {submittedAt}

@@ -2176,9 +2176,10 @@ def _detect_listing(base_url: str, access_key: str, provider: str) -> tuple[list
 
 def _gemini_media_modality(model_id: str) -> str | None:
     from character_workflow.lib.image_size_catalog import gemini_image_options
-    if gemini_image_options(model_id):
+    bare = model_id.removeprefix("models/")
+    if gemini_image_options(bare):
         return "image"
-    return "video" if model_id == "gemini-omni-1.2-flash" else None
+    return "video" if bare == "gemini-omni-1.2-flash" else None
 
 
 def _gemini_model_rows(rows: list, *, native_media: bool = False) -> list[dict]:
@@ -2401,6 +2402,8 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
         if not isinstance(item, dict) or not item.get("id"):
             continue
         mid = str(item["id"])
+        if google_direct:
+            mid = mid.removeprefix("models/")
         if mid in seen_ids:  # 聚合商常给同一模型挂多个别名条目
             continue
         seen_ids.add(mid)

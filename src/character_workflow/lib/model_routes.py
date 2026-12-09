@@ -108,9 +108,11 @@ def _routes(database: KeysDB) -> list[ModelRoute]:
             # 同一 KEY 下重复登记同一模型时只取第一条，组内一个 KEY 只出现一次。
             if any(member.alias == key.alias for member in members):
                 continue
+            raw_name = model.name or model.id
+            clean_name = raw_name.removeprefix("models/") if raw_name == model.id else raw_name
             members.append(RouteMember(
                 alias=key.alias, provider=key.provider, base_url=key.base_url,
-                model_id=model.id, name=model.name or model.id, protocol=model.protocol,
+                model_id=model.id, name=clean_name, protocol=model.protocol,
                 via=tuple(item.model_dump() for item in model.via or ()),
                 billing_group=key.billing_group, icon=key.icon,
             ))

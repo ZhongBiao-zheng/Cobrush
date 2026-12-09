@@ -61,7 +61,7 @@ def _results(alias, model, blocks, fmt, attempt, on_submission, timeout, **optio
     receipt = submit_task(
         url=f"{root}/v1beta/interactions",
         headers={"x-goog-api-key": key.access_key, "Api-Revision": "2026-05-20"},
-        body={"model": model, "input": blocks, "response_format": fmt, **options},
+        body={"model": model.removeprefix("models/"), "input": blocks, "response_format": fmt, **options},
         attempt=attempt, on_submission=on_submission, rejected=ValueError,
         unconfirmed=SubmissionUnconfirmed, noun="视频" if kind == "video" else "图片",
         reject_message=lambda body, status: f"Google 拒绝生成请求（HTTP {status}）",

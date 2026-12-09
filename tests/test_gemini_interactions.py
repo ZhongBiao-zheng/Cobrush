@@ -251,3 +251,63 @@ def test_nb3_canvas_task_input_validation_before_submission(monkeypatch, tmp_pat
         dispatch(alias="google", model=model, prompt="", output_dir=tmp_path,
                  params={**task, "reference_images": [str(src)] * refs, "resolution": target})
     post.assert_not_called()
+
+
+def test_persisted_models_prefix_backfills_protocol_dispatches_and_prices(monkeypatch, tmp_path):
+    from character_workflow.lib.generation_pricing import estimate_submission
+    from character_workflow.lib.image_size_catalog import gemini_image_options, gemini_reference_limit
+
+    keys.add_key(keys.KeySpec(
+        alias="google-legacy", provider="custom",
+        base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+        access_key="test", created_at="2026-12-09",
+        models=[
+            keys.ModelSpec(name="models/gemini-nano-banana-3", id="models/gemini-nano-banana-3",
+                           modality="image", protocol=None),
+            keys.ModelSpec(name="models/gemini-omni-1.2-flash", id="models/gemini-omni-1.2-flash",
+                           modality="video", protocol=None),
+        ],
+    ))
+    loaded = keys.find_by_alias("google-legacy")
+    assert loaded is not None
+    assert loaded.models[0].protocol == "gemini-interactions"
+    assert loaded.models[1].protocol == "gemini-omni"
+    assert "8K" in gemini_image_options("models/gemini-nano-banana-3")["resolutions"]
+    assert gemini_reference_limit("models/gemini-nano-banana-3") == 14
+    assert estimate_submission(loaded, "models/gemini-nano-banana-3", "image", {"resolution": "2K"}) is not None
+
+    post = mock_interaction(monkeypatch, response("image", png_bytes()))
+    outputs = dispatch(
+        alias="google-legacy", model="models/gemini-nano-banana-3", prompt="bird",
+        params={"ratio": "4:3", "resolution": "2K", "background": "transparent", "thinking_level": "high"},
+        output_dir=tmp_path,
+    )
+    assert len(outputs) == 1
+    body = post.call_args.kwargs["json"]
+    assert body["model"] == "gemini-nano-banana-3"
+    assert body["response_format"]["background"] == "transparent"
+    assert body["generation_config"] == {"thinking_level": "high"}
+
+
+def test_google_openai_models_preview_strips_models_prefix_and_sets_protocols(monkeypatch):
+    from viewer_server.routes import _ModelsPreviewPayload, keys_models_preview
+
+    fake_body = {
+        "data": [
+            {"id": "models/gemini-nano-banana-3"},
+            {"id": "models/gemini-3.8-flash"},
+            {"id": "models/gemini-omni-1.2-flash"},
+        ],
+    }
+    monkeypatch.setattr("viewer_server.routes._fetch_model_body", lambda *_a, **_kw: fake_body)
+    res = keys_models_preview(_ModelsPreviewPayload(
+        provider="custom",
+        base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+        access_key="test",
+    ))
+    by_id = {m["id"]: m for m in res["models"]}
+    assert set(by_id) == {"gemini-nano-banana-3", "gemini-3.8-flash", "gemini-omni-1.2-flash"}
+    assert by_id["gemini-nano-banana-3"]["protocol"] == "gemini-interactions"
+    assert by_id["gemini-nano-banana-3"]["modality"] == "image"
+    assert by_id["gemini-omni-1.2-flash"]["protocol"] == "gemini-omni"
+    assert by_id["gemini-omni-1.2-flash"]["modality"] == "video"

@@ -1113,5 +1113,34 @@ describe('RoundList audio', () => {
     };
     render(<RoundList rounds={[imageRound]} />);
     expect(observed).toHaveLength(0);
+    expect(screen.getByTestId('studio-round-list')).toHaveClass('mb-auto');
+  });
+
+  it('嵌入 Agent 回合的生成中卡片展示模型参数元信息且不提前显示重新编辑或再次生成', () => {
+    const pending: RoundState = {
+      kind: 'pending',
+      jobId: 'job-agent-pending',
+      startedAt: Date.now() - 5_000,
+      config: {
+        prompt: '一只渴望自由的鸟',
+        model: 'models/gemini-nano-banana-3',
+        provider: 'custom',
+        ratio: '4:3',
+        resolution: '2K',
+        background: 'transparent',
+        thinking_level: 'high',
+        kind: 'image',
+        referenceImages: [],
+      },
+    };
+    render(<RoundList embedded rounds={[pending]} onCancel={vi.fn()} onReEdit={vi.fn()} onRegenerate={vi.fn()} />);
+    const meta = screen.getByTestId('embedded-spec-meta');
+    expect(meta).toHaveTextContent('Nano Banana 3');
+    expect(meta).toHaveTextContent('4:3');
+    expect(meta).toHaveTextContent('2K');
+    expect(meta).toHaveTextContent('透明背景');
+    expect(screen.getByTestId('studio-cancel-round')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '重新编辑' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '再次生成' })).not.toBeInTheDocument();
   });
 });

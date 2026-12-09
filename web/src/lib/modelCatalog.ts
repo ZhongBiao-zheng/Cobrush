@@ -174,9 +174,12 @@ export function sortModels<T extends { id: string }>(models: readonly T[]): T[] 
 /** 菜单与按钮上的模型名：品牌图标已表明厂商，去掉配置名里的「厂商: 」前缀；没起名（名称就是 id）时用目录名。 */
 export function modelDisplayName(model: { id: string; name?: string | null }): string {
   // 去掉前缀后若只剩通用词开头（词元跳动的「Kling: Video 4.0」），保留品牌名。
-  const named = model.name && model.name !== model.id
-    ? model.name.replace(/^([^:]{2,40}):\s+(?=((?:Video|Image)\b)?)/,
+  const rawName = model.name?.trim() ?? '';
+  const bareId = (model.id ?? '').replace(/^models\//, '');
+  const isUneditedId = !rawName || rawName === model.id || rawName.replace(/^models\//, '') === bareId;
+  const named = !isUneditedId
+    ? rawName.replace(/^([^:]{2,40}):\s+(?=((?:Video|Image)\b)?)/,
       (_match, vendor: string, generic?: string) => (generic ? `${vendor} ` : ''))
     : '';
-  return named || modelCatalog(model.id)?.name || model.id;
+  return named || modelCatalog(model.id)?.name || bareId;
 }

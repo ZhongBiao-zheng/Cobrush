@@ -121,9 +121,11 @@ def _caps_text(caps: dict) -> str:
     count = caps.get("count") or {}
     if count.get("max", 1) > 1:
         parts.append(f"count {count.get('min', 1)}–{count['max']}")
-    for name in ("ratio", "resolution", "quality", "complexity"):
+    for name in ("ratio", "resolution", "quality", "complexity", "thinking_level"):
         if caps.get(name):
             parts.append(f"{name} " + "/".join(caps[name]))
+    if caps.get("transparent_background"):
+        parts.append("background transparent")
     if caps.get("duration"):
         parts.append(f"duration {caps['duration']['min']}–{caps['duration']['max']}s")
     return "；".join(parts)
@@ -133,7 +135,10 @@ def models_note(rows_by_kind: dict[str, list[dict]], history: list) -> str | Non
     """每轮把当前设置下能用的生成模型附在用户消息里，模型按最新一份选，不沿用旧轮次的 alias。
 
     和上一份相同就不再附：只追加在新消息里，不改写已发历史，缓存前缀不变。"""
-    lines = [MODELS_NOTE_PREFIX + "（提交时 alias 与 model 取同一行；比例写 params.ratio，数量写顶层 count）"]
+    lines = [
+        MODELS_NOTE_PREFIX
+        + '（提交时 alias 与 model 取同一行；比例写 params.ratio，透明背景须选带 background transparent 的模型并传 params.background="transparent"，数量写顶层 count）'
+    ]
     for kind, rows in rows_by_kind.items():
         label = "图片" if kind == "image" else "视频"
         if not rows:
@@ -2542,7 +2547,8 @@ async def _finish_model_result(workspace, session, turn_id, base, result, contex
                 credits = await asyncio.to_thread(workspace.credit_quotes, call.name, arguments, session)
         if credits:
             summary = _credit_summary(credits) + "\n" + summary
-        if not credits and session.permission_mode == "auto" and call.name in cost.GENERATION_TOOLS:
+        if (not credits and session.permission_mode == "auto"
+                and call.name in cost.GENERATION_TOOLS and context.spend.submitted > 0):
             summary = f"{summary}\n本轮已提交预计 {_money(context.spend.submitted)}"
         pending.append(CanvasAgentApproval(
             call_id=call.call_id, tool=call.name, arguments=(json.dumps({**arguments, "_cobrush_credit_quotes": credits}) if credits

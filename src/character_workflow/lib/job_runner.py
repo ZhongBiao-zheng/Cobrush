@@ -274,8 +274,11 @@ _BALANCE_WORDS = ("quota", "insufficient", "accountoverdue", "account is overdue
 _RATE_LIMIT = re.compile(r"(?<![a-z0-9])429(?![a-z0-9])|rate[ _-]?limit|too many requests|"
                          r"限流|请求过于频繁", re.IGNORECASE)
 _CONTENT_WORDS = ("no_image", "no downloadable image", "content policy", "content_policy",
-                  "moderation", "safety", "sensitive", "inappropriate", "violat", "审核", "违规",
-                  "敏感", "banned prompt detected")
+                  "moderation", "safety", "sensitive", "inappropriate",
+                  "policy violation", "policy_violation", "content violation", "safety violation",
+                  "usage policy", "violates our", "violated our", "violating our", "violate our",
+                  "prohibited_content", "prohibited content",
+                  "审核", "违规", "敏感", "banned prompt detected")
 _MODEL_WORDS = ("no_endpoints_available", "无可用端点", "model_not_found", "model not found",
                 "does not exist", "not support model", "unsupported model", "未开通", "无权访问",
                 "no available channel", "没有可用渠道", "no available upstream")
@@ -434,11 +437,13 @@ def _redact_local_paths(message: str) -> str:
     )
     message = re.sub(rf"(?<!\\)\\\\.+?{field_end}", "<local-path>", message)
 
+    unix_end = r"(?=\s+[A-Za-z_][\w-]*\s*[:=]|[,;\n)\]}'\"]|$)"
+
     def redact_unix_path(match: re.Match[str]) -> str:
         return "<local-path>"
 
     message = re.sub(
-        rf"(?<![:/])/[A-Za-z0-9._~-].+?{field_end}",
+        rf"(?<![\w.:/-])/[A-Za-z0-9._~-].+?{unix_end}",
         redact_unix_path,
         message,
     )

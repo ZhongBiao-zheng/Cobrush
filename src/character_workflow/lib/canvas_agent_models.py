@@ -203,19 +203,21 @@ def _models_for(key: keys.KeySpec, upstream: dict[str, dict]) -> list[dict]:
     for model in enabled_text_models(key):
         if not agent_can_use(model) or detect.agent_tools_unverified(key, model):
             continue
-        info = upstream.get(model.id)
+        info = upstream.get(model.id) or upstream.get(model.id.removeprefix("models/"))
         if info is not None and not info["agent"]:
             continue
         # Anthropic、Gemini 首版不开思考：列表里没拉到也标成不支持，面板不显示思考档位。
         reasoning = (False if model.protocol in (ANTHROPIC_MESSAGES, GEMINI_GENERATE_CONTENT)
                      else (info["reasoning"] if info else None))
+        raw_name = model.name or model.id
+        display_name = raw_name.removeprefix("models/") if raw_name == model.id else raw_name
         rows.append({
             "alias": key.alias,
             "provider": key.provider,
             "base_url": key.base_url,
             "icon": key.icon,
             "model": model.id,
-            "name": model.name or model.id,
+            "name": display_name,
             "reasoning": reasoning,
             # 只在改过显示名时带：没改的行保持原样。
             **({"display_name": key.display_name} if key.display_name else {}),

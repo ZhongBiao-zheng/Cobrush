@@ -1,6 +1,6 @@
 ---
 name: transparent-subject-compositing
-description: 半透明全息合成技法：同光生成、双遮罩补底与可控透明度叠层。
+description: 幽灵/全息/玻璃等半透明主体与场景叠层合成技法（非透明背景 PNG 抠图）。
 metadata:
   title: 半透明主体合成
 ---

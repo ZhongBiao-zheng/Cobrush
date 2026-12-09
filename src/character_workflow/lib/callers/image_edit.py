@@ -22,7 +22,7 @@ def edit_transport(provider: str, model: str, protocol: str | None) -> str | Non
         if protocol in {None, "evolink"}:
             return {"mj-v8.2": "evolink", "gemini-nano-banana-3": "mask"}.get(model)
         return None
-    if provider != "openrouter" and protocol == "gemini-interactions" and model == "gemini-nano-banana-3":
+    if provider != "openrouter" and protocol == "gemini-interactions" and model.removeprefix("models/") == "gemini-nano-banana-3":
         return "mask"
     if not EDIT_MODEL_PATTERN.match(model.lower().rsplit("/", 1)[-1]):
         return None

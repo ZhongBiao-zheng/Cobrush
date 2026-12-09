@@ -242,7 +242,9 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
   const elapsed = running || awaiting ? null : elapsedBetween(startedAt, messages.at(-1)?.created_at);
   const replyText = visibleReplies.map(item => item.body).join('\n\n');
   const streamBody = running && agent.streaming ? parseAgentReply(agent.streaming).body || agent.streaming : '';
-  const workingPhase = agentWorkingPhase(Boolean(streamBody));
+  const generating = sortedJobs.some(job => job.status === 'pending' || job.status === 'pending_confirm')
+    || Boolean(agent.tool?.running && (agent.tool.name === 'run_generation' || agent.tool.name === 'run_generations'));
+  const workingPhase = agentWorkingPhase(Boolean(streamBody), generating);
   const choices = last && turn.status === 'idle' ? lastAssistant?.choices ?? null : null;
   // 一次提问的身份：会话 + 消息。同一个问题被再问一次是新的一组，可以重新作答。
   const askingId = choices && lastAssistant ? `${session.session_id}:${lastAssistant.message_id}` : null;

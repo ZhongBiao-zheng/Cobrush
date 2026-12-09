@@ -978,3 +978,18 @@ def test_friendly_error_token_quota_points_to_token_limit_not_topup():
     assert "令牌" in msg and "调高" in msg
     assert "充值" not in msg
     assert job_runner._error_code(err) == "insufficient_balance"
+
+
+def test_google_bad_request_field_violations_not_content_rejected_or_redacted():
+    err = RuntimeError(
+        'image api 400: { "error": { "code": 400, "message": "Invalid JSON payload received. '
+        'Unknown name \\"stream\\": Cannot find field.", "status": "INVALID_ARGUMENT", '
+        '"details": [ { "@type": "type.googleapis.com/google.rpc.BadRequest", '
+        '"fieldViolations": [ { "description": "Invalid JSON payload received. '
+        'Unknown name \\"stream\\": Cannot find field." } ] } ] } }'
+    )
+    assert job_runner._error_code(err) == "unknown"
+    msg = job_runner._friendly_error(err)
+    assert "type.googleapis.com/google.rpc.BadRequest" in msg
+    assert "<local-path>" not in msg
+    assert job_runner._error_code(RuntimeError("HTTP 400: Your request violates our usage policy")) == "content_rejected"
