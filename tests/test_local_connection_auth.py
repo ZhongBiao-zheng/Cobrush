@@ -642,8 +642,9 @@ def test_update_spawn_failure_records_result_and_releases_maintenance(update_cli
     assert options["stdin"] == update_routes.subprocess.DEVNULL
     assert options["stdout"] is options["stderr"]
     if os.name == "nt":
-        assert options["creationflags"] & update_routes.subprocess.DETACHED_PROCESS
+        assert options["creationflags"] & update_routes.subprocess.CREATE_NO_WINDOW
         assert options["creationflags"] & update_routes.subprocess.CREATE_NEW_PROCESS_GROUP
+        assert not (options["creationflags"] & update_routes.subprocess.DETACHED_PROCESS)
     else:
         assert options["start_new_session"] is True
     assert not service.gate.blocked()

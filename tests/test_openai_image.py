@@ -1509,7 +1509,7 @@ def test_write_outputs_uses_curl_before_known_truncated_partial_image(
             headers={"Content-Length": str(len(partial) + 100)},
         )
 
-    def fake_run(command, check, capture_output):
+    def fake_run(command, check, capture_output, **_kwargs):
         return subprocess.CompletedProcess(command, 0, stdout=image_bytes)
 
     monkeypatch.setattr(openai_image.requests, "get", fake_get)
@@ -1532,7 +1532,7 @@ def test_write_outputs_falls_back_to_curl_after_download_retries(tmp_path, monke
         get_calls.append(url)
         raise requests.exceptions.ChunkedEncodingError("incomplete read")
 
-    def fake_run(command, check, capture_output):
+    def fake_run(command, check, capture_output, **_kwargs):
         captured["command"] = command
         captured["check"] = check
         captured["capture_output"] = capture_output
@@ -1560,7 +1560,7 @@ def test_write_outputs_hides_raw_incomplete_read_when_all_downloads_fail(
     def fake_get(url, headers, timeout, stream):
         raise requests.exceptions.ChunkedEncodingError("IncompleteRead(1 bytes read)")
 
-    def fake_run(command, check, capture_output):
+    def fake_run(command, check, capture_output, **_kwargs):
         raise subprocess.CalledProcessError(22, command)
 
     monkeypatch.setattr(openai_image.requests, "get", fake_get)

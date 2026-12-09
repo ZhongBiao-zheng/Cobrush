@@ -184,7 +184,7 @@ test('an interrupted transaction recovers its source only after the executor rel
   fs.copyFileSync(new URL('../../scripts/bootstrap.py', import.meta.url), path.join(app, 'scripts/bootstrap.py'));
   const lib = path.join(app, 'src', 'character_workflow', 'lib');
   fs.mkdirSync(lib, { recursive: true });
-  for (const name of ['atomic_io.py', 'file_lock.py']) {
+  for (const name of ['atomic_io.py', 'file_lock.py', 'win_subprocess.py']) {
     fs.copyFileSync(new URL(`../../src/character_workflow/lib/${name}`, import.meta.url), path.join(lib, name));
   }
   // Use the host Python for this fixture while the launcher's interpreter stays inside its payload.

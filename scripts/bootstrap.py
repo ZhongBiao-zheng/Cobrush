@@ -779,7 +779,14 @@ def run_in_venv(forward_args: list[str], *, stdout=None) -> int:
         env.pop("VIRTUAL_ENV", None)
         env.pop("UV_PROJECT_ENVIRONMENT", None)
         env["PYTHONPATH"] = str(PLUGIN_DIR / "src")
-    proc = subprocess.run([str(venv_py), *forward_args], env=env, stdout=stdout, **no_window_kwargs())
+    # 内部服务启停（viewer_server.server）与显式重定向 stdout 时加 CREATE_NO_WINDOW；
+    # 通用 `--run` 透传（含 Claude Code MCP stdio 与 CLI 转发）必须保持标准句柄继承，不能在 Windows 下截断 stdout。
+    extra = (
+        no_window_kwargs()
+        if (stdout is not None or forward_args[:2] == ["-m", "viewer_server.server"])
+        else {}
+    )
+    proc = subprocess.run([str(venv_py), *forward_args], env=env, stdout=stdout, **extra)
     return proc.returncode
 
 

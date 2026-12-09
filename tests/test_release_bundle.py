@@ -290,7 +290,7 @@ def test_bundle_dispatches_selected_interpreter_and_clean_environment(versioned_
     monkeypatch.setenv("VIRTUAL_ENV", "wrong")
     monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", "wrong")
     monkeypatch.setenv("GAME_ATELIER_NO_UPDATE_CHECK", "1")
-    def run(command, *, env):
+    def run(command, *, env, **_kwargs):
         assert "versions/5.129.1/python" in Path(command[0]).as_posix()
         assert env["PYTHONPATH"] == str(root / "versions/5.129.1/app/src")
         assert "VIRTUAL_ENV" not in env and "UV_PROJECT_ENVIRONMENT" not in env
@@ -318,7 +318,7 @@ def test_desktop_start_dispatches_the_fast_launch_and_prints_the_data_root_last(
     boot, root = versioned_bundle
     monkeypatch.setenv("GAME_ATELIER_NO_UPDATE_CHECK", "1")
     commands = []
-    def run(command, *, env):
+    def run(command, *, env, **_kwargs):
         commands.append(command)
         print("child output")
         return subprocess.CompletedProcess(command, 0)
@@ -331,7 +331,7 @@ def test_desktop_start_dispatches_the_fast_launch_and_prints_the_data_root_last(
 
 def test_desktop_start_prints_nothing_extra_when_the_launch_fails(versioned_bundle, monkeypatch, capsys):
     boot, root = versioned_bundle
-    monkeypatch.setattr(boot.subprocess, "run", lambda command, *, env: subprocess.CompletedProcess(command, 1))
+    monkeypatch.setattr(boot.subprocess, "run", lambda command, *, env, **_kwargs: subprocess.CompletedProcess(command, 1))
     assert boot.launch_selected_version(open_browser=False, desktop=True) == 1
     assert capsys.readouterr().out == ""
 

@@ -23,6 +23,9 @@ ALLOWED_RAW_SUBPROCESS = {
     ("src/character_workflow/lib/cli_process.py", "run_json"),
     ("src/character_workflow/lib/jimeng_cli.py", "_run_cli"),
     ("src/character_workflow/lib/web_bridge/launcher.py", "launch"),
+    # `--run` forwards arbitrary CLI / MCP stdio where Windows CREATE_NO_WINDOW breaks inherited stdout;
+    # internal `viewer_server.server` start/stop inside run_in_venv still applies no_window_kwargs().
+    ("scripts/bootstrap.py", "run_in_venv"),
 }
 
 
