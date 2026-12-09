@@ -263,7 +263,8 @@ export function imageControlCaps(
   const tuziGptImageTiers = isTuzi && family === 'gpt-image';
   const tuziGpt25 = isTuzi && TUZI_GPT_TIERED.test(modelId ?? '');
   const tuziNanoWithoutQuality = isTuzi && family === 'nano-banana'
-    && !['nano-banana-pro', 'nano-banana-2', 'gemini-nano-banana-2.1', 'nano-banana-2.1'].includes(normalized);
+    && !['nano-banana-pro', 'nano-banana-2', 'gemini-nano-banana-2.1', 'nano-banana-2.1',
+      'gemini-nano-banana-3', 'nano-banana-3'].includes(normalized);
   const qualities: Quality[] | null = tuziGpt25 ? ['low', 'medium', 'high', 'xhigh', 'max']
     : supportsImageQuality(modelId) && !tuziNanoWithoutQuality
     ? base.qualities

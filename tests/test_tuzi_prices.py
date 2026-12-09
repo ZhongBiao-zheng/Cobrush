@@ -1,5 +1,5 @@
 """Tuzi 价格快照：表达式结果何时还要乘分组倍率（2026-11-13 账单核对）。"""
-from character_workflow.lib import tuzi_prices
+from character_workflow.lib import tuzi_estimate, tuzi_prices
 from character_workflow.lib.tuzi_estimate import estimate
 
 SEEDREAM_55 = "doubao-seedream-5-5-261028"
@@ -144,3 +144,33 @@ def test_saving_tuzi_models_or_billing_group_starts_backfill(monkeypatch, isolat
         "base_url": "https://example.com/v1", "models": [],
     }).status_code == 201
     assert started == [True, True]
+
+
+def test_tuzi_nano_banana_3_prices_by_quality_tier(monkeypatch):
+    expr = (
+        'v2: (upper(param("generationConfig.imageConfig.imageSize")) == "4K" || upper(param("quality")) == "4K")'
+        ' ? tier("4K", output_image_count * 0.3)'
+        ' : (upper(param("generationConfig.imageConfig.imageSize")) == "2K" || upper(param("quality")) == "2K")'
+        ' ? tier("2K", output_image_count * 0.228571428571)'
+        ' : tier("1K", output_image_count * 0.171428571429)'
+    )
+    snapshot = {
+        "usd_exchange_rate": 0.7,
+        "group_ratio": {"default": 1.0},
+        "models": {"gemini-nano-banana-3": {"quota_type": 1, "model_price": 0, "enable_groups": ["default"]}},
+        "billing_expr": {"default": {"gemini-nano-banana-3": expr}},
+        "expr_multiplier": {"default": {"gemini-nano-banana-3": 1}},
+    }
+    monkeypatch.setattr(tuzi_estimate, "load_snapshot", lambda: snapshot)
+    assert tuzi_estimate.estimate(
+        model_id="gemini-nano-banana-3", provider="custom", base_url="https://api.tu-zi.com",
+        billing_group="default", protocol="openai", n=1, size="1:1", quality="low",
+    ) == 0.12
+    assert tuzi_estimate.estimate(
+        model_id="gemini-nano-banana-3", provider="custom", base_url="https://api.tu-zi.com",
+        billing_group="default", protocol="openai", n=1, size="1:1", quality="medium",
+    ) == 0.16
+    assert tuzi_estimate.estimate(
+        model_id="gemini-nano-banana-3", provider="custom", base_url="https://api.tu-zi.com",
+        billing_group="default", protocol="openai", n=1, size="1:1", quality="high",
+    ) == 0.21

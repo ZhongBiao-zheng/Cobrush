@@ -125,13 +125,17 @@ export function matchModel(remoteId: string, announcedId: string): ModelMatchKin
   return remote.includes(target) ? 'similar' : null;
 }
 
+function canonicalModelId(id: string) {
+  return id.replace(/^models\//, '');
+}
+
 /** 在一个供应商实际开通的模型里找公告模型；同一个远端模型只归到匹配度最高的那条。 */
 export function findCandidates(
   remote: readonly RemoteModel[],
   announced: readonly AnnouncedModel[],
   existing: readonly KeyModel[],
 ): ModelCandidate[] {
-  const existingIds = new Set(existing.map(model => model.id));
+  const existingIds = new Set(existing.map(model => canonicalModelId(model.id)));
   const candidates: ModelCandidate[] = [];
   for (const model of remote) {
     let best: { announced: AnnouncedModel; kind: ModelMatchKind } | null = null;
@@ -143,7 +147,7 @@ export function findCandidates(
       }
       if (best?.kind === 'exact') break;
     }
-    if (best) candidates.push({ model, ...best, added: existingIds.has(model.id) });
+    if (best) candidates.push({ model, ...best, added: existingIds.has(canonicalModelId(model.id)) });
   }
   return candidates.sort((left, right) => Number(left.kind === 'similar') - Number(right.kind === 'similar'));
 }
@@ -159,6 +163,6 @@ export function toKeyModel(model: RemoteModel): KeyModel {
 }
 
 export function withAddedModels(key: KeyView, models: readonly RemoteModel[]): KeyModel[] {
-  const existingIds = new Set(key.models.map(model => model.id));
-  return [...key.models, ...models.filter(model => !existingIds.has(model.id)).map(toKeyModel)];
+  const existingIds = new Set(key.models.map(model => canonicalModelId(model.id)));
+  return [...key.models, ...models.filter(model => !existingIds.has(canonicalModelId(model.id))).map(toKeyModel)];
 }

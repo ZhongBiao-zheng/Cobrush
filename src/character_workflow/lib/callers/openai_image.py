@@ -849,8 +849,11 @@ def fixed_nano_resolution_quality(model: str) -> str | None:
 
 
 # 前缀匹配，长的排前面：`nano-banana-2.1` 归一后是 `nano-banana-2-1`，会被 `nano-banana-2` 吃掉。
-# 2.1 于 2026-10-08 实测接收 quality：1k → 1024²、4k → 4096²。
+# 2.1 于 2026-10-08 实测接收 quality：1k → 1024²、4k → 4096²；3 于 2026-12-09 核对 /api/pricing
+# 同样按 quality=1k/2k/4k 阶梯计价（1K=0.12¥ / 2K=0.16¥ / 4K=0.21¥，8K 尚在 Tuzi 适配中）。
 _TUZI_NANO_ROUTES = (
+    ("gemini-nano-banana-3", "gemini-nano-banana-3", True),
+    ("nano-banana-3", "gemini-nano-banana-3", True),
     ("gemini-nano-banana-2-1", "gemini-nano-banana-2.1", True),
     ("nano-banana-2-1", "gemini-nano-banana-2.1", True),
     ("nano-banana-pro", "gemini-3-pro-image-preview", True),

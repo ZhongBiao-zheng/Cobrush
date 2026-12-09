@@ -1195,6 +1195,11 @@ def test_fixed_nano_resolution_quality_reads_model_suffix():
         openai_image.tuzi_outbound_image_model("nano-banana-pro-4k-vip")
         == "gemini-3-pro-image-preview-4k-vip"
     )
+    assert openai_image.tuzi_outbound_image_model("gemini-nano-banana-3") == "gemini-nano-banana-3"
+    assert openai_image.tuzi_outbound_image_model("nano-banana-3") == "gemini-nano-banana-3"
+    assert openai_image.tuzi_image_quality("gemini-nano-banana-3", "low") == "1k"
+    assert openai_image.tuzi_image_quality("gemini-nano-banana-3", "medium") == "2k"
+    assert openai_image.tuzi_image_quality("gemini-nano-banana-3", "high") == "4k"
     assert openai_image.tuzi_outbound_image_model("gpt-image-2") == "gpt-image-2"
 
 

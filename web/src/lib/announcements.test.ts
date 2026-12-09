@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest';
 
 import feed from '../../../src/character_workflow/data/announcements.json';
 import { CHANGELOG } from './changelog';
-import { announcementsInSameRelease, latestUnseenAnnouncement, type Announcement } from './announcements';
+import {
+  announcementsInSameRelease,
+  findCandidates,
+  latestUnseenAnnouncement,
+  withAddedModels,
+  type Announcement,
+} from './announcements';
+import type { KeyView, RemoteModel } from '@/api/keys';
 
 const announcement = (id: string, version: string, date = '2026-11-10'): Announcement => ({
   id, date, version, title: id, summary: '', imageUrl: '', models: [],
@@ -48,5 +55,27 @@ describe('公告数据文件', () => {
     expect(latestUnseenAnnouncement(items, [])).toBe(items[0]);
     expect(latestUnseenAnnouncement(items, [items[0].id])).toBeNull();
     expect(latestUnseenAnnouncement([], [])).toBeNull();
+  });
+
+  it('已存带 models/ 前缀的模型不重复添加', () => {
+    const remote: RemoteModel[] = [{
+      id: 'gemini-nano-banana-3',
+      name: 'Nano Banana 3',
+      modality: 'image',
+      category: 'image',
+      protocol: 'gemini-interactions',
+      input_modalities: ['text', 'image'],
+    }];
+    const existing = [{
+      id: 'models/gemini-nano-banana-3',
+      name: 'models/gemini-nano-banana-3',
+      modality: 'image' as const,
+      protocol: 'gemini-interactions',
+    }];
+    const candidates = findCandidates(remote, [{ name: 'Nano Banana 3', ids: ['gemini-nano-banana-3'] }], existing);
+    expect(candidates).toHaveLength(1);
+    expect(candidates[0].added).toBe(true);
+    const key = { alias: 'Google Gemini', provider: 'custom', base_url: 'https://generativelanguage.googleapis.com/v1beta/openai', access_key: '', secret_key: null, capabilities: [], models: existing, notes: '', created_at: '' } satisfies KeyView;
+    expect(withAddedModels(key, remote)).toHaveLength(1);
   });
 });

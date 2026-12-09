@@ -6,7 +6,7 @@ import logging
 import threading
 from datetime import datetime, timezone
 from time import monotonic
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from . import data_root, jimeng_cli, jimeng_cli_errors
 from .jimeng_cli_contract import CliError
@@ -31,12 +31,24 @@ def _get_json(url: str, access_key: str | None = None):
     import requests
 
     headers = {"Authorization": f"Bearer {access_key}"} if access_key else {}
-    try:
-        resp = requests.get(url, headers=headers, timeout=_TIMEOUT_SECONDS, allow_redirects=False)
-    except requests.Timeout as error:
-        raise TimeoutError from error
-    except requests.RequestException as error:
-        raise BalanceUnavailable("无法连接供应商") from error
+    target = url
+    # 最多跟随一次同源路径重定向（如 New API 的 /api/usage/token → /api/usage/token/），
+    # 绝不跨源转发 Bearer 密钥。
+    for hop in range(2):
+        try:
+            resp = requests.get(target, headers=headers, timeout=_TIMEOUT_SECONDS, allow_redirects=False)
+        except requests.Timeout as error:
+            raise TimeoutError from error
+        except requests.RequestException as error:
+            raise BalanceUnavailable("无法连接供应商") from error
+        if hop == 0 and resp.status_code in (301, 302, 307, 308):
+            location = resp.headers.get("Location")
+            if location:
+                next_url = urljoin(target, location)
+                if _origin(next_url) == _origin(target) and next_url != target:
+                    target = next_url
+                    continue
+        break
     if resp.status_code != 200:
         raise BalanceUnavailable(f"额度查询返回 {resp.status_code}")
     try:

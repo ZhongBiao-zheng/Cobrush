@@ -17,7 +17,7 @@ def local_network(monkeypatch):
 
 @pytest.fixture
 def upstream():
-    routes: dict[str, tuple[int, object]] = {}
+    routes: dict[str, tuple[int, object] | tuple[int, object, dict[str, str]]] = {}
     seen: list[tuple[str, str | None]] = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -26,11 +26,15 @@ def upstream():
 
         def do_GET(self):
             seen.append((self.path, self.headers.get("Authorization")))
-            status, body = routes.get(self.path, (404, {"error": "not found"}))
+            entry = routes.get(self.path, (404, {"error": "not found"}))
+            status, body = entry[0], entry[1]
+            extra_headers = entry[2] if len(entry) > 2 else {}
             data = body.encode() if isinstance(body, str) else json.dumps(body).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
+            for header, value in extra_headers.items():
+                self.send_header(header, value)
             self.end_headers()
             self.wfile.write(data)
 
@@ -138,3 +142,26 @@ def test_new_api_site_balance_reuses_cached_status(upstream):
     # 同一站点的 /api/status 只请求一次；令牌额度每把密钥各查一次。
     assert seen == [("/api/status", None), ("/api/usage/token", "Bearer sk-test-only"),
                     ("/api/usage/token", "Bearer sk-test-only")]
+
+
+def test_new_api_follows_same_origin_trailing_slash_redirect(upstream):
+    url, routes, seen = upstream
+    routes["/api/status"] = (200, {"data": {"quota_per_unit": 500000}})
+    routes["/api/usage/token"] = (301, "", {"Location": "/api/usage/token/"})
+    routes["/api/usage/token/"] = (200, {"code": True, "data": {"unlimited_quota": True, "total_available": -1}})
+    result = provider_balance.get_balance(_key("custom", url))
+    assert (result["value"], result["unit"], result["detail"]) == (None, None, "令牌不限额度")
+    assert seen == [
+        ("/api/status", None),
+        ("/api/usage/token", "Bearer sk-test-only"),
+        ("/api/usage/token/", "Bearer sk-test-only"),
+    ]
+
+
+def test_balance_probe_never_follows_cross_origin_redirect(upstream):
+    url, routes, seen = upstream
+    routes["/api/status"] = (200, {"data": {"quota_per_unit": 500000}})
+    routes["/api/usage/token"] = (301, "", {"Location": "https://other-host.example/api/usage/token/"})
+    result = provider_balance.get_balance(_key("custom", url))
+    assert (result["value"], result["unit"], result["detail"]) == (None, None, "额度查询返回 301")
+    assert seen == [("/api/status", None), ("/api/usage/token", "Bearer sk-test-only")]

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AddIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, LoadingIcon } from '@/components/ui/icons';
 
+import { ConnectionInterrupted } from '@/api/connection';
 import { listKeys, patchKey, previewModels, type KeyView } from '@/api/keys';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@/components/ui/dialog';
@@ -24,13 +25,14 @@ import {
   type ModelCandidate,
 } from '@/lib/announcements';
 import { keyName, providerLabel } from '@/lib/providerLabels';
+import { PROVIDER_PRESETS, providerPresetId } from '@/pages/settings/providerPresets';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Hint } from '@/components/ui/tooltip';
 import { Label } from '@/components/ui/label';
 
-type KeyScan =
-  | { key: KeyView; status: 'ok'; candidates: ModelCandidate[] }
-  | { key: KeyView; status: 'error'; message: string };
+interface KeyScan {
+  key: KeyView;
+  candidates: ModelCandidate[];
+}
 
 type Step =
   | { kind: 'intro' }
@@ -40,8 +42,49 @@ type Step =
 
 const selectionKey = (alias: string, modelId: string) => `${alias}\u0000${modelId}`;
 
-/** 没开通的供应商不列出；拉取失败的保留，否则分不清「没开通」和「查不了」。 */
-const visibleScans = (scans: KeyScan[]) => scans.filter(item => item.status === 'error' || item.candidates.length > 0);
+/** 团队网关、本机工具、订阅、网页账号不提供常规 `/models` 拉取。 */
+const NON_PREVIEW_PROVIDERS = new Set(['atelier', 'chatgpt', 'comfyui', 'jimeng_cli', 'pippit_cli', 'web_account', 'agy_cli']);
+const RUNNINGHUB_HOSTS = new Set(['https://www.runninghub.ai', 'https://www.runninghub.cn']);
+/** 限制同源并发数，给浏览器 HTTP/1.1 6 连接池留出 SSE 与连接心跳的槽位。 */
+const SCAN_CONCURRENCY = 3;
+
+function canScanKey(key: KeyView): boolean {
+  if (key.enabled === false) return false;
+  if (NON_PREVIEW_PROVIDERS.has(key.provider)) return false;
+  if (key.provider === 'workbuddy') return key.auth_mode === 'key';
+  const base = (key.base_url ?? '').trim().replace(/\/$/, '');
+  if (!base || RUNNINGHUB_HOSTS.has(base)) return false;
+  const preset = PROVIDER_PRESETS.find(item => item.id === providerPresetId(key));
+  return preset?.executable !== false;
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  let fatal: unknown = null;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (fatal === null) {
+      const index = next++;
+      if (index >= items.length) return;
+      try {
+        results[index] = await worker(items[index]);
+      } catch (err) {
+        fatal = err;
+        return;
+      }
+    }
+  });
+  await Promise.all(runners);
+  if (fatal !== null) throw fatal;
+  return results;
+}
+
+/** 只列出拉取成功且匹配到候选模型的供应商；失败和未开通的不展示。 */
+const visibleScans = (scans: KeyScan[]) => scans.filter(item => item.candidates.length > 0);
 
 /** 启动时弹出最新一条未读公告；关掉即记为已读。更新日志顶部的公告区按 id 通过事件再次打开，这时可翻那一区的全部公告。
  *  第一次运行（没有已读记录）把现有公告全部静默记为已读；一个供应商都没有时也不弹：
@@ -154,19 +197,21 @@ function AnnouncementBody({ announcement, pager, onClose, className }: {
     setError(null);
     try {
       const { keys } = await listKeys();
-      const scans = await Promise.all(keys.map(async (key): Promise<KeyScan> => {
+      const scannable = keys.filter(canScanKey);
+      const rawScans = await mapWithConcurrency(scannable, SCAN_CONCURRENCY, async (key): Promise<KeyScan | null> => {
         try {
           const { models } = await previewModels({ alias: key.alias });
-          return { key, status: 'ok', candidates: findCandidates(models, announcement.models, key.models) };
+          const candidates = findCandidates(models, announcement.models, key.models);
+          return candidates.length > 0 ? { key, candidates } : null;
         } catch (scanError) {
-          return { key, status: 'error', message: (scanError as Error).message };
+          if (scanError instanceof ConnectionInterrupted) throw scanError;
+          return null;
         }
-      }));
-      setSelected(new Set(scans.flatMap(item => item.status === 'ok'
-        ? item.candidates
-          .filter(candidate => candidate.kind === 'exact' && !candidate.added)
-          .map(candidate => selectionKey(item.key.alias, candidate.model.id))
-        : [])));
+      });
+      const scans = rawScans.filter((item): item is KeyScan => item !== null);
+      setSelected(new Set(scans.flatMap(item => item.candidates
+        .filter(candidate => candidate.kind === 'exact' && !candidate.added)
+        .map(candidate => selectionKey(item.key.alias, candidate.model.id)))));
       setStep({ kind: 'confirm', scans });
     } catch (scanError) {
       setError((scanError as Error).message);
@@ -180,7 +225,6 @@ function AnnouncementBody({ announcement, pager, onClose, className }: {
     let count = 0;
     try {
       for (const item of scans) {
-        if (item.status !== 'ok') continue;
         const picked = item.candidates
           .filter(candidate => !candidate.added && selected.has(selectionKey(item.key.alias, candidate.model.id)))
           .map(candidate => candidate.model);
@@ -265,8 +309,7 @@ function AnnouncementBody({ announcement, pager, onClose, className }: {
                   <h3 className="text-xs text-muted-foreground">
                     {keyName(item.key)} · {providerLabel(item.key.provider, item.key.alias)}
                   </h3>
-                  {item.status === 'error' && <Hint label={item.message}><p className="text-xs text-destructive">拉取模型列表失败</p></Hint>}
-                  {item.status === 'ok' && item.candidates.map(candidate => {
+                  {item.candidates.map(candidate => {
                     const key = selectionKey(item.key.alias, candidate.model.id);
                     return (
                       <Label key={candidate.model.id} className="flex items-center gap-2 rounded-md px-1 py-1 text-sm hover:bg-secondary/40">
