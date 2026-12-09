@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { NAV_MODE_CHANGED } from '@/lib/navMode';
 import { loadUiPrefs, saveUiPref } from '@/lib/uiPrefs';
 
 export type ResizeEdge = 'left' | 'top' | 'bottom' | 'top-left' | 'bottom-left';
@@ -99,22 +100,40 @@ export function useAssetPanelBounds(containerRef: React.RefObject<HTMLElement | 
   }, []);
 
   useEffect(() => {
+    let headerObserver: ResizeObserver | null = null;
+    let lastMinTop = getMinPanelTop();
     const reclamp = () => {
       const { vw, vh } = viewportSize();
       const minTop = getMinPanelTop();
       setBounds(current => {
-        const next = clampBounds(current, vw, vh, minTop);
+        // 顶栏移除（切入无顶栏侧边模式）且面板原本贴着顶栏默认上沿时，顺势上移对齐视口上边距。
+        const adjusted = minTop < lastMinTop && current.top === lastMinTop ? { ...current, top: minTop } : current;
+        const next = clampBounds(adjusted, vw, vh, minTop);
         if (next.width === current.width && next.top === current.top && next.bottom === current.bottom) return current;
         return next;
       });
+      lastMinTop = minTop;
     };
+    const bindHeaderObserver = () => {
+      headerObserver?.disconnect();
+      headerObserver = null;
+      const header = typeof document !== 'undefined' ? document.querySelector<HTMLElement>('[data-app-header]') : null;
+      if (header && typeof ResizeObserver !== 'undefined') {
+        headerObserver = new ResizeObserver(reclamp);
+        headerObserver.observe(header);
+      }
+    };
+    const handleNavModeChange = () => {
+      bindHeaderObserver();
+      reclamp();
+    };
+    bindHeaderObserver();
     reclamp();
     window.addEventListener('resize', reclamp);
-    const header = typeof document !== 'undefined' ? document.querySelector<HTMLElement>('[data-app-header]') : null;
-    const headerObserver = header && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(reclamp) : null;
-    if (header && headerObserver) headerObserver.observe(header);
+    window.addEventListener(NAV_MODE_CHANGED, handleNavModeChange);
     return () => {
       window.removeEventListener('resize', reclamp);
+      window.removeEventListener(NAV_MODE_CHANGED, handleNavModeChange);
       headerObserver?.disconnect();
     };
   }, []);

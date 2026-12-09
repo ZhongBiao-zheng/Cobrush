@@ -50,7 +50,7 @@ export function AssetPanel(props: CreationAssetPanelProps & {
   const touchedTarget = useRef(false);
   const asideRef = useRef<HTMLElement>(null);
 
-  const pinnedLeft = Boolean(props.className?.includes('left-20'));
+  const pinnedLeft = Boolean(props.className?.includes('left-20') || props.className?.includes('canvas-library-panel-left'));
   const {
     bounds,
     effectiveWidth,

@@ -10,6 +10,7 @@ export type UiPrefs = Record<string, unknown>;
 export const UI_PREF_KEYS = {
   announcementsSeen: 'announcements-seen',
   changelogSeen: 'changelog-seen',
+  navMode: 'nav-mode',
 } as const;
 
 /** 读不到时返回 null：调用方据此「什么都不做」，不能把读失败当成首次使用。 */

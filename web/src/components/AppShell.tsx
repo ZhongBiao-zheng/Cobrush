@@ -1,12 +1,15 @@
-import { lazy, Suspense, useEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
-import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, MOTION_SPRING, useAnimateOnChange } from '@/lib/motion';
+import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, MOTION_SPRING, motionAvailable, prefersReducedMotion, useAnimateOnChange } from '@/lib/motion';
 import { Link, Redirect, Route, Switch, useLocation } from 'wouter';
-import { AiIcon, CanvasIcon, DarkModeIcon, HomeIcon, LibraryIcon, LightModeIcon, SettingsIcon } from '@/components/ui/icons';
+import { AiIcon, CanvasIcon, DarkModeIcon, HomeIcon, LibraryIcon, LightModeIcon, SettingsIcon, SidebarLeftIcon } from '@/components/ui/icons';
 import { AssetPanel } from '@/components/assets/AssetPanel';
 import { AssetPanelProvider, useGlobalAssetPanel } from '@/components/assets/AssetPanelContext';
+import { AppSidebar } from '@/components/AppSidebar';
 import { SidePanelMotion } from '@/components/ui/side-panel-motion';
 import { notify } from '@/lib/notify';
+import { useNavMode } from '@/lib/navMode';
+import { cn } from '@/lib/utils';
 
 import { useChangelogUnread } from '@/components/Changelog';
 import { AtelierMark } from '@/components/AtelierMark';
@@ -65,7 +68,21 @@ const PILL_VARIANTS = {
   gone: (noneActive: boolean) => ({ opacity: 0, transition: { duration: noneActive ? MOTION_DURATION.fast : 0, ease: MOTION_EASE.subtle } }),
 };
 
+function useDesktopTitlebarOverlay(): boolean {
+  const read = () => typeof document !== 'undefined' && document.documentElement.dataset.titlebar === 'overlay';
+  const [overlay, setOverlay] = useState(read);
+  useEffect(() => {
+    setOverlay(read());
+    if (typeof MutationObserver === 'undefined') return;
+    const observer = new MutationObserver(() => setOverlay(read()));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-titlebar', 'data-shell'] });
+    return () => observer.disconnect();
+  }, []);
+  return overlay;
+}
+
 function NavTab({ to, label, isActive, fromNone, noneActive, icon: Icon, badge = 0 }: { to: string; label: string; isActive: boolean; fromNone: boolean; noneActive: boolean; icon: typeof HomeIcon; badge?: number }) {
+  const animated = motionAvailable() && !prefersReducedMotion();
   return (
     <Link
       href={to}
@@ -79,7 +96,7 @@ function NavTab({ to, label, isActive, fromNone, noneActive, icon: Icon, badge =
     >
       <AnimatePresence custom={noneActive}>
       {isActive && (
-        // magic-move：共享 layoutId 的药丸在 tab 间切换时由 framer-motion 自动 FLIP 滑过去；
+        // magic-move：共享 layoutId 的药丸在 tab 间切换与顶栏↔侧栏切换时由 motion 自动 FLIP 移动；
         // 玻璃质感 + 锥形金属环（.nav-active-ring）随药丸一起移动
         <motion.span
           key="pill"
@@ -97,7 +114,14 @@ function NavTab({ to, label, isActive, fromNone, noneActive, icon: Icon, badge =
         />
       )}
       </AnimatePresence>
-      <Icon size="lg" />
+      <motion.span
+        layoutId={animated ? `nav-icon-${to}` : undefined}
+        layout={animated ? 'position' : false}
+        transition={MOTION_SPRING.snappy}
+        className="inline-flex shrink-0 items-center justify-center"
+      >
+        <Icon size="lg" />
+      </motion.span>
       {label}
       {badge > 0 && <span aria-hidden className="ml-0.5 rounded-full bg-primary px-1.5 text-xs leading-4 text-primary-foreground">{badge}</span>}
     </Link>
@@ -111,6 +135,19 @@ export function AppShell({ latestRelease = null, runtimeMode = 'source' }: { lat
 function AppShellContent() {
   const [loc, setLocation] = useLocation();
   const assetPanel = useGlobalAssetPanel();
+  const { mode: navMode, canUseSidebar, toggleMode } = useNavMode();
+  const desktopTitlebarOverlay = useDesktopTitlebarOverlay();
+  const sidebarMode = navMode === 'sidebar';
+  const sidebarDesktopTitlebar = sidebarMode && desktopTitlebarOverlay;
+  // 只有用户从顶栏手动切入侧边模式时，才在挂载首拍抑制悬停立刻弹开（指针正停在左上角切换钮上）。
+  const switchedByUserRef = useRef(false);
+  const handleToggleNavMode = () => {
+    switchedByUserRef.current = navMode === 'top';
+    toggleMode();
+  };
+  useEffect(() => {
+    if (!sidebarMode) switchedByUserRef.current = false;
+  }, [sidebarMode]);
   const onStudio = loc === '/studio';
   const onCanvas = loc.startsWith('/canvas');
   const onHome = loc === '/';
@@ -179,23 +216,48 @@ function AppShellContent() {
     const content = contentRef.current;
     if (content) clearOnFinish(animate(content, { opacity: [0, 1] }, { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle }), content, ['opacity']);
   }, { keepWhenReduced: true });
+  const toastTopOffset = sidebarMode ? (sidebarDesktopTitlebar ? 52 : 16) : 96;
+  const useInsetFrame = sidebarMode && !onSettings;
   return (
-    <div className="flex flex-col h-screen bg-background text-foreground">
-      {!immersiveCanvas && <header data-app-header="" className="sticky top-0 z-30 shrink-0">
+    <LayoutGroup id="app-shell-nav">
+    <div
+      data-nav-mode={navMode}
+      className={cn(
+        'flex h-screen flex-col text-foreground',
+        sidebarMode ? 'app-rail-surface' : 'bg-background',
+      )}
+    >
+      {!sidebarMode && !immersiveCanvas && <header data-app-header="" className="sticky top-0 z-30 shrink-0">
         {/* 桌面版隐藏了系统标题栏：顶栏空白处拖动窗口、双击缩放（tokens.css 的 app-region）；浏览器里没有作用。
             md 起单行 80px（控制台侧栏按这个高度算）：md–lg 导航夹在品牌与右侧按钮之间，lg 起整页居中。 */}
         <div className="app-titlebar mx-auto grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 md:h-20 md:grid-cols-[auto_minmax(0,1fr)_auto] md:px-4 md:py-0 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:gap-4 lg:px-8">
-          <Link href="/" className="flex shrink-0 items-center gap-2 justify-self-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm">
-            <AtelierMark />
-            <span className="brand-wordmark font-display text-2xl">Cobrush</span>
-          </Link>
-          <LayoutGroup>
-            <nav className="order-last col-span-2 flex min-w-0 items-center justify-center gap-1 overflow-x-auto no-scrollbar px-2 md:order-none md:col-span-1 lg:gap-3 lg:px-3">
-              {NAV_TABS.map((t, i) => (
-                <NavTab key={t.to} to={t.to} label={t.label} isActive={activeIndex === i} fromNone={fromNone} noneActive={activeIndex === -1} icon={t.icon} />
-              ))}
-            </nav>
-          </LayoutGroup>
+          <div className="flex shrink-0 items-center gap-2 justify-self-start">
+            {canUseSidebar && (
+              <Hint label="切换到侧边模式">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  type="button"
+                  data-testid="nav-mode-toggle"
+                  aria-label="切换到侧边模式"
+                  aria-pressed="false"
+                  onClick={handleToggleNavMode}
+                  className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-md border-0 text-muted-foreground transition-colors hover:border-transparent hover:bg-secondary/60 hover:text-foreground hover:backdrop-blur-none md:inline-flex"
+                >
+                  <SidebarLeftIcon size="lg" aria-hidden />
+                </Button>
+              </Hint>
+            )}
+            <Link href="/" className="flex shrink-0 items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm">
+              <AtelierMark />
+              <span className="brand-wordmark font-display text-2xl">Cobrush</span>
+            </Link>
+          </div>
+          <nav className="order-last col-span-2 flex min-w-0 items-center justify-center gap-1 overflow-x-auto no-scrollbar px-2 md:order-none md:col-span-1 lg:gap-3 lg:px-3">
+            {NAV_TABS.map((t, i) => (
+              <NavTab key={t.to} to={t.to} label={t.label} isActive={activeIndex === i} fromNone={fromNone} noneActive={activeIndex === -1} icon={t.icon} />
+            ))}
+          </nav>
           <div className="flex min-w-0 shrink-0 items-center justify-end gap-1 sm:gap-2">
             <UpdateButton />
             {assetPanel && (
@@ -204,11 +266,11 @@ function AppShellContent() {
                   variant="ghost"
                   type="button"
                   aria-label="打开创作资产"
-                  aria-expanded={assetPanel.open}
+                  aria-expanded={assetPanel.activeOpen}
                   onClick={assetPanel.toggle}
                   className={[
                     'h-10 w-10 rounded-full bg-glass p-0 backdrop-blur-glass transition-[color,background-color,box-shadow] hover:bg-secondary/60 hover:text-foreground',
-                    assetPanel.open ? 'text-foreground ring-1 ring-border' : 'text-muted-foreground',
+                    assetPanel.activeOpen ? 'text-foreground ring-1 ring-border' : 'text-muted-foreground',
                   ].join(' ')}
                 >
                   <LibraryIcon size="lg" aria-hidden />
@@ -233,39 +295,94 @@ function AppShellContent() {
         <UpdateButton mobile />
       </header>}
 
-      {/* stable-scroll：本壳是首页/工坊的真·滚动容器，固定滚动槽避免滚动条增删改内宽 → 列宽 → w-full 图高 → 墙高的自激抽搐环（见 scrollbar-gutter-feedback-loop memory）*/}
-      <ContentTag ref={contentRef as React.RefObject<HTMLDivElement>} className={immersiveCanvas || pageOwnsScroll ? 'flex-1 min-h-0 overflow-hidden' : 'flex-1 min-h-0 overflow-y-auto stable-scroll'}>
-        <Switch>
-          <Route path="/">{() => <Home />}</Route>
-          <Route path="/studio">{() => <Studio />}</Route>
-          <Route path="/canvas/shared/:peerKey/:projectId">{params => (
-            <CanvasEditor key={params.peerKey + '/' + params.projectId} projectId={params.projectId}
-              transport={remoteCanvasTransport(params.peerKey)}
-              onBack={() => setLocation('/canvas?view=shared')}
-              onSwitchProject={projectId => setLocation(`/canvas/${encodeURIComponent(projectId)}`)} />
-          )}</Route>
-          <Route path="/canvas/:projectId">{params => (
-            <CanvasEditor
-              key={params.projectId}
-              projectId={decodeURIComponent(params.projectId)}
-              onBack={() => setLocation('/canvas')}
-              onSwitchProject={projectId => setLocation(`/canvas/${encodeURIComponent(projectId)}`)}
+      {/* 桌面壳侧边模式：保留 40px 极窄标题拖动条承载系统红绿灯 / Windows 窗口按钮与切换入口。 */}
+      {sidebarDesktopTitlebar && (
+        <header data-app-header="" className="app-rail-surface sticky top-0 z-30 shrink-0">
+          <div className="app-titlebar app-sidebar-titlebar flex h-10 items-center gap-2 px-3">
+            <Hint label="切换到顶栏模式">
+              <Button
+                variant="ghost"
+                size="icon"
+                type="button"
+                data-testid="nav-mode-toggle"
+                aria-label="切换到顶栏模式"
+                aria-pressed="true"
+                onClick={handleToggleNavMode}
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border-0 text-foreground hover:border-transparent hover:bg-secondary/60 hover:backdrop-blur-none"
+              >
+                <SidebarLeftIcon size="md" aria-hidden />
+              </Button>
+            </Hint>
+            <Link href="/" className="flex shrink-0 items-center gap-1.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+              <AtelierMark size="sm" />
+              <span className="font-display text-base">Cobrush</span>
+            </Link>
+          </div>
+        </header>
+      )}
+
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {sidebarMode && (
+          <>
+            {/* 固定 56px 占位槽，确保侧栏悬停浮层展开时右侧内容区 0px 重排。 */}
+            <div className="w-14 shrink-0" aria-hidden />
+            <AppSidebar
+              items={NAV_TABS}
+              activeIndex={activeIndex}
+              onSettings={onSettings}
+              changelogUnread={changelogUnread}
+              hasDesktopTitlebar={sidebarDesktopTitlebar}
+              showCollapsedBorder={onSettings}
+              initialLocked={switchedByUserRef.current}
+              onToggleMode={handleToggleNavMode}
+              assetPanelOpen={assetPanel?.activeOpen ?? false}
+              onToggleAssetPanel={assetPanel?.toggle}
             />
-          )}</Route>
-          <Route path="/canvas">{() => (
-            <CanvasProjectIndex
-              onOpenProject={projectId => setLocation(`/canvas/${encodeURIComponent(projectId)}`)}
-            />
-          )}</Route>
-          <Route path="/settings">{() => <Redirect to="/settings/providers" replace />}</Route>
-          <Route path="/settings/:page">{() => <ConsoleLayout />}</Route>
-          <Route path="/settings/providers/:alias">{() => <ConsoleLayout />}</Route>
-          {Kit && <Route path="/kit">{() => <Suspense fallback={null}><Kit /></Suspense>}</Route>}
-          <Route>
-            <Redirect to="/" replace />
-          </Route>
-        </Switch>
-      </ContentTag>
+          </>
+        )}
+
+        {/* stable-scroll：本壳是首页/工坊的真·滚动容器，固定滚动槽避免滚动条增删改内宽 → 列宽 → w-full 图高 → 墙高的自激抽搐环（见 scrollbar-gutter-feedback-loop memory）*/}
+        <ContentTag
+          ref={contentRef as React.RefObject<HTMLDivElement>}
+          data-testid="app-content-frame"
+          className={cn(
+            'min-w-0 flex-1 min-h-0',
+            immersiveCanvas || pageOwnsScroll ? 'overflow-hidden' : 'overflow-y-auto stable-scroll',
+            useInsetFrame && cn('m-2 ml-0 rounded-xl border border-border bg-background', sidebarDesktopTitlebar && 'mt-0'),
+          )}
+        >
+          <Switch>
+            <Route path="/">{() => <Home />}</Route>
+            <Route path="/studio">{() => <Studio />}</Route>
+            <Route path="/canvas/shared/:peerKey/:projectId">{params => (
+              <CanvasEditor key={params.peerKey + '/' + params.projectId} projectId={params.projectId}
+                transport={remoteCanvasTransport(params.peerKey)}
+                onBack={() => setLocation('/canvas?view=shared')}
+                onSwitchProject={projectId => setLocation(`/canvas/${encodeURIComponent(projectId)}`)} />
+            )}</Route>
+            <Route path="/canvas/:projectId">{params => (
+              <CanvasEditor
+                key={params.projectId}
+                projectId={decodeURIComponent(params.projectId)}
+                onBack={() => setLocation('/canvas')}
+                onSwitchProject={projectId => setLocation(`/canvas/${encodeURIComponent(projectId)}`)}
+              />
+            )}</Route>
+            <Route path="/canvas">{() => (
+              <CanvasProjectIndex
+                onOpenProject={projectId => setLocation(`/canvas/${encodeURIComponent(projectId)}`)}
+              />
+            )}</Route>
+            <Route path="/settings">{() => <Redirect to="/settings/providers" replace />}</Route>
+            <Route path="/settings/:page">{() => <ConsoleLayout />}</Route>
+            <Route path="/settings/providers/:alias">{() => <ConsoleLayout />}</Route>
+            {Kit && <Route path="/kit">{() => <Suspense fallback={null}><Kit /></Suspense>}</Route>}
+            <Route>
+              <Redirect to="/" replace />
+            </Route>
+          </Switch>
+        </ContentTag>
+      </div>
       {/* 全局资产库侧边栏：首页、画布列表、设置页由 AppShell 托管；创作台与沉浸式画布使用带上下文回填的实例。 */}
       <AnimatePresence>
         {!immersiveCanvas && !onStudio && assetPanel?.open && (
@@ -289,11 +406,12 @@ function AppShellContent() {
       </AnimatePresence>
       {/* 窗口按钮旁的拖动把手，只在桌面版显示（沉浸式画布没有顶栏时靠它移动窗口）。 */}
       <div aria-hidden className="desktop-window-handle" />
-      <Toaster />
+      <Toaster topOffset={toastTopOffset} />
       <TeamShareReminder ref={reminderRef} />
       <DesktopDownloadNotice />
       <AnnouncementHost />
       <OnboardingHost />
     </div>
+    </LayoutGroup>
   );
 }

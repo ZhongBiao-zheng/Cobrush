@@ -157,6 +157,7 @@ export const ServerIcon = defineIcon(Huge.ServerStack01Icon, 'server');
 export const SettingsIcon = defineIcon(Huge.Settings02Icon, 'settings');
 export const ShareIcon = defineIcon(Huge.Share08Icon, 'share');
 export const ShowIcon = defineIcon(Huge.ViewIcon, 'show');
+export const SidebarLeftIcon = defineIcon(Huge.SidebarLeft01Icon, 'sidebar-left');
 export const SkillIcon = defineIcon(Huge.PuzzleIcon, 'skill');
 export const StarIcon = defineIcon(Huge.StarIcon, 'star');
 export const StopIcon = defineIcon(Huge.StopIcon, 'stop');
