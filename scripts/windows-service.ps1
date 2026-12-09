@@ -62,7 +62,7 @@ if ($runtime.status -notin @('ready', 'needs_first_key')) {
   throw '运行环境尚未就绪，请先运行一次启动器。'
 }
 $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}" run -Python "{1}" -DataRoot "{2}"' -f $PSCommandPath, $runtime.venv_python, $runtime.data_root
+$arguments = '-WindowStyle Hidden -NoProfile -ExecutionPolicy Bypass -File "{0}" run -Python "{1}" -DataRoot "{2}"' -f $PSCommandPath, $runtime.venv_python, $runtime.data_root
 $workingDirectory = $AppRoot
 if ($runtime.runtime_mode -eq 'bundle') {
   $versions = Split-Path -Parent (Split-Path -Parent $AppRoot)
@@ -71,7 +71,7 @@ if ($runtime.runtime_mode -eq 'bundle') {
   if ((Split-Path -Leaf $versions) -ne 'versions' -or -not (Test-Path $fixedEntry)) {
     throw '请下载并解压新布局安装包后安装常驻服务。'
   }
-  $arguments = '-NoProfile -ExecutionPolicy Bypass -File "{0}" -Service -DataRoot "{1}"' -f $fixedEntry, $runtime.data_root
+  $arguments = '-WindowStyle Hidden -NoProfile -ExecutionPolicy Bypass -File "{0}" -Service -DataRoot "{1}"' -f $fixedEntry, $runtime.data_root
   $workingDirectory = $installRoot
 }
 $action = New-ScheduledTaskAction -Execute $powershell -Argument $arguments -WorkingDirectory $workingDirectory

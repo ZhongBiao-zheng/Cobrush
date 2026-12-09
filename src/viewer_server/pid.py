@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from character_workflow.lib.atomic_io import atomic_write_text
+from character_workflow.lib.win_subprocess import no_window_kwargs
 
 
 def _pid_path(runtime: Path) -> Path:
@@ -75,6 +76,7 @@ def process_command_line(pid: int) -> str | None:
     try:
         result = subprocess.run(
             cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
+            **no_window_kwargs(),
         )
     except (OSError, subprocess.SubprocessError):
         return None

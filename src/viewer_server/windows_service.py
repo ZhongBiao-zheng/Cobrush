@@ -4,6 +4,8 @@ from pathlib import Path
 import subprocess
 import sys
 
+from character_workflow.lib.win_subprocess import no_window_kwargs
+
 _SCRIPT = Path(__file__).resolve().parents[2] / "scripts/windows-service.ps1"
 # 安装窗口里还要用户在任务计划程序保存凭据、回答睡眠设置；UAC 弹窗本身可能放着没人点。
 _INSTALL_LAUNCH_TIMEOUT = 180
@@ -29,6 +31,7 @@ def service_status() -> dict:
         result = subprocess.run(
             ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
              str(_SCRIPT), "status"], capture_output=True, text=True, encoding="utf-8", timeout=8,
+            **no_window_kwargs(),
         )
         status = json.loads(result.stdout) if result.returncode == 0 else {}
         if status.get("state") not in {"installed", "not_installed", "needs_credentials"}:

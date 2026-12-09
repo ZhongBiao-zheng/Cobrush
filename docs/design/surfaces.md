@@ -15,7 +15,7 @@
 | 控件下拉面板限高 | `ToolbarPopover` 把定位算出的可用高度写在内联 style 上，会盖过 className 里的 `max-h-*`；要限高传 `maxHeight` prop（厂商 / 模型列表 400，生成模式 280） |
 | Studio 输入壳（滚动联动收放） | 浮于历史滚动区上（wrapper `pointer-events-none`，壳 `pointer-events-auto`，两侧视觉与交互都穿透）；`rounded-xl` 收放两态一致（胶囊 `rounded-full` 试装后被否——过圆），展开 `min-h-[174px]`，距底 >160px 收成单行条：控件行 `grid-rows-[0fr] opacity-0` 折叠、textarea 单行、参考堆叠 `scale-80`，全程 `transition 300ms`；点击收缩壳展开但**不回滚**，「回到底部」独立玻璃 pill 出现在壳右上方，点击**瞬时跳底**不播滚动过程 |
 | Studio 生成记录 | 单列，一条记录上下三段，列表上限 1024px：① 信息：提示词一行（参考图在提示词左侧，多张时向右展开）+ 参数标签行 ② 结果 ③ 操作行。标签行与操作行始终从最左缘开始，有没有参考图都一样。参数标签实底 `rounded-sm bg-card px-2 py-0.5 text-xs`，来源是同一行里的描边标签，MJ flags 另起一行等宽灰字。操作按钮 `h-8 px-2 text-xs` 无底色、宽度随文字，整行 `-ml-2` 让文字贴左缘，上方不加分隔线；耗时 · 时分 · 费用等宽靠右。日期由分组标题承担（按北京日期分组，每组第一条上方一行 `text-xs tabular-nums`）。更多菜单向右弹。**两栏（结果左 / 信息右）试过后撤回**：右栏只有 20rem，参考图一多 hover 展开放不下 |
-| 控制台 | 左侧 220px 分组导航，组距 18px、组名 `text-xs text-subtle-foreground`；选中行 `bg-popover` + 24px 主色图标块，未选中中性灰。右侧 `.console-panel m-2 rounded-2xl border border-border bg-panel`，面包屑替代独立大标题。小于 768px 导航置顶横向滚动、隐藏组名。 |
+| 控制台 | 左侧 220px 分组导航，组距 18px、组名 `text-xs text-subtle-foreground`；选中行 `bg-popover` + 24px 主色图标块，未选中中性灰。右侧 `.console-panel m-2 rounded-2xl border border-border bg-panel`，面包屑替代独立大标题；单列设置页（通用、存储、外部工具）统一 `max-w-[760px] mx-auto` 居中并与面包屑左缘齐平。小于 768px 导航置顶横向滚动、隐藏组名。 |
 | 用量卡片 | `bg-card rounded-xl border border-border`；KPI `text-base font-semibold`；范围选中用主色，其他筛选用 secondary；类型胶囊用 brand，排行圆点和条用固定 chart 色并带文字标签；历史柱主色 30%，当前桶实色，空日 2px 边线色，三条虚线网格。 |
 | 网关状态卡 | 状态点、标题与运行胶囊、模型/在用成员/月花费摘要、地址复制、开关同排并允许窄屏换行；新建密钥主按钮；额度条正常主色、超过 85% 用运行警告色；任务前置类型胶囊，计时主色。 |
 | 外观设置 | 模式分段、44px 四色色卡、四项原生取色器与 hex 草稿、恢复默认、迷你控制台预览；修改即应用，主色对卡片低于 3:1 提示，不阻止应用。 |

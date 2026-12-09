@@ -35,6 +35,7 @@ PLUGIN_DIR = Path(__file__).resolve().parent.parent
 if str(PLUGIN_DIR / "src") not in sys.path:
     sys.path.insert(0, str(PLUGIN_DIR / "src"))
 from character_workflow.lib.atomic_io import atomic_write_text, read_text_with_retry  # noqa: E402
+from character_workflow.lib.win_subprocess import no_window_kwargs  # noqa: E402
 
 
 def is_bundle() -> bool:
@@ -144,7 +145,8 @@ def supervise_service(
             return bundle_update.update_running(runtime)
     owned = owned or _is_service_process
     while True:
-        child = popen(command, env=env)
+        popen_kwargs = no_window_kwargs() if popen is subprocess.Popen else {}
+        child = popen(command, env=env, **popen_kwargs)
         started = time.monotonic()
         misses, since, answered = 0, None, False
         while True:
@@ -187,7 +189,7 @@ def _after_cold_update(payload: Path, open_browser: bool, desktop: bool) -> int:
         python = payload / "python" / ("python.exe" if os.name == "nt" else "bin/python3")
         env = {**os.environ, "PYTHONPATH": str(payload / "app/src"), "PYTHONUTF8": "1"}
         subprocess.run([str(python), str(payload / "app/src/viewer_server/server.py"),
-                        "open-browser"], env=env)
+                        "open-browser"], env=env, **no_window_kwargs())
     return 0
 
 
@@ -255,7 +257,7 @@ def launch_selected_version(
     if service and runtime is not None:
         result = supervise_service(command, env, runtime)
     else:
-        result = subprocess.run(command, env=env).returncode
+        result = subprocess.run(command, env=env, **no_window_kwargs()).returncode
     if desktop and result == 0:
         # Desktop shell contract: the last stdout line is the data root the server now uses.
         print(effective_data_root(), flush=True)
@@ -392,6 +394,7 @@ def _query_latest_release(use_git: bool, deadline: float, cnb_timeout: float | N
                 capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=min(cnb_timeout or UPDATE_CNB_TIMEOUT, max(0.01, deadline - time.monotonic())),
                 env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+                **no_window_kwargs(),
             )
             if result.returncode:
                 raise OSError("CNB tag 查询失败")
@@ -689,6 +692,7 @@ def ensure_venv(*, quiet: bool = False) -> int:
     proc = subprocess.run(
         [uv_path, "sync", "--locked", "--no-dev", "--project", str(PLUGIN_DIR)],
         env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
+        **no_window_kwargs(),
     )
     if proc.returncode != 0:
         if quiet:
@@ -775,7 +779,7 @@ def run_in_venv(forward_args: list[str], *, stdout=None) -> int:
         env.pop("VIRTUAL_ENV", None)
         env.pop("UV_PROJECT_ENVIRONMENT", None)
         env["PYTHONPATH"] = str(PLUGIN_DIR / "src")
-    proc = subprocess.run([str(venv_py), *forward_args], env=env, stdout=stdout)
+    proc = subprocess.run([str(venv_py), *forward_args], env=env, stdout=stdout, **no_window_kwargs())
     return proc.returncode
 
 

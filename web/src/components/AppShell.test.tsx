@@ -297,35 +297,76 @@ describe('in-app update controls', () => {
     return view;
   }
   async function startUpdate() {
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '更新' })); });
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '立即重启' })[0]); });
     await act(async () => { fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '重启以更新' })); });
   }
+  it('places the update button to the left of the assets button in the top bar', async () => {
+    const network = vi.fn(async (input: string) => {
+      if (input === '/api/update/state') return new Response(JSON.stringify(readyUpdate));
+      if (input.startsWith('/api/gallery/recent')) return new Response(JSON.stringify({ items: [] }));
+      return new Response(JSON.stringify({ keys: [], jobs: [], sessions: [] }));
+    });
+    vi.stubGlobal('fetch', network);
+    const { hook } = memoryLocation({ path: '/', static: true });
+    await act(async () => {
+      render(<Router hook={hook}><AppShell runtimeMode="bundle" /></Router>);
+    });
+    const updateBtn = screen.getByRole('button', { name: '立即重启' });
+    const assetsBtn = screen.getByRole('button', { name: '打开创作资产' });
+    expect(updateBtn.compareDocumentPosition(assetsBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
   it('shows the ready bundle button and preserves the legacy release link', async () => {
     updateServer();
     const view = await renderUpdater();
-    expect(await hoverHint(screen.getByRole('button', { name: '更新' }))).toHaveTextContent('更新到 5.130.0');
+    expect(await hoverHint(screen.getAllByRole('button', { name: '立即重启' })[0])).toHaveTextContent('查看 5.130.0 更新内容并重启');
     view.unmount();
     updateServer({ state: { ...readyUpdate, runtime_mode: 'legacy_bundle' } });
     await renderUpdater('bundle', '5.130.0');
     expect(screen.getByRole('link', { name: '有新版本 5.130.0' })).toHaveAttribute('href', 'https://github.com/ZhongBiao-zheng/Cobrush-releases/releases/tag/v5.130.0');
   });
-  it('shows download progress before a version is ready', async () => {
+  it('shows preparing, downloading with live speed, and verifying stages before ready', async () => {
+    updateServer({ state: { ...readyUpdate, status: 'preparing', to: '5.131.0', ready: null } });
+    const prepView = await renderUpdater();
+    expect(screen.queryByRole('button', { name: '立即重启' })).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('准备下载');
+    expect(screen.getByText('准备下载 5.131.0')).toBeInTheDocument();
+    prepView.unmount();
+
     updateServer({ state: downloading });
-    await renderUpdater();
-    expect(screen.queryByRole('button', { name: '更新' })).not.toBeInTheDocument();
+    const dlView = await renderUpdater();
     const pill = screen.getByRole('status');
-    expect(pill).toHaveTextContent('下载新版 42%');
-    expect(await hoverHint(pill)).toHaveTextContent('下载 5.131.0 · 剩约 10 分钟');
-    expect(screen.getByText('正在下载 5.131.0 · 42% · 剩约 10 分钟')).toBeInTheDocument();
+    expect(pill).toHaveTextContent('下载中');
+    expect(pill).toHaveTextContent('100 KB/s');
+    expect(await hoverHint(pill)).toHaveTextContent('下载 5.131.0 · 42% · 剩约 10 分钟');
+    expect(screen.getByText('下载中 5.131.0 · 100 KB/s · 42% · 剩约 10 分钟')).toBeInTheDocument();
+    dlView.unmount();
+
+    updateServer({ state: { ...readyUpdate, status: 'verifying', to: '5.131.0', ready: null } });
+    await renderUpdater();
+    expect(screen.getByRole('status')).toHaveTextContent('校验中…');
+    expect(screen.getByText('校验 5.131.0 中…')).toBeInTheDocument();
+  });
+  it('applies patch updates immediately on click without opening the changelog dialog', async () => {
+    const patchReady: UpdateState = { ...readyUpdate, current: '5.129.0', to: '5.129.1', ready: '5.129.1' };
+    const network = updateServer({ state: patchReady });
+    await renderUpdater();
+    const btn = screen.getAllByRole('button', { name: '立即重启' })[0];
+    expect(await hoverHint(btn)).toHaveTextContent('立即重启更新到 5.129.1');
+    await act(async () => { fireEvent.click(btn); });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    const applyCall = network.mock.calls.find(([path]) => path === '/api/update/apply');
+    expect(JSON.parse(String(applyCall?.[1]?.body))).toEqual({ to: '5.129.1' });
   });
   it('describes only the latest version once it is ready', async () => {
     updateServer();
     await renderUpdater();
-    expect(await hoverHint(screen.getByRole('button', { name: '更新' }))).toHaveTextContent('更新到 5.130.0');
+    const buttons = screen.getAllByRole('button', { name: '立即重启' });
+    expect(buttons).toHaveLength(2);
+    expect(await hoverHint(buttons[0])).toHaveTextContent('查看 5.130.0 更新内容并重启');
     expect(screen.getByText('5.129.0')).toBeInTheDocument();
     expect(screen.getByText('5.130.0 已就绪')).toBeInTheDocument();
-    expect(screen.queryByText(/正在下载/)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '更新到 5.130.0' })).toBeEnabled();
+    expect(screen.queryByText(/下载中/)).not.toBeInTheDocument();
+    expect(buttons[1]).toBeEnabled();
   });
   it('source mode links to the new release notes without starting an update', async () => {
     const network = updateServer({ state: { ...readyUpdate, runtime_mode: 'source' } });
@@ -362,7 +403,7 @@ describe('in-app update controls', () => {
       },
     });
     const view = await renderUpdater();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '更新' })); });
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '立即重启' })[0]); });
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByText('更新到 v5.130.0')).toBeInTheDocument();
     expect(within(dialog).getByText('自 v5.128.0 以来的更新内容')).toBeInTheDocument();
@@ -376,7 +417,7 @@ describe('in-app update controls', () => {
 
     updateServer();
     await renderUpdater();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '更新' })); });
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: '立即重启' })[0]); });
     expect(within(screen.getByRole('dialog')).getByRole('link', { name: /在 GitHub 查看更新内容/ }))
       .toHaveAttribute('href', 'https://github.com/ZhongBiao-zheng/Cobrush-releases/releases/tag/v5.130.0');
   });
@@ -460,7 +501,7 @@ describe('in-app update controls', () => {
   it('shows blocked reason and supports an explicit recheck', async () => {
     const network = updateServer({ state: { ...readyUpdate, status: 'blocked', ready: null, reason: '系统拒绝运行新版' } });
     await renderUpdater();
-    expect(screen.queryByRole('button', { name: '更新' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '立即重启' })).not.toBeInTheDocument();
     expect(screen.getByText('系统拒绝运行新版')).toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '检查' })); });
     expect(network.mock.calls.some(([path, init]) => path === '/api/update/check' && init?.method === 'POST')).toBe(true);

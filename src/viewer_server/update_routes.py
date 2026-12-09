@@ -20,6 +20,7 @@ from starlette.responses import JSONResponse
 from character_workflow.lib import data_root, data_root_move
 from character_workflow.lib.atomic_io import atomic_write_json
 from character_workflow.lib.file_lock import try_file_lock
+from character_workflow.lib.win_subprocess import detached_no_window_kwargs
 
 WAIT_SECONDS = 600
 UPDATING_CODE = "updating"
@@ -306,7 +307,7 @@ class UpdateController:
         if state.get("to") == self.current:
             state = {"status": "idle"}
         running = self.check_task is not None and not self.check_task.done()
-        if state.get("status") in {"checking", "downloading"} and not running:
+        if state.get("status") in {"checking", "preparing", "downloading", "verifying"} and not running:
             # 上次运行中途停下留下的进度：这个进程没在下载，不显示成「下载中」。
             state = {"status": "idle"}
         return {**state, "ready": self.ready_version(),
@@ -441,11 +442,10 @@ class UpdateController:
             log = self.gate.runtime / "update.log"
             command = [sys.executable, str(Path(__file__).resolve().parents[2] / "scripts/bootstrap.py"),
                        "--apply-update", "--to", version, "--update-id", self.update_id]
-            options = ({"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
-                       if os.name == "nt" else {"start_new_session": True})
             with log.open("ab") as output:
                 process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output,
-                                           stderr=output, env=dict(os.environ), **options)
+                                           stderr=output, env=dict(os.environ),
+                                           **detached_no_window_kwargs())
             while True:
                 if process.poll() is not None:
                     result = read_json(self.gate.runtime / "update-result.json")

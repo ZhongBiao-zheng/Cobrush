@@ -395,3 +395,67 @@ def test_failed_download_of_the_latest_keeps_the_older_ready_version_on_disk(fee
     assert result["status"] == "error"
     assert (root / "versions/5.128.5").is_dir()
     assert downloaded_version(root, "5.128.0") is None
+
+
+def test_download_reports_preparing_sliding_window_rate_and_verifying(feed, monkeypatch):
+    """下载全流程依次经历 preparing → downloading（滑动窗口速率）→ verifying → ready。"""
+    root, _data, _options, _ranges = feed
+    updater = download.BundleDownloader(root, "5.129.0")
+    original = updater._state
+    statuses: list[str] = []
+    rates: list[float] = []
+
+    def spy(status, version=None, **kwargs):
+        statuses.append(status)
+        if status == "downloading" and kwargs.get("rate"):
+            rates.append(float(kwargs["rate"]))
+        return original(status, version, **kwargs)
+
+    # 模拟 6 块写入：前两块 1s 内下完 200KB，后四块慢速（每 1s 仅 10KB）；
+    # 2.5s 滑动窗口后段速率应收敛到 ~10 KB/s，而非被前段突发拉高。
+    real_monotonic = download.time.monotonic
+    clock = iter([0.0, 0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+    monkeypatch.setattr(download.time, "monotonic", lambda: next(clock, 6.0))
+    monkeypatch.setattr(download, "STATE_INTERVAL", 0.5)
+    monkeypatch.setattr(download, "RATE_WINDOW", 2.5)
+    monkeypatch.setattr(updater, "_state", spy)
+
+    # 驱动一次真实 _receive（带 6 块数据）验证滑动窗口收敛
+    chunks = [b"a" * (100 * 1024), b"a" * (100 * 1024)] + [b"a" * (10 * 1024)] * 4
+    payload = b"".join(chunks)
+    checksum = hashlib.sha256(payload).hexdigest()
+
+    class _FakeResponse:
+        status = 200
+        headers = {"Content-Length": str(len(payload))}
+
+        def __init__(self):
+            self._it = iter(chunks)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def read1(self, _n):
+            return next(self._it, b"")
+
+    class _FakeOpener:
+        def open(self, _req, timeout=15):
+            return _FakeResponse()
+
+    part = root / "updates/sliding.part"
+    updater._receive(_FakeOpener(), "http://127.0.0.1/test", part, checksum, "5.129.1", 0)
+    assert rates and rates[0] > 100 * 1024
+    assert rates[-1] < 20 * 1024
+
+    # 再走一次完整 check() 验证 preparing → downloading → verifying → ready 阶段顺序
+    statuses.clear()
+    monkeypatch.setattr(download.time, "monotonic", real_monotonic)
+    result = updater.check()
+    assert result["status"] == "ready"
+    assert "preparing" in statuses
+    assert "downloading" in statuses
+    assert "verifying" in statuses
+    assert statuses.index("preparing") < statuses.index("downloading") < statuses.index("verifying") < statuses.index("ready")

@@ -84,21 +84,20 @@ function LocalGatewayStatus() {
   </Link></Hint>;
 }
 
+const CENTERED_CONSOLE_PATHS = new Set(['/settings/preferences', '/settings/storage', '/settings/tools']);
 const PREFERENCE_SECTIONS = [
-  ['appearance', '外观'], ['storage', '存储'], ['home', '首页'], ['remote', '远程访问'], ['profile', '个人'], ['troubleshooting', '故障排查'], ['updates', '关于'],
+  ['appearance', '外观'], ['general', '常规'], ['network', '连接与排查'], ['updates', '关于'],
 ] as const;
 function PreferenceLinks() {
   const [active, setActive] = useState(() => window.location.hash);
-  // 「存储」只在浏览器与旧外壳里出现（客户端有独立的存储页）；「关于」默认包含以保证首帧展开高度准确，若页内无 #updates 再剔除。
-  const [sections, setSections] = useState<readonly (typeof PREFERENCE_SECTIONS)[number][]>(
-    () => PREFERENCE_SECTIONS.filter(([id]) => id !== 'storage' || shellStorage() === null));
+  // 「关于」默认包含以保证首帧展开高度准确，若页内无 #updates 再剔除。
+  const [sections, setSections] = useState<readonly (typeof PREFERENCE_SECTIONS)[number][]>(PREFERENCE_SECTIONS);
   // 点锚点跳过去的那段滚动不改高亮（末尾几节矮，滚到底时会落到最后一节）；用户自己滚轮、触摸或按键后恢复跟随。
   const pinned = useRef(false);
   useEffect(() => {
     const update = () => setActive(window.location.hash);
     window.addEventListener('hashchange', update);
-    setSections(PREFERENCE_SECTIONS.filter(([id]) => id !== 'updates' || document.getElementById('updates'))
-      .filter(([id]) => id !== 'storage' || shellStorage() === null));
+    setSections(PREFERENCE_SECTIONS.filter(([id]) => id !== 'updates' || document.getElementById('updates')));
     return () => window.removeEventListener('hashchange', update);
   }, []);
   // 滚动跟随：顶边越过视口上三分之一的最后一节；滚到底时是最后一节。
@@ -181,6 +180,7 @@ export function ConsoleLayout() {
   const prefsOpen = isPreferences && prefsExpanded;
   const Page = current.page;
   const groupLabel = nav.find(group => group.items.includes(current))?.group;
+  const isCenteredPage = !detailAlias && CENTERED_CONSOLE_PATHS.has(current.path);
   return <div className="flex min-h-full min-w-0 flex-col bg-sidebar md:flex-row">
     <aside className="flex min-w-0 shrink-0 flex-col gap-6 border-b border-border p-4 md:sticky md:top-0 md:h-[calc(100dvh-80px)] md:w-[220px] md:border-b-0">
       <Link href={lastCreativeLocation} className="flex items-center gap-2 rounded-md px-3 py-1 text-sm text-muted-foreground hover:text-foreground">
@@ -242,8 +242,8 @@ export function ConsoleLayout() {
       </nav>
     </aside>
     <main className="console-panel m-2 min-w-0 flex-1 rounded-2xl border border-border bg-panel p-4 md:p-6">
-      {/* 换页时正文 150ms 淡入；侧栏的选中滑块交代方向，正文不位移。 */}
-      <div key={location} className="content-swap-in space-y-6">
+      {/* 换页时正文 150ms 淡入；侧栏的选中滑块交代方向，正文不位移。单列设置页统一 760px 居中，与标题左缘对齐。 */}
+      <div key={location} className={`content-swap-in space-y-6 ${isCenteredPage ? 'mx-auto w-full max-w-[760px] md:py-2' : ''}`}>
       {current.path !== '/settings/providers' && <div aria-label="面包屑" className="flex items-center gap-1.5 text-sm">
         {groupLabel && <span className="text-subtle-foreground">{groupLabel} /</span>}
         <h1 className="text-sm font-semibold">{current.label}</h1>

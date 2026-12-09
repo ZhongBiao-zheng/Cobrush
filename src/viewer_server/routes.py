@@ -33,6 +33,7 @@ from character_workflow.lib.atomic_io import (
     atomic_write_json,
     read_text_with_retry,
 )
+from character_workflow.lib.win_subprocess import no_window_kwargs
 from character_workflow.lib.canvas_locks import CanvasLocks
 from character_workflow.lib.canvas_projects import CanvasDocumentError
 from character_workflow.lib.callers.openai_image import image_family, is_midjourney_entry
@@ -792,6 +793,7 @@ def _pick_folder_windows(payload: "_FolderPickerPayload") -> dict:
     proc = subprocess.run(
         ["powershell", "-NoProfile", "-STA", "-Command", "; ".join(lines)],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
+        **no_window_kwargs(),
     )
     if proc.returncode != 0:
         raise HTTPException(
@@ -812,6 +814,7 @@ def _bootstrap_check(*extra: str) -> dict:
     proc = subprocess.run(
         [sys.executable, str(_bootstrap_script()), "--check", *extra],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
+        **no_window_kwargs(),
     )
     if proc.returncode != 0:
         raise HTTPException(500, detail={
@@ -834,6 +837,7 @@ def _refresh_update_cache() -> None:
             subprocess.run(
                 [sys.executable, str(_bootstrap_script()), "--check"],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+                **no_window_kwargs(),
             )
         except (OSError, subprocess.SubprocessError):
             pass
@@ -882,6 +886,7 @@ def _init_data_root(path: str) -> dict:
     proc = subprocess.run(
         [sys.executable, str(_bootstrap_script()), "--init-data-root", path],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
+        **no_window_kwargs(),
     )
     if proc.returncode != 0:
         raise HTTPException(500, detail={

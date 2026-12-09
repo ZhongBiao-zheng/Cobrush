@@ -18,6 +18,7 @@ from uuid import uuid4
 import requests
 
 from character_workflow.lib import net_env
+from character_workflow.lib.win_subprocess import no_window_kwargs
 from character_workflow.lib.callers import tuzi_async
 from character_workflow.lib.callers.connect_failure import initial_handshake_eof, tls_failure_details
 from character_workflow.lib.callers.image_output import write_image
@@ -1677,6 +1678,7 @@ def _curl_download_image_url(url: str, headers: Mapping[str, str]) -> bytes | No
             ],
             check=True,
             capture_output=True,
+            **no_window_kwargs(),
         )
     except (FileNotFoundError, subprocess.CalledProcessError):
         return None

@@ -197,6 +197,7 @@ function AppShellContent() {
             </nav>
           </LayoutGroup>
           <div className="flex min-w-0 shrink-0 items-center justify-end gap-1 sm:gap-2">
+            <UpdateButton />
             {assetPanel && (
               <Hint label="资产库">
                 <Button
@@ -214,7 +215,6 @@ function AppShellContent() {
                 </Button>
               </Hint>
             )}
-            <UpdateButton />
             <ThemeToggle />
             <Hint label={changelogUnread ? '设置 · 有新的更新日志' : '设置'}><Link
               href={changelogUnread ? '/settings/preferences#updates' : '/settings/providers'}

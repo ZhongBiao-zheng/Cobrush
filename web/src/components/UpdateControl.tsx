@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { createPortal } from 'react-dom';
 import { Link } from 'wouter';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowUpIcon, CloseIcon } from '@/components/ui/icons';
+import { CloseIcon, LoadingIcon, RetryIcon } from '@/components/ui/icons';
 import { applyUpdate, cancelUpdate, checkUpdate, fetchUpdateNotes, fetchUpdateResult, fetchUpdateState, probeUpdateInstance, readPendingUpdate, savePendingUpdate, updateRecoveryExpired, updateNavigation, type PendingUpdate, type UpdateNoteEntry, type UpdateNotes, type UpdateState } from '@/api/update';
 import { ApiError } from '@/api/http';
 import { Button } from '@/components/ui/button';
@@ -16,17 +16,54 @@ import { ChangelogRow, GitHubRow } from '@/components/Changelog';
 import { MOTION_DURATION, MOTION_EASE, motionAvailable } from '@/lib/motion';
 
 const reason = (error: unknown) => error instanceof ApiError ? error.reason ?? error.message : error instanceof Error ? error.message : '更新失败，请重试';
-/** 下载中的进度：百分比与按平均速度估的剩余时间（还没测出速度时不给）。 */
-export function downloadProgress(state: UpdateState | null): { version: string; percent: number | null; remaining: string | null } | null {
-  if (state?.status !== 'downloading' || !state.to || state.to === state.ready) return null;
-  const { bytes = 0, total = 0, rate = 0 } = state;
+const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)$/;
+const STALE_RATE_SECONDS = 3.5;
+
+/** 仅补丁号递增（x.y.Z）：点「立即重启」直接切版，不弹多余确认框；跨功能版先展示更新内容。 */
+export function isPatchUpdate(current?: string | null, target?: string | null): boolean {
+  if (!current || !target) return false;
+  const from = SEMVER_RE.exec(current);
+  const to = SEMVER_RE.exec(target);
+  if (!from || !to) return false;
+  return from[1] === to[1] && from[2] === to[2] && Number(to[3]) > Number(from[3]);
+}
+
+export function formatDownloadRate(bytesPerSecond: number): string {
+  if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return '0 KB/s';
+  if (bytesPerSecond >= 1024 * 1024) return `${(bytesPerSecond / (1024 * 1024)).toFixed(1)} MB/s`;
+  return `${Math.max(1, Math.round(bytesPerSecond / 1024))} KB/s`;
+}
+
+export type UpdateActivity =
+  | { stage: 'preparing'; version: string }
+  | { stage: 'downloading'; version: string; percent: number | null; rateLabel: string | null; remaining: string | null }
+  | { stage: 'verifying'; version: string };
+
+/** 后台预下载阶段：准备下载 → 下载中（滑动窗口速度）→ 校验中… */
+export function updateActivity(state: UpdateState | null, nowSeconds = Date.now() / 1000): UpdateActivity | null {
+  if (!state?.to || state.to === state.ready) return null;
+  if (state.status === 'preparing') return { stage: 'preparing', version: state.to };
+  if (state.status === 'verifying') return { stage: 'verifying', version: state.to };
+  if (state.status !== 'downloading') return null;
+  const { bytes = 0, total = 0, rate = 0, checked_at: checkedAt } = state;
   const percent = total > 0 ? Math.min(99, Math.floor((bytes / total) * 100)) : null;
+  const stalled = typeof checkedAt === 'number' && nowSeconds - checkedAt > STALE_RATE_SECONDS;
+  const effectiveRate = stalled ? 0 : rate;
+  const rateLabel = effectiveRate > 0 ? formatDownloadRate(effectiveRate) : stalled && bytes > 0 ? '0 KB/s' : null;
   let remaining: string | null = null;
-  if (total > bytes && rate > 0) {
-    const minutes = Math.ceil((total - bytes) / rate / 60);
+  if (total > bytes && effectiveRate > 0) {
+    const minutes = Math.ceil((total - bytes) / effectiveRate / 60);
     remaining = minutes <= 1 ? '剩不到 1 分钟' : minutes < 60 ? `剩约 ${minutes} 分钟` : `剩约 ${Math.round(minutes / 6) / 10} 小时`;
   }
-  return { version: state.to, percent, remaining };
+  return { stage: 'downloading', version: state.to, percent, rateLabel, remaining };
+}
+
+/** 下载中的进度：百分比与按最近速率估的剩余时间（兼容既有调用）。 */
+export function downloadProgress(state: UpdateState | null): { version: string; percent: number | null; rateLabel: string | null; remaining: string | null } | null {
+  const activity = updateActivity(state);
+  return activity?.stage === 'downloading'
+    ? { version: activity.version, percent: activity.percent, rateLabel: activity.rateLabel, remaining: activity.remaining }
+    : null;
 }
 const releaseUrl = (version: string) => `https://github.com/ZhongBiao-zheng/Cobrush-releases/releases/tag/v${encodeURIComponent(version)}`;
 const KIND_ORDER: ChangeKind[] = ['feat', 'fix'];
@@ -45,6 +82,7 @@ interface UpdateContextValue {
   mode: UpdateState['runtime_mode'];
   latest: string | null;
   requestApply: () => void;
+  submitting: boolean;
   check: () => Promise<void>;
   checking: boolean;
 }
@@ -56,8 +94,8 @@ export function UpdateProvider({ children, runtimeMode, latestRelease }: {
   const [state, setState] = useState<UpdateState | null>(null);
   const [pending, setPending] = useState<PendingUpdate | null>(readPendingUpdate);
   const pendingRef = useRef(pending);
-  const downloadingRef = useRef(false);
-  downloadingRef.current = state?.status === 'downloading';
+  const activeDownloadRef = useRef(false);
+  activeDownloadRef.current = state?.status === 'preparing' || state?.status === 'downloading' || state?.status === 'verifying';
   const [confirm, setConfirm] = useState(false);
   const [notes, setNotes] = useState<UpdateNotes | null>(null);
   const [notesLoading, setNotesLoading] = useState(false);
@@ -119,7 +157,7 @@ export function UpdateProvider({ children, runtimeMode, latestRelease }: {
           if (active && current && !reachable && !current.restartAt) savePending({ ...current, restartAt: Date.now() });
         }
       }
-      if (active) timer = setTimeout(() => void poll(), pendingRef.current || downloadingRef.current ? 2000 : 10_000);
+      if (active) timer = setTimeout(() => void poll(), pendingRef.current ? 2000 : activeDownloadRef.current ? 1000 : 10_000);
     };
     void poll();
     return () => { active = false; clearTimeout(timer); };
@@ -149,6 +187,16 @@ export function UpdateProvider({ children, runtimeMode, latestRelease }: {
     } catch (error) { setConfirm(false); setMessage(reason(error)); }
     finally { setSubmitting(false); }
   }
+  function requestApply() {
+    if (submitting || !state?.ready) return;
+    // 补丁版（仅修复/小优化）由用户主动点「立即重启」时直接切版，不再多弹一层确认框；
+    // 功能版 / 跨功能版先展示更新日志，确认后再切版。
+    if (isPatchUpdate(state.current, state.ready)) {
+      void apply();
+      return;
+    }
+    setConfirm(true);
+  }
   async function cancel() {
     try { await cancelUpdate(); finish(); setState(current => current ? { ...current, phase: 'idle', maintenance: false } : current); }
     catch (error) { setMessage(reason(error)); }
@@ -173,7 +221,7 @@ export function UpdateProvider({ children, runtimeMode, latestRelease }: {
   const multiVersion = (shownNotes?.total_versions ?? 0) > 1;
   const newestShown = shownNotes?.entries[0]?.version;
   const oldestShown = shownNotes?.entries[shownNotes.entries.length - 1]?.version;
-  return <UpdateContext.Provider value={{ state, mode, latest: latestRelease, requestApply: () => setConfirm(true), check, checking }}>
+  return <UpdateContext.Provider value={{ state, mode, latest: latestRelease, requestApply, submitting, check, checking }}>
     {children}
     <Dialog open={confirm} onOpenChange={value => { if (!submitting) setConfirm(value); }}>
       <DialogContent hideClose className="flex max-h-[82dvh] max-w-xl flex-col gap-0 overflow-hidden p-0">
@@ -278,15 +326,41 @@ export function UpdateProvider({ children, runtimeMode, latestRelease }: {
 export function UpdateButton({ mobile = false }: { mobile?: boolean }) {
   const update = useContext(UpdateContext);
   if (!update) return null;
-  const { state, mode, latest } = update;
+  const { state, mode, latest, submitting } = update;
   if (mode === 'bundle') {
     if (mobile) return null;
-    const progress = downloadProgress(state);
-    if (!state?.ready) return progress ? <Hint label={[`下载 ${progress.version}`, progress.remaining].filter(Boolean).join(' · ')}>
-      <Link href="/settings/preferences#updates" role="status" className="content-swap-in inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-2 text-xs tabular-nums text-muted-foreground hover:bg-secondary/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-        <span aria-hidden className="size-1.5 rounded-full bg-status-running" />下载新版{progress.percent !== null && ` ${progress.percent}%`}</Link></Hint> : null;
-    return <Hint label={`更新到 ${state.ready}`}><Button variant="bare" type="button" onClick={update.requestApply}
-    className="content-swap-in inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-3 py-2 text-xs text-primary hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><ArrowUpIcon size="sm" aria-hidden />更新</Button></Hint>;
+    if (state?.ready) {
+      const patch = isPatchUpdate(state.current, state.ready);
+      const hint = patch ? `立即重启更新到 ${state.ready}` : `查看 ${state.ready} 更新内容并重启`;
+      return <Hint label={hint}><Button variant="bare" type="button" disabled={submitting} onClick={update.requestApply}
+        className="content-swap-in inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-primary/45 bg-primary/15 px-3 text-xs font-medium text-primary hover:bg-primary/25 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+        <RetryIcon size="sm" aria-hidden />立即重启</Button></Hint>;
+    }
+    const activity = updateActivity(state);
+    if (!activity) return null;
+    if (activity.stage === 'preparing') {
+      return <Hint label={`准备下载 ${activity.version}`}>
+        <Link href="/settings/preferences#updates" role="status"
+          className="content-swap-in inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-border bg-glass px-3 text-xs tabular-nums text-muted-foreground backdrop-blur-glass hover:bg-secondary/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          <LoadingIcon size="sm" className="animate-spin" aria-hidden />准备下载</Link></Hint>;
+    }
+    if (activity.stage === 'verifying') {
+      return <Hint label={`校验 ${activity.version}`}>
+        <Link href="/settings/preferences#updates" role="status"
+          className="content-swap-in inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-border bg-glass px-3 text-xs tabular-nums text-muted-foreground backdrop-blur-glass hover:bg-secondary/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          <LoadingIcon size="sm" className="animate-spin" aria-hidden />校验中…</Link></Hint>;
+    }
+    const hint = [`下载 ${activity.version}`, activity.percent !== null && `${activity.percent}%`, activity.remaining].filter(Boolean).join(' · ');
+    return <Hint label={hint}>
+      <Link href="/settings/preferences#updates" role="status"
+        className="content-swap-in relative inline-flex h-9 shrink-0 items-center overflow-hidden rounded-full border border-border bg-glass px-3 text-xs tabular-nums text-muted-foreground backdrop-blur-glass hover:bg-secondary/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+        {activity.percent !== null && <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0 bg-primary/10 transition-[width] duration-300" style={{ width: `${activity.percent}%` }} />}
+        <span className="relative inline-flex items-center gap-1.5">
+          <span aria-hidden className="size-1.5 rounded-full bg-status-running" />
+          <span>下载中</span>
+          {activity.rateLabel && <span className="min-w-14 text-right text-foreground">{activity.rateLabel}</span>}
+        </span>
+      </Link></Hint>;
   }
   if (!latest) return null;
   const wrapper = mobile ? 'flex justify-end px-3 pb-2 sm:hidden' : 'hidden sm:contents';
@@ -307,26 +381,29 @@ export function AboutSection() {
   const state = bundle?.state;
   const checking = bundle?.checking ?? false;
   const status = state?.status;
-  const progress = downloadProgress(state ?? null);
-  const downloading = progress && [`正在下载 ${progress.version}`, progress.percent !== null && `${progress.percent}%`, progress.remaining]
-    .filter(Boolean).join(' · ');
+  const activity = updateActivity(state ?? null);
+  const busy = status === 'checking' || status === 'preparing' || status === 'downloading' || status === 'verifying';
+  const activityLabel = activity?.stage === 'preparing' ? `准备下载 ${activity.version}`
+    : activity?.stage === 'verifying' ? `校验 ${activity.version} 中…`
+      : activity?.stage === 'downloading' ? [`下载中 ${activity.version}`, activity.rateLabel, activity.percent !== null && `${activity.percent}%`, activity.remaining].filter(Boolean).join(' · ')
+        : null;
   // 只追最新版：已就绪的就是最新版，有它时不会同时在下载别的版本。
   const ready = state?.ready;
   const label = ready ? `${ready} 已就绪`
-    : downloading || (status === 'checking' || checking ? '检查中…' : state?.reason || '已是最新版本');
+    : activityLabel || (status === 'checking' || checking ? '检查中…' : state?.reason || '已是最新版本');
   return <section ref={reveal} id="updates" aria-labelledby="about-title" className="scroll-mt-6 space-y-2">
     <h2 id="about-title" className="px-1 text-xs font-normal text-muted-foreground">关于</h2>
     <div className="divide-y divide-border rounded-xl border border-border bg-card">
       <div className="flex flex-wrap items-center justify-between gap-3 px-4.5 py-3.5">
         <div className="space-y-1">
           <p className="text-sm">版本</p>
-          {bundle && <p className={`text-xs tabular-nums ${!ready && !progress && (status === 'blocked' || status === 'error') ? 'text-destructive' : 'text-muted-foreground'}`}>{label}</p>}
+          {bundle && <p className={`text-xs tabular-nums ${!ready && !activity && (status === 'blocked' || status === 'error') ? 'text-destructive' : 'text-muted-foreground'}`}>{label}</p>}
         </div>
         <div className="flex items-center gap-3">
           <span className="font-mono text-sm tabular-nums text-muted-foreground">{state?.current ?? CURRENT_VERSION}</span>
           {bundle && (ready
-            ? <Button size="sm" disabled={state?.maintenance} onClick={bundle.requestApply}>更新到 {ready}</Button>
-            : <Button variant="outline" size="sm" disabled={checking || status === 'checking' || status === 'downloading' || state?.maintenance} onClick={() => void bundle.check()}>检查</Button>)}
+            ? <Button size="sm" disabled={state?.maintenance || bundle.submitting} onClick={bundle.requestApply}>立即重启</Button>
+            : <Button variant="outline" size="sm" disabled={checking || busy || state?.maintenance} onClick={() => void bundle.check()}>检查</Button>)}
         </div>
       </div>
       <ChangelogRow />

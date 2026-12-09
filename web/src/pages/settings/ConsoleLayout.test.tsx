@@ -77,18 +77,29 @@ describe('控制台路由', () => {
 });
 
 
-it('设置展开三个原生锚点，并跟随hash选中', async () => {
-  window.history.replaceState({}, '', '/settings/preferences#storage');
+it('设置展开分组锚点，并跟随hash选中', async () => {
+  window.history.replaceState({}, '', '/settings/preferences#general');
   const { hook } = memoryLocation({ path: '/settings/preferences' });
   render(<Router hook={hook}><ConsoleLayout /></Router>);
-  expect(screen.getByRole('link', { name: '存储' })).toHaveAttribute('aria-current', 'location');
+  expect(screen.getByRole('link', { name: '常规' })).toHaveAttribute('aria-current', 'location');
   expect(screen.getByRole('link', { name: '外观' })).toHaveAttribute('href', '#appearance');
-  expect(screen.getByRole('link', { name: '个人' })).toHaveAttribute('href', '#profile');
-  fireEvent.click(screen.getByRole('link', { name: '个人' }));
-  expect(screen.getByRole('link', { name: '个人' })).toHaveAttribute('aria-current', 'location');
+  expect(screen.getByRole('link', { name: '连接与排查' })).toHaveAttribute('href', '#network');
+  fireEvent.click(screen.getByRole('link', { name: '连接与排查' }));
+  expect(screen.getByRole('link', { name: '连接与排查' })).toHaveAttribute('aria-current', 'location');
   act(() => { window.history.replaceState({}, '', '/settings/preferences#appearance'); window.dispatchEvent(new HashChangeEvent('hashchange')); });
   expect(screen.getByRole('link', { name: '外观' })).toHaveAttribute('aria-current', 'location');
   await waitFor(() => expect(fetchGateway).toHaveBeenCalledTimes(1));
+});
+
+it.each(['/settings/preferences', '/settings/storage', '/settings/tools'])('%s 使用居中定宽容器，与标题对齐', path => {
+  const restore = path === '/settings/storage' ? withDesktopShell() : () => {};
+  const { hook } = memoryLocation({ path });
+  render(<Router hook={hook}><ConsoleLayout /></Router>);
+  const heading = screen.getByRole('heading', { level: 1 });
+  const container = heading.parentElement?.parentElement;
+  expect(container?.className).toContain('mx-auto');
+  expect(container?.className).toContain('max-w-[760px]');
+  restore();
 });
 
 it('非设置页不展开分组，未开启不显示本机网关行', async () => {

@@ -1,6 +1,7 @@
 """Prepare a verified, independently runnable bundle without changing the active version."""
 from __future__ import annotations
 
+from collections import deque
 import copy
 import hashlib
 import http.client
@@ -25,6 +26,7 @@ import zipfile
 
 from character_workflow.lib.atomic_io import atomic_write_json, read_text_with_retry
 from character_workflow.lib.file_lock import file_lock, try_file_lock
+from character_workflow.lib.win_subprocess import no_window_kwargs
 from viewer_server import python_layer
 
 # Where release archives live and how they are named: one file shared with the desktop shell, which
@@ -248,14 +250,16 @@ def probe_version(payload: Path, version: str) -> None:
         env.pop("GAME_ATELIER_UPDATE_ID", None)
         env.pop("GAME_ATELIER_UPDATE_ROLLBACK_ID", None)
         result = subprocess.run([str(python), "-c", "import viewer_server.server"],
-                                cwd=payload, env=env, capture_output=True, timeout=60)
+                                cwd=payload, env=env, capture_output=True, timeout=60,
+                                **no_window_kwargs())
         if result.returncode:
             raise ValueError("新版无法启动，请检查系统运行权限或重新下载安装包。")
 
 
 PART_SUFFIX = ".part"
 CHUNK = 256 * 1024
-STATE_INTERVAL = 1.0
+STATE_INTERVAL = 0.75
+RATE_WINDOW = 2.5
 
 
 class DownloadCancelled(Exception):
@@ -403,6 +407,7 @@ class BundleDownloader:
             size = offset
             started = time.monotonic()
             reported = 0.0
+            samples: deque[tuple[float, int]] = deque([(started, size)])
             self._state("downloading", version, size=size, total=total)
             with part.open("ab" if offset else "wb") as output:
                 # read1：收到多少处理多少，慢速连接也能及时响应取消、更新进度。
@@ -417,8 +422,12 @@ class BundleDownloader:
                     now = time.monotonic()
                     if now - reported >= STATE_INTERVAL:
                         reported = now
+                        samples.append((now, size))
+                        while len(samples) > 2 and now - samples[0][0] > RATE_WINDOW:
+                            samples.popleft()
+                        base_t, base_size = samples[0]
                         self._state("downloading", version, size=size, total=total,
-                                    rate=(size - offset) / max(now - started, 0.001))
+                                    rate=(size - base_size) / max(now - base_t, 0.001))
         if total and size < total:
             # 连接提前关闭时 read 只返回空串、不报 IncompleteRead：按断网处理，保留已下的字节。
             raise ConnectionError("下载中断")
@@ -464,6 +473,7 @@ class BundleDownloader:
 
     def _stage_full(self, version: str, staging: Path) -> Path:
         archive = self._download(version, asset_name(version, _platform_name()))
+        self._state("verifying", version, size=archive.stat().st_size, total=archive.stat().st_size)
         extract_version(archive, staging, version)
         return archive
 
@@ -507,6 +517,7 @@ class BundleDownloader:
             archive = self._download(version, asset_name(version, _platform_name(), layer="app"))
         except ReleaseMissing:
             return None
+        self._state("verifying", version, size=archive.stat().st_size, total=archive.stat().st_size)
         try:
             extract_version(archive, staging, version)
             manifest = (staging / python_layer.MANIFEST).read_bytes()
@@ -554,7 +565,7 @@ class BundleDownloader:
             return
         self._confirmed = version
         self.latest = version
-        self._state("downloading", version)
+        self._state("preparing", version)
         self._drop_partials(lambda v: v != version, f"已改下最新版 {version}")
 
     def _switching(self) -> bool:
@@ -687,6 +698,7 @@ class BundleDownloader:
             version = latest
             if version in blocked and not retry_blocked:
                 return self._state("blocked", version, reason=str(blocked[version]))
+            self._state("preparing", version)
             destination = self.root / "versions" / version
             # Never replace a directory referenced by either active pointer.
             for pointer in ("current", "last-good"):

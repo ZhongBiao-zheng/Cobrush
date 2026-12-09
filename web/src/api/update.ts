@@ -3,13 +3,14 @@ import { requestJson } from './http';
 export interface UpdateState {
   runtime_mode: 'source' | 'bundle' | 'legacy_bundle';
   current: string;
-  status: 'idle' | 'checking' | 'downloading' | 'ready' | 'blocked' | 'error';
+  status: 'idle' | 'checking' | 'preparing' | 'downloading' | 'verifying' | 'ready' | 'blocked' | 'error';
   to?: string;
   reason?: string;
   bytes?: number;
-  /** 安装包总字节数（下载开始后才知道）与本次下载的平均速度（字节/秒）。 */
+  /** 安装包总字节数（下载开始后才知道）与最近 2.5s 滑动窗口的下载速度（字节/秒）。 */
   total?: number;
   rate?: number;
+  checked_at?: number;
   /** 已下好、可以切换的最新版。出了更新的版本后旧的不再提供，所以它和下载中的版本不会同时出现。 */
   ready?: string | null;
   /** 下载器确认过能下载的最新版。 */

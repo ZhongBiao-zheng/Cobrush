@@ -167,7 +167,7 @@ function StorageSettings({ shell }: { shell: ShellStorage }) {
 
   const reveal = (kind: 'data' | 'downloads' | 'projects') => { void shell.revealFolder(kind); };
 
-  return <div className="w-full max-w-[880px] space-y-6">
+  return <div className="mx-auto w-full max-w-[760px] space-y-6">
     <Section id="storage-places" title="位置">
       <Row title="数据目录" value={root || '加载中…'} error={errorOf('root')}
         description={copying && move ? moveLabel(move) : '存放项目、生成结果与设置。切换不移动、不删除原数据。'}>

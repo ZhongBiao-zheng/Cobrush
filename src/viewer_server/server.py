@@ -19,6 +19,9 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from character_workflow.lib import data_root  # noqa: E402
 from character_workflow.lib import net_env  # noqa: E402
 from character_workflow.lib.file_lock import try_file_lock  # noqa: E402
+from character_workflow.lib.win_subprocess import (  # noqa: E402
+    detached_no_window_kwargs, no_window_kwargs,
+)
 from viewer_server.connection_status import (  # noqa: E402
     INSTANCE_ENV, new_instance_id, probe_connection_status,
 )
@@ -49,6 +52,7 @@ def _bootstrap_gate(background: bool) -> bool:
     check = subprocess.run(
         [sys.executable, str(_BOOTSTRAP), "--check"],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
+        **no_window_kwargs(),
     )
     if check.returncode != 0:
         print(f"bootstrap --check failed: {check.stderr}", file=sys.stderr)
@@ -84,7 +88,7 @@ def _bootstrap_gate(background: bool) -> bool:
 
 
 def _run_ensure_venv() -> bool:
-    proc = subprocess.run([sys.executable, str(_BOOTSTRAP), "--ensure-venv"])
+    proc = subprocess.run([sys.executable, str(_BOOTSTRAP), "--ensure-venv"], **no_window_kwargs())
     if proc.returncode != 0:
         print(f"bootstrap --ensure-venv 失败 (exit={proc.returncode})", file=sys.stderr)
         return False
@@ -98,19 +102,12 @@ def _spawn_detached(cmd: list[str], *, cwd: str, env: dict[str, str], log_path: 
     避免此父进程传下来的文件句柄阻止 Windows 重命名 server.log。
     """
     log = open(log_path, "wb")  # noqa: SIM115 — 句柄交给子进程，父进程随后退出
-    if sys.platform == "win32":
-        flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS  # type: ignore[attr-defined]
-        proc = subprocess.Popen(
-            cmd, creationflags=flags,
-            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-            cwd=cwd, env=env,
-        )
-    else:
-        proc = subprocess.Popen(
-            cmd, start_new_session=True,
-            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-            cwd=cwd, env=env,
-        )
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+        cwd=cwd, env=env,
+        **detached_no_window_kwargs(),
+    )
     log.close()
     return proc.pid
 
@@ -121,6 +118,7 @@ def _terminate(pid: int) -> bool:
         result = subprocess.run(
             ["taskkill", "/F", "/PID", str(pid)],
             capture_output=True,
+            **no_window_kwargs(),
         )
         return result.returncode == 0
     try:

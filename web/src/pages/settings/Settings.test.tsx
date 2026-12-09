@@ -150,15 +150,17 @@ describe('SettingsPage', () => {
 });
 
 
-it('桌面客户端里「通用」不再出现「存储」小节，首页与故障排查各自成节', async () => {
+it('桌面客户端里「通用」收口为四个分组并隐藏数据目录行', async () => {
   document.documentElement.dataset.shell = 'macos';
   const call = vi.fn();
   Object.assign(window, { atelierShell: { setTheme: call, storage: call, chooseFolder: call, chooseDownloadDir: call,
     resetDownloadDir: call, clearCache: call, revealFolder: call } });
   try {
     render(<SettingsPage />);
-    expect(await screen.findByRole('heading', { name: '首页' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: '故障排查' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '外观' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '常规' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '连接与排查' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '关于' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: '存储' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('数据目录')).not.toBeInTheDocument();
   } finally {

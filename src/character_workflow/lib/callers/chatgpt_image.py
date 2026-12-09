@@ -16,6 +16,7 @@ import requests
 from urllib3 import exceptions as urllib3_exceptions
 
 from character_workflow.lib import chatgpt_auth, keys, net_env
+from character_workflow.lib.win_subprocess import no_window_kwargs
 from character_workflow.lib.callers import openai_image
 from character_workflow.lib.callers.connect_failure import (
     initial_handshake_eof,
@@ -36,7 +37,7 @@ DEFAULT_CODEX_VERSION = "0.166.0"
 def _codex_version() -> str:
     try:
         result = subprocess.run(["codex", "--version"], capture_output=True, text=True,
-                                timeout=5, check=True)
+                                timeout=5, check=True, **no_window_kwargs())
         match = re.search(r"\d+\.\d+\.\d+", result.stdout)
         if match:
             return match.group()

@@ -6,8 +6,8 @@ import { fetchConfig, updateConfig } from '@/api/config';
 import { changeDataRoot, fetchDataRoot, type DataRootMove } from '@/api/onboarding';
 import { errorText } from '@/lib/errorText';
 import { moveLabel } from '@/lib/dataRootMove';
-import { ProfileSection } from './ProfileSection';
-import { RemoteAccessSection } from './RemoteAccessSection';
+import { ProfileRow } from './ProfileSection';
+import { RemoteAccessRow } from './RemoteAccessSection';
 import { DiagnosticsExport } from './DiagnosticsExport';
 import { SwapLabel } from '@/components/ui/swap-label';
 import { Switch } from '@/components/ui/switch';
@@ -112,18 +112,28 @@ export function PreferencesPage() {
   const done = startedHere.current && move?.phase === 'done';
   const failed = startedHere.current && move?.phase === 'failed';
 
-  return <div className="w-full max-w-[880px] space-y-6">
+  return <div className="mx-auto w-full max-w-[760px] space-y-6">
     <AppearanceSection />
-    {/* 桌面客户端在「设置 → 存储」里管数据目录；浏览器与旧外壳仍在这里换。 */}
-    {!desktopStorage && <section id="storage" aria-labelledby="storage-title" className="scroll-mt-6 space-y-2">
-      <h2 id="storage-title" className="px-1 text-xs font-normal text-muted-foreground">存储</h2>
+    <section id="general" aria-labelledby="general-title" className="scroll-mt-6 space-y-2">
+      <h2 id="general-title" className="px-1 text-xs font-normal text-muted-foreground">常规</h2>
       <div className="divide-y divide-border rounded-xl border border-border bg-card">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4.5 py-3.5">
-          <span className="text-sm">数据目录</span>
-          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-            <span aria-label="数据目录" className="min-w-0 break-all font-mono text-sm text-muted-foreground">
+        <ProfileRow />
+        <div className="flex items-center justify-between gap-3 px-4.5 py-3.5">
+          <div className="space-y-1">
+            <p className="text-sm">画布出图</p>
+            <p className="text-xs text-muted-foreground">在首页作品墙展示</p>
+          </div>
+          <Switch checked={showCanvasOnHome} aria-label="首页展示画布出图" disabled={togglingStudio} onCheckedChange={() => void toggleShowStudioOnHome()} />
+        </div>
+        {/* 桌面客户端在「设置 → 存储」里管数据目录；浏览器与旧外壳仍在这里换。 */}
+        {!desktopStorage && <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-4.5 py-3.5">
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="text-sm">数据目录</p>
+            <p aria-label="数据目录" className="min-w-0 break-all font-mono text-xs text-muted-foreground">
               {loading ? '加载中…' : root}
-            </span>
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2.5">
             {done && <span role="status" className="inline-flex items-center gap-1 text-xs text-muted-foreground">
               <CheckIcon size="sm" aria-hidden />{move?.mode === 'copy' ? '已迁移，原目录未删除' : '已切换'}
             </span>}
@@ -132,10 +142,10 @@ export function PreferencesPage() {
               <FolderOpenIcon size="sm" aria-hidden /><SwapLabel active={choosing} on="选择中…" off="更换文件夹" />
             </Button>
           </div>
-        </div>
+        </div>}
       </div>
       {/* 报错展开出现，不把下面的分组一下顶开。 */}
-      <Collapse open={Boolean(error)}>
+      {!desktopStorage && <Collapse open={Boolean(error)}>
         <div className="flex flex-wrap items-center gap-2">
           <p role="alert" className="text-sm text-destructive">{shownError}</p>
           {failed && lastTarget && <Button variant="outline" size="sm" type="button" onClick={() => void startChange(lastTarget)}>重试</Button>}
@@ -143,25 +153,12 @@ export function PreferencesPage() {
             <SwapLabel active={copied} on="已复制" off="复制详情" />
           </Button>}
         </div>
-      </Collapse>
-    </section>}
-    <section id="home" aria-labelledby="home-title" className="scroll-mt-6 space-y-2">
-      <h2 id="home-title" className="px-1 text-xs font-normal text-muted-foreground">首页</h2>
-      <div className="rounded-xl border border-border bg-card">
-        <div className="flex items-center justify-between gap-3 px-4.5 py-3.5">
-          <div className="space-y-1">
-            <p className="text-sm">画布出图</p>
-            <p className="text-xs text-muted-foreground">在首页作品墙展示</p>
-          </div>
-          <Switch checked={showCanvasOnHome} aria-label="首页展示画布出图" disabled={togglingStudio} onCheckedChange={() => void toggleShowStudioOnHome()} />
-        </div>
-      </div>
+      </Collapse>}
     </section>
-    <RemoteAccessSection />
-    <ProfileSection />
-    <section id="troubleshooting" aria-labelledby="troubleshooting-title" className="scroll-mt-6 space-y-2">
-      <h2 id="troubleshooting-title" className="px-1 text-xs font-normal text-muted-foreground">故障排查</h2>
-      <div className="rounded-xl border border-border bg-card">
+    <section id="network" aria-labelledby="network-title" className="scroll-mt-6 space-y-2">
+      <h2 id="network-title" className="px-1 text-xs font-normal text-muted-foreground">连接与排查</h2>
+      <div className="divide-y divide-border rounded-xl border border-border bg-card">
+        <RemoteAccessRow />
         <div className="flex items-center justify-between gap-3 px-4.5 py-3.5">
           <span className="text-sm">诊断日志</span>
           <DiagnosticsExport label="导出" />

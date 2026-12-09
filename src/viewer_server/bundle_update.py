@@ -14,6 +14,7 @@ import time
 
 from character_workflow.lib.atomic_io import atomic_write_json, atomic_write_text
 from character_workflow.lib.file_lock import try_file_lock
+from character_workflow.lib.win_subprocess import no_window_kwargs
 from viewer_server.connection_status import probe_connection_status
 from viewer_server.pid import _is_alive, read_instance, read_pid, read_port
 
@@ -142,6 +143,7 @@ def _start(root: Path, runtime: Path, version: str, *, service: bool, update_id:
                 ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
                  "Start-ScheduledTask -TaskName GameAtelier"],
                 timeout=15, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                **no_window_kwargs(),
             )
         except (OSError, subprocess.SubprocessError):
             pass
@@ -159,7 +161,7 @@ def _start(root: Path, runtime: Path, version: str, *, service: bool, update_id:
     else:
         command += ["--no-browser"]
     # --select-version for a transaction starts directly without launch()'s stop/restart.
-    result = subprocess.run(command, env=env, timeout=40, check=False)
+    result = subprocess.run(command, env=env, timeout=40, check=False, **no_window_kwargs())
     if not result.returncode:
         return
     # The start command gives up after its own short instance check but leaves the process

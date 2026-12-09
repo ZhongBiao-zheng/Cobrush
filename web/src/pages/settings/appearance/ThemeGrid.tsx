@@ -10,7 +10,7 @@ export function ThemeGrid({ themes, active, canAdd, onSelect, onAdd }: {
   themes: AccentThemeView[]; active: string; canAdd: boolean;
   onSelect: (id: string) => void; onAdd: () => void;
 }) {
-  return <ToggleGroup type="single" aria-label="主题色" className="grid w-full grid-cols-4 gap-2 sm:grid-cols-7"
+  return <ToggleGroup type="single" aria-label="主题色" className="grid w-full grid-cols-4 gap-2 sm:grid-cols-8"
     value={active} onValueChange={value => { if (value) onSelect(value); }}>
     {themes.map(theme => <ToggleGroupItem key={theme.id} value={theme.id} aria-label={theme.name}
       style={{ '--preset-primary': theme.colors.primary, '--preset-2': theme.colors.brand2,
