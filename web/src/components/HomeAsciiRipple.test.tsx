@@ -7,6 +7,7 @@ import {
   CLICK_SPEED,
   CLICK_STRENGTH,
   CLICK_WIDTH,
+  FEATURED_CREATIVE_MODELS,
   GLYPH_RAMP,
   HomeAsciiRipple,
   IDLE_DELAY_MS,
@@ -17,8 +18,12 @@ import {
   TRAIL_MIN_DIST,
   TRAIL_MIN_DT,
   WIDTH,
+  WORD_FRINGE_RAMP,
+  WORD_SEPARATOR,
+  WORD_THRESHOLD,
   accumulateRipple,
   buildWordTape,
+  computeCellAlpha,
   computeTrailStrength,
   evalRipple,
   pruneRipples,
@@ -75,6 +80,7 @@ function createMockCanvasContext() {
     font: '',
     textBaseline: 'top' as CanvasTextBaseline,
     fillStyle: '',
+    globalAlpha: 1,
   };
 }
 
@@ -93,19 +99,19 @@ function dispatchPointer(
   window.dispatchEvent(event);
 }
 
-describe('HomeAsciiRipple 数学模型', () => {
+describe('HomeAsciiRipple 数学模型与词带映射', () => {
   it('双峰高斯环函数在主峰与滞后次峰位置精确响应，并在生命周期外归零', () => {
     expect(evalRipple(0, -0.01, 1, 2, SPEED, WIDTH)).toBe(0);
     expect(evalRipple(0, 2.01, 1, 2, SPEED, WIDTH)).toBe(0);
 
     // 早期 radius <= secondGap 时只有主峰、没有次峰
-    const earlyAge = 0.2; // radius = 18.4 < 26
+    const earlyAge = 0.2; // radius = 16.8 < 48
     const earlyRadius = earlyAge * SPEED;
     const expectedEarlyDecay = (1 - earlyAge / 2) ** 2;
     expect(evalRipple(earlyRadius, earlyAge, 1, 2, SPEED, WIDTH)).toBeCloseTo(expectedEarlyDecay, 6);
 
     // radius > secondGap 时主峰 + 滞后次峰同时存在
-    const laterAge = 1.0; // radius = 92 > 26
+    const laterAge = 1.0; // radius = 84 > 48
     const laterRadius = laterAge * SPEED;
     const decay = (1 - laterAge / 2) ** 2;
     const atPrimary = evalRipple(laterRadius, laterAge, 1, 2, SPEED, WIDTH);
@@ -120,28 +126,45 @@ describe('HomeAsciiRipple 数学模型', () => {
     expect(holdAtHalf / atPrimary).toBeCloseTo((1 - 0.5 ** 4) / (1 - 0.5) ** 2, 6);
   });
 
-  it('7 阶字符映射与可选词带替换按阈值工作', () => {
+  it('词带模式下低强度边缘只用极简 . · :，达阈值显模型名；空词带回退 7 阶符号阶梯', () => {
     expect(GLYPH_RAMP).toBe(' .·:-=+');
+    expect(WORD_FRINGE_RAMP).toBe(' .·:');
     expect(rippleGlyph(-0.5)).toBe(' ');
-    expect(rippleGlyph(0)).toBe(' ');
     expect(rippleGlyph(0.14)).toBe(' ');
     expect(rippleGlyph(0.15)).toBe('.');
-    expect(rippleGlyph(0.5)).toBe(':');
     expect(rippleGlyph(0.999)).toBe('+');
-    expect(rippleGlyph(2.5)).toBe('+');
 
-    const tape = buildWordTape(['COBRUSH', 'STUDIO']);
-    expect(tape).toBe('COBRUSH  ·  STUDIO  ·  ');
-    expect(selectCellGlyph(0.49, 2, 1, tape)).toBe(rippleGlyph(0.49));
-    expect(selectCellGlyph(0.5, 2, 1, tape)).toBe(tape[(2 + 1 * 17) % tape.length]);
+    const tape = buildWordTape(['Nano Banana 3', 'Seedance 2.5']);
+    expect(tape).toBe(`Nano Banana 3${WORD_SEPARATOR}Seedance 2.5${WORD_SEPARATOR}`);
+
+    // 低于显字阈值时只映射为 ' ' / '.' / '·' / ':'，不出现 -=+
+    for (const sample of [0.02, 0.1, 0.2, 0.3]) {
+      const ch = selectCellGlyph(sample, 2, 1, tape);
+      expect(WORD_FRINGE_RAMP.includes(ch)).toBe(true);
+      expect('-=+'.includes(ch)).toBe(false);
+    }
+
+    // 达到显字阈值时映射词带字符
+    expect(selectCellGlyph(WORD_THRESHOLD, 2, 1, tape)).toBe(tape[(2 + 1 * 17) % tape.length]);
     expect(selectCellGlyph(0.8, 2, 1, '')).toBe(rippleGlyph(0.8));
+
+    // 单字透明度随强度平滑单调递增并封顶于 1
+    expect(computeCellAlpha(0.1)).toBeLessThan(computeCellAlpha(0.5));
+    expect(computeCellAlpha(1.2)).toBe(1);
+  });
+
+  it('默认旗舰热榜全为 ASCII 英文短名，确保等宽网格不破位', () => {
+    expect(FEATURED_CREATIVE_MODELS.length).toBeGreaterThanOrEqual(12);
+    for (const model of FEATURED_CREATIVE_MODELS) {
+      expect(/^[\x20-\x7E]+$/.test(model)).toBe(true);
+    }
   });
 
   it('速度耦合强度单调递增并封顶于 1', () => {
-    const slow = computeTrailStrength(TRAIL_MIN_DIST, 280);
+    const slow = computeTrailStrength(TRAIL_MIN_DIST, 340);
     const fast = computeTrailStrength(TRAIL_MIN_DIST * 3, 24);
-    expect(slow).toBeGreaterThan(0.35);
-    expect(slow).toBeLessThan(0.5);
+    expect(slow).toBeGreaterThan(0.45);
+    expect(slow).toBeLessThan(0.6);
     expect(fast).toBe(1);
   });
 
@@ -161,8 +184,8 @@ describe('HomeAsciiRipple 数学模型', () => {
   });
 
   it('多波纹在包围盒内线性累加形成真实干涉，并跳过包围盒外网格', () => {
-    const cols = 40;
-    const rows = 25;
+    const cols = 60;
+    const rows = 35;
     const field = new Float32Array(cols * rows);
     const r1: Ripple = { x: 100, y: 100, bornAt: 0, strength: 0.6, life: 2, speed: SPEED, width: WIDTH };
     const r2: Ripple = { x: 110, y: 100, bornAt: 0, strength: 0.5, life: 2, speed: SPEED, width: WIDTH };
@@ -300,6 +323,32 @@ describe('HomeAsciiRipple 与 HomeDottedBackground 交互与生命周期', () =>
     expect(screen.queryByTestId('home-ascii-ripple')).not.toBeInTheDocument();
   });
 
+  it('默认渲染旗舰模型名且不含 -=+ 噪点符号；传空词表时回退纯符号模式', () => {
+    stubMatchMedia({
+      '(hover: hover) and (pointer: fine)': true,
+      '(prefers-reduced-motion: reduce)': false,
+    });
+    const { unmount } = render(<HomeAsciiRipple />);
+
+    dispatchPointer('pointerdown', 356, 208, 'mouse');
+    advance(100);
+    flushOneFrame();
+
+    const defaultGlyphs = ctx.fillText.mock.calls.map(call => call[0] as string);
+    expect(defaultGlyphs.some(ch => /[A-Za-z]/.test(ch))).toBe(true);
+    expect(defaultGlyphs.some(ch => '-=+'.includes(ch))).toBe(false);
+    unmount();
+
+    ctx.fillText.mockClear();
+    render(<HomeAsciiRipple words={[]} />);
+    dispatchPointer('pointerdown', 356, 208, 'mouse');
+    advance(100);
+    flushOneFrame();
+
+    const symbolGlyphs = ctx.fillText.mock.calls.map(call => call[0] as string);
+    expect(symbolGlyphs.some(ch => '-=+'.includes(ch))).toBe(true);
+  });
+
   it('响应鼠标移动（含双条件节流与触屏过滤）和点击扩散波', () => {
     stubMatchMedia({
       '(hover: hover) and (pointer: fine)': true,
@@ -321,34 +370,19 @@ describe('HomeAsciiRipple 与 HomeDottedBackground 交互与生命周期', () =>
     flushOneFrame();
     expect(ctx.fillText).toHaveBeenCalled();
 
-    // 节流窗口内微移（< 28px 且 < 140ms）跳过发射；点击扩散波独立发射
+    // 节流窗口内微移跳过发射；点击扩散波独立发射
     ctx.fillText.mockClear();
     dispatchPointer('pointermove', 260, 210, 'mouse');
     dispatchPointer('pointerdown', 356, 208, 'mouse');
     advance(TRAIL_MIN_DT);
     flushOneFrame();
     expect(ctx.fillText).toHaveBeenCalled();
-    expect(CLICK_SPEED).toBe(145);
-    expect(CLICK_WIDTH).toBe(16);
-    expect(CLICK_STRENGTH).toBe(0.78);
+    expect(CLICK_SPEED).toBe(128);
+    expect(CLICK_WIDTH).toBe(38);
+    expect(CLICK_STRENGTH).toBe(0.92);
   });
 
-  it('传入 words 时高强度波峰替换为词带字符', () => {
-    stubMatchMedia({
-      '(hover: hover) and (pointer: fine)': true,
-      '(prefers-reduced-motion: reduce)': false,
-    });
-    render(<HomeAsciiRipple words={['COBRUSH']} />);
-
-    dispatchPointer('pointerdown', 356, 208, 'mouse');
-    advance(50);
-    flushOneFrame();
-
-    const drawnGlyphs = ctx.fillText.mock.calls.map(call => call[0] as string);
-    expect(drawnGlyphs.some(ch => 'COBRUSH'.includes(ch))).toBe(true);
-  });
-
-  it('鼠标静止满 1.8s 后在上 65% 留白区冒泡', () => {
+  it('鼠标静止满 1.8s 后在上 65% 留白区冒泡并显出模型字符', () => {
     stubMatchMedia({
       '(hover: hover) and (pointer: fine)': true,
       '(prefers-reduced-motion: reduce)': false,
@@ -364,14 +398,16 @@ describe('HomeAsciiRipple 与 HomeDottedBackground 交互与生命周期', () =>
     advance(150);
     expect(rafCallbacks.size).toBe(1);
 
-    advance(100);
+    advance(150);
     flushOneFrame();
     expect(ctx.fillText).toHaveBeenCalled();
+    const drawnGlyphs = ctx.fillText.mock.calls.map(call => call[0] as string);
+    expect(drawnGlyphs.some(ch => /[A-Za-z]/.test(ch))).toBe(true);
     // random=0.5 时空闲波心位于 400 * (0.06 + 0.59 * 0.5) = 142px，严格落在上 65% 留白区
     const ys = ctx.fillText.mock.calls.map(call => call[2] as number);
     const avgY = ys.reduce((sum, y) => sum + y, 0) / ys.length;
     expect(avgY).toBeLessThan(400 * 0.65);
-    expect(AMBIENT_LIFE).toBe(1.6);
+    expect(AMBIENT_LIFE).toBe(2.2);
   });
 
   it('鼠标重新移动立即重置静止计时并抑制冒泡', () => {
@@ -387,7 +423,7 @@ describe('HomeAsciiRipple 与 HomeDottedBackground 交互与生命周期', () =>
     expect(rafCallbacks.size).toBe(0);
     dispatchPointer('pointermove', 256, 360, 'mouse');
 
-    // 越过原本 1.8s 触发点：只应出现底部轨迹波，上 65% 不应冒出空闲波（y=142 附近无绘制）
+    // 越过原本 1.8s 触发点：只应出现底部轨迹波，上 65% 留白区不冒出空闲波
     advance(150);
     flushOneFrame();
     expect(ctx.fillText).toHaveBeenCalled();
@@ -410,7 +446,7 @@ describe('HomeAsciiRipple 与 HomeDottedBackground 交互与生命周期', () =>
     expect(cancelRafSpy).toHaveBeenCalled();
     expect(rafCallbacks.size).toBe(0);
 
-    // 暂停超过波纹寿命（2s）后恢复 → 过期波纹被清理并清空旧画布，不跳帧重播旧波纹
+    // 暂停超过波纹寿命后恢复 → 过期波纹被清理并清空旧画布，不跳帧重播旧波纹
     advance(5000);
     ctx.clearRect.mockClear();
     rerender(<HomeAsciiRipple paused={false} />);

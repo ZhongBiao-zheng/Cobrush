@@ -4,41 +4,65 @@ import { useEffect, useMemo, useRef, useState } from 'react';
  * 浅色主题主页点阵字符波纹背景（Canvas 2D + Float32Array 强度场）。
  *
  * 参考 bonjour.bio/2026 的双峰高斯环波纹模型：
- *   - 7 阶 ASCII/点阵字符阶梯映射网格强度，多波纹在同一强度场内线性累加实现真实干涉。
- *   - 鼠标移动按双条件节流发射速度耦合轨迹波；点击发射更快更宽的扩散波；静止满 1.8s 后在视口上 65%
+ *   - 默认搭载 Cobrush 已接入的旗舰图像 / 视频 / 音频模型热榜词带（17 列斜向错行）：
+ *     波纹外缘按强度依次过渡为 `.` / `·` / `:`，进入波峰主带后完整显出模型名，并叠加空间透明度衰减；
+ *     传入空词表 `words={[]}` 时自动回退为 7 阶纯符号点阵（` .·:-=+`）。
+ *   - 鼠标移动按双条件节流发射速度耦合轨迹波；点击发射更宽更快的扩散波；静止满 1.8s 后在视口上 65%
  *     留白带低频冒泡。
  *   - 看大图（paused）或切后台标签页（document.hidden）时取消 rAF 与空闲定时器真正停帧；恢复时清理
  *     过期波纹并重置时钟，避免时间跳变。
  *   - 只在可悬停精细指针设备且未开启减弱动态效果时渲染。
  */
 
-export const GLYPH_RAMP = ' .·:-=+';
-export const CELL_W = 7;
-export const CELL_H = 12;
-export const FONT_SIZE = 10;
+/** Cobrush 当前已接入的旗舰图像 / 视频 / 音频模型热榜（按热度排序，英文短名以保持等宽网格对齐）。 */
+export const FEATURED_CREATIVE_MODELS: readonly string[] = [
+  'Nano Banana 3',
+  'Seedance 2.5',
+  'Seedream 5.5',
+  'Kling 4.0',
+  'GPT Image 2.6',
+  'Vidu Q4',
+  'FLUX 3',
+  'Midjourney V8.2',
+  'Seed Audio 1.5',
+  'Niji 8',
+  'MiniMax H3',
+  'Gemini Omni',
+  'HappyHorse 1.1',
+  'Grok Imagine 2.0',
+  'MiniMax Speech 2.8',
+  'HappyWan',
+] as const;
 
-export const SPEED = 92;
-export const WIDTH = 13;
-export const SECOND_LAG = 26;
-export const SECOND_GAIN = 0.45;
+export const GLYPH_RAMP = ' .·:-=+';
+export const WORD_FRINGE_RAMP = ' .·:';
+export const WORD_SEPARATOR = '   ·   ';
+export const CELL_W = 8;
+export const CELL_H = 15;
+export const FONT_SIZE = 11;
+
+export const SPEED = 84;
+export const WIDTH = 30;
+export const SECOND_LAG = 48;
+export const SECOND_GAIN = 0.42;
 export const MAX_RIPPLES = 48;
 
-export const TRAIL_MIN_DIST = 28;
-export const TRAIL_MIN_DT = 140;
+export const TRAIL_MIN_DIST = 34;
+export const TRAIL_MIN_DT = 120;
 export const TRAIL_LIFE = 2.6;
 
-export const CLICK_STRENGTH = 0.78;
-export const CLICK_LIFE = 2.0;
-export const CLICK_SPEED = 145;
-export const CLICK_WIDTH = 16;
+export const CLICK_STRENGTH = 0.92;
+export const CLICK_LIFE = 2.4;
+export const CLICK_SPEED = 128;
+export const CLICK_WIDTH = 38;
 
 export const IDLE_DELAY_MS = 1800;
-export const AMBIENT_MIN_MS = 1400;
-export const AMBIENT_MAX_MS = 3200;
-export const AMBIENT_LIFE = 1.6;
-export const AMBIENT_BASE_STRENGTH = 0.36;
+export const AMBIENT_MIN_MS = 1600;
+export const AMBIENT_MAX_MS = 3400;
+export const AMBIENT_LIFE = 2.2;
+export const AMBIENT_BASE_STRENGTH = 0.62;
 
-export const WORD_THRESHOLD = 0.5;
+export const WORD_THRESHOLD = 0.34;
 const FINE_POINTER_QUERY = '(hover: hover) and (pointer: fine)';
 const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 
@@ -55,6 +79,7 @@ export interface Ripple {
 
 export interface HomeAsciiRippleProps {
   paused?: boolean;
+  /** 模型或关键词词带；缺省使用 Cobrush 旗舰模型热榜，传空数组回退纯符号点阵。 */
   words?: readonly string[];
   className?: string;
 }
@@ -82,7 +107,7 @@ export function evalRipple(
   return strength * decay * (primary + secondary);
 }
 
-/** 将归一化强度映射到 7 阶字符阶梯。 */
+/** 将归一化强度映射到纯符号 7 阶字符阶梯。 */
 export function rippleGlyph(intensity: number): string {
   const index = Math.floor(Math.max(0, Math.min(0.999, intensity)) * GLYPH_RAMP.length);
   return GLYPH_RAMP[index];
@@ -92,21 +117,31 @@ export function rippleGlyph(intensity: number): string {
 export function buildWordTape(words?: readonly string[]): string {
   if (!words || words.length === 0) return '';
   const cleaned = words.map(word => word.trim()).filter(Boolean);
-  return cleaned.length > 0 ? `${cleaned.join('  ·  ')}  ·  ` : '';
+  return cleaned.length > 0 ? `${cleaned.join(WORD_SEPARATOR)}${WORD_SEPARATOR}` : '';
 }
 
-/** 结合强度与可选词带决定单个网格单元字符。 */
+/** 结合强度与词带决定单个网格单元字符：有词带时边缘仅用极简 `. · :`，达阈值显字。 */
 export function selectCellGlyph(intensity: number, col: number, row: number, wordTape: string): string {
-  if (wordTape.length > 0 && intensity >= WORD_THRESHOLD) {
-    return wordTape[(col + row * 17) % wordTape.length];
+  if (wordTape.length > 0) {
+    if (intensity >= WORD_THRESHOLD) {
+      return wordTape[(col + row * 17) % wordTape.length];
+    }
+    const normalized = Math.max(0, Math.min(0.999, intensity / WORD_THRESHOLD));
+    const fringeIndex = Math.floor(normalized * WORD_FRINGE_RAMP.length);
+    return WORD_FRINGE_RAMP[fringeIndex];
   }
   return rippleGlyph(intensity);
+}
+
+/** 按网格强度平滑调制单字透明度，使边缘到波峰柔和过渡。 */
+export function computeCellAlpha(intensity: number): number {
+  return Math.max(0, Math.min(1, 0.45 + intensity * 0.65));
 }
 
 /** 根据移动位移与间隔计算速度耦合轨迹波强度。 */
 export function computeTrailStrength(dist: number, dtMs: number): number {
   const velocity = dist / Math.max(16, dtMs);
-  return Math.min(1, 0.35 + velocity * 0.6);
+  return Math.min(1, 0.45 + velocity * 0.55);
 }
 
 /** 向波纹队列追加新波纹；超限时优先淘汰最早的非 hold 波纹。 */
@@ -203,7 +238,11 @@ function randomAmbientInterval(): number {
   return AMBIENT_MIN_MS + Math.random() * (AMBIENT_MAX_MS - AMBIENT_MIN_MS);
 }
 
-export function HomeAsciiRipple({ paused = false, words, className }: HomeAsciiRippleProps) {
+export function HomeAsciiRipple({
+  paused = false,
+  words = FEATURED_CREATIVE_MODELS,
+  className,
+}: HomeAsciiRippleProps) {
   const hover = useMediaMatch(FINE_POINTER_QUERY);
   const reduced = useMediaMatch(REDUCED_MOTION_QUERY);
   const enabled = hover && !reduced;
@@ -303,9 +342,11 @@ export function HomeAsciiRipple({ paused = false, words, className }: HomeAsciiR
           if (intensity <= 0) continue;
           const glyph = selectCellGlyph(intensity, col, row, tape);
           if (glyph === ' ') continue;
+          ctx.globalAlpha = computeCellAlpha(intensity);
           ctx.fillText(glyph, col * CELL_W, y);
         }
       }
+      ctx.globalAlpha = 1;
 
       rafId = requestAnimationFrame(renderFrame);
     };
@@ -336,7 +377,7 @@ export function HomeAsciiRipple({ paused = false, words, className }: HomeAsciiR
             x,
             y,
             bornAt: now / 1000,
-            strength: AMBIENT_BASE_STRENGTH * (0.7 + Math.random() * 0.6),
+            strength: AMBIENT_BASE_STRENGTH * (0.8 + Math.random() * 0.4),
             life: AMBIENT_LIFE,
             speed: SPEED,
             width: WIDTH,

@@ -228,7 +228,7 @@
   .home-ascii-ripple {
     --home-ripple-ink: var(--foreground);
     color: var(--home-ripple-ink);
-    opacity: 0.2;
+    opacity: 0.24;
   }
   /* 首页标题前的小球（HomeMascot）：白色球体，左上受光、右下暗部，暗部边缘带一点主题色反光。
      脸（两只眼睛）是贴在球面上的一张平面：球心为原点 rotateY/rotateX 后 translateZ 半径（0.575em），
