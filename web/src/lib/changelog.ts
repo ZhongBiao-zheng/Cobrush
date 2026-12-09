@@ -32,6 +32,12 @@ export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = {
 
 /** 新版在前，最新日志必须覆盖插件当前版本。 */
 export const CHANGELOG: ChangelogEntry[] = [
+  { version: '5.156.2', date: '2026-12-09', headline: '兔子支持账号登录查余额与 Nano Banana 3 分档，修复公告一键添加和画布图层拆分结果未挂载', changes: [
+    { kind: 'feat', text: '兔子供应商支持登录兔子账号并直接显示真实账户余额（未登录时沿用令牌额度查询）；同步补齐兔子 Nano Banana 3 的 1K / 2K / 4K 清晰度档位与阶梯估价。' },
+    { kind: 'fix', text: '修复模型公告「添加到供应商」高并发导致拉取全部失败的问题，弹窗只列出拉取成功且匹配到的供应商，并兼容 models/ 前缀避免重复添加。' },
+    { kind: 'fix', text: '修复部分 New API 中转站（兔子、贞贞工坊等）余额接口 301 重定向后查不到额度的问题。' },
+    { kind: 'fix', text: '修复画布「拆分图层」在服务重启或长时间回包后卡在「拆分中…」且分层未挂载进节点的问题，已完成的分层结果会在重启后自动补挂。' },
+  ] },
   { version: '5.156.1', date: '2026-12-09', headline: '接入 Nano Banana 3 全套能力（直连/EvoLink/OpenRouter），修复创作台新对话位置与 Google 直连兼容', changes: [
     { kind: 'feat', text: '接入 Nano Banana 3（支持 Google 官方直连、EvoLink 与 OpenRouter）：支持原生透明背景 PNG、思考等级（低/中/高）、最高 8K 分辨率、14 张参考图，以及基于精确蒙版的局部修改与扩图。' },
     { kind: 'feat', text: '画布「拆分图层」新增 Nano Banana 3（Google 直连与 EvoLink），拆出透明分层并兼容现有 PSD / ZIP 导出；画布「智能超清」支持在即梦与 Nano Banana 3（2K / 4K / 8K）间切换引擎。' },
