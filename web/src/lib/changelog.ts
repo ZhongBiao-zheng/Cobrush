@@ -32,6 +32,12 @@ export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = {
 
 /** 新版在前，最新日志必须覆盖插件当前版本。 */
 export const CHANGELOG: ChangelogEntry[] = [
+  { version: '5.156.1', date: '2026-12-09', headline: '接入 Nano Banana 3 全套能力（直连/EvoLink/OpenRouter），修复创作台新对话位置与 Google 直连兼容', changes: [
+    { kind: 'feat', text: '接入 Nano Banana 3（支持 Google 官方直连、EvoLink 与 OpenRouter）：支持原生透明背景 PNG、思考等级（低/中/高）、最高 8K 分辨率、14 张参考图，以及基于精确蒙版的局部修改与扩图。' },
+    { kind: 'feat', text: '画布「拆分图层」新增 Nano Banana 3（Google 直连与 EvoLink），拆出透明分层并兼容现有 PSD / ZIP 导出；画布「智能超清」支持在即梦与 Nano Banana 3（2K / 4K / 8K）间切换引擎。' },
+    { kind: 'fix', text: '创作台新对话的首条消息改为从顶部起步，长对话保持底部对齐与向上翻页；嵌入 Agent 回合的生成中卡片去掉提前出现的重新编辑与再次生成，补齐结果模型参数标签并正确显示「生成中…」。' },
+    { kind: 'fix', text: '兼容已保存带 models/ 前缀的 Google 直连配置（无需删改重配），修复请求参数报错被误判为安全审核、报错路径误脱敏以及未计价任务误显「本轮已提交预计 0¥」的问题；Agent 识别并优先调用原生透明背景能力。' },
+  ] },
   { version: '5.156.0', date: '2026-12-09', headline: '资产库内联重构与分类排版上线，参考图扇形展开、隐藏内容同步历史', changes: [
     { kind: 'feat', text: '资产库文件夹支持按「文本 / 图片 / 视频 / 音频」分类筛选与分区展示，各类型采用专属排版（文本通栏卡片、图片原比例瀑布流、视频 16:9 网格、音频横条波形与内联试听）；「生成历史」只保留图片、视频、音频产物。' },
     { kind: 'feat', text: '新建/编辑主体、选图、新建文件夹、重命名与移动/加入文件夹全部收进资产面板内部，不再跳出外部抽屉或弹窗；素材库首页系统入口收成单行三列，「我的文件夹」改横向紧凑卡片。' },
