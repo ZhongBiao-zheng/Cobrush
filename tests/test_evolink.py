@@ -598,3 +598,105 @@ def test_kling_video_render_polls_results_and_reports_cost(video_key, monkeypatc
     assert posted["url"] == "https://api.evolink.ai/v1/videos/generations"
     assert Path(out[0]).read_bytes() == b"MP4"
     assert costs == [0.28]
+
+
+def test_nb3_single_submission_saves_all_six_outputs_and_resumes(key, monkeypatch, tmp_path):
+    reference = tmp_path / "reference.png"
+    reference.write_bytes(image_bytes())
+    params = {"size_mode": "auto", "ratio": "16:9", "resolution": "8K", "background": "transparent",
+              "thinking_level": "minimal", "reference_images": [str(reference)]}
+    posted, fetched = wire(monkeypatch, polls=[Response(success(6, usage={"cost": {"usd": 0.2}}))])
+    kwargs = dict(model="gemini-nano-banana-3", prompt="layers", alias="evo", n=1,
+                  params=params, output_dir=tmp_path, poll_interval=0)
+    costs = []
+    paths = evolink.render(**kwargs, on_cost_usd=costs.append)
+    assert costs == [0.2]
+    assert len(posted) == 2
+    assert posted[-1][0].endswith("/v1/images/generations")
+    assert posted[-1][1]["json"] == {
+        "model": "gemini-nano-banana-3", "prompt": "layers", "size": "auto", "quality": "8K",
+        "background": "transparent", "model_params": {"thinking_level": "min"},
+        "image_urls": ["https://files.evolink.ai/a.png"],
+    }
+    assert params["actual_n"] == len(set(paths)) == 6
+    assert all(Path(p).read_bytes() == image_bytes() for p in paths)
+    assert evolink.render(**kwargs) == paths
+    assert len(posted) == 2
+    assert sum("/v1/tasks/" in url for url, _ in fetched) == 1
+
+
+def test_nb3_mask_upload_and_reference_order(key, monkeypatch, tmp_path):
+    params = edit_params(tmp_path)
+    params["source_image"] = params["reference_images"][0]
+    params["reference_images"].append("https://cdn.example.com/ref.jpg")
+    posted, _ = wire(monkeypatch, polls=[Response(success(1))])
+    uploads = []
+    def upload(data, mime, key):
+        assert mime == "image/png"
+        uploads.append(data)
+        return f"https://files.evolink.ai/{len(uploads)}.png"
+    monkeypatch.setattr(evolink, "_upload", upload)
+    evolink.render(model="gemini-nano-banana-3", prompt="edit", alias="evo", n=1,
+                   params=params, output_dir=tmp_path, poll_interval=0)
+    assert len(posted) == 1
+    submit = posted[0][1]["json"]
+    assert submit["image_urls"] == ["https://files.evolink.ai/1.png", "https://cdn.example.com/ref.jpg"]
+    assert submit["mask_url"] == "https://files.evolink.ai/2.png"
+    assert submit["size"] == "auto" and "quality" not in submit
+    source, mask = uploads
+    with Image.open(io.BytesIO(source)) as image, Image.open(io.BytesIO(mask)) as mask:
+        assert image.size == mask.size == (8, 6)
+        assert image.getpixel((0, 0)) == (255, 0, 0)
+        assert mask.mode == "L" and mask.getpixel((2, 3)) == 255 and mask.getpixel((3, 3)) == 0
+
+
+@pytest.mark.parametrize("params,n,prompt", [
+    ({}, 2, "draw"), ({}, 1, "  "), ({"ratio": "6:7"}, 1, "draw"),
+    ({"resolution": "6K"}, 1, "draw"), ({"mask_image": "mask.png"}, 1, "edit"),
+    ({"reference_images": [str(i) for i in range(15)]}, 1, "draw"),
+    ({"reference_images": [str(i) for i in range(14)], "mask_image": "mask.png"}, 1, "edit"),
+])
+def test_nb3_rejects_invalid_request_before_upload(key, tmp_path, params, n, prompt):
+    with pytest.raises(evolink.EvoLinkError):
+        evolink.render(model="gemini-nano-banana-3", prompt=prompt, alias="evo", n=n,
+                       params=params, output_dir=tmp_path)
+
+
+def test_nb3_8k_wide_output_keeps_input_dimension_limit(key, monkeypatch, tmp_path):
+    wide = image_bytes((22528, 8))
+    with pytest.raises(evolink.EvoLinkError, match="16000"):
+        evolink._image_info(wide)
+    wire(monkeypatch, polls=[Response(success(1))], downloads=[Response(content=wide)])
+    paths = evolink.render(model="gemini-nano-banana-3", prompt="wide", alias="evo", n=1,
+                           params={"ratio": "8:1", "resolution": "8K"}, output_dir=tmp_path)
+    assert Path(paths[0]).read_bytes() == wide
+
+
+def test_nb3_canvas_mask_edit_persists_original_order_before_polling(monkeypatch, tmp_path):
+    from character_workflow.lib import keys
+    from character_workflow.lib.callers import image_edit
+    from character_workflow.lib.canvas_image_edits import edit_size_params
+    model = "gemini-nano-banana-3"
+    key = keys.KeySpec(alias="evo", provider="evolink", base_url=evolink.DEFAULT_BASE_URL,
+                       access_key="test", created_at="2026-12-09",
+                       models=[keys.ModelSpec(name=model, id=model, protocol="evolink")])
+    monkeypatch.setattr(keys, "find_by_alias", lambda _: key)
+    params = edit_params(tmp_path)
+    params.update(edit_size_params(key, model, 8, 6))
+    assert params["size_mode"] == "ratio" and params["ratio"] == params["size"] == "4:3"
+    params["reference_images"].append(str(tmp_path / "extra.png"))
+    (tmp_path / "extra.png").write_bytes(image_bytes())
+    posted, _ = wire(monkeypatch, polls=[Response(success(1))])
+    snapshots = []
+    paths = image_edit.render(model=model, alias="evo", prompt="edit", output_dir=tmp_path,
+                              params=params, on_params_changed=lambda: snapshots.append(copy.deepcopy(params)))
+    assert len(paths) == 1
+    assert [url for url, _ in posted] == [evolink.UPLOAD_URL] * 3 + [
+        evolink.DEFAULT_BASE_URL + "/v1/images/generations"]
+    assert posted[-1][1]["json"]["size"] == "4:3"
+    assert any(p["evolink_state"].get("uncertain") for p in snapshots)
+    assert params["evolink_state"]["task_id"] == "task-1"
+    assert params["reference_images"][0] == str(tmp_path / "source.png")
+    recorded_mask = next(item["path"] for item in params["edit_inputs"] if item["role"] == "mask")
+    assert Path(recorded_mask).read_bytes() == base64.b64decode(
+        posted[1][1]["json"]["base64_data"].split(",", 1)[1])

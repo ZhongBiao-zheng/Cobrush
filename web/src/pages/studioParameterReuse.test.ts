@@ -57,4 +57,19 @@ describe('history parameter reuse', () => {
     expect(reuseRoundParameter({ ...config, kind: 'video', videoQuality: 'pro' }, 'quality', context('seedance-2.0', 'seedream', 'video'))).toBeNull();
     expect(reuseRoundParameter({ ...config, kind: 'video', generateAudio: true }, 'audio', context('kling-v1', 'custom', 'video'))).toBeNull();
   });
+  it('reuses thinking_level and 8K resolution only on supported channels', () => {
+    const geminiKey: KeyView = {
+      alias: 'Google', provider: 'custom', base_url: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      access_key: '', secret_key: null, capabilities: [],
+      models: [{ id: 'gemini-nano-banana-3', name: 'Nano Banana 3', modality: 'image', protocol: 'gemini-interactions' }],
+      notes: '', created_at: '',
+    };
+    const nb3Ctx: ParameterReuseContext = {
+      providers: [geminiKey], alias: 'Google', model: 'gemini-nano-banana-3', kind: 'image',
+      sizeParams: { size_mode: 'ratio', ratio: '1:1', resolution: '1K' },
+    };
+    expect(reuseRoundParameter({ ...config, thinking_level: 'high' }, 'thinking_level', nb3Ctx)?.sizeParams?.thinking_level).toBe('high');
+    expect(reuseRoundParameter({ ...config, resolution: '8K' }, 'resolution', nb3Ctx)?.sizeParams?.resolution).toBe('8K');
+    expect(reuseRoundParameter({ ...config, thinking_level: 'high' }, 'thinking_level', context())).toBeNull();
+  });
 });

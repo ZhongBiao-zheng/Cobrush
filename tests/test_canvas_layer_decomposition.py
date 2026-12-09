@@ -471,15 +471,28 @@ def test_layer_decomposition_result_accepts_seedream_55_layer_count():
         LayerDecompositionResult.model_validate({"outputs": [*outputs, {**outputs[-1], "output_index": 100}]})
 
 
-def test_canvas_keeps_background_only_for_seedream_55():
+def test_canvas_keeps_background_only_for_supported_models():
     from types import SimpleNamespace
 
-    from character_workflow.lib.canvas_runs import _gpt_image_26_params
+    from character_workflow.lib.canvas_runs import _image_control_params
 
-    params = {"background": "transparent", "complexity": "low"}
-    assert _gpt_image_26_params(SimpleNamespace(provider="tokendance"), "seedream-5.5", params) == {
+    params = {"background": "transparent", "thinking_level": "high", "complexity": "low"}
+    tokendance = SimpleNamespace(provider="tokendance", base_url=None)
+    openrouter = SimpleNamespace(provider="openrouter", base_url="https://openrouter.ai/api/v1")
+    gemini = SimpleNamespace(provider="custom", base_url="https://generativelanguage.googleapis.com")
+    evolink = SimpleNamespace(provider="evolink", base_url="https://api.evolink.ai/v1")
+    def model(mid, protocol=None):
+        return SimpleNamespace(id=mid, protocol=protocol)
+
+    assert _image_control_params(tokendance, model("seedream-5.5"), params) == {
         "background": "transparent",
     }
-    assert _gpt_image_26_params(SimpleNamespace(provider="openrouter"), "bytedance-seed/seedream-5-5",
-                                params) == {}
-    assert _gpt_image_26_params(SimpleNamespace(provider="tokendance"), "seedream-5.0-pro", params) == {}
+    assert _image_control_params(openrouter, model("bytedance-seed/seedream-5-5"), params) == {}
+    assert _image_control_params(tokendance, model("seedream-5.0-pro"), params) == {}
+    assert _image_control_params(gemini, model("gemini-nano-banana-3", "gemini-interactions"), params) == {
+        "background": "transparent", "thinking_level": "high",
+    }
+    assert _image_control_params(evolink, model("gemini-nano-banana-3", "evolink"), params) == {
+        "background": "transparent", "thinking_level": "high",
+    }
+    assert _image_control_params(openrouter, model("google/gemini-nano-banana-3"), params) == {}

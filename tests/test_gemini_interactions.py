@@ -107,3 +107,60 @@ def test_omni_inline_video_and_frame_limits(tmp_path):
         assert len(server.received) == 1
         assert server.received[0].json()["response_format"] == {
             "type": "video", "aspect_ratio": "16:9", "duration": "15s", "resolution": "720p"}
+
+
+def mock_interaction(monkeypatch, payload):
+    from unittest.mock import Mock
+    reply = Mock(status_code=200, ok=True, headers={})
+    reply.json.return_value = payload
+    post = Mock(return_value=reply)
+    monkeypatch.setattr(requests, "post", post)
+    return post
+
+
+@pytest.mark.parametrize("requested", [1, 3])
+def test_nb3_transparent_8k_high_and_three_images_from_one_response(monkeypatch, tmp_path, requested):
+    from pathlib import Path
+    model = "gemini-nano-banana-3"
+    configure("https://generativelanguage.googleapis.com", model)
+    images = [png_bytes(color) for color in ("red", "green", "blue")]
+    blocks = [{"type": "image", "data": base64.b64encode(data).decode()} for data in images]
+    post = mock_interaction(monkeypatch, {"steps": [
+        {"type": "model_output", "content": blocks[:2]},
+        {"type": "other", "content": blocks},
+        {"type": "model_output", "content": blocks[2:]},
+    ]})
+    paths = dispatch(alias="google", model=model, prompt="layers", n=requested, output_dir=tmp_path,
+                     params={"ratio": "8:1", "resolution": "8K", "background": "transparent",
+                             "thinking_level": "high"})
+    post.assert_called_once()
+    call = post.call_args.kwargs
+    assert call["json"]["response_format"] == {
+        "type": "image", "mime_type": "image/png", "aspect_ratio": "8:1",
+        "image_size": "8K", "background": "transparent",
+    }
+    assert call["json"]["generation_config"] == {"thinking_level": "high"}
+    assert call["timeout"] == (gemini.net_env.DEFAULT_TIMEOUT[0], 600.0)
+    assert [Path(path).read_bytes() for path in paths] == images
+
+
+@pytest.mark.parametrize("size,mask_size,keep,message", [
+    ((511, 1024), None, 0, "512"), ((2048, 2049), None, 0, "2048"),
+    ((4097, 512), None, 0, "8:1"), ((512, 512), (256, 256), 0, "尺寸"),
+    ((512, 512), (512, 512), 255, "像素"),
+])
+def test_nb3_hard_mask_rejected_before_post(monkeypatch, tmp_path, size, mask_size, keep, message):
+    from PIL import Image
+    model = "gemini-nano-banana-3"
+    configure("https://generativelanguage.googleapis.com", model)
+    post = mock_interaction(monkeypatch, {})
+    src, mask = tmp_path / "source.png", tmp_path / "mask.png"
+    Image.new("RGB", size).save(src)
+    Image.new("L", mask_size or size, keep).save(mask)
+    with pytest.raises(ValueError, match=message):
+        dispatch(alias="google", model=model, prompt="change", output_dir=tmp_path,
+                 params={"mask_image": str(mask), "reference_images": [str(src)]})
+    with pytest.raises(ValueError, match="原图"):
+        dispatch(alias="google", model=model, prompt="change", output_dir=tmp_path,
+                 params={"mask_image": str(mask)})
+    post.assert_not_called()

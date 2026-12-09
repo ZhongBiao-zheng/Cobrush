@@ -1,6 +1,7 @@
 """Bounded image editing, independent of the provider's mask fidelity."""
 from __future__ import annotations
 
+import io
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -11,14 +12,18 @@ if TYPE_CHECKING:
 from .openai_image import image_family, supports_image_mask
 
 
-# 局部修改 / 扩图目前只开放实测过的型号：GPT Image 2.5 系列、Nano Banana 2 / 2.1、Seedream 5.0 pro（另加 EvoLink MJ）。
+# 局部修改 / 扩图按型号与渠道共同放行；EvoLink MJ 单独走原生编辑。
 # 与前端 imageEditGeometry.ts 的 EDIT_MODEL_PATTERN 保持一致。
-EDIT_MODEL_PATTERN = re.compile(r"^(gpt-image-2\.5(-[a-z0-9]+)?|(gemini-)?nano-banana-2(\.1)?(-[24]k)?|seedream-5\.0-pro|doubao-seedream-5-0-pro(-\d+)?)$")
+EDIT_MODEL_PATTERN = re.compile(r"^(gpt-image-2\.5(-[a-z0-9]+)?|(gemini-)?nano-banana-(2(\.1)?|3)(-[24]k)?|seedream-5\.0-pro|doubao-seedream-5-0-pro(-\d+)?)$")
 
 
 def edit_transport(provider: str, model: str, protocol: str | None) -> str | None:
     if provider == "evolink":
-        return "evolink" if model == "mj-v8.2" and protocol in {None, "evolink"} else None
+        if protocol in {None, "evolink"}:
+            return {"mj-v8.2": "evolink", "gemini-nano-banana-3": "mask"}.get(model)
+        return None
+    if provider != "openrouter" and protocol == "gemini-interactions" and model == "gemini-nano-banana-3":
+        return "mask"
     if not EDIT_MODEL_PATTERN.match(model.lower().rsplit("/", 1)[-1]):
         return None
     family = image_family(model)
@@ -138,6 +143,20 @@ def composite_result(source: Path, mask_path: Path, result: Path, options: dict)
     return target
 
 
+def hard_mask_png(path: Path | str, source_size: tuple[int, int]) -> bytes:
+    """Encode the internal keep mask as a PNG with white editable pixels."""
+    from PIL import Image
+    with Image.open(path) as opened:
+        if opened.size != source_size:
+            raise ValueError("蒙版尺寸必须与原图一致")
+        mask = opened.convert("L").point(lambda value: 255 if value < 128 else 0)
+    if not mask.getbbox():
+        raise ValueError("蒙版至少需要一个可修改的像素")
+    stream = io.BytesIO()
+    mask.save(stream, format="PNG")
+    return stream.getvalue()
+
+
 def _record_inputs(params: dict, work: Path, prompt: str, files: list[tuple[str, bytes]]) -> None:
     """Keep the exact provider payload images and prompt; the runner moves them next to outputs."""
     work.mkdir(parents=True, exist_ok=True)
@@ -250,6 +269,7 @@ def render(*, prompt: str, model: str, alias: str, output_dir: Path,
 
     def changed():
         for field in ("provider_task_ids", "provider_task_protocol", "warnings",
+                      "evolink_state", "video_submission_attempts",
                       "actual_cost_cny", "actual_n", "gateway_idempotency_key",
                       "gateway_request_fingerprint", "gateway_unconfirmed", "gateway_reattach_of"):
             if field in request:
@@ -258,7 +278,11 @@ def render(*, prompt: str, model: str, alias: str, output_dir: Path,
             persist()
 
     final_prompt = instruction + "\n" + prompt
-    if transport == "mask":
+    if transport == "mask" and model == "gemini-nano-banana-3":
+        request.pop("source_image", None)  # refs[0] already contains the oriented/expanded base.
+        sent_files = [("source", input_path.read_bytes()), ("mask", hard_mask_png(mask_path, base.size))]
+        sent_files += [("reference", Path(ref).read_bytes()) for ref in refs[1:]]
+    elif transport == "mask":
         from .openai_image import _normalized_edit_image, _normalized_edit_mask
         sent, size = _normalized_edit_image(input_path)
         sent_files = [("source", sent), ("mask", _normalized_edit_mask(mask_path, size))]
@@ -267,11 +291,20 @@ def render(*, prompt: str, model: str, alias: str, output_dir: Path,
         sent_files = [("source", input_path.read_bytes()), ("guide", guide_path.read_bytes())]
         sent_files += [("reference", Path(ref).read_bytes()) for ref in refs[2:]]
     _record_inputs(params, work / "sent", final_prompt, sent_files)
-    paths = dispatch(prompt=final_prompt, model=model, alias=alias,
-                     output_dir=output_dir, params=request, on_params_changed=changed, **kwargs)
+    from .image_registry import PartialImageBatch
+    partial = None
+    try:
+        paths = dispatch(prompt=final_prompt, model=model, alias=alias,
+                         output_dir=output_dir, params=request, on_params_changed=changed, **kwargs)
+    except PartialImageBatch as exc:
+        partial = exc
+        paths = exc.paths
     changed()
     if validate_result:
         for path in paths:
             with Image.open(path) as opened:
                 validate_result(ImageOps.exif_transpose(opened).convert("RGBA"))
-    return [str(composite_result(source, mask_path, Path(path), options)) for path in paths]
+    outputs = [str(composite_result(source, mask_path, Path(path), options)) for path in paths]
+    if partial is not None:
+        raise PartialImageBatch(outputs, str(partial)) from partial
+    return outputs

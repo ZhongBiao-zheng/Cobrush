@@ -41,9 +41,9 @@ export function savedImageEditError(node: CanvasImageEditNode, source: CanvasCon
   return null;
 }
 
-/** 局部修改 / 扩图目前只开放实测过的型号：GPT Image 2.5 系列、Nano Banana 2 / 2.1、Seedream 5.0 pro（另加 EvoLink MJ）。
+/** 局部修改 / 扩图开放实测或官方蒙版契约型号：GPT Image 2.5 系列、Nano Banana 2 / 2.1 / 3、Seedream 5.0 pro（另加 EvoLink MJ）。
  *  与后端 callers/image_edit.py 的 EDIT_MODEL_PATTERN 保持一致。 */
-const EDIT_MODEL_PATTERN = /^(gpt-image-2\.5(-[a-z0-9]+)?|(gemini-)?nano-banana-2(\.1)?(-[24]k)?|seedream-5\.0-pro|doubao-seedream-5-0-pro(-\d+)?)$/;
+const EDIT_MODEL_PATTERN = /^(gpt-image-2\.5(-[a-z0-9]+)?|(gemini-)?nano-banana-(2(\.1)?|3)(-[24]k)?|seedream-5\.0-pro|doubao-seedream-5-0-pro(-\d+)?)$/;
 
 export function isEditModel(model: KeyView['models'][number], key: KeyView, mode: 'inpaint' | 'outpaint' = 'inpaint'): boolean {
   if (model.workflow_inputs != null) return mode === 'inpaint'
@@ -57,11 +57,19 @@ export function isEditModel(model: KeyView['models'][number], key: KeyView, mode
   if (isEvolinkMidjourney(model.id, key.provider)) {
     return (!model.protocol || model.protocol === 'evolink') && modelModality(model, key) === 'image';
   }
+  if (key.provider === 'evolink') {
+    return model.id === 'gemini-nano-banana-3'
+      && (!model.protocol || model.protocol === 'evolink')
+      && modelModality(model, key) === 'image';
+  }
+  const allowedProtocols = key.provider === 'openrouter'
+    ? ['openai', 'openrouter']
+    : ['openai', 'ark', 'gemini-interactions'];
   return EDIT_MODEL_PATTERN.test(model.id.toLowerCase().split('/').at(-1) ?? '')
     && ['openai', 'custom', 'seedream', 'tokendance', 'openrouter'].includes(key.provider)
-    && (!model.protocol || (key.provider === 'openrouter' ? ['openai', 'openrouter'] : ['openai', 'ark']).includes(model.protocol))
+    && (!model.protocol || allowedProtocols.includes(model.protocol))
     && modelModality(model, key) === 'image'
-    && ['gpt-image', 'seedream', 'nano-banana'].includes(imageControlCaps(model.id, key.provider).family);
+    && ['gpt-image', 'seedream', 'nano-banana'].includes(imageControlCaps(model.id, key.provider, key.base_url).family);
 }
 
 export function editSize(key: KeyView | undefined, model: string, width: number, height: number): { params: JobParams; error: string | null } {

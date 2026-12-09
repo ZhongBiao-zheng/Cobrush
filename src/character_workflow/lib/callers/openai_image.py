@@ -465,7 +465,8 @@ def resolve_image_protocol(provider: str, base_url: str | None, model: str) -> s
     from .openai_compat import is_modelscope
     if is_modelscope(base_url):
         return "modelscope-image"
-    if provider == "evolink" and model == "mj-v8.2":
+    from character_workflow.lib.image_size_catalog import evolink_image_spec
+    if provider == "evolink" and (model == "mj-v8.2" or evolink_image_spec(model)):
         return "evolink"
     if (provider == "tokendance" or _is_tokendance_gateway(base_url)) and (
         image_family(model) == "seedream"
@@ -946,11 +947,31 @@ def supports_gif_output(model: str) -> bool:
 TRANSPARENT_BACKGROUND_FAMILIES = ("seedream-5-5",)
 
 
-def supports_transparent_background(provider: str, model: str) -> bool:
-    """OpenRouter 的 /images 描述符没有 background，走它不发（协议限制，不是模型能力）。"""
+def _google_image_channel(protocol: str | None, base_url: str | None) -> bool:
+    return protocol == "gemini-interactions" or (
+        urlsplit(base_url or "").hostname == "generativelanguage.googleapis.com"
+    )
+
+
+def supports_transparent_background(provider: str, model: str, *, protocol: str | None = None,
+                                    base_url: str | None = None) -> bool:
     normalized = normalized_model_id(model)
-    return provider != "openrouter" and any(
-        family in normalized for family in TRANSPARENT_BACKGROUND_FAMILIES
+    if provider == "openrouter":
+        return False
+    if normalized == "gemini-nano-banana-3":
+        return provider == "evolink" or _google_image_channel(protocol, base_url)
+    return any(family in normalized for family in TRANSPARENT_BACKGROUND_FAMILIES)
+
+
+def supports_thinking_level(provider: str, model: str, *, protocol: str | None = None,
+                            base_url: str | None = None) -> bool:
+    nid = normalized_model_id(model)
+    if provider == "openrouter":
+        return False
+    if provider == "evolink":
+        return nid == "gemini-nano-banana-3"
+    return nid in {"gemini-nano-banana-3", "gemini-nano-banana-2-1"} and (
+        _google_image_channel(protocol, base_url)
     )
 
 

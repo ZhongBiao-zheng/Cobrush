@@ -44,6 +44,7 @@ const catalog: CatalogEntry[] = [
   { key: 'gpt-image-2.5-flare', family: 'gpt-image-2.5', name: 'GPT Image 2.5 Flare', brand: 'openai', description: '快速默认档，比 GPT Image 2 更好，耗时减半。', match: /^gpt-image-2\.5-flare$/ },
   { key: 'gpt-image-2.5', family: 'gpt-image-2.5', name: 'GPT Image 2.5', brand: 'openai', description: 'OpenAI 第 2.5 代图片模型。', match: /^gpt-image-2\.5$/ },
   { key: 'gpt-image-2', name: 'GPT Image 2', brand: 'openai', description: '稳定的全能型，文字渲染强。', match: /^gpt-image-2$/ },
+  { key: 'nano-banana-3', family: 'nano-banana', name: 'Nano Banana 3', brand: 'gemini', description: '支持透明背景、8K、精确蒙版编辑与图层拆分。', match: /^(gemini-)?nano-banana-3$/ },
   { key: 'nano-banana-2.1', family: 'nano-banana', name: 'Nano Banana 2.1', brand: 'gemini', description: 'Flash 速度的 Gemini 模型，文字和一致性更好。', match: /^(gemini-)?nano-banana-2\.1$/ },
   { key: 'nano-banana-pro', family: 'nano-banana', name: 'Nano Banana Pro', brand: 'gemini', description: 'Gemini 专业版，细节丰富、还原度高。', match: /^(nano-banana(-pro)?|gemini-3-pro-image(-preview)?)$/ },
   { key: 'nano-banana-2', family: 'nano-banana', name: 'Nano Banana 2', brand: 'gemini', description: '快速、低价的 Gemini 生成与编辑。', match: /^(nano-banana-2|gemini-3\.1-flash-image)$/ },

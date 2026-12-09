@@ -522,7 +522,7 @@ def _supports_canvas_image_generation(key: KeySpec, model: ModelSpec) -> bool:
     if key.provider == "comfyui":
         return model.workflow_inputs is not None
     if key.provider == "evolink":
-        return model.id == "mj-v8.2" and model.protocol in {None, "evolink"}
+        return model.id in {"mj-v8.2", "gemini-nano-banana-3"} and model.protocol in {None, "evolink"}
     if image_family(model.id) == "midjourney" or key.provider == "openrouter":
         return True
     if key.provider not in {"openai", "midjourney", "seedream", "tokendance", "custom"}:
@@ -532,23 +532,26 @@ def _supports_canvas_image_generation(key: KeySpec, model: ModelSpec) -> bool:
     return protocol in {None, "openai", "ark"} or protocol in IMAGE_ADAPTERS
 
 
-def _gpt_image_26_params(key: KeySpec, model_id: str, params: dict[str, Any]) -> dict[str, Any]:
-    """GPT Image 2.6 专属字段只在支持的模型上保留；换到别的模型就丢掉，不带着旧值出图。
+def _image_control_params(key: KeySpec, model: ModelSpec, params: dict[str, Any]) -> dict[str, Any]:
+    from character_workflow.lib.callers.openai_image import (
+        supports_image_complexity, supports_thinking_level, supports_transparent_background,
+    )
 
-    OpenRouter 的图片协议不收 complexity / GIF（/images/models 描述符里没有这两项），走它时也丢。
-    """
-    from character_workflow.lib.callers.openai_image import supports_image_complexity
-
-    from character_workflow.lib.callers.openai_image import supports_transparent_background
-
-    # Seedream 5.5 的「透明背景」开关与 2.6 字段同一条清理路径：只保留 transparent，换模型即丢。
-    if supports_transparent_background(key.provider, model_id):
-        return {"background": "transparent"} if params.get("background") == "transparent" else {}
-    if key.provider == "openrouter" or not supports_image_complexity(model_id):
-        return {}
-    kept = {name: params[name] for name in (
+    channel = {"protocol": model.protocol, "base_url": key.base_url}
+    kept = {}
+    if params.get("background") == "transparent" and supports_transparent_background(
+        key.provider, model.id, **channel,
+    ):
+        kept["background"] = "transparent"
+    if params.get("thinking_level") in {"minimal", "medium", "high"} and supports_thinking_level(
+        key.provider, model.id, **channel,
+    ):
+        kept["thinking_level"] = params["thinking_level"]
+    if key.provider == "openrouter" or not supports_image_complexity(model.id):
+        return kept
+    kept.update({name: params[name] for name in (
         "complexity", "output_format", "frame_count", "frame_duration_ms",
-    ) if params.get(name) is not None}
+    ) if params.get(name) is not None})
     if kept.get("output_format") != "gif":
         kept.pop("frame_count", None)
         kept.pop("frame_duration_ms", None)
@@ -584,21 +587,26 @@ def _normalized_image_preference_params(
         params = {**params, "size_mode": "auto", "size": "auto",
                   "n": max(1, min(4, int(params.get("n") or 1)))}
 
+    protocol = model.protocol or ("evolink" if key.provider == "evolink" else None)
     if params.get("size_mode") in {"auto", "custom"}:
         draft_params = normalize_image_size_params(key, model.id, params)
-        if key.provider == "evolink":
+        if key.provider == "evolink" and model.id == "mj-v8.2":
             return JobParams.model_validate({**draft_params, "n": 4})
-        for field in ("ratio", "resolution", "custom_size"):
-            if params.get(field) is not None and draft_params.get("size_mode"):
-                draft_params[field] = params[field]
-        for field in ("complexity", "output_format", "frame_count", "frame_duration_ms", "background"):
+        if key.provider == "evolink" and model.id == "gemini-nano-banana-3":
+            draft_params["n"] = image_count_limit(model.id, protocol)
+        else:
+            for field in ("ratio", "resolution", "custom_size"):
+                if params.get(field) is not None and draft_params.get("size_mode"):
+                    draft_params[field] = params[field]
+        for field in ("complexity", "thinking_level", "output_format", "frame_count",
+                      "frame_duration_ms", "background"):
             draft_params.pop(field, None)
-        return JobParams.model_validate({**draft_params, **_gpt_image_26_params(key, model.id, params)})
+        return JobParams.model_validate({**draft_params, **_image_control_params(key, model, params)})
 
     family = image_family(model.id)
     options = image_size_options(key.provider, key.base_url, model.id)
     ratios = [ratio for ratio in options["ratios"] if ratio != "auto"]
-    count = 4 if family == "midjourney" else max(1, min(image_count_limit(model.id, model.protocol, model.max_n), int(params.get("n") or 1)))
+    count = 4 if family == "midjourney" else max(1, min(image_count_limit(model.id, protocol, model.max_n), int(params.get("n") or 1)))
     if not ratios:
         return JobParams(n=count)
     ratio = str(params.get("ratio") or ratios[0])
@@ -615,7 +623,7 @@ def _normalized_image_preference_params(
         "low", "medium", "high", "xhigh", "max", "auto",
     }:
         normalized["quality"] = quality
-    normalized.update(_gpt_image_26_params(key, model.id, params))
+    normalized.update(_image_control_params(key, model, params))
     if family == "midjourney":
         return JobParams.model_validate(normalized)
     if key.provider == "openrouter" or is_nano_image_size_model(model.id):
@@ -2418,6 +2426,9 @@ def submit_image_edit_run(
             edit.update(source_version_id=source.version_id)
             if transport not in {"evolink", "workflow"}:
                 size_params = edit_size_params(key, model.id, width, height)
+                if (model.id == "gemini-nano-banana-3" and transport == "mask"
+                        and job_params.resolution):
+                    size_params["resolution"] = job_params.resolution
                 job_params = job_params.model_copy(update={
                     "ratio": None, "resolution": None, **size_params,
                 })
@@ -3159,6 +3170,12 @@ def _uses_incremental_candidates(job: Job) -> bool:
         return False
     from character_workflow.lib.callers.openai_image import image_family
 
+    # Interactions batches already persist each submission and may return several images per call.
+    if job.model == "gemini-nano-banana-3":
+        from character_workflow.lib.keys import find_by_alias
+        key = find_by_alias(job.alias or "")
+        if key and any(m.id == job.model and m.protocol == "gemini-interactions" for m in key.models):
+            return False
     # Midjourney returns one paid four-image grid from one request.
     return job.provider not in {"jimeng_cli", "web_account"} and image_family(job.model) != "midjourney"
 
@@ -3762,7 +3779,9 @@ def _finalize_canvas_run_under_locks(
     versions: list[CanvasContentVersion] = []
     candidates: list[CanvasResultCandidate] = []
     slots = list(context.candidates)
-    if job.provider == "web_account" and job.kind == JobKind.IMAGE:
+    if job.kind == JobKind.IMAGE and (
+        job.provider == "web_account" or getattr(job.params, "actual_n", None) == len(job.output_paths)
+    ):
         for index in range(len(slots), len(job.output_paths)):
             slots.append(CanvasResultCandidate(candidate_id=f"{context.run_id}-output-{index}",
                                                index=index, status="pending"))

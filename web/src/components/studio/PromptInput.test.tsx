@@ -50,6 +50,30 @@ describe('PromptInput 编辑区', () => {
     expect(screen.queryByLabelText('profile')).not.toBeInTheDocument();
     cleanup();
   });
+  it('EvoLink 在创作台展示 Nano Banana 3 并隐藏超分派生模型', () => {
+    const evoKey: KeyView = {
+      ...hkKey,
+      alias: 'EvoLink',
+      provider: 'evolink',
+      base_url: 'https://api.evolink.ai/v1',
+      models: [
+        { name: 'Midjourney V8.2', id: 'mj-v8.2', modality: 'image', protocol: 'evolink' },
+        { name: 'Nano Banana 3', id: 'gemini-nano-banana-3', modality: 'image', protocol: 'evolink' },
+        { name: 'Nano Banana 3 Upscale', id: 'gemini-nano-banana-3-upscale', modality: 'image', protocol: 'evolink' },
+      ],
+    };
+    render(<PromptInput onSubmit={vi.fn()} providers={[evoKey]} providerAlias="EvoLink"
+      model="gemini-nano-banana-3" count={1} />);
+    fireEvent.click(screen.getByRole('button', { name: '选择模型' }));
+    expect(screen.getByRole('option', { name: /Nano Banana 3/ })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /Upscale/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '选择比例和分辨率' }));
+    expect(screen.getByRole('radio', { name: 'AUTO' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: '8K' })).toBeInTheDocument();
+    expect(screen.getByRole('radiogroup', { name: '选择思考等级' })).toBeInTheDocument();
+    expect(screen.getByRole('radiogroup', { name: '选择背景' })).toBeInTheDocument();
+    cleanup();
+  });
   it('隐藏原生滚动条并保留纵向滚动', () => {
     renderWith('gpt-image-2');
     const editor = screen.getByRole('textbox', { name: '生图 prompt' });

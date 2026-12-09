@@ -11,11 +11,10 @@ from character_workflow.lib.callers.openai_image import (
     _snap_hk_gpt_image_size,
     image_family,
     normalize_image_pixel_size,
-    resolve_image_protocol,
 )
 from character_workflow.lib.keys import KeySpec, ModelSpec, size_channel
 from character_workflow.lib.image_size_catalog import (
-    agnes_image_options, image_size_options, is_nano_image_size_model, wan26_sizes,
+    agnes_image_options, evolink_image_spec, image_size_options, is_nano_image_size_model, wan26_sizes,
 )
 
 
@@ -48,6 +47,8 @@ _TUZI_AUTO_MODELS = frozenset({
 
 def supports_auto_image_size(provider: str, base_url: str | None, model: str) -> bool:
     host = (urlsplit(base_url or "").hostname or "").lower()
+    if provider == "evolink":
+        return "auto" in image_size_options(provider, base_url, model)["ratios"]
     if provider == "openrouter":
         return host == "openrouter.ai" and "auto" in image_size_options(
             provider, base_url, model,
@@ -97,7 +98,19 @@ def normalize_image_size_params(key: KeySpec, model: str, params: dict[str, Any]
             raise ValueError("Agnes 图片不支持所选分辨率或比例")
         result.update(size=ratio, ratio=ratio)
         return result
-    if resolve_image_protocol(key.provider, key.base_url, model) == "evolink":
+    if key.provider == "evolink" and evolink_image_spec(model):
+        if mode == "custom":
+            raise ValueError("当前模型不支持自定义像素尺寸")
+        if "resolution" in result:
+            normalized_res = str(result["resolution"]).upper()
+            if normalized_res not in options["resolutions"]:
+                raise ValueError("当前模型或渠道不支持该图片分辨率")
+            result["resolution"] = normalized_res
+        if mode == "auto":
+            result["size"] = "auto"
+            result.pop("ratio", None)
+            return result
+    if key.provider == "evolink" and model == "mj-v8.2":
         # Midjourney owns pixel dimensions. Explicit ratio is passed by the caller as --ar;
         # AUTO leaves that choice to its native prompt and discards stale pixel settings.
         result.pop("size", None)
@@ -120,6 +133,10 @@ def normalize_image_size_params(key: KeySpec, model: str, params: dict[str, Any]
             result.pop(field, None)
         return result
     if mode is None:
+        # Studio and Agent drafts can provide just a resolution without a size mode.
+        if (key.provider == "openrouter" and model == "google/gemini-nano-banana-3"
+                and "resolution" in result and str(result["resolution"]).upper() not in options["resolutions"]):
+            raise ValueError("当前模型或渠道不支持该图片分辨率")
         return result
     if mode == "auto":
         spec = next((item for item in key.models if item.id == model), None)

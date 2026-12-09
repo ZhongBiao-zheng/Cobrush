@@ -2,7 +2,9 @@
 from character_workflow.lib import keys
 from character_workflow.lib.audio_caps import audio_caps
 from character_workflow.lib.generation_pricing import estimate_submission
-from character_workflow.lib.image_size_catalog import dashscope_image_spec, image_size_options, is_tuzi_gpt25
+from character_workflow.lib.image_size_catalog import (
+    dashscope_image_spec, evolink_image_spec, image_size_options, is_tuzi_gpt25,
+)
 from character_workflow.lib.canvas_tool_common import CanvasToolError
 
 
@@ -64,7 +66,7 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
             from character_workflow.lib.callers.openai_image import (
                 fixed_nano_resolution_quality, image_family, max_reference_images,
                 supports_gif_output, supports_image_complexity, supports_image_quality,
-                supports_transparent_background,
+                supports_thinking_level, supports_transparent_background,
             )
             from character_workflow.lib.video_caps import kling_spec, seedance_limits, vidu_spec
             limits = {"image": max_reference_images(model.id), "video": 0, "audio": 0}
@@ -135,6 +137,10 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
             if configured.protocol == "dashscope-image" and (spec := dashscope_image_spec(model.id)):
                 limits["image"] = spec["refs"]
                 count["max"] = spec["count"]
+            if configured.protocol == "evolink" and (spec := evolink_image_spec(model.id)):
+                limits["image"] = spec["refs"]
+                count = {"min": 1, "max": spec["count"]}
+                quality = None
             if configured.protocol == "agnes-image":
                 count = {"min": 1, "max": 1}
             if configured.protocol == "agnes-video":
@@ -189,7 +195,12 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
                                                   and supports_gif_output(model.id)),
                                           "transparent_background": (
                                               kind == "image" and supports_transparent_background(
-                                                  key.provider, model.id)),
+                                                  key.provider, model.id, protocol=configured.protocol,
+                                                  base_url=key.base_url)),
+                                          "thinking_level": (["minimal", "medium", "high"]
+                                              if kind == "image" and supports_thinking_level(
+                                                  key.provider, model.id, protocol=configured.protocol,
+                                                  base_url=key.base_url) else None),
                                           "fixed_quality": (fixed_nano_resolution_quality(model.id)
                                                             if kind == "image" else None),
                                           "size": None, "ratio": ratios, "duration": duration,
@@ -225,8 +236,15 @@ def _auto_rows(kind: str, rows: list[dict]) -> list[dict]:
         selected = next((m for m in members if m["alias"] == candidate), None)
         capabilities = dict(members[0]["capabilities"])
         if kind == "image":
-            for field in ("ratio", "resolution"):
+            for field in ("ratio", "resolution", "thinking_level"):
                 capabilities[field] = _common_options(m["capabilities"][field] for m in members)
+            capabilities["transparent_background"] = all(
+                m["capabilities"]["transparent_background"] for m in members
+            )
+            capabilities["count"] = {
+                "min": max(m["capabilities"]["count"]["min"] for m in members),
+                "max": min(m["capabilities"]["count"]["max"] for m in members),
+            }
         auto.append({**members[0], "capabilities": capabilities,
                      "estimated_cost_cny": selected["estimated_cost_cny"] if selected else None,
                      "price_basis": selected["price_basis"] if selected else "未计价",

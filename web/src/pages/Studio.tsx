@@ -2302,7 +2302,7 @@ function StudioFull() {
     } else if (targetKind === 'audio') {
       setAudioParams(config.audioParams ?? {});
     } else {
-      setSizeParams({ pippit_options: config.pippitOptions, workflow_inputs: config.workflowInputs, size_mode: config.sizeMode ?? 'ratio', size: config.size, ratio: config.ratio, resolution: config.resolution, ...(config.sizeMode === 'custom' ? { custom_size: config.size } : {}), complexity: config.complexity, output_format: config.output_format, frame_count: config.frame_count, frame_duration_ms: config.frame_duration_ms, background: config.background });
+      setSizeParams({ pippit_options: config.pippitOptions, workflow_inputs: config.workflowInputs, size_mode: config.sizeMode ?? 'ratio', size: config.size, ratio: config.ratio, resolution: config.resolution, ...(config.sizeMode === 'custom' ? { custom_size: config.size } : {}), complexity: config.complexity, thinking_level: config.thinking_level, output_format: config.output_format, frame_count: config.frame_count, frame_duration_ms: config.frame_duration_ms, background: config.background });
       if (config.n) setCount(clampImageCount(config.n, 6));
       if (config.quality) setQuality(config.quality);
       if (config.mjParams) setMjParams(config.mjParams);

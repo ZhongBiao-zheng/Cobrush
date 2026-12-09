@@ -127,6 +127,8 @@ export interface JobParams {
   ratio?: string;
   quality?: string;
   background?: 'auto' | 'opaque' | 'transparent';
+  /** Nano Banana 3 / 2.1（Google 直连 / EvoLink）：思考等级；缺省由上游按默认处理。 */
+  thinking_level?: 'minimal' | 'medium' | 'high';
   /** GPT Image 2.6：规划强度（与 quality 独立）与 GIF 输出；caller 只对支持的模型发。 */
   complexity?: 'low' | 'medium' | 'high';
   output_format?: 'gif';

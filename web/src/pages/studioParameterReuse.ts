@@ -6,7 +6,7 @@ import { providerForAlias, sizeContext, resolveChannel } from '@/lib/modelRoutes
 import { videoControlCaps } from '@/lib/videoControlCaps';
 import { clampImageCount } from './studioJobConfig';
 
-export type RoundParameter = 'model' | 'size' | 'resolution' | 'quality' | 'complexity' | 'gif' | 'background' | 'count' | 'duration' | 'audio';
+export type RoundParameter = 'model' | 'size' | 'resolution' | 'quality' | 'complexity' | 'thinking_level' | 'gif' | 'background' | 'count' | 'duration' | 'audio';
 export interface ParameterReuseContext {
   providers: KeyView[];
   alias: string;
@@ -73,6 +73,8 @@ export function reuseRoundParameter(config: RoundConfig, parameter: RoundParamet
     case 'quality': return config.quality && caps.qualities?.includes(config.quality) ? { quality: config.quality } : null;
     case 'complexity': return config.complexity && caps.complexities
       ? { sizeParams: normalizeImageSizeParams(size.modelId, size.provider, size.baseUrl, { ...sizeParams, complexity: config.complexity }, caps) } : null;
+    case 'thinking_level': return config.thinking_level && caps.thinkingLevels?.includes(config.thinking_level)
+      ? { sizeParams: normalizeImageSizeParams(size.modelId, size.provider, size.baseUrl, { ...sizeParams, thinking_level: config.thinking_level }, caps) } : null;
     case 'gif': return config.output_format === 'gif' && caps.gifOutput
       ? { sizeParams: normalizeImageSizeParams(size.modelId, size.provider, size.baseUrl, {
           ...sizeParams, output_format: 'gif', frame_count: config.frame_count, frame_duration_ms: config.frame_duration_ms,

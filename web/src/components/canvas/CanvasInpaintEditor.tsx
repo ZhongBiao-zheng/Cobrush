@@ -54,8 +54,9 @@ export function CanvasInpaintEditor({ open, title, version, mediaUrl, keys, init
   const requiredPrompt = workflowInputs?.some(input => input.type === 'prompt' && input.required);
   const [count, setCount] = useState(() => initialDraft?.model === 'mj-v8.2' ? 1
     : Math.min(4, Math.max(1, initialDraft?.params.n ?? 1)));
-  const candidates = mj ? MJ_IMAGES_PER_TASK : fixedSeed ? 1 : count;
   const caps = selectionImageCaps(choice?.key, choice?.model ?? '');
+  const effectiveCount = Math.min(caps.maxCount ?? 4, Math.max(1, count));
+  const candidates = mj ? MJ_IMAGES_PER_TASK : fixedSeed ? 1 : effectiveCount;
   const [qualityChoice, setQualityChoice] = useState(initialDraft?.params.quality);
   const [resolutionChoice, setResolutionChoice] = useState(initialDraft?.params.resolution);
   const quality = caps.qualities?.includes(qualityChoice as never) ? qualityChoice
@@ -64,7 +65,7 @@ export function CanvasInpaintEditor({ open, title, version, mediaUrl, keys, init
     : caps.resolutions.includes(resolutionChoice as never) ? resolutionChoice : defaultResolution(caps.resolutions);
   const size = editSize(choice?.key, choice?.model ?? '', dimensions.width, dimensions.height);
   const params: JobParams = workflowInputs ? { workflow_inputs: workflowValues, n: candidates } : mj ? { n: MJ_IMAGES_PER_TASK }
-    : { ...size.params, n: count, ...(quality ? { quality } : {}), ...(resolution ? { resolution } : {}) };
+    : { ...size.params, n: effectiveCount, ...(quality ? { quality } : {}), ...(resolution ? { resolution } : {}) };
   const viewport = useEditorViewport(dimensions);
   const { scale, origin } = viewport;
   const fingerprint = JSON.stringify({ strokes, prompt, selected, count, quality, resolution, workflowValues });

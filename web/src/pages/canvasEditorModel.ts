@@ -7,6 +7,7 @@ import { hasChannelMembers, providerForAlias, routeChannel, routeMemberChoices, 
 import type { Job, JobParams } from '@/schema/jobs';
 import { modelModality, type KeyModel, type KeyView } from '@/api/keys';
 import { isEvolinkMidjourney } from '@/lib/modelFamily';
+import { evolinkImageSpec } from '@/lib/imageSizeCatalog';
 import { audioCapsOf, audioProtocolOf, normalizeMusicParams, normalizeSpeechParams } from '@/lib/audioCaps';
 import type {
   CanvasContentNode,
@@ -1333,7 +1334,7 @@ function canvasImageModelIsRoutable(key: KeyView, model: KeyView['models'][numbe
   if (key.provider === 'comfyui') return model.workflow_inputs != null;
   if (key.provider === 'jimeng_cli' || key.provider === 'pippit_cli' || key.provider === 'web_account') return model.protocol === key.provider;
   if (key.provider === 'chatgpt') return model.id === 'gpt-image-2';
-  if (key.provider === 'evolink') return isEvolinkMidjourney(model.id, key.provider)
+  if (key.provider === 'evolink') return (isEvolinkMidjourney(model.id, key.provider) || Boolean(evolinkImageSpec(model.id)))
     && (!model.protocol || model.protocol === 'evolink');
   if (key.provider === 'nano_banana') return false;
   const family = imageControlCaps(model.id, key.provider).family;
@@ -1521,7 +1522,7 @@ function rememberedParams(slot: CanvasGenerationSlot, params: JobParams): Record
  *  视频生成方式 frame_mode 也不在里面：新视频节点一律从全能参考开始，首尾帧是当次的选择。 */
 const CANVAS_REMEMBERED_PARAM_KEYS: Record<CanvasGenerationSlot, readonly string[]> = {
   text: ['temperature', 'max_tokens', 'reasoning_effort'],
-  image: ['ratio', 'resolution', 'size', 'size_mode', 'custom_size', 'quality', 'complexity'],
+  image: ['ratio', 'resolution', 'size', 'size_mode', 'custom_size', 'quality', 'complexity', 'thinking_level'],
   video: ['duration', 'ratio', 'resolution', 'mode', 'generate_audio', 'watermark'],
   audio: ['voice', 'response_format', 'speed', 'loudness', 'pitch', 'instructions'],
   music: ['instrumental'],

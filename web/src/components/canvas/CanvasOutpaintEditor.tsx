@@ -56,7 +56,8 @@ export function CanvasOutpaintEditor({ open, title, version, mediaUrl, keys, ini
   const resolution = !caps.showResolution ? undefined
     : caps.resolutions.includes(resolutionChoice as never) ? resolutionChoice : defaultResolution(caps.resolutions);
   const mj = Boolean(choice?.mj);
-  const candidates = mj ? MJ_IMAGES_PER_TASK : count;
+  const effectiveCount = Math.min(caps.maxCount ?? 4, Math.max(1, count));
+  const candidates = mj ? MJ_IMAGES_PER_TASK : effectiveCount;
   const viewport = useEditorViewport(frame);
   const { scale, origin } = viewport;
   const drag = useRef<{ kind: DragKind; x: number; y: number; frame: EditFrame } | null>(null);

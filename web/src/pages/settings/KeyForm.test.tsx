@@ -28,7 +28,10 @@ describe('EvoLink key preset', () => {
     await waitFor(() => expect(createKey).toHaveBeenCalledOnce());
     expect(vi.mocked(createKey).mock.calls[0][0]).toMatchObject({
       alias: 'evolink', provider: 'evolink', base_url: 'https://api.evolink.ai/v1',
-      modalities: ['image'], models: [{ name: 'Midjourney V8.2', id: 'mj-v8.2', modality: 'image', protocol: 'evolink' }],
+      modalities: ['image'], models: [
+        { name: 'Midjourney V8.2', id: 'mj-v8.2', modality: 'image', protocol: 'evolink' },
+        { name: 'Nano Banana 3', id: 'gemini-nano-banana-3', modality: 'image', protocol: 'evolink', input_modalities: ['text', 'image'] },
+      ],
     });
   });
 });

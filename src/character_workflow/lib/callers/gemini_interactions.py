@@ -2,12 +2,17 @@
 from __future__ import annotations
 
 import base64
+import io
 from pathlib import Path
 
 from character_workflow.lib import keys, net_env
 from .image_registry import PartialImageBatch
 from .image_output import write_image
-from .openai_image import _image_data_url
+from .image_edit import hard_mask_png
+from .openai_image import (
+    _image_data_url, normalized_model_id,
+    supports_thinking_level, supports_transparent_background,
+)
 from .task_submission import SubmissionUnconfirmed, submit_task
 
 
@@ -19,7 +24,31 @@ def _input(prompt, paths):
     return blocks
 
 
-def _result(alias, model, blocks, fmt, attempt, on_submission, timeout):
+def _hard_mask_input(prompt, refs, mask_path):
+    from PIL import Image, ImageOps
+    if not refs:
+        raise ValueError("Hard Mask 编辑需要一张原图")
+    with Image.open(refs[0]) as source:
+        # Rotation preserves all three bounds. Reject before decoding a large image.
+        width, height = source.size
+        if (min(width, height) < 512 or width * height > 2048 * 2048
+                or max(width, height) > 8 * min(width, height)):
+            raise ValueError("Hard Mask 原图短边至少 512 像素，长短边比例最多 8:1，总像素不能超过 2048 × 2048")
+        oriented = ImageOps.exif_transpose(source)
+        size = oriented.size
+        alpha = "A" in oriented.getbands() or "transparency" in oriented.info
+        stream = io.BytesIO()
+        oriented.convert("RGBA" if alpha else "RGB").save(stream, format="PNG")
+    images = [
+        {"type": "image", "mime_type": "image/png", "data": base64.b64encode(data).decode("ascii"),
+         "annotations": [{"type": "image_metadata", "reference_type": role}]}
+        for role, data in (("base_image", stream.getvalue()), ("mask", hard_mask_png(mask_path, size)))
+    ]
+    text, *references = _input(prompt, refs[1:])
+    return [*images, *references, text]
+
+
+def _results(alias, model, blocks, fmt, attempt, on_submission, timeout, **options):
     key = keys.find_by_alias(alias)
     if key is None or not key.base_url:
         raise ValueError("供应商缺少 API 地址")
@@ -28,22 +57,25 @@ def _result(alias, model, blocks, fmt, attempt, on_submission, timeout):
     receipt = submit_task(
         url=f"{root}/v1beta/interactions",
         headers={"x-goog-api-key": key.access_key, "Api-Revision": "2026-05-20"},
-        body={"model": model, "input": blocks, "response_format": fmt},
+        body={"model": model, "input": blocks, "response_format": fmt, **options},
         attempt=attempt, on_submission=on_submission, rejected=ValueError,
         unconfirmed=SubmissionUnconfirmed, noun="视频" if kind == "video" else "图片",
         reject_message=lambda body, status: f"Google 拒绝生成请求（HTTP {status}）",
         timeout=timeout, allow_redirects=False,
     )
+    found = False
     for step in receipt.payload.get("steps") or []:
         if not isinstance(step, dict) or step.get("type") != "model_output":
             continue
         for block in step.get("content") or []:
             if isinstance(block, dict) and block.get("type") == kind and block.get("data"):
                 try:
-                    return base64.b64decode(block["data"], validate=True)
+                    found = True
+                    yield base64.b64decode(block["data"], validate=True)
                 except (ValueError, TypeError) as exc:
                     raise receipt.unconfirmed("Google 已响应，产物数据无效。") from exc
-    raise receipt.unconfirmed("Google 已响应，缺少预期的生成产物。")
+    if not found:
+        raise receipt.unconfirmed("Google 已响应，缺少预期的生成产物。")
 
 
 def render(*, prompt, model, alias, output_dir, params=None, n=1, size=None,
@@ -65,9 +97,25 @@ def render(*, prompt, model, alias, output_dir, params=None, n=1, size=None,
         raise ValueError(f"当前 Gemini 模型最多使用 {limit} 张参考图")
     if not 1 <= n <= 4:
         raise ValueError("每批生成 1 至 4 张图片")
-    blocks = _input(prompt, refs)
+    request_options = {}
+    if params.get("mask_image") and normalized_model_id(model) == "gemini-nano-banana-3":
+        blocks = _hard_mask_input(prompt, refs, params["mask_image"])
+        request_options["response_modalities"] = ["text", "image"]
+    else:
+        blocks = _input(prompt, refs)
     fmt = {"type": "image", "mime_type": "image/png", "aspect_ratio": ratio,
            "image_size": "0.5K" if resolution == "512" else resolution}
+    if params.get("background") == "transparent" and supports_transparent_background(
+        "custom", model, protocol="gemini-interactions",
+    ):
+        fmt["background"] = "transparent"
+    level = params.get("thinking_level")
+    if level in {"minimal", "medium", "high"} and supports_thinking_level(
+        "custom", model, protocol="gemini-interactions",
+    ):
+        request_options["generation_config"] = {"thinking_level": level}
+    if timeout == net_env.DEFAULT_TIMEOUT and (resolution in {"4K", "8K"} or level == "high"):
+        timeout = (net_env.DEFAULT_TIMEOUT[0], 600.0)
     directory = Path(output_dir)
     directory.mkdir(parents=True, exist_ok=True)
     paths = []
@@ -82,11 +130,14 @@ def render(*, prompt, model, alias, output_dir, params=None, n=1, size=None,
         try:
             if should_cancel and should_cancel():
                 raise ValueError("生成已按请求停止")
-            data = _result(alias, model, blocks, fmt, i, record, timeout)
-            paths.append(str(write_image(directory, f"v{i}", data)))
+            for data in _results(alias, model, blocks, fmt, i, record, timeout, **request_options):
+                paths.append(str(write_image(directory, f"v{len(paths) + 1}", data)))
+                params["actual_n"] = len(paths)
+            if len(paths) >= n:
+                break
         except (ValueError, SubmissionUnconfirmed) as exc:
             if paths:
-                raise PartialImageBatch(paths, f"已生成 {len(paths)}/{n} 张图片。{exc}") from exc
+                raise PartialImageBatch(paths, f"已保留 {len(paths)} 张图片。{exc}") from exc
             raise
     return paths
 
@@ -117,7 +168,7 @@ def render_video(*, prompt, model, alias, output_dir, params=None, on_submission
         raise ValueError("生成已按请求停止")
     fmt = {"type": "video", "aspect_ratio": ratio, "resolution": resolution, "duration": f"{duration}s"}
     blocks = _input(prompt, references)
-    data = _result(alias, model, [*blocks[1:], blocks[0]], fmt, 1, on_submission, timeout)
+    data = next(_results(alias, model, [*blocks[1:], blocks[0]], fmt, 1, on_submission, timeout))
     if data[4:8] != b"ftyp":
         raise ValueError("Google 返回的视频不是 MP4")
     output = Path(output_dir) / "v1.mp4"

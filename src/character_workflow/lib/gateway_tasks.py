@@ -47,7 +47,7 @@ logger = logging.getLogger(__name__)
 # 参考图只能以文件上传。否则局域网里的人能让网关读它本机的任意文件。
 _IMAGE_PARAMS = frozenset({
     "size", "size_mode", "custom_size", "ratio", "resolution", "quality", "background",
-    "complexity", "output_format", "frame_count", "frame_duration_ms",
+    "complexity", "thinking_level", "output_format", "frame_count", "frame_duration_ms",
     "steps", "cfg_scale", "requested_size", "workflow_inputs",
     "bot_type", "mj_version", "mj_stylize", "mj_chaos", "mj_weird", "mj_seed", "mj_no",
     "mj_tile", "mj_style_raw", "mj_hd", "mj_iw", "mj_sref_code", "mj_profile", "mj_sw", "mj_cw", "mj_ow", "mj_flags",

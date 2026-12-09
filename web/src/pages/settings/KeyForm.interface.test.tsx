@@ -178,6 +178,7 @@ describe('六家对话模型预置', () => {
 
   it('对话预置保留原默认模型，Gemini 带官方媒体模型', () => {
     expect(byId('gemini').defaultModels.map(model => [model.id, model.protocol])).toEqual([
+      ['gemini-nano-banana-3', 'gemini-interactions'],
       ['gemini-3.1-flash-image', 'gemini-interactions'], ['gemini-3-pro-image', 'gemini-interactions'],
       ['gemini-nano-banana-2.1', 'gemini-interactions'], ['gemini-omni-1.2-flash', 'gemini-omni']]);
     for (const id of ['deepseek', 'kimi', 'zhipu', 'siliconflow']) expect(byId(id).defaultModels).toEqual([]);

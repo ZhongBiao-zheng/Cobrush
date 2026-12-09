@@ -72,6 +72,10 @@
     },
     "expected": null
   },
+  {"request":{"kind":"image","model_id":"gemini-nano-banana-3","protocol":"gemini-interactions","resolution":"1K","provider":"custom","base_url":"https://generativelanguage.googleapis.com/v1beta/openai"},"expected":0.2352},
+  {"request":{"kind":"image","model_id":"gemini-nano-banana-3","protocol":"gemini-interactions","resolution":"8K","provider":"custom","base_url":"https://generativelanguage.googleapis.com/v1beta/openai"},"expected":2.3814},
+  {"request":{"kind":"image","model_id":"gemini-nano-banana-3","protocol":"evolink","resolution":"8K","provider":"evolink","base_url":"https://api.evolink.ai/v1"},"expected":null},
+  {"request":{"kind":"image","model_id":"google/gemini-nano-banana-3","protocol":"openrouter","resolution":"4K","provider":"openrouter","base_url":"https://openrouter.ai/api/v1"},"expected":null},
   {"request":{"kind":"image","model_id":"gemini-3.1-flash-image","protocol":"gemini-interactions","resolution":"512","duration":10,"n":2,"provider":"custom","base_url":"https://generativelanguage.googleapis.com/v1beta/openai"},"expected":0.63},
   {"request":{"kind":"video","model_id":"gemini-omni-1.2-flash","protocol":"gemini-omni","resolution":"1080p","duration":10,"n":2,"provider":"custom","base_url":"https://generativelanguage.googleapis.com/v1beta/openai"},"expected":14.56},
   {

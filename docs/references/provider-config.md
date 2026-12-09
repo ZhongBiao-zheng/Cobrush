@@ -1,6 +1,6 @@
 # API Key / 厂商配置参考
 
-Google Gemini 官方预置的图片与 Omni 视频共用 `/v1beta/interactions`。首尾帧按首图、尾图、提示词顺序发送，时长 3–10 秒。普通参考图最多 6 张，时长 3–15 秒。请求超时后查看尝试记录，自动重发可能重复计费。[Omni 文档](https://aistudio.google.com/docs/omni)
+Google Gemini 官方预置的图片（含 Nano Banana 3 `gemini-nano-banana-3`，支持 1K/2K/4K/8K、透明背景、思考等级与 Hard Mask 局部编辑）与 Omni 视频共用 `/v1beta/interactions`。首尾帧按首图、尾图、提示词顺序发送，时长 3–10 秒。普通参考图最多 6 张，时长 3–15 秒。请求超时后查看尝试记录，自动重发可能重复计费。[Omni 文档](https://aistudio.google.com/docs/omni)
 
 > 配置 key、设计出图/出视频参数、排错时只看这份。汇总自官方文档与实测，2026-06-11 起持续更新（最近一次 2026-09-09）。
 > Skill 按任务挑模型、按模型族写提示词 → [model-routing.md](model-routing.md)。

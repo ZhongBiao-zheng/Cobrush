@@ -70,6 +70,7 @@ export interface CanvasImageDefaultParams {
   size?: string;
   quality?: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'auto';
   complexity?: 'low' | 'medium' | 'high';
+  thinking_level?: 'minimal' | 'medium' | 'high';
 }
 
 export interface CanvasVideoDefaultParams {

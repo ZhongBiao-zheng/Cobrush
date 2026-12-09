@@ -1,6 +1,8 @@
 # 生成价格清单维护
 
-Google 官方 Interactions 按标准档输出估价，图片按型号、分辨率与张数，Omni 1.2 按分辨率与输出秒数。估价使用共享美元汇率，不含输入、思考或工具调用费用。[Google 官方价目表](https://aistudio.google.com/docs/pricing)
+Google 官方 Interactions 按标准档输出估价，图片按型号、分辨率与张数（Nano Banana 3：1K `$0.0336`、2K `$0.0504`、4K `$0.113`、8K `$0.3402`，Paid Tier only），Omni 1.2 按分辨率与输出秒数。估价使用共享美元汇率，不含输入、思考或工具调用费用。[Google 官方价目表](https://aistudio.google.com/docs/pricing)
+
+- 2026-12-09 实测 OpenRouter `google/gemini-nano-banana-3`（1K、1:1、1 张）：耗时 `10.01s`，实付 `$0.0393525`（约 ¥0.28），产出 `1024×1024` JPEG（`538,155` 字节）。Google 直连与 EvoLink 暂未实图计费验证（本机 Google Key 为 Free Tier，直连接口返回 429）。
 
 ## 火山方舟 Seed Audio 1.5（2026-12-04，待计费实测）
 

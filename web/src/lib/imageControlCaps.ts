@@ -23,11 +23,13 @@ import {
   type ImageFamily,
 } from '@/lib/modelFamily';
 import { availableResolutions, type Resolution } from '@/lib/studioSize';
-import { dashscopeImageSpec, imageSizeOptions, isNanoImageSizeModel } from './imageSizeCatalog';
+import { dashscopeImageSpec, evolinkImageSpec, imageSizeOptions, isNanoImageSizeModel } from './imageSizeCatalog';
 
 export type Quality = 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'auto';
 export type Complexity = 'low' | 'medium' | 'high';
 export const COMPLEXITIES: Complexity[] = ['low', 'medium', 'high'];
+export type ThinkingLevel = 'minimal' | 'medium' | 'high';
+export const THINKING_LEVELS: ThinkingLevel[] = ['minimal', 'medium', 'high'];
 
 const TUZI_GPT_IMAGE_RESOLUTIONS: Resolution[] = ['1K', '2K'];
 // Tuzi 上的 GPT Image 2.5 / 2.6 系：五档质量、比例自选、不给 K 分辨率档（与 image_size_catalog.py 同判据）。
@@ -40,9 +42,37 @@ export function supportsGptImage26(modelId?: string | null): boolean {
   return normalizedModelId(modelId).replace(/\./g, '-').startsWith('gpt-image-2-6');
 }
 
-/** 能强制透明背景的模型（Seedream 5.5）；与后端 openai_image.TRANSPARENT_BACKGROUND_FAMILIES 同判据。 */
-export function supportsTransparentBackground(modelId?: string | null): boolean {
-  return normalizedModelId(modelId).replace(/\./g, '-').includes('seedream-5-5');
+function hostOf(baseUrl?: string | null): string {
+  try { return new URL(baseUrl ?? '').hostname.toLowerCase(); } catch { return ''; }
+}
+
+/** 能强制透明背景的模型（Seedream 5.5、Google 直连 / EvoLink 的 Nano Banana 3）；与后端同判据。 */
+export function supportsTransparentBackground(
+  modelId?: string | null,
+  provider?: string | null,
+  baseUrl?: string | null,
+): boolean {
+  if (provider === 'openrouter') return false;
+  const nid = normalizedModelId(modelId).replace(/\./g, '-');
+  if (nid.includes('seedream-5-5')) return true;
+  if (nid === 'gemini-nano-banana-3') {
+    return provider === 'evolink' || hostOf(baseUrl) === 'generativelanguage.googleapis.com';
+  }
+  return false;
+}
+
+/** 支持三档思考等级（minimal / medium / high）的通道与型号；OpenRouter 协议不收该字段。 */
+export function supportsThinkingLevel(
+  modelId?: string | null,
+  provider?: string | null,
+  baseUrl?: string | null,
+): boolean {
+  if (provider === 'openrouter') return false;
+  const nid = normalizedModelId(modelId).replace(/\./g, '-');
+  if (hostOf(baseUrl) === 'generativelanguage.googleapis.com') {
+    return nid === 'gemini-nano-banana-3' || nid === 'gemini-nano-banana-2-1';
+  }
+  return provider === 'evolink' && nid === 'gemini-nano-banana-3';
 }
 
 export interface ImageControlCaps {
@@ -65,21 +95,25 @@ export interface ImageControlCaps {
   /** 是否显示手动 W/H 自定义尺寸。 */
   showCustomSize: boolean;
   showAutoSize: boolean;
+  /** AUTO 模式下分辨率档位依然独立生效（如 EvoLink `size: "auto"` + `quality: "2K"|"4K"|"8K"`）。 */
+  resolutionInAuto?: boolean;
   /** 质量选项；null 表示该族不暴露质量控件（也不该写进 job params）。 */
   qualities: Quality[] | null;
   /** 规划强度选项（GPT Image 2.6）；null 表示不暴露，也不该写进 job params。 */
   complexities: Complexity[] | null;
   /** 能否出 GIF 动图（GPT Image 2.6，仅文生图）。 */
   gifOutput: boolean;
-  /** 能否强制透明背景（Seedream 5.5；OpenRouter 的图片协议不收 background）。 */
+  /** 能否强制透明背景（Seedream 5.5、Nano Banana 3 直连/EvoLink；OpenRouter 协议不收 background）。 */
   transparentBackground: boolean;
+  /** 思考等级选项（Nano Banana 3 / 2.1 直连与 EvoLink）；null 表示不暴露。 */
+  thinkingLevels: ThinkingLevel[] | null;
   /** size 传给后端的语义：'ratio' = 传比例字符串(如 16:9)；'pixels' = 传 WxH；
    *  'none' = 该族不接受任何尺寸参数，控件与 params 都不该出现尺寸（MJ：比例由渠道锁定）。 */
   sizeKind: 'ratio' | 'pixels' | 'none';
 }
 
 // resolutions 不在这张表里：它按【模型】的像素上限裁，不是族属性（同族的 pro 与 lite 就不一样）。
-const FAMILY_CAPS: Record<ImageFamily, Omit<ImageControlCaps, 'family' | 'ratios' | 'resolutions' | 'showAutoSize' | 'complexities' | 'gifOutput' | 'transparentBackground'>> = {
+const FAMILY_CAPS: Record<ImageFamily, Omit<ImageControlCaps, 'family' | 'ratios' | 'resolutions' | 'showAutoSize' | 'complexities' | 'gifOutput' | 'transparentBackground' | 'thinkingLevels'>> = {
   'nano-banana': {
     showResolution: false,
     showCustomSize: false,
@@ -129,12 +163,12 @@ export function imageControlCaps(
   if (provider === 'web_account') return {
     family, maxCount: 1, maxRefImages: 0, ratios: [], resolutions: [], showResolution: false,
     showCustomSize: false, showAutoSize: false, qualities: null, sizeKind: 'none',
-    complexities: null, gifOutput: false, transparentBackground: false,
+    complexities: null, gifOutput: false, transparentBackground: false, thinkingLevels: null,
   };
   if (provider === 'pippit_cli' || provider === 'comfyui' || modelId?.startsWith('comfyui-')) return {
     family, maxCount: 4, ratios: [], resolutions: [], showResolution: false,
     showCustomSize: false, showAutoSize: false, qualities: null, sizeKind: 'none',
-    complexities: null, gifOutput: false, transparentBackground: false,
+    complexities: null, gifOutput: false, transparentBackground: false, thinkingLevels: null,
   };
   if (provider === 'jimeng_cli') {
     const spec = jimengCaps('image', modelId, cliEdition);
@@ -142,43 +176,68 @@ export function imageControlCaps(
       ratios: spec ? (spec.ratios ?? ['1:1', '3:4', '16:9', '4:3', '9:16', '2:3', '3:2', '21:9']) : ['1:1'],
       resolutions: (spec?.resolutions ?? ['2K']) as Resolution[], showResolution: true,
       showCustomSize: false, showAutoSize: false, qualities: null, sizeKind: 'ratio',
-      complexities: null, gifOutput: false, transparentBackground: false, cliEdition: cliEdition ?? undefined, vipResolutions: spec?.vip_resolutions };
+      complexities: null, gifOutput: false, transparentBackground: false, thinkingLevels: null, cliEdition: cliEdition ?? undefined, vipResolutions: spec?.vip_resolutions };
   }
   if (provider === 'chatgpt' || (provider === 'custom' && /^grok-imagine-image(?:-2\.0)?$/.test(modelId ?? ''))) return {
     family, maxCount: 1, maxRefImages: 1, ratios: [], resolutions: [], showResolution: false,
     showCustomSize: false, showAutoSize: false, qualities: null, sizeKind: 'none',
-    complexities: null, gifOutput: false, transparentBackground: false,
+    complexities: null, gifOutput: false, transparentBackground: false, thinkingLevels: null,
   };
   const base = FAMILY_CAPS[family];
   const sizeOptions = imageSizeOptions(modelId, provider, baseUrl);
   const normalized = normalizedModelId(modelId);
-  let host = '';
-  try { host = new URL(baseUrl ?? '').hostname.toLowerCase(); } catch { /* Unconfigured key. */ }
+  const host = hostOf(baseUrl);
+  if (provider === 'evolink') {
+    const evoSpec = evolinkImageSpec(modelId);
+    if (evoSpec) {
+      return {
+        ...base,
+        family,
+        known: true,
+        maxCount: evoSpec.count,
+        maxRefImages: evoSpec.refs,
+        ratios: evoSpec.ratios.filter(ratio => ratio !== 'auto'),
+        resolutions: evoSpec.resolutions,
+        showResolution: evoSpec.resolutions.length > 0,
+        showCustomSize: false,
+        showAutoSize: evoSpec.ratios.includes('auto'),
+        ...(evoSpec.resolutions.length > 0 && evoSpec.ratios.includes('auto') ? { resolutionInAuto: true } : {}),
+        sizeKind: 'ratio',
+        qualities: null,
+        complexities: null,
+        gifOutput: false,
+        transparentBackground: supportsTransparentBackground(modelId, provider, baseUrl),
+        thinkingLevels: supportsThinkingLevel(modelId, provider, baseUrl) ? THINKING_LEVELS : null,
+      };
+    }
+  }
   if (provider === 'custom' && /^minimax-h3-image(?:-highspeed)?$/i.test(modelId ?? '')) return {
     ...base, family, known: true, maxRefImages: 16, maxCount: 4, ratios: sizeOptions.ratios,
     resolutions: ['1K', '2K', '4K'], showResolution: true, showAutoSize: false, showCustomSize: false,
-    sizeKind: 'ratio', qualities: null, complexities: null, gifOutput: false, transparentBackground: false,
+    sizeKind: 'ratio', qualities: null, complexities: null, gifOutput: false, transparentBackground: false, thinkingLevels: null,
     editPromptNotice: 'MiniMax 会增强编辑提示词',
   };
   const dashscope = dashscopeImageSpec(modelId);
   if (dashscope && ['dashscope.aliyuncs.com', 'dashscope-intl.aliyuncs.com'].includes(host)) return {
     ...base, family, ratios: sizeOptions.ratios, resolutions: sizeOptions.resolutions, showResolution: false,
     maxCount: dashscope.count, maxRefImages: dashscope.refs, showAutoSize: false,
-    qualities: null, complexities: null, gifOutput: false, transparentBackground: false,
+    qualities: null, complexities: null, gifOutput: false, transparentBackground: false, thinkingLevels: null,
   };
   if (host === 'apihub.agnes-ai.com' && /^agnes-image-2\.(0|1|5)-flash$/.test(modelId ?? '')) return {
     ...base, family, ...sizeOptions, showResolution: true, maxCount: 1, sizeKind: 'ratio', showCustomSize: false,
-    showAutoSize: false, complexities: null, gifOutput: false, transparentBackground: false,
+    showAutoSize: false, complexities: null, gifOutput: false, transparentBackground: false, thinkingLevels: null,
   };
   if (host === 'api-inference.modelscope.cn' || host === 'api-inference.modelscope.ai') return {
     ...base, family, ratios: sizeOptions.ratios, resolutions: ['1K'], showResolution: true, showAutoSize: false,
     showCustomSize: true, sizeKind: 'pixels', maxRefImages: /edit|klein|kontext/i.test(modelId ?? '') ? maxReferenceImages(modelId) : 0,
-    qualities: null, complexities: null, gifOutput: false, transparentBackground: false,
+    qualities: null, complexities: null, gifOutput: false, transparentBackground: false, thinkingLevels: null,
   };
   if (host === 'generativelanguage.googleapis.com' && isGeminiNativeImage(modelId)) return {
     ...base, family, ratios: sizeOptions.ratios, resolutions: sizeOptions.resolutions,
     showResolution: true, showAutoSize: false, sizeKind: 'ratio', maxRefImages: maxReferenceImages(modelId),
-    qualities: null, complexities: null, gifOutput: false, transparentBackground: false,
+    qualities: null, complexities: null, gifOutput: false,
+    transparentBackground: supportsTransparentBackground(modelId, provider, baseUrl),
+    thinkingLevels: supportsThinkingLevel(modelId, provider, baseUrl) ? THINKING_LEVELS : null,
   };
   const isHk = host === 'openai-hk.com' || host.endsWith('.openai-hk.com');
   const isTuzi = host === 'tu-zi.com' || host.endsWith('.tu-zi.com');
@@ -223,6 +282,7 @@ export function imageControlCaps(
       complexities: null,
       gifOutput: false,
       transparentBackground: false,
+      thinkingLevels: null,
       sizeKind: sizeOptions.ratios.length ? 'ratio' : 'none',
     };
   }
@@ -231,7 +291,8 @@ export function imageControlCaps(
     ...base,
     complexities,
     gifOutput: gpt26,
-    transparentBackground: supportsTransparentBackground(modelId),
+    transparentBackground: supportsTransparentBackground(modelId, provider, baseUrl),
+    thinkingLevels: supportsThinkingLevel(modelId, provider, baseUrl) ? THINKING_LEVELS : null,
     ...(isNanoImageSizeModel(modelId) ? { showResolution: false, showCustomSize: false, sizeKind: 'ratio' as const } : {}),
     ...(tuziGptImageTiers ? { showResolution: !tuziGpt25, showCustomSize: false } : {}),
     ratios: sizeOptions.ratios,
@@ -256,6 +317,7 @@ export const QUALITY_LABELS: Record<Quality, string> = {
 };
 
 export const COMPLEXITY_LABELS: Record<Complexity, string> = { low: '低', medium: '中', high: '高' };
+export const THINKING_LEVEL_LABELS: Record<ThinkingLevel, string> = { minimal: '低', medium: '中', high: '高' };
 
 /** GIF 参数边界与默认值，与后端 openai_image 的常量一致。 */
 export const GIF_FRAME_COUNT = { min: 2, max: 64, default: 9 } as const;

@@ -143,3 +143,12 @@ def test_mj_bypasses_regular_compositing(tmp_path, monkeypatch):
     monkeypatch.setattr(image_edit, "composite_result", forbidden)
     assert image_edit.render(prompt="edit", model="mj-v8.2", alias="Evo",
                               output_dir=tmp_path, params=params) == ["native-mj-output"]
+
+
+def test_nb3_transport_depends_on_channel():
+    model = "gemini-nano-banana-3"
+    assert image_edit.edit_transport("custom", model, "gemini-interactions") == "mask"
+    assert image_edit.edit_transport("evolink", model, "evolink") == "mask"
+    assert image_edit.edit_transport("evolink", model, None) == "mask"
+    assert image_edit.edit_transport("evolink", model, "openai") is None
+    assert image_edit.edit_transport("openrouter", "google/" + model, "openrouter") == "guide"

@@ -182,3 +182,56 @@ def test_gateway_ratio_translation_only_changes_outbound_request(
     openai_image.render(prompt="test", model=model, alias="test", output_dir=tmp_path, params=params)
     assert captured[0]["size"] == outbound
     assert params["size"] == params["ratio"] == ratio
+
+
+@pytest.mark.parametrize("provider,host,model,protocol,background,thinking,max_resolution", [
+    ("evolink", "api.evolink.ai", "gemini-nano-banana-3", "evolink", True, True, "8K"),
+    ("custom", "generativelanguage.googleapis.com", "gemini-nano-banana-3",
+     "gemini-interactions", True, True, "8K"),
+    ("custom", "generativelanguage.googleapis.com", "gemini-nano-banana-2.1",
+     "gemini-interactions", False, True, "4K"),
+    ("custom", "generativelanguage.googleapis.com", "gemini-2.5-flash-image",
+     "gemini-interactions", False, False, "1K"),
+    ("openrouter", "openrouter.ai", "google/gemini-nano-banana-3", "openrouter", False, False, "4K"),
+])
+def test_nb3_preferences_follow_selected_channel(provider, host, model, protocol,
+                                                 background, thinking, max_resolution):
+    key = _key(model, provider, "https://" + host)
+    key.models[0].protocol = protocol
+    source = {"size_mode": "ratio", "ratio": "1:1", "resolution": "8K", "n": 3,
+              "background": "transparent", "thinking_level": "high"}
+    kept = _normalized_image_preference_params(key, key.models[0], source)
+    assert kept.background == ("transparent" if background else None)
+    assert kept.thinking_level == ("high" if thinking else None)
+    assert kept.resolution == ("8K" if max_resolution == "8K" else None)
+    assert image_size_options(provider, key.base_url, model)["resolutions"][-1] == max_resolution
+    if provider == "evolink":
+        auto = _normalized_image_preference_params(key, key.models[0], {**source, "size_mode": "auto"})
+        assert auto.n == kept.n == 1 and auto.size == "auto" and auto.ratio is None
+        assert (auto.background, auto.thinking_level, auto.resolution) == ("transparent", "high", "8K")
+
+
+def test_nb3_openrouter_studio_submission_and_actual_cost(monkeypatch):
+    from character_workflow.lib import job_runner, keys
+    from character_workflow.lib.callers import openrouter_image
+    from character_workflow.lib.schemas import JobParams, JobStatus
+    from tests.fake_http_vendor import png_bytes
+    from viewer_server.routes import _create_user_job, _StudioJobCreate
+
+    model = "google/gemini-nano-banana-3"
+    key = _key(model, "openrouter", "https://openrouter.ai/api/v1")
+    key.models[0].protocol = "openrouter"
+    keys.add_key(key)
+    sent = []
+    def post(url, api_key, body, **kwargs):
+        sent.append((url, body))
+        return {"data": [{"b64_json": base64.b64encode(png_bytes()).decode()}], "usage": {"cost": 0.12}}
+    monkeypatch.setattr(openrouter_image, "_post_json", post)
+    job = _create_user_job(_StudioJobCreate(alias=key.alias, model=model, prompt="bird",
+                           params=JobParams(size_mode="ratio", ratio="8:1", resolution="4K",
+                                            background="transparent", thinking_level="high")), namespace="studio")
+    done = job_runner.run_job(job.job_id)
+    assert sent == [("https://openrouter.ai/api/v1/images", {
+        "model": model, "prompt": "bird", "n": 1, "aspect_ratio": "8:1", "resolution": "4K"})]
+    assert done.status == JobStatus.DONE and len(done.output_paths) == 1
+    assert done.params.estimated_cost_cny is None and done.params.actual_cost_cny == pytest.approx(0.84)

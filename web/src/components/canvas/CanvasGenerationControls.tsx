@@ -14,6 +14,7 @@ import { modelModality, type KeyView } from '@/api/keys';
 import { AUTO_PROVIDER_ALIAS, isAutoProvider } from '@/lib/modelRoutes';
 import { ImageSizeFields } from '@/components/studio/ImageSizeFields';
 import { GptImage26Fields, gifSummary } from '@/components/studio/GptImage26Fields';
+import { ThinkingLevelField } from '@/components/studio/ThinkingLevelField';
 import { TransparentBackgroundField } from '@/components/studio/TransparentBackgroundField';
 import { defaultResolution } from '@/lib/studioSize';
 import { imageSizeMode, imageSizeSummary } from '@/lib/imageSizeMode';
@@ -21,7 +22,12 @@ import {
   ToolbarPopover,
   type ToolbarPopoverMenuProps,
 } from '@/components/studio/ToolbarPopover';
-import { QUALITY_LABELS, type ImageControlCaps, type Quality } from '@/lib/imageControlCaps';
+import {
+  QUALITY_LABELS,
+  THINKING_LEVEL_LABELS,
+  type ImageControlCaps,
+  type Quality,
+} from '@/lib/imageControlCaps';
 import { cn } from '@/lib/utils';
 import {
   normalizeMusicParams,
@@ -159,11 +165,12 @@ export function CanvasImageSettings({
     : Math.max(caps.minCount ?? 1, Math.min(caps.maxCount ?? 4, Number(params.n) || 1));
   const summary = [
     caps.ratios.length || caps.showAutoSize || caps.showCustomSize ? imageSizeSummary(params) : null,
-    caps.showResolution && imageSizeMode(params) === 'ratio'
+    caps.showResolution && (imageSizeMode(params) === 'ratio' || (imageSizeMode(params) === 'auto' && caps.resolutionInAuto))
       ? params.resolution ?? (caps.sizeKind === 'ratio' ? null : defaultResolution(caps.resolutions))
       : null,
     caps.qualities ? QUALITY_LABELS[(params.quality as Quality) ?? caps.qualities[0]] : null,
     caps.gifOutput ? gifSummary(params) : null,
+    caps.thinkingLevels && params.thinking_level ? `思考 ${THINKING_LEVEL_LABELS[params.thinking_level]}` : null,
     caps.transparentBackground && params.background === 'transparent' ? '透明背景' : null,
     `${count} 张`,
   ].filter(Boolean).join(' · ');
@@ -212,6 +219,7 @@ export function CanvasImageSettings({
           )}
 
           <GptImage26Fields caps={caps} params={params} onPatch={onPatch} />
+          <ThinkingLevelField caps={caps} params={params} onPatch={onPatch} />
           <TransparentBackgroundField caps={caps} params={params} onPatch={onPatch} />
 
           <SettingsSection title="生成数量">

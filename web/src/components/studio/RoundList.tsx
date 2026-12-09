@@ -16,7 +16,7 @@ import { formatGenerationCost } from '@/lib/generationCost';
 import { MetaTag } from '@/components/MetaTag';
 import { ModelLogo } from '@/components/ProviderBrandIcon';
 import { modelBrand, modelDisplayName } from '@/lib/modelCatalog';
-import { COMPLEXITY_LABELS, QUALITY_LABELS } from '@/lib/imageControlCaps';
+import { COMPLEXITY_LABELS, QUALITY_LABELS, THINKING_LEVEL_LABELS } from '@/lib/imageControlCaps';
 import { gifSummary } from './GptImage26Fields';
 import { VIDEO_QUALITY_LABELS, ratioLabel } from '@/lib/videoControlCaps';
 import type { RoundParameter } from '@/pages/studioParameterReuse';
@@ -76,8 +76,10 @@ export interface RoundConfig {
   model: string;
   modelName?: string;
   ratio?: string;
-  resolution?: '512' | '1K' | '2K' | '3K' | '4K';
+  resolution?: '512' | '1K' | '2K' | '3K' | '4K' | '8K';
   quality?: 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'auto';
+  /** Nano Banana 3 / 2.1：思考等级，再次生成时原样回填。 */
+  thinking_level?: 'minimal' | 'medium' | 'high';
   /** GPT Image 2.6：规划强度与 GIF 输出，字段名与 JobParams 一致，再次生成时原样回填。 */
   complexity?: 'low' | 'medium' | 'high';
   output_format?: 'gif';
@@ -225,6 +227,7 @@ function buildLightboxMeta(item: {
   const tags = [
     ...(config.lorasSent ? [typeof config.lorasSent === 'string' ? `LoRA ${config.lorasSent}` : Object.entries(config.lorasSent).map(([id, weight]) => `${id} ${weight}`).join('、')] : []),
     config.complexity ? COMPLEXITY_LABELS[config.complexity] : null,
+    config.thinking_level ? `思考 ${THINKING_LEVEL_LABELS[config.thinking_level]}` : null,
     config.background === 'transparent' ? '透明背景' : null,
     config.output_format === 'gif' ? gifSummary(config) : null,
     config.sourceAssetTitle ? `来源：${config.sourceAssetTitle}` : null,
@@ -283,6 +286,7 @@ function SpecChips({ config, reuseParameter, testId, children }: {
       : config.quality && QUALITY_LABELS[config.quality]);
     if (!video) {
       add('complexity', config.complexity && `规划 ${COMPLEXITY_LABELS[config.complexity]}`);
+      add('thinking_level', config.thinking_level && `思考 ${THINKING_LEVEL_LABELS[config.thinking_level]}`);
       add('gif', gifSummary(config) ?? undefined);
       add('background', config.background === 'transparent' ? '透明背景' : undefined);
     }

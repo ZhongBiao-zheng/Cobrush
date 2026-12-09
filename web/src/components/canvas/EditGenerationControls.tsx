@@ -93,9 +93,11 @@ export function EditGenerationControls({ choices, choice, onChoice, caps, resolu
       onSelect={onQuality} portalContainerRef={portalContainerRef} />}
     {workflowInputs && workflowParams && onWorkflowPatch && <WorkflowParameters inputs={workflowInputs}
       params={workflowParams} onPatch={onWorkflowPatch} portalContainerRef={portalContainerRef} />}
-    {!choice ? null : fixedSeed ? <span className={`${chipClass} pointer-events-none`}>1 张</span> : choice.mj
+    {!choice ? null : fixedSeed || caps.maxCount === 1 ? <span className={`${chipClass} pointer-events-none`}>1 张</span> : choice.mj
       ? <span className={`${chipClass} pointer-events-none`}><ParamsIcon size="sm" aria-hidden="true" />{MJ_IMAGES_PER_TASK} 张 · Fast</span>
-      : <OptionChip label="生成数量" summary={`${count} 张`} values={[1, 2, 3, 4]} selected={String(count)}
+      : <OptionChip label="生成数量" summary={`${Math.min(count, caps.maxCount ?? 4)} 张`}
+        values={Array.from({ length: caps.maxCount ?? 4 }, (_, i) => i + 1)}
+        selected={String(Math.min(count, caps.maxCount ?? 4))}
         getLabel={value => `${value} 张`} onSelect={value => onCount(Number(value))} portalContainerRef={portalContainerRef} />}
   </>;
 }

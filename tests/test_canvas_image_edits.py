@@ -115,3 +115,53 @@ def test_complete_outpaint_run_registers_candidates_without_modifying_source(iso
             assert image.size == (1536, 1024)
             assert image.getpixel((0, 0)) == (0, 0, 255, 255)
             assert image.getpixel((768, 512)) == (255, 0, 0, 255)
+
+
+def test_nb3_google_edit_commits_all_composited_images(monkeypatch):
+    import base64
+    from character_workflow.lib.canvas_image_edits import save_image_edit
+    from character_workflow.lib.canvas_runs import run_canvas_job, submit_image_edit_run
+    from character_workflow.lib.schemas import CanvasImageEditSave, JobStatus
+    from tests.test_gemini_interactions import configure, mock_interaction
+    from tests.fake_http_vendor import png_bytes
+
+    model = "gemini-nano-banana-3"
+    pid, version, doc = setup_source()
+    configure("https://generativelanguage.googleapis.com", model)
+    mask = Image.new("L", (1024, 1024), 255)
+    mask.paste(0, (300, 300, 700, 700))
+    stream = io.BytesIO()
+    mask.save(stream, format="PNG")
+    payload = CanvasImageEditSave(
+        source_node_id="source", source_version_id=version.version_id, expected_revision=doc.revision,
+        generation_draft={"mode": "image", "prompt": "blue", "model": model, "alias": "google",
+                          "updated_at": NOW, "params": {"resolution": "2K", "thinking_level": "medium"}},
+    )
+    saved, edit_id = save_image_edit(pid, payload, stream.getvalue())
+    job, _ = submit_image_edit_run(pid, edit_id, saved.revision, 1)
+    assert (job.params.size_mode, job.params.size, job.params.ratio) == ("ratio", "1:1", "1:1")
+    outputs = [{"type": "image", "data": base64.b64encode(png_bytes("blue")).decode()}] * 3
+    post = mock_interaction(monkeypatch, {"steps": [{"type": "model_output", "content": outputs}]})
+    result = run_canvas_job(job.job_id)
+    post.assert_called_once()
+    body = post.call_args.kwargs["json"]
+    source, sent_mask, prompt = body["input"]
+    assert source["annotations"] == [{"type": "image_metadata", "reference_type": "base_image"}]
+    assert sent_mask["annotations"] == [{"type": "image_metadata", "reference_type": "mask"}]
+    assert prompt["type"] == "text" and prompt["text"].endswith("blue")
+    assert body["response_modalities"] == ["text", "image"]
+    assert body["response_format"]["image_size"] == "2K"
+    assert body["generation_config"] == {"thinking_level": "medium"}
+    mask_bytes = base64.b64decode(sent_mask["data"])
+    with Image.open(io.BytesIO(mask_bytes)) as mask:
+        assert mask.mode == "L" and mask.size == (1024, 1024)
+        assert mask.getpixel((0, 0)) == 0 and mask.getpixel((500, 500)) == 255
+    from pathlib import Path
+    assert Path(next(i.path for i in result.params.edit_inputs if i.role == "mask")).read_bytes() == mask_bytes
+    assert result.params.video_submission_attempts[0].outcome == "response"
+    assert result.status == JobStatus.DONE and len(result.output_paths) == 3
+    assert [c.status for c in result.canvas_run.candidates] == ["succeeded"] * 3
+    for path in result.output_paths:
+        with Image.open(path) as image:
+            assert image.getpixel((0, 0)) == (255, 0, 0, 255)
+            assert image.getpixel((500, 500)) == (0, 0, 255, 255)

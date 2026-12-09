@@ -2348,7 +2348,7 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
     from character_workflow.lib.callers.openai_compat import is_modelscope
     modelscope_direct = is_modelscope(base_url)
     from character_workflow.lib.callers.dashscope import REGIONAL_HOSTS, SPEECH_MODELS
-    from character_workflow.lib.image_size_catalog import dashscope_image_spec
+    from character_workflow.lib.image_size_catalog import dashscope_image_spec, evolink_image_spec
     host = urlsplit(base_url).hostname
     google_direct = host == "generativelanguage.googleapis.com"
     dashscope_direct = host in REGIONAL_HOSTS
@@ -2407,7 +2407,7 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
         # EvoLink shares /models across many endpoint contracts. Only the implemented
         # base model belongs in the generator; derivative IDs are internal edit actions.
         evolink_video = evolink and _is_evolink_kling_entry(mid)
-        if evolink and mid != "mj-v8.2" and not evolink_video:
+        if evolink and mid != "mj-v8.2" and not evolink_image_spec(mid) and not evolink_video:
             excluded += 1
             continue
         native = _gemini_media_modality(mid) if google_direct else None

@@ -15,6 +15,7 @@ const PARAM_LABELS: Record<string, string> = {
   ratio: '比例',
   quality: '质量',
   background: '背景',
+  thinking_level: '思考',
   complexity: '规划',
   output_format: '输出格式',
   frame_count: '帧数',

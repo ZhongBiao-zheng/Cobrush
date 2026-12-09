@@ -34,7 +34,13 @@ def dashscope_image_spec(model: str) -> dict:
     return _CATALOG["dashscope"].get(model, {})
 
 
+def evolink_image_spec(model: str) -> dict:
+    return _CATALOG["evolink_image"].get(model, {})
+
+
 def image_count_limit(model_id: str, protocol: str | None, web_max_n: int | None = None) -> int:
+    if protocol == "evolink" and (spec := evolink_image_spec(model_id)):
+        return spec.get("count", 1)
     if protocol == "web_account":
         return web_max_n or 1
     return dashscope_image_spec(model_id).get("count", 4) if protocol == "dashscope-image" else 4
@@ -45,7 +51,9 @@ def wan26_sizes() -> dict[str, str]:
 
 
 def gemini_reference_limit(model: str) -> int | None:
-    return _CATALOG["gemini_reference_limits"].get(model)
+    # NB3 explicitly supports 14 on OpenRouter as well. Other model slugs retain their channel limits.
+    tail = model.rsplit("/", 1)[-1]
+    return _CATALOG["gemini_reference_limits"].get(tail if tail == "gemini-nano-banana-3" else model)
 
 
 def agnes_image_options() -> dict[str, list[str]]:
@@ -60,6 +68,8 @@ def image_size_options(provider: str, base_url: str | None, model: str) -> dict[
     # Subscription sizes are unverified. ComfyUI dimensions come from workflow inputs.
     if provider in {"chatgpt", "comfyui"}:
         return {"ratios": [], "resolutions": []}
+    if provider == "evolink" and (spec := evolink_image_spec(model)):
+        return {"ratios": list(spec["ratios"]), "resolutions": list(spec["resolutions"])}
     if provider == "openrouter":
         options = _CATALOG["openrouter"].get(model)
         return {

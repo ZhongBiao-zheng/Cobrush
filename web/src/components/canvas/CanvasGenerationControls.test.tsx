@@ -426,6 +426,39 @@ describe('CanvasImageSettings', () => {
     expect(screen.getByText('Midjourney 每次任务固定返回 4 张方案。')).toBeInTheDocument();
     expect(screen.queryByLabelText('选择图片生成数量')).not.toBeInTheDocument();
   });
+
+  it('Nano Banana 3 渲染思考等级与透明背景控件，切回旧模型时消失', () => {
+    const onPatch = vi.fn();
+    const nb3Caps = imageControlCaps('gemini-nano-banana-3', 'custom', 'https://generativelanguage.googleapis.com/v1beta/openai');
+    const { rerender } = render(
+      <CanvasImageSettings
+        caps={nb3Caps}
+        model="gemini-nano-banana-3"
+        baseUrl="https://generativelanguage.googleapis.com/v1beta/openai"
+        params={{ n: 1, ratio: '1:1', resolution: '2K' }}
+        onPatch={onPatch}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '图片设置' }));
+    expect(screen.getByRole('radiogroup', { name: '选择思考等级' })).toBeInTheDocument();
+    expect(screen.getByRole('radiogroup', { name: '选择背景' })).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: '选择思考等级' })).getByRole('radio', { name: '高' }));
+    expect(onPatch).toHaveBeenCalledWith({ thinking_level: 'high' });
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: '选择背景' })).getByRole('radio', { name: '透明' }));
+    expect(onPatch).toHaveBeenCalledWith({ background: 'transparent' });
+
+    rerender(
+      <CanvasImageSettings
+        caps={imageControlCaps('gemini-2.5-flash-image', 'custom', 'https://generativelanguage.googleapis.com/v1beta/openai')}
+        model="gemini-2.5-flash-image"
+        baseUrl="https://generativelanguage.googleapis.com/v1beta/openai"
+        params={{ n: 1, ratio: '1:1' }}
+        onPatch={onPatch}
+      />,
+    );
+    expect(screen.queryByRole('radiogroup', { name: '选择思考等级' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('radiogroup', { name: '选择背景' })).not.toBeInTheDocument();
+  });
 });
 
 describe('CanvasMusicSettings', () => {

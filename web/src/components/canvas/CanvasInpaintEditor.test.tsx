@@ -151,3 +151,20 @@ it('Escape closes the model menu without saving or closing the editor', async ()
   expect(save).not.toHaveBeenCalled();
   expect(screen.getByRole('button', { name: '选择生成模型' })).toHaveFocus();
 });
+
+it('recognizes Nano Banana 3 across Google direct, EvoLink and OpenRouter edit channels', () => {
+  const nb3Keys = [
+    { alias: 'Google', provider: 'custom', base_url: 'https://generativelanguage.googleapis.com/v1beta/openai',
+      models: [{ id: 'gemini-nano-banana-3', name: 'Nano Banana 3', modality: 'image', protocol: 'gemini-interactions' }] },
+    { alias: 'Evo', provider: 'evolink', base_url: 'https://api.evolink.ai/v1',
+      models: [{ id: 'gemini-nano-banana-3', name: 'Nano Banana 3', modality: 'image', protocol: 'evolink' }] },
+    { alias: 'OR', provider: 'openrouter', base_url: 'https://openrouter.ai/api/v1',
+      models: [{ id: 'google/gemini-nano-banana-3', name: 'Nano Banana 3', modality: 'image' }] },
+  ] as KeyView[];
+  const found = editModelChoices(nb3Keys, 'inpaint');
+  expect(found.map(item => [item.key.alias, item.model, item.mj])).toEqual([
+    ['Google', 'gemini-nano-banana-3', false],
+    ['Evo', 'gemini-nano-banana-3', false],
+    ['OR', 'google/gemini-nano-banana-3', false],
+  ]);
+});

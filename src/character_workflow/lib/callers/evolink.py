@@ -1,4 +1,4 @@
-"""EvoLink MJ V8.2: one paid submission, durable task recovery and native canvas edits.
+"""EvoLink images (MJ V8.2 and Nano Banana 3): one paid submission, durable task recovery and native canvas edits.
 
 Contract: https://evolink.ai/docs/en/api-manual/image-series/midjourney/
 mj-v8-2-upload-paint and midjourney-v8-2-prompt-guide (checked 2026-10-15).
@@ -24,13 +24,15 @@ from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 import requests
 
 from character_workflow.lib import keys, outbound_guard
+from character_workflow.lib.image_size_catalog import evolink_image_spec
+from .image_edit import hard_mask_png
 from character_workflow.lib.callers import task_submission
 from character_workflow.lib.callers.image_output import write_image
 
 DEFAULT_BASE_URL = "https://api.evolink.ai"
 UPLOAD_URL = "https://files-api.evolink.ai/api/v1/files/upload/base64"
 _INPUT_LIMIT = 20 * 1024 * 1024
-_OUTPUT_LIMIT = 50 * 1024 * 1024
+_OUTPUT_LIMIT = 100 * 1024 * 1024
 _TRIES = 3
 _IMAGE_HEADERS = {"User-Agent": "Mozilla/5.0", "Accept": "image/*"}
 # EvoLink's observed MJ output host. Only authenticated vendor HTTPS may use Clash Fake-IP.
@@ -174,14 +176,14 @@ def _error(payload: dict, status: int, secret: str) -> str:
     return f"EvoLink {label}：{message[:600]}"
 
 
-def _image_info(content: bytes) -> tuple[tuple[int, int], str]:
+def _image_info(content: bytes, *, max_edge: int = 16000) -> tuple[tuple[int, int], str]:
     from PIL import Image, UnidentifiedImageError
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with Image.open(io.BytesIO(content)) as image:
-                if image.format not in _FORMATS or max(image.size) > 16000:
-                    raise EvoLinkError("EvoLink 图片需为 PNG/JPEG/WebP/GIF，单边最多 16000 像素")
+                if image.format not in _FORMATS or max(image.size) > max_edge:
+                    raise EvoLinkError(f"EvoLink 图片需为 PNG/JPEG/WebP/GIF，单边最多 {max_edge} 像素")
                 size, mime = image.size, _FORMATS[image.format]
                 image.verify()
             with Image.open(io.BytesIO(content)) as image:
@@ -453,18 +455,63 @@ def _edit_body(prompt: str, params: dict, key) -> dict:
             "canvas": canvas, "img_pos": position, "speed": "fast"}}
 
 
-def _result_urls(payload: dict) -> list[str]:
+def _is_nb3(model: str) -> bool:
+    return model == "gemini-nano-banana-3"
+
+
+def _nb3_body(model: str, prompt: str, params: dict, key) -> dict:
+    if not prompt.strip():
+        raise EvoLinkError("EvoLink Nano Banana 3 需要非空提示词")
+    spec = evolink_image_spec(model)
+    size = params.get("ratio") or "auto"
+    if params.get("size_mode") == "auto" or params.get("size") == "auto":
+        size = "auto"
+    if size not in spec["ratios"]:
+        raise EvoLinkError("EvoLink Nano Banana 3 不支持该图片比例")
+    body = {"model": model, "prompt": prompt.strip(), "size": size}
+    if params.get("resolution") is not None:
+        if params["resolution"] not in spec["resolutions"]:
+            raise EvoLinkError("EvoLink Nano Banana 3 不支持该图片分辨率")
+        body["quality"] = params["resolution"]
+    if params.get("background") == "transparent":
+        body["background"] = "transparent"
+    level = params.get("thinking_level")
+    if level in {"minimal", "medium", "high"}:
+        body["model_params"] = {"thinking_level": "min" if level == "minimal" else level}
+
+    refs = list(params.get("reference_images") or [])
+    if source := params.get("source_image"):
+        refs.insert(0, source)
+    refs = list(dict.fromkeys(map(str, refs)))
+    mask = params.get("mask_image")
+    if mask and not refs:
+        raise EvoLinkError("EvoLink 蒙版编辑需要一张原图")
+    if len(refs) + bool(mask) > spec["refs"]:
+        raise EvoLinkError(f"EvoLink 参考图与蒙版合计最多 {spec['refs']} 张")
+    urls = []
+    if mask:
+        source, dimensions = _edit_source(refs.pop(0))
+        mask_bytes = hard_mask_png(mask, dimensions)
+        urls.append(_upload(source, "image/png", key))
+        body["mask_url"] = _upload(mask_bytes, "image/png", key)
+    urls.extend(_reference_url(ref, key) for ref in refs)
+    if urls:
+        body["image_urls"] = urls
+    return body
+
+
+def _result_urls(payload: dict, max_results: int = 4) -> list[str]:
     results = payload.get("results")
     if not results:
         results = [item.get("url") for item in (payload.get("result_data") or [])
                    if isinstance(item, dict)]
-    if not isinstance(results, list) or not 1 <= len(results) <= 4:
-        raise EvoLinkError("EvoLink 任务已完成，但返回的结果不是 1–4 张图片")
+    if not isinstance(results, list) or not 1 <= len(results) <= max_results:
+        raise EvoLinkError(f"EvoLink 任务已完成，但返回的结果不是 1–{max_results} 张图片")
     return [_public_url(url) for url in results]
 
 
 def render(
-    *, prompt: str, model: str, alias: str, output_dir: Path | str, n: int = 4,
+    *, prompt: str, model: str, alias: str, output_dir: Path | str, n: int = 1,
     params: dict[str, Any] | None = None, on_phase: Callable[[str], None] | None = None,
     on_params_changed: Callable[[], None] | None = None,
     should_cancel: Callable[[], bool] | None = None,
@@ -486,8 +533,9 @@ def render(
     channel = channel_fingerprint(key)
     if state.get("channel") and state["channel"] != channel:
         raise EvoLinkError("EvoLink 原任务的密钥或 API 地址已改变，不能跨渠道恢复")
-    if model != "mj-v8.2":
-        raise EvoLinkError("EvoLink 当前仅开放 mj-v8.2；编辑由原图和蒙版触发")
+    nb3 = _is_nb3(model)
+    if model != "mj-v8.2" and not nb3:
+        raise EvoLinkError("当前 EvoLink 图片模型尚未接入")
 
     def save():
         if on_params_changed:
@@ -509,12 +557,15 @@ def render(
     if not task_id:
         if state.get("uncertain"):
             raise EvoLinkUnconfirmed("EvoLink 上次提交结果未确认，请核对供应商订单；不会重复提交")
-        _integer(n, "单次张数", 1, 4)
-        _validate_options(prompt, params, editing=bool(params.get("image_edit")))
+        _integer(n, "单次张数", 1, 1 if nb3 else 4)
         if canceled():
             raise EvoLinkError("已停止，尚未提交 EvoLink 任务")
-        body = (_edit_body(prompt, params, key) if params.get("image_edit")
-                else _generation_body(prompt, params, key))
+        if nb3:
+            body = _nb3_body(model, prompt, params, key)
+        else:
+            _validate_options(prompt, params, editing=bool(params.get("image_edit")))
+            body = (_edit_body(prompt, params, key) if params.get("image_edit")
+                    else _generation_body(prompt, params, key))
         if canceled():
             raise EvoLinkError("已停止，尚未提交 EvoLink 任务")
         # Persist before the paid POST. Even a process crash cannot make this job submit twice.
@@ -579,7 +630,7 @@ def render(
                 if status == "completed":
                     state["terminal"] = "completed"
                     try:
-                        state["results"] = _result_urls(payload)
+                        state["results"] = _result_urls(payload, max_results=14 if nb3 else 4)
                     except EvoLinkError as error:
                         pause(str(error))
                     usage = payload.get("usage") or {}
@@ -606,12 +657,14 @@ def render(
         if canceled():
             pause("已停止下载，EvoLink 结果已保存")
         try:
-            content = _download(url)
-            _image_info(content)
+            content = _download(url, limit=_OUTPUT_LIMIT if nb3 else 50 * 1024 * 1024)
+            _image_info(content, max_edge=24000 if nb3 else 16000)
             paths.append(str(write_image(directory, f"evolink-{index}", content)))
         except (EvoLinkError, OSError):
             pause(f"EvoLink 已经出图，但第 {index} 张图片下载或保存失败")
-    params.update(n=len(paths), actual_n=len(paths))
+    params["actual_n"] = len(paths)
+    if not nb3:
+        params["n"] = len(paths)
     state["poll_paused"] = False
     save()
     return paths

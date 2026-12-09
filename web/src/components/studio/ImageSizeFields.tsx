@@ -71,7 +71,7 @@ export function ImageSizeFields({ caps, model, baseUrl, params, onPatch }: {
           ))}
         </Segmented>
       </section>}
-      {caps.showResolution && mode === 'ratio' && (
+      {caps.showResolution && (mode === 'ratio' || (mode === 'auto' && caps.resolutionInAuto)) && (
         <section>
           <div className="mb-1 px-1 text-xs text-muted-foreground">分辨率</div>
           <Segmented aria-label="选择图片分辨率" className="flex rounded-lg bg-popover p-1">

@@ -128,6 +128,9 @@ export function intersectImageCaps(all: ImageControlCaps[]): ImageControlCaps {
   const qualities = all.every(caps => caps.qualities)
     ? keep(first.qualities!, caps => caps.qualities!)
     : null;
+  const thinkingLevels = all.every(caps => caps.thinkingLevels)
+    ? keep(first.thinkingLevels!, caps => caps.thinkingLevels!)
+    : null;
   return {
     ...first,
     editPromptNotice: all.find(caps => caps.editPromptNotice)?.editPromptNotice,
@@ -139,9 +142,11 @@ export function intersectImageCaps(all: ImageControlCaps[]): ImageControlCaps {
     showResolution: all.every(caps => caps.showResolution) && resolutions.length > 0,
     showCustomSize: all.every(caps => caps.showCustomSize),
     showAutoSize: all.every(caps => caps.showAutoSize),
+    ...(all.every(caps => Boolean(caps.resolutionInAuto)) ? { resolutionInAuto: true } : {}),
     qualities: qualities?.length ? qualities : null,
-    // 透明背景是请求参数：「自动」路由到不收 background 的成员会静默丢掉，所以必须每个成员都支持。
+    // 透明背景与思考等级均为请求参数：「自动」路由到不支持成员会静默丢掉，所以必须全成员支持。
     transparentBackground: all.every(caps => caps.transparentBackground),
+    thinkingLevels: thinkingLevels?.length ? thinkingLevels : null,
   };
 }
 

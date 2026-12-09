@@ -147,3 +147,32 @@ def test_seedream_1k_tier_only_for_low_minimum_models():
     assert ratio_pixel_size("16:9", "1K", "doubao-seedream-5-5-261028") == "1424x800"
     assert ratio_pixel_size("4:3", "1K", "seedream-5.0-pro") == "1152x864"
     assert ratio_pixel_size("16:9", "1K", "seedream-5.0-lite") == "2560x1440"
+
+
+@pytest.mark.parametrize("mode", ["auto", "ratio"])
+def test_evolink_nb3_validates_resolution_independently_of_ratio(mode):
+    model = "gemini-nano-banana-3"
+    key = _key("evolink", "https://api.evolink.ai/v1")
+    assert supports_auto_image_size(key.provider, key.base_url, model)
+    params = {"size_mode": mode, "ratio": "1:8", "resolution": "8K", "background": "transparent",
+              "thinking_level": "minimal"}
+    result = normalize_image_size_params(key, model, params)
+    expected = {**params, "size": "1:8" if mode == "ratio" else "auto"}
+    if mode == "auto":
+        del expected["ratio"]
+    assert result == expected
+    with pytest.raises(ValueError, match="分辨率"):
+        normalize_image_size_params(key, model, {**params, "resolution": "6K"})
+    with pytest.raises(ValueError, match="比例"):
+        normalize_image_size_params(key, model, {**params, "size_mode": "ratio", "ratio": "auto"})
+    with pytest.raises(ValueError, match="自定义"):
+        normalize_image_size_params(key, model, {**params, "size_mode": "custom"})
+
+
+@pytest.mark.parametrize("size_mode", [None, "ratio"])
+def test_openrouter_nb3_cannot_submit_native_8k(size_mode):
+    key = _key("openrouter", "https://openrouter.ai/api/v1")
+    with pytest.raises(ValueError, match="分辨率"):
+        normalize_image_size_params(key, "google/gemini-nano-banana-3", {
+            "size_mode": size_mode, "ratio": "1:1", "resolution": "8K",
+        })

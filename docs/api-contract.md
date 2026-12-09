@@ -788,12 +788,18 @@ Version 不可变、历史保留；分组只管理布局。删除编辑入口保
 Snapshot 保存 `mask_version_id`、源版本、可选替换参考和 `normalized_params.image_edit` 几何参数。
 结果始终另建节点（包括图层素材），不覆盖源版本，不创建蒙版节点或历史关系线。
 
-通用编辑模型用于局部修改与扩图，按供应商/协议/型号筛选：支持独立 mask 协议的 GPT Image 使用 edits；兼容的 Seedream、Nano Banana
-等使用干净底图与独立区域引导图，不伪装成原生 mask。局部修改引导图为白编辑/黑保留蒙版，扩图保持新增区域着色引导。
+通用编辑模型用于局部修改与扩图，按供应商/协议/型号筛选：支持独立 mask 协议的 GPT Image 使用 edits；Google 直连 `gemini-nano-banana-3`（`gemini-interactions`）使用带 `image_metadata` 标注的原生二值黑白 Hard Mask（白改黑留，源图须满足 512² 至 2K 像素预算、比例 ≤8:1）；EvoLink `gemini-nano-banana-3` 上传黑白 PNG 蒙版到 `mask_url`（支持最多 13 张 `image_urls`）；OpenRouter `google/gemini-nano-banana-3` 及其他兼容 Seedream、Nano Banana 使用干净底图与独立区域引导图，不伪装成原生 mask。局部修改引导图为白编辑/黑保留蒙版，扩图保持新增区域着色引导。
 通用局部修改对选区做向内 1–8px（按源图短边自适应）的羽化，不扩大编辑范围；最终合成 PNG 保留保护区解码 RGBA；输出比例偏差超过
 2% 拒绝，同一比例的分辨率差异等比映射。编辑尺寸以画框为准，禁止 AUTO 改变编辑边界；蒙版保护只能保证
 改动范围，不能证明生成内容和接缝质量。2026-10-16 HK GPT 2.5 Flare 与 Tuzi Nano Banana Pro 各一个简单样例通过，
 不能推断所有渠道/复杂场景均已验收。MJ 原生编辑不经过通用合成，不使用通用羽化策略。
+
+#### Nano Banana 3（Google 直连 / OpenRouter / EvoLink）
+
+- **Google 直连**（`gemini-nano-banana-3`，`protocol=gemini-interactions`）：支持 14 种比例、`1K / 2K / 4K / 8K`、14 张参考图、`background=transparent`（RGBA PNG）、`thinking_level`（`minimal / medium / high`，经 `generation_config.thinking_level`）、Hard Mask 局部编辑与单次响应多图返回；4K / 8K 或 `thinking_level=high` 读超时放宽至 600s。
+- **OpenRouter**（`google/gemini-nano-banana-3`）：支持 14 种比例、`1K / 2K / 4K`、14 张参考图；协议描述符不开放 8K、透明背景、思考等级与原生 mask。
+- **EvoLink**（`gemini-nano-banana-3`，`protocol=evolink`）：异步任务提交 `POST /v1/images/generations` 并轮询 `GET /v1/tasks/{id}`，支持 `size=auto` 与 14 种比例、分辨率映射至 `quality`（`1K / 2K / 4K / 8K`）、`background=transparent`、`model_params.thinking_level`（`minimal` 映射为 `min`）、`image_urls`（最多 14 张；带 `mask_url` 时最多 13 张）与多图返回（最多 14 张）；每次任务固定 `n=1`，按上游 `usage.cost.usd` 回写实际费用。
+- **暂不接入项**：分层 SVG（`svg_layering` / `gemini-nano-banana-3-svg`，需贯通 7 处产物格式白名单与 SVG 安全净化且当前基座 SVG 质量偏弱）、TTF/OTF 字体上传（Gemini API 不支持字体文件输入）。
 
 #### EvoLink MJ V8.2
 

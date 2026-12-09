@@ -19,12 +19,14 @@ import { modelBrand, sortModels } from '@/lib/modelCatalog';
 import { modelPickerName } from '@/lib/modelVariants';
 import { modelModality, type KeyView } from '@/api/keys';
 import { hasImageSizeSelection, imageSizeMode, imageSizeSummary, imageSizeError, normalizeImageSizeParams } from '@/lib/imageSizeMode';
+import { evolinkImageSpec } from '@/lib/imageSizeCatalog';
 import { isAutoProvider, routeChannel, sizeContext } from '@/lib/modelRoutes';
 import { localComfyUrl, useComfyStatus } from '@/lib/useComfyStatus';
 import { normalizeImagePixelSize } from '@/lib/studioSize';
 import { LoraList } from './LoraList';
 import { ImageSizeFields } from './ImageSizeFields';
 import { GptImage26Fields } from './GptImage26Fields';
+import { ThinkingLevelField } from './ThinkingLevelField';
 import { TransparentBackgroundField } from './TransparentBackgroundField';
 import { keyName, providerLabel } from '@/lib/providerLabels';
 import { promptVariableError, promptVariableParts, readablePromptVariables, resolvePromptVariables } from '@/lib/promptVariables';
@@ -410,8 +412,10 @@ export function PromptInput({
   const [chipHover, setChipHover] = useState<{ label: string; left: number; top: number } | null>(null);
   // 厂商/模型列表按当前生成类型过滤：模型级 modality 标注优先，未标注按 key 级 modalities 兜底。
   const wantedModality = isVideo ? 'video' : isAudio ? 'audio' : 'image';
+  const isVisibleEvolinkModel = (m: KeyView['models'][number], p: KeyView) => p.provider !== 'evolink'
+    || ((isEvolinkMidjourney(m.id, p.provider) || Boolean(evolinkImageSpec(m.id))) && (!m.protocol || m.protocol === 'evolink'));
   const visibleModel = (m: KeyView['models'][number], p: KeyView) => modelModality(m, p) === wantedModality
-    && (p.provider !== 'evolink' || (isEvolinkMidjourney(m.id, p.provider) && (!m.protocol || m.protocol === 'evolink')));
+    && isVisibleEvolinkModel(m, p);
   const visibleProviders = providers.filter(
     (p) => (p.models ?? []).some((m) => visibleModel(m, p)),
   );
@@ -422,7 +426,7 @@ export function PromptInput({
     (isAudio
       ? modelModality(m, provider) === 'audio'
       : ['image', 'video'].includes(modelModality(m, provider)))
-    && (provider?.provider !== 'evolink' || isEvolinkMidjourney(m.id, provider.provider))
+    && isVisibleEvolinkModel(m, provider)
   ).map(model => ({ key: provider!, model }));
   // 模型不在当前列表时模型位空着、不能生成，不偷偷换成第一个模型：换类型后的收敛由上层做。
   const selectedModel = isAgent ? undefined : models.find((item) => item.id === model);
@@ -759,7 +763,9 @@ export function PromptInput({
     }
     if (JSON.stringify(normalized) !== JSON.stringify(sizeParams)) onSizeParamsChange?.(normalized);
   }, [isVideo, isAudio, selectedModel, provider, providers, sizeParams, onSizeParamsChange]);
-  const sizeControlDetail = caps.showResolution && imageSizeMode(sizeParams) === 'ratio'
+  const sizeControlDetail = caps.showResolution && (
+    imageSizeMode(sizeParams) === 'ratio' || (imageSizeMode(sizeParams) === 'auto' && caps.resolutionInAuto)
+  )
     ? (sizeParams.resolution ?? (caps.sizeKind === 'ratio' ? null : '2K'))
     : caps.qualities?.length
       ? (QUALITY_LABELS[quality] ?? quality)
@@ -1806,6 +1812,8 @@ export function PromptInput({
                   )}
 
                   <GptImage26Fields caps={caps} params={sizeParams} hasReferences={referenceImages.length > 0}
+                    onPatch={patch => onSizeParamsChange?.(patch)} />
+                  <ThinkingLevelField caps={caps} params={sizeParams}
                     onPatch={patch => onSizeParamsChange?.(patch)} />
                   <TransparentBackgroundField caps={caps} params={sizeParams}
                     onPatch={patch => onSizeParamsChange?.(patch)} />

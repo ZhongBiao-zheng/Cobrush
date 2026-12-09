@@ -46,7 +46,9 @@ export function prepareImageSizeSubmission(
   if (mode === 'custom' && params.size) params.size = normalizeImagePixelSize(params.size, model, baseUrl);
   if (mode !== 'ratio') {
     delete params.ratio;
-    delete params.resolution;
+    if (!(mode === 'auto' && effectiveCaps.resolutionInAuto)) {
+      delete params.resolution;
+    }
   }
   delete params.custom_size;
   return { params };
@@ -58,13 +60,13 @@ export function prepareImageSizeSubmission(
  *  `source` 可以是当前 sizeParams，也可以是「再次生成」带来的 RoundConfig（字段名相同）。 */
 export function gptImage26JobParams(
   caps: ImageControlCaps,
-  source: Pick<JobParams, 'complexity' | 'output_format' | 'frame_count' | 'frame_duration_ms' | 'background'>,
+  source: Pick<JobParams, 'complexity' | 'output_format' | 'frame_count' | 'frame_duration_ms' | 'background' | 'thinking_level'>,
   hasReferences: boolean,
-): Pick<JobParams, 'complexity' | 'output_format' | 'frame_count' | 'frame_duration_ms' | 'background'> {
+): Pick<JobParams, 'complexity' | 'output_format' | 'frame_count' | 'frame_duration_ms' | 'background' | 'thinking_level'> {
   const kept = withoutUnsupportedGptImage26Params({
     complexity: source.complexity, output_format: source.output_format,
     frame_count: source.frame_count, frame_duration_ms: source.frame_duration_ms,
-    background: source.background,
+    background: source.background, thinking_level: source.thinking_level,
   }, caps);
   if (hasReferences) {
     delete kept.output_format;
@@ -74,12 +76,15 @@ export function gptImage26JobParams(
   return kept;
 }
 
-/** 模型专属字段（GPT Image 2.6 的规划 / GIF、Seedream 5.5 的透明背景）只在支持的模型上保留；
+/** 模型专属字段（GPT Image 2.6 的规划 / GIF、透明背景、思考等级）只在支持的模型上保留；
  *  换到别的模型就丢掉，不带着旧值出图。 */
 export function withoutUnsupportedGptImage26Params(current: JobParams, caps: ImageControlCaps): JobParams {
-  const { complexity, output_format, frame_count, frame_duration_ms, background, ...rest } = current;
+  const { complexity, output_format, frame_count, frame_duration_ms, background, thinking_level, ...rest } = current;
   const params: JobParams = rest;
   if (caps.transparentBackground && background === 'transparent') params.background = 'transparent';
+  if (caps.thinkingLevels && thinking_level && caps.thinkingLevels.includes(thinking_level)) {
+    params.thinking_level = thinking_level;
+  }
   if (caps.complexities && complexity) params.complexity = complexity;
   if (caps.gifOutput && output_format === 'gif') {
     params.output_format = 'gif';
@@ -113,7 +118,10 @@ export function normalizeImageSizeParams(
   const resolution = caps.resolutions.includes(current.resolution as Resolution)
     ? current.resolution as Resolution : defaultResolution(caps.resolutions);
   const params: JobParams = { ...retained, size_mode: mode, ratio };
-  if (caps.showResolution && (provider !== 'openrouter' || caps.resolutions.includes(current.resolution as Resolution))) params.resolution = resolution;
+  const keepOptionalProviderTier = provider === 'openrouter' || provider === 'evolink';
+  if (caps.showResolution && (!keepOptionalProviderTier || caps.resolutions.includes(current.resolution as Resolution))) {
+    params.resolution = resolution;
+  }
   if (mode === 'auto') return { ...params, size: 'auto' };
   if (mode === 'custom') {
     // Preserve in-progress input. Blur/submit normalize legal pixels, never each keystroke.

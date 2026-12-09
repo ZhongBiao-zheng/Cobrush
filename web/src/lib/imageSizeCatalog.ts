@@ -6,6 +6,18 @@ export function dashscopeImageSpec(id?: string | null) {
   return (catalog.dashscope as Record<string, { count: number; refs: number }>)[id ?? ''];
 }
 
+export interface EvolinkImageSpec {
+  ratios: string[];
+  resolutions: Resolution[];
+  refs: number;
+  count: number;
+}
+
+export function evolinkImageSpec(id?: string | null): EvolinkImageSpec | undefined {
+  const table = (catalog as { evolink_image?: Record<string, EvolinkImageSpec> }).evolink_image;
+  return table?.[id ?? ''];
+}
+
 export interface ImageSizeOptions {
   ratios: string[];
   resolutions: Resolution[];
@@ -21,6 +33,10 @@ export function imageSizeOptions(model?: string | null, provider?: string | null
   if (provider === 'openrouter') {
     const options = (catalog.openrouter as Record<string, ImageSizeOptions>)[model ?? ''];
     return options ?? { ratios: catalog.legacy_ratios, resolutions: [] };
+  }
+  if (provider === 'evolink') {
+    const spec = evolinkImageSpec(model);
+    if (spec) return { ratios: spec.ratios, resolutions: spec.resolutions };
   }
   let host = '';
   try { host = new URL(baseUrl ?? '').hostname.toLowerCase(); } catch { /* Unconfigured channel. */ }

@@ -994,6 +994,7 @@ def _run_once(
                 # Callers own provider-specific params; the runner only persists their mutation.
                 update_job_params(job.job_id, params)
 
+            params.pop("actual_n", None)  # Only the current render can report its output count.
             render = dispatch
             if params.get("image_edit"):
                 from character_workflow.lib.keys import find_by_alias
@@ -1073,11 +1074,14 @@ def _run_once(
             output_dir = job_output_dir_for(job)
             output_paths: list[str] = []
             first_dims: tuple[int, int] | None = None
-            selected_outputs = (
-                selected
-                if job.provider == "web_account" or params.get("layer_decomposition") or _is_workflow_job(job) or params.get("provider_task_protocol") == "modelscope-image"
-                else selected[: max(1, int(params.get("n") or 1))]
+            keep_all = (
+                params.get("actual_n") == len(paths)
+                or job.provider == "web_account"
+                or params.get("layer_decomposition")
+                or _is_workflow_job(job)
+                or params.get("provider_task_protocol") == "modelscope-image"
             )
+            selected_outputs = selected if keep_all else selected[:max(1, int(params.get("n") or 1))]
             with asset_output_lock(output_dir):
                 for src, dims in selected_outputs:
                     # 扩展名跟着 caller 落盘的真实格式走（JPEG 存 .jpg），不统一改成 .png。
