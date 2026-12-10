@@ -27,11 +27,11 @@ import http.client
 import socket
 import ssl
 import traceback
+from functools import lru_cache
+from typing import TYPE_CHECKING
 
-import requests
-from urllib3.connection import HTTPSConnection
-from urllib3.connectionpool import HTTPSConnectionPool
-from urllib3 import exceptions as urllib3_exceptions
+if TYPE_CHECKING:
+    import requests
 
 _MARKERS = (
     "connection refused",
@@ -42,15 +42,26 @@ _MARKERS = (
     "nodename nor servname provided",
     "getaddrinfo failed",
 )
-_CONNECT_TYPES = (
-    urllib3_exceptions.NewConnectionError,  # NameResolutionError 是它的子类
-    urllib3_exceptions.ConnectTimeoutError,
-    socket.gaierror,
-    ConnectionRefusedError,
-)
-_SSL = (requests.exceptions.SSLError, urllib3_exceptions.SSLError)
-_PROXY = (requests.exceptions.ProxyError, urllib3_exceptions.ProxyError)
-_CONNECT_TO_PROXY = (urllib3_exceptions.NewConnectionError, urllib3_exceptions.ConnectTimeoutError)
+
+
+@lru_cache(maxsize=1)
+def _transport_types():
+    import requests
+    from urllib3 import exceptions as urllib3_exceptions
+
+    return (
+        requests,
+        urllib3_exceptions,
+        (
+            urllib3_exceptions.NewConnectionError,  # NameResolutionError 是它的子类
+            urllib3_exceptions.ConnectTimeoutError,
+            socket.gaierror,
+            ConnectionRefusedError,
+        ),
+        (requests.exceptions.SSLError, urllib3_exceptions.SSLError),
+        (requests.exceptions.ProxyError, urllib3_exceptions.ProxyError),
+        (urllib3_exceptions.NewConnectionError, urllib3_exceptions.ConnectTimeoutError),
+    )
 
 
 def _related(error: BaseException) -> list[BaseException]:
@@ -72,6 +83,11 @@ def _walk(error: BaseException) -> list[BaseException]:
 
 def initial_handshake_eof(error: requests.exceptions.SSLError) -> bool:
     """Only replay a POST if its original hop failed before urllib3 called conn.request."""
+    import requests
+    from urllib3 import exceptions as urllib3_exceptions
+    from urllib3.connection import HTTPSConnection
+    from urllib3.connectionpool import HTTPSConnectionPool
+
     # Each redirect creates a new PreparedRequest. Replaying the original URL
     # after a later hop failed could submit an already accepted order twice.
     first_send = next((
@@ -117,10 +133,11 @@ def transport_causes(error: BaseException):
 
 def tls_failure_details(error: BaseException) -> tuple[str, str | None] | None:
     """Describe the failing TLS operation for diagnostics only, never for retry decisions."""
+    _, _, _, ssl_types, _, _ = _transport_types()
     phase, version = "unknown", None
     is_tls = False
     for cause in transport_causes(error):
-        if isinstance(cause, _SSL):
+        if isinstance(cause, ssl_types):
             is_tls = True
         if not isinstance(cause, ssl.SSLError):
             continue
@@ -153,6 +170,7 @@ def never_sent(error: BaseException) -> bool:
 
 
 def _never_sent(error: BaseException, parent_groups: frozenset[int]) -> bool:
+    requests_mod, _, connect_types, ssl_types, proxy_types, connect_to_proxy = _transport_types()
     chain = _walk(error)
     groups = [item for item in chain if isinstance(item, BaseExceptionGroup)]
     for group in groups:
@@ -162,15 +180,15 @@ def _never_sent(error: BaseException, parent_groups: frozenset[int]) -> bool:
         ancestors = parent_groups | {id(group)}
         if not all(_never_sent(child, ancestors) for child in group.exceptions):
             return False
-    if any(isinstance(item, _SSL) for item in chain):
+    if any(isinstance(item, ssl_types) for item in chain):
         return False
-    if any(isinstance(item, _PROXY) for item in chain):
+    if any(isinstance(item, proxy_types) for item in chain):
         # 经代理：只有连代理本身都没连上才算没送达（NameResolutionError 是 NewConnectionError 的子类）。
-        return any(isinstance(item, _CONNECT_TO_PROXY) for item in chain)
-    if groups or isinstance(error, requests.exceptions.ConnectTimeout):
+        return any(isinstance(item, connect_to_proxy) for item in chain)
+    if groups or isinstance(error, requests_mod.exceptions.ConnectTimeout):
         return True
     for item in chain:
-        if isinstance(item, _CONNECT_TYPES):
+        if isinstance(item, connect_types):
             return True
         if isinstance(item, OSError) and item.errno == errno.ECONNREFUSED:
             return True

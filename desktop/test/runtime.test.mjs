@@ -6,8 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
-  compareVersions, contractLevel, DESKTOP_CONTRACT, meetsContract, readRuntimeInfo,
-  imageFileName, repairBundlePointers, replacementReason, uniqueDownloadPath, validVersion,
+  compareVersions, contractLevel, DESKTOP_CONTRACT, meetsContract, readConfiguredDataRoot,
+  readRuntimeInfo, imageFileName, repairBundlePointers, replacementReason, uniqueDownloadPath,
+  validVersion,
 } from '../src/runtime.mjs';
 
 function tmp(name) {
@@ -233,4 +234,35 @@ test('save-as names come from the image URL without any directory', () => {
   assert.equal(imageFileName('blob:http://127.0.0.1:5174/1234', 'C:\\Users\\a\\b.png'), 'b.png');
   assert.equal(imageFileName('data:image/png;base64,AAAA', ''), 'image.png');
   assert.equal(imageFileName('http://127.0.0.1:5174/a%E0%A4%A', ''), 'image.png');
+});
+
+test('readConfiguredDataRoot matches bootstrap.py effective_data_root across platforms', () => {
+  const home = tmp('home');
+  // 1. Env override wins with tilde expansion.
+  assert.equal(
+    readConfiguredDataRoot({ env: { GAME_ATELIER_DATA_ROOT: '~/custom-root' }, platform: 'darwin', homeDir: home }),
+    path.resolve(path.join(home, 'custom-root')),
+  );
+  // 2. Default fallback when no config file exists.
+  assert.equal(
+    readConfiguredDataRoot({ env: {}, platform: 'darwin', homeDir: home }),
+    path.resolve(path.join(home, 'game-atelier')),
+  );
+  // 3. macOS global config file.
+  const macCfg = path.join(home, 'Library', 'Application Support', 'game-atelier', 'data-root');
+  fs.mkdirSync(path.dirname(macCfg), { recursive: true });
+  fs.writeFileSync(macCfg, `${path.join(home, 'from-mac-cfg')}\n`, 'utf8');
+  assert.equal(
+    readConfiguredDataRoot({ env: {}, platform: 'darwin', homeDir: home }),
+    path.resolve(path.join(home, 'from-mac-cfg')),
+  );
+  // 4. Windows global config file (%LOCALAPPDATA%/game-atelier/game-atelier/data-root).
+  const localAppData = path.join(home, 'LocalAppData');
+  const winCfg = path.join(localAppData, 'game-atelier', 'game-atelier', 'data-root');
+  fs.mkdirSync(path.dirname(winCfg), { recursive: true });
+  fs.writeFileSync(winCfg, `${path.join(home, 'from-win-cfg')}\n`, 'utf8');
+  assert.equal(
+    readConfiguredDataRoot({ env: { LOCALAPPDATA: localAppData }, platform: 'win32', homeDir: home }),
+    path.resolve(path.join(home, 'from-win-cfg')),
+  );
 });

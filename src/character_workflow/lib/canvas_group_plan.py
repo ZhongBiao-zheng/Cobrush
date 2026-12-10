@@ -3,7 +3,6 @@ import hashlib
 import json
 
 from character_workflow.lib import canvas_agent_cost as cost
-from character_workflow.lib.callers.openai_image import image_family
 from character_workflow.lib.canvas_projects import read_canvas_document
 from character_workflow.lib.canvas_runs import canvas_input_sources, generation_draft_digest
 from character_workflow.lib.schemas import canvas_allowed_draft_params
@@ -65,6 +64,8 @@ def group_plan(project_id, group_id, document=None):
             continue
         limit = {"image": 4, "text": 4, "audio": 2, "video": 1}[draft.mode]
         count = max(1, min(limit, draft.params.n or 1))
+        from character_workflow.lib.callers.openai_image import image_family
+
         mj_grid = draft.mode == "image" and image_family(draft.model) == "midjourney"
         if mj_grid:
             count = 4

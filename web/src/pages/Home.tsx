@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AiIcon, CanvasIcon, FavoriteIcon, HideIcon } from '@/components/ui/icons';
 import { Collapse } from '@/components/ui/collapse';
 import { RevealImage } from '@/components/ui/reveal-image';
@@ -7,7 +7,7 @@ import { SwapIcon } from '@/components/ui/swap-icon';
 import { fetchGalleryRecent, galleryFullUrl, galleryThumbUrl, setGalleryHidden, type GalleryItem } from '@/api/gallery';
 import { HISTORY_CHANGED, HISTORY_JOB_FINISHED } from '@/api/history';
 import { invalidateGalleryRecentCache, readCachedGalleryRecent, writeCachedGalleryRecent } from '@/api/pageCache';
-import { GalleryViewer, type GalleryViewerAction } from '@/components/GalleryViewer';
+import type { GalleryViewerAction } from '@/components/GalleryViewer';
 import { displaySubjectPrompt } from '@/components/assets/SubjectMentions';
 import { errorText } from '@/lib/errorText';
 import { notify } from '@/lib/notify';
@@ -17,6 +17,8 @@ import { Studio } from './Studio';
 import { Hint } from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
 import { MOTION_DURATION, SKELETON_DELAY_MS } from '@/lib/motion';
+
+const GalleryViewer = lazy(() => import('@/components/GalleryViewer').then(m => ({ default: m.GalleryViewer })));
 
 type State =
   | { kind: 'loading' }
@@ -263,15 +265,17 @@ export const Home = memo(function Home({ active = true }: { active?: boolean } =
 
       {/* 点作品先看大图；「在画布打开 / 在创作台打开」再跳到画布节点或出图页。 */}
       {viewing && (
-        <GalleryViewer
-          items={viewerItems}
-          index={viewingIndex}
-          onIndexChange={index => setViewingPath(viewerSource[index].path)}
-          onClose={() => setViewingPath(null)}
-          sourceImage={galleryCardImage}
-          downloadName={viewing.filename}
-          actions={viewerActions}
-        />
+        <Suspense fallback={null}>
+          <GalleryViewer
+            items={viewerItems}
+            index={viewingIndex}
+            onIndexChange={index => setViewingPath(viewerSource[index].path)}
+            onClose={() => setViewingPath(null)}
+            sourceImage={galleryCardImage}
+            downloadName={viewing.filename}
+            actions={viewerActions}
+          />
+        </Suspense>
       )}
     </div>
   );

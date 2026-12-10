@@ -3,11 +3,9 @@ import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, MOTION_SPRING, motionAvailable, prefersReducedMotion, useAnimateOnChange } from '@/lib/motion';
 import { Link, Redirect, Route, Switch, useLocation } from 'wouter';
 import { AiIcon, CanvasIcon, DarkModeIcon, HomeIcon, LibraryIcon, LightModeIcon, SettingsIcon, SidebarLeftIcon, ToolsIcon } from '@/components/ui/icons';
-import { ToolsWorkspaceHost } from '@/tools/ToolsWorkspaceHost';
 import { ToolChromeProvider, useToolChrome } from '@/tools/ToolChromeContext';
 import { focusedToolForLocation } from '@/tools/registry';
 import { rememberLastCanvasProject } from '@/tools/handoff';
-import { AssetPanel } from '@/components/assets/AssetPanel';
 import { AssetPanelProvider, useGlobalAssetPanel } from '@/components/assets/AssetPanelContext';
 import { AppSidebar, SHELL_MODE_SPRING, SIDEBAR_COLLAPSED_WIDTH } from '@/components/AppSidebar';
 import { SidePanelMotion } from '@/components/ui/side-panel-motion';
@@ -15,7 +13,7 @@ import { notify } from '@/lib/notify';
 import { useNavMode } from '@/lib/navMode';
 import { cn } from '@/lib/utils';
 
-import { useChangelogUnread } from '@/components/Changelog';
+import { useChangelogUnread } from '@/components/useChangelogUnread';
 import { AtelierMark } from '@/components/AtelierMark';
 import { TeamShareReminder, type TeamShareReminderHandle } from '@/components/team/TeamShareReminder';
 import { DesktopDownloadNotice } from '@/components/DesktopDownloadNotice';
@@ -27,10 +25,8 @@ import { publishGatewayTask, publishGatewayConnected } from '@/api/gatewayEvents
 import { Home } from '@/pages/Home';
 import { Studio } from '@/pages/Studio';
 import { DEFAULT_STUDIO_SESSION_ID } from '@/pages/studioDraft';
-import { CanvasProjectIndex } from '@/pages/CanvasProjectIndex';
 import { remoteCanvasTransport } from '@/pages/canvas/canvasTransport';
-import { CanvasEditor } from '@/pages/CanvasEditor';
-import { ConsoleLayout, rememberCreativeLocation } from '@/pages/settings/ConsoleLayout';
+import { rememberCreativeLocation } from '@/pages/settings/creativeLocation';
 import { setTheme, useTheme, type Theme } from '@/lib/theme';
 import { SwapIcon } from '@/components/ui/swap-icon';
 import { AnnouncementHost } from '@/components/AnnouncementDialog';
@@ -39,6 +35,18 @@ import { UpdateButton, UpdateProvider } from '@/components/UpdateControl';
 import { Button } from '@/components/ui/button';
 import { Hint } from '@/components/ui/tooltip';
 import { DESKTOP_NAVIGATE_EVENT, desktopNavigatePath } from '@/lib/desktopShell';
+
+const loadCanvasProjectIndex = () => import('@/pages/CanvasProjectIndex').then(m => ({ default: m.CanvasProjectIndex }));
+const loadCanvasEditor = () => import('@/pages/CanvasEditor').then(m => ({ default: m.CanvasEditor }));
+const loadConsoleLayout = () => import('@/pages/settings/ConsoleLayout').then(m => ({ default: m.ConsoleLayout }));
+const loadToolsWorkspaceHost = () => import('@/tools/ToolsWorkspaceHost').then(m => ({ default: m.ToolsWorkspaceHost }));
+const loadAssetPanel = () => import('@/components/assets/AssetPanel').then(m => ({ default: m.AssetPanel }));
+
+const CanvasProjectIndex = lazy(loadCanvasProjectIndex);
+const CanvasEditor = lazy(loadCanvasEditor);
+const ConsoleLayout = lazy(loadConsoleLayout);
+const ToolsWorkspaceHost = lazy(loadToolsWorkspaceHost);
+const AssetPanel = lazy(loadAssetPanel);
 
 // 组件样例页只在 dev 存在，生产构建整段摇掉
 const Kit = import.meta.env.DEV ? lazy(() => import('@/pages/Kit').then(m => ({ default: m.Kit }))) : null;
@@ -192,19 +200,32 @@ function AppShellContent() {
     home: onHome,
     studio: onStudio,
     canvas: onCanvasIndex,
+    tools: onTools,
   }));
   useEffect(() => {
     setVisitedTabs(prev => {
       const home = prev.home || onHome;
       const studio = prev.studio || onStudio;
       const canvas = prev.canvas || onCanvasIndex;
-      if (home === prev.home && studio === prev.studio && canvas === prev.canvas) return prev;
-      return { home, studio, canvas };
+      const tools = prev.tools || onTools;
+      if (home === prev.home && studio === prev.studio && canvas === prev.canvas && tools === prev.tools) return prev;
+      return { home, studio, canvas, tools };
     });
-  }, [onHome, onStudio, onCanvasIndex]);
-  // 首屏挂载后空闲预热其余顶层标签数据，使首次点击「创作台 / 画布」也几乎瞬时呈现。
+  }, [onHome, onStudio, onCanvasIndex, onTools]);
+  // 首屏挂载后空闲预热其余顶层标签数据与懒加载分包，使首次点击「创作台 / 画布」几乎瞬时呈现。
   useEffect(() => {
     schedulePrimaryTabPrefetch(loc, DEFAULT_STUDIO_SESSION_ID);
+    if (import.meta.env.MODE === 'test') return;
+    const warmChunks = () => {
+      void loadCanvasProjectIndex();
+      void import('@/components/studio/RoundList');
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      const id = window.requestIdleCallback(warmChunks, { timeout: 2500 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const timer = window.setTimeout(warmChunks, 1500);
+    return () => window.clearTimeout(timer);
     // 仅首屏安排一次空闲预热。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -505,25 +526,29 @@ function AppShellContent() {
             <Route path="/">{() => null}</Route>
             <Route path="/studio">{() => null}</Route>
             <Route path="/canvas/shared/:peerKey/:projectId">{params => (
-              <CanvasEditor key={params.peerKey + '/' + params.projectId} projectId={params.projectId}
-                transport={remoteCanvasTransport(params.peerKey)}
-                onBack={() => setLocation('/canvas?view=shared')}
-                onSwitchProject={projectId => setLocation(`/canvas/${encodeURIComponent(projectId)}`)} />
+              <Suspense fallback={null}>
+                <CanvasEditor key={params.peerKey + '/' + params.projectId} projectId={params.projectId}
+                  transport={remoteCanvasTransport(params.peerKey)}
+                  onBack={() => setLocation('/canvas?view=shared')}
+                  onSwitchProject={projectId => setLocation(`/canvas/${encodeURIComponent(projectId)}`)} />
+              </Suspense>
             )}</Route>
             <Route path="/canvas/:projectId">{params => (
-              <CanvasEditor
-                key={params.projectId}
-                projectId={decodeURIComponent(params.projectId)}
-                onBack={() => setLocation('/canvas')}
-                onSwitchProject={projectId => setLocation(`/canvas/${encodeURIComponent(projectId)}`)}
-              />
+              <Suspense fallback={null}>
+                <CanvasEditor
+                  key={params.projectId}
+                  projectId={decodeURIComponent(params.projectId)}
+                  onBack={() => setLocation('/canvas')}
+                  onSwitchProject={projectId => setLocation(`/canvas/${encodeURIComponent(projectId)}`)}
+                />
+              </Suspense>
             )}</Route>
             <Route path="/canvas">{() => null}</Route>
             <Route path="/tools">{() => null}</Route>
             <Route path="/tools/:toolId">{() => null}</Route>
             <Route path="/settings">{() => <Redirect to="/settings/providers" replace />}</Route>
-            <Route path="/settings/:page">{() => <ConsoleLayout />}</Route>
-            <Route path="/settings/providers/:alias">{() => <ConsoleLayout />}</Route>
+            <Route path="/settings/:page">{() => <Suspense fallback={null}><ConsoleLayout /></Suspense>}</Route>
+            <Route path="/settings/providers/:alias">{() => <Suspense fallback={null}><ConsoleLayout /></Suspense>}</Route>
             {Kit && <Route path="/kit">{() => <Suspense fallback={null}><Kit /></Suspense>}</Route>}
             <Route>
               <Redirect to="/" replace />
@@ -559,33 +584,41 @@ function AppShellContent() {
                 ? 'relative h-full w-full overflow-hidden'
                 : 'pointer-events-none invisible absolute inset-0 -z-10 overflow-hidden'}
             >
-              <CanvasProjectIndex
-                active={onCanvasIndex}
-                onOpenProject={handleOpenCanvasProject}
-              />
+              <Suspense fallback={null}>
+                <CanvasProjectIndex
+                  active={onCanvasIndex}
+                  onOpenProject={handleOpenCanvasProject}
+                />
+              </Suspense>
             </div>
           )}
-          <ToolsWorkspaceHost location={loc} />
+          {visitedTabs.tools && (
+            <Suspense fallback={null}>
+              <ToolsWorkspaceHost location={loc} />
+            </Suspense>
+          )}
         </ContentTag>
       </div>
       {/* 全局资产库侧边栏：首页、画布列表、设置页由 AppShell 托管；创作台与沉浸式画布使用带上下文回填的实例。 */}
       <AnimatePresence>
         {!immersiveCanvas && !onStudio && assetPanel?.open && (
           <SidePanelMotion key="global-assets">
-            <AssetPanel
-              key={assetPanel.mountKey}
-              openLibrary={assetPanel.bridge?.openLibrary}
-              saveRequest={assetPanel.bridge?.saveRequest}
-              onSaveRequestHandled={assetPanel.bridge?.onSaveRequestHandled}
-              onSubject={assetPanel.bridge?.onSubject}
-              onClose={() => {
-                assetPanel.closePanel();
-                assetPanel.bridge?.onCloseExtra?.();
-              }}
-              onHistoryReference={assetPanel.bridge?.onHistoryReference ?? (async () => {
-                notify.info('请进入首页、创作台、画布或工具使用素材');
-              })}
-            />
+            <Suspense fallback={null}>
+              <AssetPanel
+                key={assetPanel.mountKey}
+                openLibrary={assetPanel.bridge?.openLibrary}
+                saveRequest={assetPanel.bridge?.saveRequest}
+                onSaveRequestHandled={assetPanel.bridge?.onSaveRequestHandled}
+                onSubject={assetPanel.bridge?.onSubject}
+                onClose={() => {
+                  assetPanel.closePanel();
+                  assetPanel.bridge?.onCloseExtra?.();
+                }}
+                onHistoryReference={assetPanel.bridge?.onHistoryReference ?? (async () => {
+                  notify.info('请进入首页、创作台、画布或工具使用素材');
+                })}
+              />
+            </Suspense>
           </SidePanelMotion>
         )}
       </AnimatePresence>

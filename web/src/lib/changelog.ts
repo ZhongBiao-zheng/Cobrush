@@ -7,7 +7,9 @@
  * 的 version 保持一致，changelog.test.ts 检查最新日志覆盖当前版本。
  * 文案写给画师看：说这版能做什么，不是 commit message。
  */
-import pluginManifest from '../../../.claude-plugin/plugin.json';
+import { CURRENT_VERSION, PROJECT_GITHUB_URL, hasUnreadChangelog } from './changelogVersion';
+
+export { CURRENT_VERSION, PROJECT_GITHUB_URL, hasUnreadChangelog };
 
 export type ChangeKind = 'feat' | 'fix';
 
@@ -2732,9 +2734,6 @@ export const CHANGELOG: ChangelogEntry[] = [
   },
 ];
 
-export const CURRENT_VERSION = pluginManifest.version;
-export const PROJECT_GITHUB_URL = pluginManifest.homepage;
-
 /** 展示顺序固定「先新增、后修复」，不按录入顺序 —— 画师先关心多了什么能力。 */
 const KIND_ORDER: ChangeKind[] = ['feat', 'fix'];
 
@@ -2747,13 +2746,4 @@ export function groupChanges(changes: ChangelogChange[]): [ChangeKind, Changelog
   return KIND_ORDER.map(
     (kind) => [kind, changes.filter((c) => c.kind === kind)] as [ChangeKind, ChangelogChange[]],
   ).filter(([, list]) => list.length > 0);
-}
-
-/** 是否有没读过的更新。
- *
- * 首次使用（没有任何记录）**不算未读** —— 新用户不该一进来就被历史更新日志拦住，
- * 调用方会静默把当前版本写成已读。只有「读过旧版本、之后升级了」才提示。
- */
-export function hasUnreadChangelog(seen: string | null): boolean {
-  return seen !== null && seen !== CURRENT_VERSION;
 }

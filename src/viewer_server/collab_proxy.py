@@ -8,7 +8,6 @@ from collections import OrderedDict
 from contextlib import contextmanager
 from urllib.parse import quote
 
-import httpx
 from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
@@ -17,6 +16,23 @@ from character_workflow.lib import data_root
 from character_workflow.lib.collab_discovery import discovery, lan_endpoint
 
 _tokens: OrderedDict[tuple[str, str, str, str], tuple[str, int]] = OrderedDict()
+
+
+def _httpx():
+    override = globals().get("httpx")
+    if override is not None:
+        return override
+    import httpx
+
+    return httpx
+
+
+def __getattr__(name: str):
+    if name == "httpx":
+        import httpx
+
+        return httpx
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 _lock = threading.Lock()
 MAX_DOCUMENT = 64 * 1024 * 1024
 _MEDIA_EXTENSIONS = {
@@ -84,10 +100,11 @@ def _upstream(request, peer_key, project_id, suffix, method="GET", *, anonymous=
         if not re.fullmatch(r"bytes=(?:[0-9]+-[0-9]*|-[0-9]+)", range_value):
             raise HTTPException(416, "媒体读取范围无效")
         headers["Range"] = range_value
+    httpx_mod = _httpx()
     try:
         # Matting can take up to three minutes on the host CPU.
-        timeout = httpx.Timeout(210 if suffix == "media-operations" else 30, connect=5)
-        with httpx.Client(trust_env=False, follow_redirects=False, timeout=timeout) as client:
+        timeout = httpx_mod.Timeout(210 if suffix == "media-operations" else 30, connect=5)
+        with httpx_mod.Client(trust_env=False, follow_redirects=False, timeout=timeout) as client:
             with client.stream(method, url, headers=headers, **kwargs) as response:
                 if response.status_code not in {200, 201, 202, 204, 206}:
                     status = response.status_code
@@ -109,7 +126,7 @@ def _upstream(request, peer_key, project_id, suffix, method="GET", *, anonymous=
                 if response.headers.get("content-encoding", "identity") != "identity":
                     raise HTTPException(502, "共享主机返回了无效编码")
                 yield response
-    except httpx.HTTPError:
+    except httpx_mod.HTTPError:
         raise HTTPException(503, "无法连接共享主机") from None
 
 

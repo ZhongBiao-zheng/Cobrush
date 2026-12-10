@@ -185,10 +185,13 @@ def _wait_for_exit(pid: int, *, timeout: float = STOP_TIMEOUT_SECONDS) -> bool:
 
 def _wait_for_server(port: int, instance_id: str, *, timeout: float = 8.0) -> bool:
     deadline = time.monotonic() + timeout
+    backoff = (0.04, 0.06, 0.1, 0.15, 0.2)
+    step = 0
     while time.monotonic() < deadline:
         if _server_responds(port, instance_id):
             return True
-        time.sleep(0.2)
+        time.sleep(backoff[min(step, len(backoff) - 1)])
+        step += 1
     return False
 
 

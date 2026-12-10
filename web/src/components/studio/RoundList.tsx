@@ -208,7 +208,8 @@ const ROUND_MEDIA_CLASS = 'flex flex-wrap gap-1';
 const EMBEDDED_GRID_CLASS = 'grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4';
 type EmbeddedMediaLayout = 'row' | 'grid';
 /** 结果图拖到输入框当参考图：拖拽数据里放结果的服务器路径，落点按「用作参考」同一逻辑导入。 */
-export const STUDIO_OUTPUT_DRAG_TYPE = 'application/x-cobrush-studio-output';
+import { STUDIO_OUTPUT_DRAG_TYPE } from './studioDragTypes';
+export { STUDIO_OUTPUT_DRAG_TYPE };
 
 function buildLightboxMeta(item: {
   config: RoundConfig;

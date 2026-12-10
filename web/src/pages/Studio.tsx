@@ -2,7 +2,7 @@ import { useJimengApproval } from '@/components/useJimengApproval';
 import { displaySubjectPrompt } from '@/components/assets/SubjectMentions';
 import { connectionFetch } from '@/api/connection';
 import { useHeicAsJpeg } from '@/lib/heicImages';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, motionAvailable } from '@/lib/motion';
 import { useLocation, useSearch } from 'wouter';
@@ -22,7 +22,6 @@ import { ApiError, apiError } from '@/api/http';
 import { authenticateCollab, listCollabPeers } from '@/api/collab';
 import { shareStudioResult } from '@/api/collabTransfer';
 import { COLLAB_PROTOCOL_VERSION, type CollabCard } from '@/schema/collab';
-import { SharedCanvasPasscodeDialog } from '@/components/canvas/SharedCanvasPasscodeDialog';
 import { useRetainedSession } from '@/components/ui/retained';
 import { takeSharedStudioInput } from './sharedStudioInput';
 import { generationKeys, listKeys, modelModality, type KeyView } from '@/api/keys';
@@ -31,10 +30,8 @@ import { listModelRoutes, type ModelRoute } from '@/api/models';
 import { useSSE, type JobChangedPayload } from '@/hooks/useSSE';
 import { listStudioAgentJobs } from '@/api/canvas';
 import { StudioSessionControls } from '@/components/studio/StudioSessionControls';
-import { StudioAgentTurnCard } from '@/components/studio/StudioAgentTimeline';
 import { StudioComposer, useStudioComposer } from '@/components/studio/StudioComposer';
 import type { InputFlashRequest } from '@/components/studio/PromptInput';
-import { AssetPanel } from '@/components/assets/AssetPanel';
 import { useGlobalAssetPanel } from '@/components/assets/AssetPanelContext';
 import { SidePanelMotion } from '@/components/ui/side-panel-motion';
 import { useDelayedFlag } from '@/pages/settings/usage/useDelayedFlag';
@@ -43,10 +40,11 @@ import {
 } from '@/components/assets/creationAssetPanelModel';
 import { MAX_REF_IMAGES, type FrameSlots } from '@/components/studio/VideoReferenceAssets';
 import { EMPTY_MJ_REFS, routeReusedImageFiles, type MjRefSlots } from '@/components/studio/MjReferenceSlots';
-import { RoundList, STUDIO_OUTPUT_DRAG_TYPE, type CanvasTarget, type RoundConfig, type RoundFailure, type RoundState, type SaveResultAssetRequest } from '@/components/studio/RoundList';
+import { STUDIO_OUTPUT_DRAG_TYPE } from '@/components/studio/studioDragTypes';
+import type { CanvasTarget, RoundConfig, RoundFailure, RoundState, SaveResultAssetRequest } from '@/components/studio/RoundList';
 import type { StudioAgentSession, StudioAgentTurn } from '@/schema/canvas';
 import { StudioQueryBar } from '@/components/studio/StudioQueryBar';
-import { TeamShareDialog, type TeamShareDialogRequest } from '@/components/studio/TeamShareDialog';
+import type { TeamShareDialogRequest } from '@/components/studio/TeamShareDialog';
 import { gptImage26JobParams, imageSizeMode, normalizeImageSizeParams, prepareImageSizeSubmission } from '@/lib/imageSizeMode';
 import { imageControlCaps, MJ_IMAGES_PER_TASK, type Quality } from '@/lib/imageControlCaps';
 import { imageFamily, isEvolinkMidjourney } from '@/lib/modelFamily';
@@ -78,6 +76,12 @@ import { TEAM_ASSET_ACTION_EVENT, teamAssetActionFromSearch, type TeamAssetActio
 import type { CreationAsset, RecipeInput } from '@/schema/creationAssets';
 import type { CanvasProject } from '@/schema/canvas';
 import { KEYS_CHANGED_EVENT } from '@/lib/announcements';
+
+const RoundList = lazy(() => import('@/components/studio/RoundList').then(m => ({ default: m.RoundList })));
+const StudioAgentTurnCard = lazy(() => import('@/components/studio/StudioAgentTimeline').then(m => ({ default: m.StudioAgentTurnCard })));
+const AssetPanel = lazy(() => import('@/components/assets/AssetPanel').then(m => ({ default: m.AssetPanel })));
+const TeamShareDialog = lazy(() => import('@/components/studio/TeamShareDialog').then(m => ({ default: m.TeamShareDialog })));
+const SharedCanvasPasscodeDialog = lazy(() => import('@/components/canvas/SharedCanvasPasscodeDialog').then(m => ({ default: m.SharedCanvasPasscodeDialog })));
 
 import { reuseRoundParameter, type RoundParameter } from './studioParameterReuse';
 import { agentUsageLabel } from '@/components/agent/canvasAgentUsage';
@@ -294,6 +298,10 @@ function StudioFull({ active = true }: { active?: boolean }) {
   const [assetNotice, setAssetNotice] = useState<string | null>(null);
   const [location, setLocation] = useLocation();
   const [shareRequest, setShareRequest] = useState<TeamShareDialogRequest | null>(null);
+  const [shareDialogMounted, setShareDialogMounted] = useState(false);
+  useEffect(() => {
+    if (shareRequest) setShareDialogMounted(true);
+  }, [shareRequest]);
   // 覆盖了非空输入（重新编辑 / 使用提示词 / 复用参考 / 复刻）：输入壳上方给 8 秒「撤销」。
   const [replacedInput, setReplacedInput] = useState<{ id: number; snapshot: EditorSnapshot } | null>(null);
   const [replacedPaused, setReplacedPaused] = useState(false);
@@ -1705,10 +1713,11 @@ function StudioFull({ active = true }: { active?: boolean }) {
   }, [visibleRounds]);
 
   const renderRounds = (items: TimelineRound[], embedded = false): React.ReactNode => (
+        <Suspense fallback={null}>
         <RoundList
           key={scopedId}
           rounds={items} embedded={embedded}
-          renderAgent={entry => session && <StudioAgentTurnCard turn={entry.turn} session={session}
+          renderAgent={entry => session && <Suspense fallback={null}><StudioAgentTurnCard turn={entry.turn} session={session}
             agent={composer.agent} messages={entry.messages} jobs={entry.jobs}
             renderJobs={jobs => renderRounds(studioJobsToRounds(jobs, keys, 'asc'), true)}
             last={!pending && !hasHistoryFilters(historyFilters) && timeline.at(-1) === entry}
@@ -1728,7 +1737,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
               setPromptText(text);
               setClickPinned(true);
               composer.editor.current?.focus();
-            }} />}
+            }} /></Suspense>}
           focusJobId={targetJobId ?? undefined}
           focusHighlight={focusHighlight}
           favorites={favorites}
@@ -1768,6 +1777,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
           }}
           onSaveResultAsset={saveResultAsset}
         />
+        </Suspense>
   );
 
   return (
@@ -1776,7 +1786,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
       aria-label="生图沙箱"
     >
       {creditDialog}
-      {shownSharedAuth && <SharedCanvasPasscodeDialog key={shownSharedAuth.session} open={Boolean(sharedAuth)}
+      {shownSharedAuth && <Suspense fallback={null}><SharedCanvasPasscodeDialog key={shownSharedAuth.session} open={Boolean(sharedAuth)}
         peerKey={shownSharedAuth.value.target.peer_key}
         projectId={shownSharedAuth.value.target.project_id} name={shownSharedAuth.value.target.name} needsName={shownSharedAuth.value.needsName}
         needsCode={shownSharedAuth.value.target.requires_passcode} onClose={() => setSharedAuth(null)} onEntered={() => {
@@ -1785,7 +1795,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
           setSharedAuth(null);
           void shareStudioResult(jobId, index, target.peer_key, target.project_id)
             .then(() => setAssetNotice(`已加入画布「${clipName(target.name)}」`)).catch(e => notify.error(errorText(e)));
-        }} />}
+        }} /></Suspense>}
       {/* 查询条：固定顶部覆盖层，不随历史滚动。wrapper 不收事件，条本体 pointer-events-auto。 */}
       <div className="pointer-events-none absolute inset-x-0 top-0 z-30 px-3 pt-4 sm:px-6">
         <div className="mx-auto flex w-full max-w-[1024px] items-center justify-between gap-2">
@@ -2014,6 +2024,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
       <AnimatePresence>
       {active && assetPanelOpen && (
         <SidePanelMotion key="assets">
+        <Suspense fallback={null}>
         <AssetPanel
           key={assetPanelMount}
           openLibrary={openLibrary}
@@ -2062,14 +2073,19 @@ function StudioFull({ active = true }: { active?: boolean }) {
             if (added < items.length) setAssetNotice(`只加入了 ${added} ${items.every(item => item.kind === 'image') ? '张' : '项'}`);
           }}
         />
+        </Suspense>
         </SidePanelMotion>
       )}
       </AnimatePresence>
-      <TeamShareDialog
-        request={shareRequest}
-        onClose={() => setShareRequest(null)}
-        onShared={(_entry, libraryName) => setAssetNotice(`已分享到 ${libraryName}`)}
-      />
+      {shareDialogMounted && (
+        <Suspense fallback={null}>
+          <TeamShareDialog
+            request={shareRequest}
+            onClose={() => setShareRequest(null)}
+            onShared={(_entry, libraryName) => setAssetNotice(`已分享到 ${libraryName}`)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 

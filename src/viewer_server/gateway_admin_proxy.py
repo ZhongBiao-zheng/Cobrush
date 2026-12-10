@@ -2,12 +2,10 @@
 import asyncio
 from urllib.parse import quote
 
-import requests
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from character_workflow.lib import gateway_audit, keys
-from character_workflow.lib.callers import atelier_gateway
 
 router = APIRouter()
 
@@ -29,6 +27,9 @@ ENDPOINTS = [
 
 def endpoint(method, template):
     async def proxy(request: Request):
+        import requests
+        from character_workflow.lib.callers import atelier_gateway
+
         alias = request.path_params["alias"]
         key = await asyncio.to_thread(keys.find_by_alias, alias)
         if not key or key.provider != "atelier" or not key.enabled or not key.base_url:

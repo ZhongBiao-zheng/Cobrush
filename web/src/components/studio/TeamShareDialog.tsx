@@ -77,9 +77,9 @@ export function TeamShareDialog({ request, onClose, onShared, projectId }: TeamS
   const [libraryId, setLibraryId] = useState('');
   const [needsName, setNeedsName] = useState(false);
   const [displayName, setDisplayName] = useState('');
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState(() => request?.defaultTitle ?? '');
   const [tags, setTags] = useState('');
-  const [category, setCategory] = useState('');
+  const [category, setCategory] = useState(() => request?.defaultCategory ?? '');
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);

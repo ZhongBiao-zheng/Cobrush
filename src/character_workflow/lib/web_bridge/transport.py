@@ -1,9 +1,6 @@
 from typing import Protocol
 from urllib.parse import urlsplit
 
-from websockets.exceptions import WebSocketException
-from websockets.sync.client import connect
-
 from .errors import DISCONNECTED, WebBridgeError
 
 
@@ -15,6 +12,10 @@ class CDPTransport(Protocol):
 
 class WebSocketTransport:
     def __init__(self, ws_url: str, *, open_timeout: float = 5):
+        from websockets.exceptions import WebSocketException
+        from websockets.sync.client import connect
+
+        self._ws_exc = WebSocketException
         url = urlsplit(ws_url)
         if (url.scheme != "ws" or url.hostname not in {"127.0.0.1", "localhost"}
                 or url.username is not None or url.password is not None):
@@ -28,7 +29,7 @@ class WebSocketTransport:
     def send(self, payload: str) -> None:
         try:
             self._socket.send(payload)
-        except (OSError, WebSocketException):
+        except (OSError, self._ws_exc):
             raise WebBridgeError(DISCONNECTED) from None
 
     def recv(self, timeout: float) -> str | None:
@@ -36,7 +37,7 @@ class WebSocketTransport:
             return self._socket.recv(timeout=timeout, decode=True)
         except TimeoutError:
             return None
-        except (OSError, WebSocketException):
+        except (OSError, self._ws_exc):
             raise WebBridgeError(DISCONNECTED) from None
 
     def close(self) -> None:

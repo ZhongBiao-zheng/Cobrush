@@ -23,6 +23,9 @@ import { Hint } from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
 import { SelectionHighlight } from '@/components/ui/selection-highlight';
+import { getLastCreativeLocation, rememberCreativeLocation } from './creativeLocation';
+
+export { rememberCreativeLocation };
 
 export const CONSOLE_NAV: {
   group: string;
@@ -51,11 +54,6 @@ export const CONSOLE_NAV: {
 /** 地址栏里手改出的坏转义（%E0 一类）不让整页崩掉：原样当 alias，找不到就回列表。 */
 function decodeAlias(raw: string) {
   try { return decodeURIComponent(raw); } catch { return raw; }
-}
-
-let lastCreativeLocation = '/';
-export function rememberCreativeLocation(path: string) {
-  if (!path.split('?')[0].startsWith('/settings')) lastCreativeLocation = path;
 }
 
 function LocalGatewayStatus() {
@@ -183,7 +181,7 @@ export function ConsoleLayout() {
   const isCenteredPage = !detailAlias && CENTERED_CONSOLE_PATHS.has(current.path);
   return <div className="flex min-h-full min-w-0 flex-col bg-sidebar md:flex-row">
     <aside className="flex min-w-0 shrink-0 flex-col gap-6 border-b border-border p-4 md:sticky md:top-0 md:h-[calc(100dvh-var(--app-top-height,80px))] md:w-[220px] md:border-b-0">
-      <Link href={lastCreativeLocation} className="flex items-center gap-2 rounded-md px-3 py-1 text-sm text-muted-foreground hover:text-foreground">
+      <Link href={getLastCreativeLocation()} className="flex items-center gap-2 rounded-md px-3 py-1 text-sm text-muted-foreground hover:text-foreground">
         <BackIcon aria-hidden />返回创作
       </Link>
       {/* 选中底色是一个跟着当前项滑动的独立层（SelectionHighlight 认 aria-current="page"），各项只换文字与图标颜色。 */}

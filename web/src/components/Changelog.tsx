@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { GitHubIcon } from '@/components/GitHubIcon';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
@@ -8,14 +8,15 @@ import {
   CURRENT_VERSION,
   PROJECT_GITHUB_URL,
   groupChanges,
-  hasUnreadChangelog,
   type ChangelogEntry,
 } from '@/lib/changelog';
 import { OPEN_ANNOUNCEMENT_EVENT, pinnedAnnouncements, useAnnouncements } from '@/lib/announcements';
 import { ChangelogAnnouncements } from '@/components/ChangelogAnnouncements';
-import { loadUiPrefs, saveUiPref, UI_PREF_KEYS } from '@/lib/uiPrefs';
 import { Button } from '@/components/ui/button';
 import { useScrollFade } from '@/components/ui/scroll-fade';
+import { saveSeenVersion, useChangelogUnread } from '@/components/useChangelogUnread';
+
+export { useChangelogUnread };
 
 
 function VersionBlock({
@@ -79,35 +80,6 @@ function VersionBlock({
       </div>
     </section>
   );
-}
-
-/** 已读版本存在数据目录（lib/uiPrefs），端口顺延换了 origin 也不丢。 */
-const SEEN_EVENT = 'cobrush:changelog-seen';
-function saveSeenVersion(version: string) {
-  void saveUiPref(UI_PREF_KEYS.changelogSeen, version);
-  window.dispatchEvent(new Event(SEEN_EVENT));
-}
-
-/** 是否有未读更新：顶栏齿轮和「关于」里的更新日志共用。
- *
- * 首次使用静默标已读（新用户不该被历史更新拦住），只有「读过旧版本后升级」才算未读；打开日志即标已读。
- */
-export function useChangelogUnread() {
-  const [unread, setUnread] = useState(false);
-  useEffect(() => {
-    let active = true;
-    void loadUiPrefs().then(prefs => {
-      if (!active || !prefs) return;
-      const stored = prefs[UI_PREF_KEYS.changelogSeen];
-      const seen = typeof stored === 'string' ? stored : null;
-      setUnread(hasUnreadChangelog(seen));
-      if (seen === null) void saveUiPref(UI_PREF_KEYS.changelogSeen, CURRENT_VERSION);
-    });
-    const onSeen = () => setUnread(false);
-    window.addEventListener(SEEN_EVENT, onSeen);
-    return () => { active = false; window.removeEventListener(SEEN_EVENT, onSeen); };
-  }, []);
-  return unread;
 }
 
 /** 设置 → 通用 → 关于 里的「更新日志」一行，点「打开」弹出全部版本。 */

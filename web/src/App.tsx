@@ -1,8 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { fetchOnboardingStatus, type OnboardingState } from './api/onboarding';
-import { DataRootPage } from './pages/onboarding/DataRoot';
-import { FirstRunGuide } from './pages/onboarding/FirstRunGuide';
-import { DiagnosticsExport } from './pages/settings/DiagnosticsExport';
 import { AppShell } from '@/components/AppShell';
 import { LocalConnectionGate } from '@/components/LocalConnectionGate';
 import { StartupScreen } from '@/components/StartupScreen';
@@ -12,6 +9,10 @@ import { errorText } from '@/lib/errorText';
 import { shellLogOpener } from '@/lib/desktopShell';
 import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, useAnimateOnChange } from '@/lib/motion';
 import { probeUpdateInstance, readPendingUpdate, savePendingUpdate, updateNavigation, updateRecoveryExpired } from '@/api/update';
+
+const DataRootPage = lazy(() => import('./pages/onboarding/DataRoot').then(m => ({ default: m.DataRootPage })));
+const FirstRunGuide = lazy(() => import('./pages/onboarding/FirstRunGuide').then(m => ({ default: m.FirstRunGuide })));
+const DiagnosticsExport = lazy(() => import('./pages/settings/DiagnosticsExport').then(m => ({ default: m.DiagnosticsExport })));
 
 /** 首屏状态读取失败先静默重试几次（服务刚起、磁盘慢时常见），仍失败才露错误。 */
 const STATUS_RETRY_DELAYS_MS = [1000, 3000];
@@ -100,7 +101,7 @@ function StartupError({ message, canExport, onRetry }: { message: string; canExp
     <p role="alert" className="break-words text-sm text-pretty text-muted-foreground">{message}</p>
     <div className="flex flex-wrap items-center justify-center gap-2">
       {openLog && <Button variant="outline" onClick={openLog}>查看日志</Button>}
-      {canExport && <DiagnosticsExport />}
+      {canExport && <Suspense fallback={null}><DiagnosticsExport /></Suspense>}
       <Button onClick={onRetry}>重试</Button>
     </div>
   </StartupScreen>;
@@ -115,11 +116,11 @@ function viewKind(state: OnboardingState): 'data-root' | 'guide' | 'shell' {
 function connectedView(state: OnboardingState, reload: () => void) {
   switch (state.status) {
     case 'needs_data_root':
-      return <DataRootPage initialPath={state.data_root ?? ''} onComplete={reload} />;
+      return <Suspense fallback={<StartupScreen label="加载中…" />}><DataRootPage initialPath={state.data_root ?? ''} onComplete={reload} /></Suspense>;
     case 'needs_first_key':
       // 供应商配置刚因损坏被备份：即使之前点过「稍后」也回到引导，说明一次。
       if (!state.onboarding_skipped || state.keys_recovered) {
-        return <FirstRunGuide onComplete={reload} recovered={Boolean(state.keys_recovered)} />;
+        return <Suspense fallback={<StartupScreen label="加载中…" />}><FirstRunGuide onComplete={reload} recovered={Boolean(state.keys_recovered)} /></Suspense>;
       }
       return <AppShell runtimeMode={state.runtime_mode ?? 'source'} latestRelease={state.update?.update_available ? state.update.latest : null} />;
     case 'ready':

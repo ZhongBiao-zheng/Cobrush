@@ -7,6 +7,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  applyChromiumPerfAfterReady, applyChromiumPerfBeforeReady,
+} from './chromium-perf.mjs';
+import {
   checkImported, downloadRuntime, plannedSources, readRelease,
 } from './download.mjs';
 import { bundlesToNotice, markNoticed } from './earlier-app.mjs';
@@ -68,6 +71,7 @@ const parent = rt.runtimeParent(localData);
 // product keeps it, and on Windows it stays out of the roaming profile.
 const profile = path.join(localData, rt.APP_DIR, 'desktop');
 app.setPath('userData', profile);
+applyChromiumPerfBeforeReady(app);
 
 const state = {
   win: null,
@@ -309,7 +313,7 @@ function workMessage(work, action) {
  */
 async function releaseRuntime(root) {
   const old = new rt.Runtime(root);
-  const dataRoot = await old.dataRoot().catch(() => null);
+  const dataRoot = rt.readConfiguredDataRoot() || await old.dataRoot().catch(() => null);
   const server = dataRoot && await rt.verifiedServer(dataRoot);
   if (!server || !rt.isOwned(dataRoot, server)) return true;
   const work = await rt.activeWork(dataRoot, server);
@@ -354,10 +358,13 @@ async function prepareRuntime() {
 
 async function waitForServer(dataRoot) {
   const started = Date.now();
+  const backoff = [50, 75, 100, 150, 200, 300, 500];
+  let step = 0;
   while (Date.now() - started <= SLOW_START_GRACE) {
     const server = await rt.verifiedServer(dataRoot);
     if (server) return server;
-    await delay(500);
+    await delay(backoff[Math.min(step, backoff.length - 1)]);
+    step += 1;
   }
   return null;
 }
@@ -370,7 +377,12 @@ async function boot() {
     const runtime = await prepareRuntime();
     // A runtime unpacked just now still has to pass the system's first-load checks.
     navigate(localUrl(state.unpacked ? { stage: 'first' } : {}));
-    let dataRoot = await runtime.dataRoot().catch((error) => { throw failure('start', error.message); });
+    let dataRoot;
+    try {
+      dataRoot = rt.readConfiguredDataRoot();
+    } catch {
+      dataRoot = await runtime.dataRoot().catch((error) => { throw failure('start', error.message); });
+    }
     let server = await rt.verifiedServer(dataRoot);
     if (server) {
       const owned = rt.isOwned(dataRoot, server);
@@ -971,6 +983,7 @@ function start() {
   const appId = MAC ? null : appUserModelId();
   if (appId) app.setAppUserModelId(appId);
   setupSession();
+  applyChromiumPerfAfterReady(app, session.defaultSession, { log });
   fileDrag = createFileDrag({ root: path.join(app.getPath('temp'), 'Cobrush-drag'), log });
   fileDrag.clear();
   setupMenu();

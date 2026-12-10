@@ -10,8 +10,6 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from urllib.parse import quote, urljoin, urlsplit
 
-import httpx
-
 from character_workflow.lib import data_root
 from character_workflow.lib.atomic_io import atomic_write_bytes, atomic_write_json, read_text_with_retry
 from character_workflow.lib.canvas_projects import _sniff_media_mime
@@ -75,6 +73,8 @@ def _allowed(url):
 
 
 def _fetch(url, limit):
+    import httpx
+
     # Follow each hop explicitly. No request is sent before checking its destination.
     try:
         with httpx.Client(timeout=25, follow_redirects=False) as client:

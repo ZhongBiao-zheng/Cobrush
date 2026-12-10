@@ -85,7 +85,7 @@ describe('AppShell', () => {
   it('renders the provider page with the add-provider dialog inside the console', async () => {
     vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ keys: [], protocols: [] }) } as Response);
     renderAt('/settings/providers');
-    fireEvent.click(await screen.findByRole('button', { name: '添加供应商' }));
+    fireEvent.click(await screen.findByRole('button', { name: '添加供应商' }, { timeout: 5000 }));
     expect(screen.getByRole('link', { name: '供应商', hidden: true })).toHaveAttribute('aria-current', 'page');
     expect(await screen.findByRole('region', { name: '添加供应商' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Tuzi/ })).toBeInTheDocument();
@@ -165,6 +165,10 @@ describe('AppShell', () => {
     }));
     vi.stubGlobal('fetch', fetchMock);
     renderAt('/settings/gateway');
+    await waitFor(
+      () => expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/gateway')).toBe(true),
+      { timeout: 5000 },
+    );
     const profileCalls = () => fetchMock.mock.calls.filter(([url]) => String(url) === '/api/profile').length;
     await waitFor(() => expect(profileCalls()).toBeGreaterThan(0));
 

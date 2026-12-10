@@ -14,7 +14,6 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
-import httpx
 from pydantic import BaseModel, Field
 
 from character_workflow.lib import collab_config as config
@@ -127,6 +126,8 @@ class Peer:
 
 
 def fetch_manifest(address: str) -> Manifest:
+    import httpx
+
     address = lan_endpoint(address)
     with httpx.Client(trust_env=False, follow_redirects=False, timeout=3) as client:
         with client.stream("GET", f"http://{address}/collab/v1/manifest",
@@ -319,6 +320,8 @@ class Discovery:
                 address, beacon = self._queue.get(timeout=.25)
             except queue.Empty:
                 continue
+            import httpx
+
             try:
                 self.probe(address, beacon=beacon)
             except (httpx.HTTPError, OSError, ValueError):

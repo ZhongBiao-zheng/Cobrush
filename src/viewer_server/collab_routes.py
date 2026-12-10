@@ -1,7 +1,6 @@
 """Local-session management and explicit proxy routes for LAN shared canvases."""
 from __future__ import annotations
 
-import httpx
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -120,6 +119,8 @@ def peers(request: Request):
 
 @router.post("/peers/manual")
 def add_peer(body: Address, request: Request):
+    import httpx
+
     try:
         address = lan_endpoint(body.address)
         discovery.probe(address)

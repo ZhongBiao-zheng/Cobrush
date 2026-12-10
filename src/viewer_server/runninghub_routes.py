@@ -4,9 +4,8 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, SecretStr
-from requests import RequestException
 
-from character_workflow.lib import keys, runninghub_workflows as hub
+from character_workflow.lib import keys
 from character_workflow.lib.comfyui_schema import WorkflowInput
 
 router = APIRouter(prefix="/api/runninghub")
@@ -24,6 +23,8 @@ def connect(body: Connection):
     enterprise = body.enterprise_key.get_secret_value().strip()
     if not (member or enterprise) or (body.site == "cn" and enterprise):
         raise HTTPException(422, "请填写当前站点支持的 API Key")
+    from character_workflow.lib import runninghub_workflows as hub
+
     site = hub.SITES[body.site]
     aliases = []
     with keys.keys_lock():
@@ -69,6 +70,9 @@ class Save(Inspect):
 
 @router.post("/{alias}/inspect")
 def inspect(alias: str, body: Inspect):
+    from requests import RequestException
+    from character_workflow.lib import runninghub_workflows as hub
+
     try:
         return hub.inspect(alias, body.kind, body.id, body.sample)
     except RequestException as error:
@@ -79,6 +83,8 @@ def inspect(alias: str, body: Inspect):
 
 @router.post("/{alias}/models")
 def save(alias: str, body: Save):
+    from character_workflow.lib import runninghub_workflows as hub
+
     if not body.name.strip():
         raise HTTPException(422, "请填写名称")
     try:

@@ -2,17 +2,23 @@
 import asyncio
 from urllib.parse import quote
 
-import requests
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 from character_workflow.lib import gateway_keys, keys, team_library
-from character_workflow.lib import gateway_share_publisher as publisher, gateway_share_store as store
-from character_workflow.lib.callers import atelier_gateway
+from character_workflow.lib import gateway_share_store as store
 from viewer_server.gateway_libraries import SharedEntry, SharedLibrary, public_entries, content_response, thumbnail_response
 
 router = APIRouter()
+
+
+def __getattr__(name: str):
+    if name == "atelier_gateway":
+        from character_workflow.lib.callers import atelier_gateway
+
+        return atelier_gateway
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class ShareUpdate(BaseModel):
@@ -22,12 +28,16 @@ class ShareUpdate(BaseModel):
 
 @router.get("/api/team-library-gateway-share")
 def share_state():
+    from character_workflow.lib import gateway_share_publisher as publisher
+
     return {**team_library.gateway_share_state().model_dump(mode="json"),
             "gateway_enabled": gateway_keys.read_config().enabled, "can_publish": bool(publisher.providers())}
 
 
 @router.put("/api/team-library-gateway-share/{library_id}")
 def update_share(library_id: str, body: ShareUpdate):
+    from character_workflow.lib import gateway_share_publisher as publisher
+
     if body.enabled and not gateway_keys.read_config().enabled and not publisher.providers():
         raise HTTPException(422, "请先开启网关或接入同事的网关")
     try:
@@ -46,6 +56,9 @@ def _provider(alias: str):
 
 
 def _fetch(key, suffix: str, *, thumbnail: bool = False, w: int = 512):
+    import requests
+    from character_workflow.lib.callers import atelier_gateway
+
     # 禁止重定向，避免把网关凭据转发给别的地址；异常不透传上游文本或 URL。
     with atelier_gateway._session() as session:
         try:
@@ -126,6 +139,9 @@ def content(alias: str, library_id: str, entry_id: str):
     if alias == '@host':
         store.split_id(library_id)
         return content_response(library_id, entry_id)
+    import requests
+    from character_workflow.lib.callers import atelier_gateway
+
     key = _provider(alias)
     session = atelier_gateway._session()
     try:

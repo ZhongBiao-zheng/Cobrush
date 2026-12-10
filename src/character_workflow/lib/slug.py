@@ -11,8 +11,6 @@ from __future__ import annotations
 
 import re
 
-from pypinyin import Style, lazy_pinyin
-
 
 _MAX_LEN = 32
 _NON_SLUG_CHAR = re.compile(r"[^a-z0-9]+")
@@ -22,6 +20,8 @@ def generate(name: str) -> str:
     """name → slug。空 name 抛 ValueError。"""
     if not name or not name.strip():
         raise ValueError("cannot generate slug from empty name")
+
+    from pypinyin import Style, lazy_pinyin
 
     parts = lazy_pinyin(name.strip(), style=Style.NORMAL)
     joined = "-".join(parts).lower()

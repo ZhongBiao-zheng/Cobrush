@@ -17,7 +17,8 @@ from character_workflow.lib.canvas_agent_schema import (
     CanvasReadVideoFramesInput, CanvasReadMediaInput, GetRunInput, ImportMediaInput, RunInput,
 )
 
-from character_workflow.mcp.client import MAX_RESPONSE_BYTES
+# 必须与 character_workflow.mcp.client.MAX_RESPONSE_BYTES 保持一致（避免启动时拉入 mcp.client -> requests）。
+MAX_RESPONSE_BYTES = 1024 * 1024
 
 # Reserve one quarter of the HTTP response for metadata.
 PREVIEW_BASE64_BUDGET = MAX_RESPONSE_BYTES * 3 // 4

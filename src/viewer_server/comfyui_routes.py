@@ -1,10 +1,7 @@
 """Local-session-only workflow administration (never mounted on the LAN gateway)."""
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-import requests
 
-from character_workflow.lib import comfyui_workflows as workflows
-from character_workflow.lib.comfyui_client import ComfyUIClient, ComfyUIUnavailableError
 from character_workflow.lib.comfyui_schema import WorkflowInput, local_base_url
 
 router = APIRouter(prefix="/api/comfyui")
@@ -30,6 +27,8 @@ class Save(BaseModel):
 
 
 def _call(function, *args, **kwargs):
+    from character_workflow.lib.comfyui_client import ComfyUIUnavailableError
+
     try:
         return function(*args, **kwargs)
     except ComfyUIUnavailableError as error:
@@ -40,6 +39,9 @@ def _call(function, *args, **kwargs):
 
 @router.post("/connection")
 def connection(body: Connection):
+    import requests
+    from character_workflow.lib.comfyui_client import ComfyUIClient, ComfyUIUnavailableError
+
     def check():
         with ComfyUIClient(local_base_url(body.base_url)) as client:
             try:
@@ -54,20 +56,28 @@ def connection(body: Connection):
 
 @router.get("/{alias}/workflows")
 def listing(alias: str):
+    from character_workflow.lib import comfyui_workflows as workflows
+
     return {"workflows": [item.model_dump() for item in _call(workflows.list_workflows, alias)]}
 
 
 @router.post("/{alias}/inspect")
 def inspect(alias: str, body: Inspect):
+    from character_workflow.lib import comfyui_workflows as workflows
+
     return _call(workflows.inspect_workflow, alias, body.api_workflow, body.previous_id)
 
 
 @router.post("/{alias}/workflows")
 def save(alias: str, body: Save):
+    from character_workflow.lib import comfyui_workflows as workflows
+
     return _call(workflows.save_workflow, alias, **body.model_dump(exclude={"inputs"}),
                  inputs=body.inputs).model_dump()
 
 
 @router.delete("/{alias}/workflows/{identifier}", status_code=204)
 def delete(alias: str, identifier: str):
+    from character_workflow.lib import comfyui_workflows as workflows
+
     _call(workflows.delete_workflow, alias, identifier)

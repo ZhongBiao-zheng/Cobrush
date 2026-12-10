@@ -150,7 +150,7 @@ describe('Studio 变量冻结边界', () => {
     expect(payload.prompt).toBe('绘制城堡');
     expect(payload.prompt_template).toBe(template);
     expect(resolvePromptVariables(payload.prompt_template)).toBe(payload.prompt);
-    if (!compact) expect(screen.getByText('绘制城堡')).toBeInTheDocument();
+    if (!compact) expect(await screen.findByText('绘制城堡')).toBeInTheDocument();
   });
 
   it('历史 Job 的 token 字面量保持原文显示和重试，不作为新模板提交', async () => {
@@ -284,6 +284,7 @@ describe('Studio', () => {
     renderStudio();
     await screen.findByText('Volcengine Ark');
     fireEvent.click(screen.getByLabelText('打开创作资产'));
+    await waitFor(() => expect(assetPanelProps.current).not.toBeNull());
     const audio = vi.fn();
     const image = vi.fn(async () => new File(['png'], 'castle.png', { type: 'image/png' }));
     await act(async () => { await assetPanelProps.current!.onHistoryReference([{ kind: 'audio', read: audio }, { kind: 'image', read: image }]); });

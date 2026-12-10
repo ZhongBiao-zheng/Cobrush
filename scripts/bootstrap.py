@@ -272,8 +272,11 @@ def launch_selected_version(
             command.append("--no-browser")
         if desktop:
             command.append("--desktop")
-    # Keep the foreground child inside the scheduled task's process lifetime on Windows.
-    if service and runtime is not None:
+    # 桌面端冷启动选中当前版本本身时直接进程内调用 launch，省去多派一层 bootstrap.py --launch 子进程。
+    if (desktop and not service and not active
+            and payload.resolve() == PLUGIN_DIR.parent.resolve()):
+        result = launch(open_browser=open_browser, desktop=True)
+    elif service and runtime is not None:
         result = supervise_service(command, env, runtime)
     else:
         # Windows 下带 CREATE_NO_WINDOW 且不重定向标准句柄会让无控制台子进程的 stdout/stderr 失效；

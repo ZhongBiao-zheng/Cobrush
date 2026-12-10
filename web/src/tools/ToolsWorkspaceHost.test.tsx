@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Router } from 'wouter';
 import { memoryLocation } from 'wouter/memory-location';
@@ -249,10 +250,12 @@ describe('ToolsWorkspaceHost', () => {
     });
   });
 
-  it('registers sidebar chrome, embeds with embed=cobrush, and broadcasts live cobrush:set-theme updates', async () => {
+  it('registers sidebar chrome, embeds with embed=cobrush&host_menu=1, and broadcasts live cobrush:set-theme updates', async () => {
     const { rerenderPath } = renderHost('/tools/photocraft');
     const iframe = (await screen.findByTitle('PhotoCraft')) as HTMLIFrameElement;
     expect(iframe.getAttribute('src')).toContain('embed=cobrush');
+    expect(iframe.getAttribute('src')).toContain('host_menu=1');
+    expect(screen.getByTestId('photocraft-menubar')).toBeInTheDocument();
 
     const probe = screen.getByTestId('tool-chrome-probe');
     expect(probe).toHaveAttribute('data-tool-id', 'photocraft');
@@ -366,7 +369,7 @@ describe('ToolsWorkspaceHost', () => {
     }
   });
 
-  it('shows empty-canvas quick-start overlay when ready with 0 docs, yields on user interact, and hides when a doc opens', async () => {
+  it('shows minimal two-button empty-canvas overlay (Option A) and syncs visibility with modalOpen and docCount', async () => {
     renderHost('/tools/photocraft');
     const iframe = (await screen.findByTitle('PhotoCraft')) as HTMLIFrameElement;
     const postMessageSpy = vi.fn();
@@ -376,7 +379,7 @@ describe('ToolsWorkspaceHost', () => {
     // Before ready, quick-start overlay is not shown.
     expect(screen.queryByTestId('photocraft-quick-start')).toBeNull();
 
-    // Once ready with 0 docs, quick-start card appears.
+    // Once ready with 0 docs, only the two centered buttons appear (no preset card or bottom pill).
     act(() => {
       window.dispatchEvent(new MessageEvent('message', {
         origin: window.location.origin,
@@ -385,39 +388,226 @@ describe('ToolsWorkspaceHost', () => {
       }));
     });
     expect(await screen.findByTestId('photocraft-quick-start')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '新建画布' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '打开本地文件' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '1920×1080' })).toBeInTheDocument();
+    const newDocBtn = screen.getByRole('button', { name: /新建文档/ });
+    expect(newDocBtn).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /打开文件 \/ 资产/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '1920×1080' })).toBeNull();
 
-    // Clicking inside PhotoCraft yields centered card to compact bottom pill so native dialogs are never blocked.
+    // Clicking "+ 新建文档…" invokes PhotoCraft native file.new dialog via RPC and returns canvas focus.
+    postMessageSpy.mockClear();
+    fireEvent.click(newDocBtn);
+    expect(postMessageSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'cobrush:rpc', action: 'run-command', id: 'file.new' }),
+      window.location.origin,
+    );
+    expect(postMessageSpy).toHaveBeenCalledWith(
+      { type: 'cobrush:focus-canvas' },
+      window.location.origin,
+    );
+
+    // Authoritative modalOpen=true hides the overlay cleanly so it never occludes PhotoCraft's native dialog.
     act(() => {
       window.dispatchEvent(new MessageEvent('message', {
         origin: window.location.origin,
         source: fakeFrameWindow,
-        data: { type: 'photocraft:user-interact' },
+        data: { type: 'photocraft:session-state', docCount: 0, hasUnsaved: false, modalOpen: true },
       }));
     });
     expect(screen.queryByTestId('photocraft-quick-start')).toBeNull();
-    expect(screen.getByTestId('photocraft-quick-pill')).toBeInTheDocument();
 
-    // Opening a document removes quick-start completely; closing back to 0 docs restores centered card.
+    // Canceling the dialog restores the two buttons.
     act(() => {
       window.dispatchEvent(new MessageEvent('message', {
         origin: window.location.origin,
         source: fakeFrameWindow,
-        data: { type: 'photocraft:session-state', docCount: 1, hasUnsaved: false },
-      }));
-    });
-    expect(screen.queryByTestId('photocraft-quick-pill')).toBeNull();
-    expect(screen.queryByTestId('photocraft-quick-start')).toBeNull();
-
-    act(() => {
-      window.dispatchEvent(new MessageEvent('message', {
-        origin: window.location.origin,
-        source: fakeFrameWindow,
-        data: { type: 'photocraft:session-state', docCount: 0, hasUnsaved: false },
+        data: { type: 'photocraft:session-state', docCount: 0, hasUnsaved: false, modalOpen: false },
       }));
     });
     expect(screen.getByTestId('photocraft-quick-start')).toBeInTheDocument();
+
+    // Opening a document removes quick-start completely; closing back to 0 docs restores it.
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        origin: window.location.origin,
+        source: fakeFrameWindow,
+        data: { type: 'photocraft:session-state', docCount: 1, hasUnsaved: false, modalOpen: false },
+      }));
+    });
+    expect(screen.queryByTestId('photocraft-quick-start')).toBeNull();
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        origin: window.location.origin,
+        source: fakeFrameWindow,
+        data: { type: 'photocraft:session-state', docCount: 0, hasUnsaved: false, modalOpen: false },
+      }));
+    });
+    expect(screen.getByTestId('photocraft-quick-start')).toBeInTheDocument();
+  });
+
+  it('wires topbar undo/redo, one-click save back to origin canvas node, and direct PSD export via RPC', async () => {
+    enqueueToolHandoff('photocraft', {
+      mode: 'open',
+      filename: 'portrait.png',
+      mime: 'image/png',
+      origin: { kind: 'canvas-image', projectId: 'proj-1', nodeId: 'node-9', title: '人物立绘' },
+      loadBytes: async () => new Uint8Array([137, 80, 78, 71]).buffer,
+    });
+
+    renderHost('/tools/photocraft');
+    const iframe = (await screen.findByTitle('PhotoCraft')) as HTMLIFrameElement;
+    const postMessageSpy = vi.fn((msg: Record<string, unknown>) => {
+      if (msg?.type === 'cobrush:rpc' && msg.action === 'export-snapshot') {
+        const bytes = new Uint8Array([137, 80, 78, 71, 13, 10]).buffer;
+        window.dispatchEvent(new MessageEvent('message', {
+          origin: window.location.origin,
+          source: fakeFrameWindow,
+          data: {
+            type: 'photocraft:rpc-result',
+            requestId: msg.requestId,
+            ok: true,
+            name: 'portrait.png',
+            mime: 'image/png',
+            size: 6,
+            bytes,
+          },
+        }));
+      }
+      if (msg?.type === 'cobrush:rpc' && msg.action === 'export-psd') {
+        const bytes = new Uint8Array([56, 66, 80, 83]).buffer;
+        window.dispatchEvent(new MessageEvent('message', {
+          origin: window.location.origin,
+          source: fakeFrameWindow,
+          data: {
+            type: 'photocraft:rpc-result',
+            requestId: msg.requestId,
+            ok: true,
+            name: 'portrait.psd',
+            mime: 'image/vnd.adobe.photoshop',
+            size: 4,
+            bytes,
+          },
+        }));
+      }
+    });
+    const fakeFrameWindow = { postMessage: postMessageSpy } as unknown as Window;
+    Object.defineProperty(iframe, 'contentWindow', { value: fakeFrameWindow, configurable: true });
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        origin: window.location.origin,
+        source: fakeFrameWindow,
+        data: { type: 'photocraft:ready' },
+      }));
+      window.dispatchEvent(new MessageEvent('message', {
+        origin: window.location.origin,
+        source: fakeFrameWindow,
+        data: {
+          type: 'photocraft:session-state',
+          docCount: 1,
+          hasUnsaved: true,
+          modalOpen: false,
+          canUndo: true,
+          canRedo: false,
+          undoLabel: '画笔工具',
+          activeDocName: 'portrait',
+        },
+      }));
+    });
+
+    const undoBtn = screen.getByRole('button', { name: '撤销' });
+    const redoBtn = screen.getByRole('button', { name: '重做' });
+    expect(undoBtn).not.toBeDisabled();
+    expect(redoBtn).toBeDisabled();
+
+    fireEvent.click(undoBtn);
+    expect(postMessageSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'cobrush:rpc', action: 'run-command', id: 'edit.undo' }),
+      window.location.origin,
+    );
+
+    // One-click "保存到画布" calls export-snapshot RPC and replaces the origin canvas node.
+    const saveBtn = screen.getByRole('button', { name: /保存到画布/ });
+    fireEvent.click(saveBtn);
+    await waitFor(() => {
+      expect(replaceImageOnCanvasNodeMock).toHaveBeenCalledWith('proj-1', 'node-9', expect.any(File));
+    });
+
+    // Direct PSD export button calls export-psd RPC.
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => 'blob:mock-psd');
+    URL.revokeObjectURL = vi.fn();
+    try {
+      fireEvent.click(screen.getByRole('button', { name: /PSD/ }));
+      await waitFor(() => {
+        expect(postMessageSpy).toHaveBeenCalledWith(
+          expect.objectContaining({ type: 'cobrush:rpc', action: 'export-psd' }),
+          window.location.origin,
+        );
+      });
+    } finally {
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+    }
+  });
+
+  it('renders dynamic menu tree pushed by PhotoCraft and returns focus to canvas on command click', async () => {
+    renderHost('/tools/photocraft');
+    const iframe = (await screen.findByTitle('PhotoCraft')) as HTMLIFrameElement;
+    const postMessageSpy = vi.fn();
+    const fakeFrameWindow = { postMessage: postMessageSpy } as unknown as Window;
+    Object.defineProperty(iframe, 'contentWindow', { value: fakeFrameWindow, configurable: true });
+
+    const menusJson = JSON.stringify([
+      {
+        title: '文件',
+        english: 'File',
+        children: [
+          { kind: 'item', id: 'file.new', label: '新建…', enabled: true, shortcut: 'Mod+N' },
+          { kind: 'item', id: 'file.save', label: '存储', enabled: false, shortcut: 'Mod+S' },
+        ],
+      },
+      {
+        title: '编辑',
+        english: 'Edit',
+        children: [
+          { kind: 'item', id: 'edit.undo', label: '撤销', enabled: false, shortcut: 'Mod+Z' },
+        ],
+      },
+    ]);
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        origin: window.location.origin,
+        source: fakeFrameWindow,
+        data: { type: 'photocraft:ready' },
+      }));
+      window.dispatchEvent(new MessageEvent('message', {
+        origin: window.location.origin,
+        source: fakeFrameWindow,
+        data: { type: 'photocraft:menu-tree', menusJson },
+      }));
+    });
+
+    const user = userEvent.setup();
+    const fileMenuBtn = screen.getByRole('menuitem', { name: '文件' });
+    expect(fileMenuBtn).not.toBeDisabled();
+    await user.click(fileMenuBtn);
+
+    const newItem = await screen.findByRole('menuitem', { name: /新建…/ });
+    const saveItem = screen.getByRole('menuitem', { name: /存储/ });
+    expect(saveItem).toHaveAttribute('data-disabled');
+
+    postMessageSpy.mockClear();
+    await user.click(newItem);
+    expect(postMessageSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'cobrush:rpc', action: 'run-command', id: 'file.new' }),
+      window.location.origin,
+    );
+    expect(postMessageSpy).toHaveBeenCalledWith(
+      { type: 'cobrush:focus-canvas' },
+      window.location.origin,
+    );
   });
 });

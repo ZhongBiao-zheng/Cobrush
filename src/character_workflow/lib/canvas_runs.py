@@ -19,7 +19,6 @@ from character_workflow.lib.collab_borrow import (
     BorrowedGeneration, candidate_costs, is_borrowed, mark_borrowed_result, staged_canvas_name,
 )
 from character_workflow.lib.atomic_io import atomic_write_bytes, atomic_write_json
-from character_workflow.lib.callers.tuzi_async import TuziAsyncPendingError
 from character_workflow.lib.canvas_locks import (
     _read_locks_unlocked, assert_result_stack_regeneration_allowed, effective_locked_node_ids,
 )
@@ -3502,6 +3501,8 @@ def _run_canvas_candidates_incrementally(job: Job) -> Job:
         output_path: str | None = None
         attempt_error: str | None = None
         cause = None
+        from character_workflow.lib.callers.tuzi_async import TuziAsyncPendingError
+
         try:
             attempt = run_job(job.job_id, defer_terminal=True)
             output_path = next(
@@ -4076,6 +4077,8 @@ def run_canvas_job(job_id: str) -> Job:
     if job.status == JobStatus.CANCELED:
         finalized, _document = finalize_canvas_run(job.canvas_project_id, job_id)
         return finalized
+    from character_workflow.lib.callers.tuzi_async import TuziAsyncPendingError
+
     try:
         if _uses_incremental_candidates(job):
             _run_canvas_candidates_incrementally(job)

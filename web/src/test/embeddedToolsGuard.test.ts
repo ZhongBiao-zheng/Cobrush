@@ -54,21 +54,27 @@ describe('嵌入式工具 UI 接入守卫（docs/design/embedded-tools.md）', (
     }
   });
 
-  it('PhotoCraft 专注工作台通过侧栏插槽注册副动作，消费文档驱动会话状态，不保留常驻 44px 顶部副栏', () => {
+  it('PhotoCraft 专注工作台以 40px 原生 React 顶栏一对一替换内部菜单栏，走双向 RPC 与文档/弹窗驱动生命周期', () => {
     const workbench = TOOL_TSX_SOURCES['../tools/photocraft/PhotoCraftWorkbench.tsx'];
     expect(workbench).toBeDefined();
     expect(workbench).toContain('useRegisterToolChrome');
+    expect(workbench).toContain('PhotoCraftMenuBar');
     expect(workbench).toContain('buildPhotoCraftThemePayload');
     expect(workbench).toContain('watchTheme');
     expect(workbench).toContain('cobrush:set-theme');
+    expect(workbench).toContain('cobrush:rpc');
+    expect(workbench).toContain('cobrush:focus-canvas');
     expect(workbench).toContain('photocraft:session-state');
+    expect(workbench).toContain('photocraft:menu-tree');
     expect(workbench).not.toContain('photocraft:activity');
+    expect(workbench).not.toContain('photocraft:user-interact');
     expect(workbench).toContain('PhotoCraftShortcutGuideDialog');
     expect(workbench).toContain("embed: 'cobrush'");
+    expect(workbench).toContain("host_menu: '1'");
     expect(workbench).not.toContain('flex h-11 shrink-0 items-center justify-between');
   });
 
-  it('cobrush-bridge 后端路由注入主题样式与桥接脚本，且不含启发式点击标脏逻辑与外部 CDN', () => {
+  it('cobrush-bridge 后端路由注入主题样式与桥接脚本，支持焦点回交且不含启发式点击逻辑与外部 CDN', () => {
     const routesPy = readFileSync(`${REPO_ROOT}/src/viewer_server/builtin_tool_routes.py`, 'utf-8');
     expect(routesPy).toContain('./cobrush-bridge.js');
     expect(routesPy).toContain('./cobrush-theme.css');
@@ -80,10 +86,12 @@ describe('嵌入式工具 UI 接入守卫（docs/design/embedded-tools.md）', (
 
     const bridgeJs = readFileSync(`${REPO_ROOT}/src/viewer_server/static_bridges/photocraft_bridge.js`, 'utf-8');
     expect(bridgeJs).toContain('cobrush:set-theme');
+    expect(bridgeJs).toContain('cobrush:focus-canvas');
     expect(bridgeJs).toContain('__cobrushInitialTheme');
     expect(bridgeJs).toContain('autoShowHomeScreen');
     expect(bridgeJs).toContain('TIER_B_MOD_KEYS');
     expect(bridgeJs).not.toContain('photocraft:activity');
+    expect(bridgeJs).not.toContain('photocraft:user-interact');
   });
 
   it('buildPhotoCraftThemePayload 在深/浅主题与动态主色下输出合法 craft-design-theme v1 JSON', () => {

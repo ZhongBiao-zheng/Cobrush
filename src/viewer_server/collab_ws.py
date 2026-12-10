@@ -7,10 +7,7 @@ import math
 import time
 from http.cookies import CookieError
 
-import httpx
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
-from websockets.asyncio.client import connect
-from websockets.exceptions import ConnectionClosed, WebSocketException
 from starlette.websockets import WebSocketState
 
 from character_workflow.lib.collab_ops import CollabOpError
@@ -190,6 +187,8 @@ async def guest(ws: WebSocket, project_id: str):
         return
     await ws.accept()
     member = collab_room.Member(identity.client_id, identity.display_name, False, asyncio.get_running_loop())
+    from websockets.exceptions import ConnectionClosed
+
     try:
         await _room_socket(ws, project_id, member, authorize)
         await ws.close()
@@ -239,6 +238,10 @@ async def host(ws: WebSocket, project_id: str):
 
 @local_ws.websocket("/api/collab/remote/{peer_key}/projects/{project_id}/ws")
 async def proxy(ws: WebSocket, peer_key: str, project_id: str):
+    import httpx
+    from websockets.asyncio.client import connect
+    from websockets.exceptions import WebSocketException
+
     try:
         check = await _local_auth(ws)
         url, token = collab_proxy.ws_credentials(ws, peer_key, project_id)

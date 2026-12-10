@@ -18,8 +18,6 @@ import time
 from dataclasses import dataclass, replace
 from typing import Literal
 
-import requests
-
 from character_workflow.lib import data_root
 from character_workflow.lib.atomic_io import atomic_write_json, read_text_with_retry
 from character_workflow.lib.file_lock import file_lock
@@ -302,6 +300,8 @@ _BALANCE_MARKERS = ("insufficient_quota", "insufficient balance", "余额不足"
 
 def failover_reason(error: BaseException) -> FailoverReason | None:
     """这次失败能不能换下一家；能就返回原因，不能返回 None。"""
+    import requests
+
     from character_workflow.lib.callers import task_submission
     from character_workflow.lib.callers.ark_audio import ArkAudioResponseError
     from character_workflow.lib.callers.atelier_gateway import GatewayNotAccepted, GatewayUnconfirmed

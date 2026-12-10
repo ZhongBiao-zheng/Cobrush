@@ -322,10 +322,29 @@ def test_bundle_dispatches_selected_interpreter_and_clean_environment(versioned_
     assert len(supervised) == (1 if service else 0)
 
 
-def test_desktop_start_dispatches_the_fast_launch_and_prints_the_data_root_last(
+def test_desktop_start_runs_in_process_for_same_version_and_prints_data_root_last(
     versioned_bundle, monkeypatch, capsys,
 ):
     boot, root = versioned_bundle
+    monkeypatch.setenv("GAME_ATELIER_NO_UPDATE_CHECK", "1")
+    calls = []
+    def fake_launch(*, open_browser=True, desktop=False):
+        calls.append((open_browser, desktop))
+        print("in-process launch output")
+        return 0
+    monkeypatch.setattr(boot, "launch", fake_launch)
+    monkeypatch.setattr(boot.subprocess, "run", lambda *a, **k: pytest.fail("should not spawn nested bootstrap"))
+    assert boot.launch_selected_version(open_browser=False, desktop=True) == 0
+    assert calls == [(False, True)]
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.strip()]
+    assert lines[-1] == str(boot.effective_data_root())
+
+
+def test_desktop_start_dispatches_the_fast_launch_for_other_version_and_prints_data_root_last(
+    versioned_bundle, monkeypatch, capsys,
+):
+    boot, root = versioned_bundle
+    (root / "current").write_text("5.129.1", encoding="utf-8")
     monkeypatch.setenv("GAME_ATELIER_NO_UPDATE_CHECK", "1")
     commands = []
     def run(command, *, env, **_kwargs):
@@ -341,7 +360,7 @@ def test_desktop_start_dispatches_the_fast_launch_and_prints_the_data_root_last(
 
 def test_desktop_start_prints_nothing_extra_when_the_launch_fails(versioned_bundle, monkeypatch, capsys):
     boot, root = versioned_bundle
-    monkeypatch.setattr(boot.subprocess, "run", lambda command, *, env, **_kwargs: subprocess.CompletedProcess(command, 1))
+    monkeypatch.setattr(boot, "launch", lambda **_kwargs: 1)
     assert boot.launch_selected_version(open_browser=False, desktop=True) == 1
     assert capsys.readouterr().out == ""
 

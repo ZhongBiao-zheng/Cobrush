@@ -11,7 +11,6 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Annotated, Literal
 
-import requests
 from fastapi import APIRouter, HTTPException, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -19,7 +18,6 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from character_workflow.lib import (
     gateway_keys, gateway_quota, gateway_tasks, keys,
 )
-from character_workflow.lib.callers import atelier_gateway
 from viewer_server.gateway_app import gateway_server
 
 gateway_router = APIRouter(prefix="/api/gateway")
@@ -221,6 +219,8 @@ class GatewayCheck(BaseModel):
 
 
 def _gateway_failure(error: Exception) -> HTTPException:
+    import requests
+
     if isinstance(error, requests.RequestException):
         return HTTPException(502, "连不上网关：请确认网关机器已开机、Cobrush 已启动并开启局域网共享，地址和端口正确")
     return HTTPException(502, str(error))
@@ -228,6 +228,9 @@ def _gateway_failure(error: Exception) -> HTTPException:
 
 @gateway_router.post("/check")
 def check_gateway(body: GatewayCheck) -> dict:
+    import requests
+    from character_workflow.lib.callers import atelier_gateway
+
     base_url, token = body.base_url.strip().rstrip("/"), (body.access_key or "").strip()
     if not re.fullmatch(r"https?://[^/\s]+", base_url):
         raise HTTPException(422, "网关地址格式应为 http://IP:端口")
@@ -250,6 +253,9 @@ def check_gateway(body: GatewayCheck) -> dict:
 
 @gateway_router.post("/providers/{alias}/sync")
 def sync_gateway_provider(alias: str) -> dict:
+    import requests
+    from character_workflow.lib.callers import atelier_gateway
+
     try:
         models = atelier_gateway.sync_gateway_key(alias)
     except (requests.RequestException, atelier_gateway.GatewayError) as error:
@@ -301,6 +307,9 @@ def gateway_provider_me(alias: str) -> dict | None:
         if cached and cached[0] == identity and cached[1] > time.monotonic():
             return cached[2]
     result = None
+    import requests
+    from character_workflow.lib.callers import atelier_gateway
+
     try:
         with atelier_gateway._session() as session:
             response = session.get(key.base_url.rstrip("/") + "/gateway/v1/me",

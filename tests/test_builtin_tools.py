@@ -104,6 +104,7 @@ def test_builtin_photocraft_routes_serve_bridge_mime_fonts_and_404(tmp_path, mon
     assert "javascript" in bridge.headers["content-type"]
     assert "photocraft:export" in bridge.text
     assert "cobrush:set-theme" in bridge.text
+    assert "cobrush:focus-canvas" in bridge.text
     assert "__cobrushInitialTheme" in bridge.text
     assert "autoShowHomeScreen" in bridge.text
 

@@ -36,8 +36,6 @@ from character_workflow.lib.atomic_io import (
 from character_workflow.lib.win_subprocess import no_window_kwargs
 from character_workflow.lib.canvas_locks import CanvasLocks
 from character_workflow.lib.canvas_projects import CanvasDocumentError
-from character_workflow.lib.callers.openai_image import image_family, is_midjourney_entry
-from character_workflow.lib.callers.mj_image import MIDJOURNEY_V1
 from viewer_server import new_api_site
 from character_workflow.lib.file_lock import file_lock
 from character_workflow.lib.job_runner import image_dimensions_from_bytes
@@ -846,7 +844,42 @@ def _bootstrap_script() -> Path:
     return Path(__file__).resolve().parents[2] / "scripts" / "bootstrap.py"
 
 
+_bootstrap_module_lock = threading.Lock()
+_bootstrap_modules: dict[Path, Any] = {}
+
+
+def _load_bootstrap_module():
+    import importlib.util
+
+    script = _bootstrap_script().resolve()
+    with _bootstrap_module_lock:
+        cached = _bootstrap_modules.get(script)
+        if cached is not None:
+            return cached
+        spec = importlib.util.spec_from_file_location("cobrush_bootstrap", script)
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"cannot load bootstrap script: {script}")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _bootstrap_modules[script] = module
+        return module
+
+
 def _bootstrap_check(*extra: str) -> dict:
+    # 常见路径直接进程内执行，避免首屏为 /api/onboarding/status 额外派生 Python 子进程（~60-85 ms）。
+    if all(arg == "--cached-update" for arg in extra):
+        try:
+            boot = _load_bootstrap_module()
+            result = boot.check()
+            cached_only = "--cached-update" in extra
+            result["update"] = boot.update_info(network=not boot.is_bundle() and not cached_only)
+            result["runtime_mode"] = "bundle" if boot.is_bundle() else "source"
+            return result
+        except Exception as error:  # noqa: BLE001
+            raise HTTPException(500, detail={
+                "message": "无法读取 Cobrush 运行环境", "recovery": "重新打开 Cobrush 后再试",
+                "raw": str(error)[-2000:],
+            }) from error
     proc = subprocess.run(
         [sys.executable, str(_bootstrap_script()), "--check", *extra],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -870,12 +903,9 @@ def _refresh_update_cache() -> None:
 
     def run() -> None:
         try:
-            subprocess.run(
-                [sys.executable, str(_bootstrap_script()), "--check"],
-                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
-                **no_window_kwargs(),
-            )
-        except (OSError, subprocess.SubprocessError):
+            boot = _load_bootstrap_module()
+            boot.update_info(network=not boot.is_bundle())
+        except Exception:  # noqa: BLE001
             pass
         finally:
             _update_refresh.release()
@@ -2060,6 +2090,8 @@ def _classify_model(item: dict) -> str:
 
     # MJ 族与运行时同一判据（image_family）：只有出图入口归图片；任务动作和速度档虽然也挂成
     # 独立 id，但不能单独生成，必须排在视频词之前（mj_fast_video 是对已有图的动作）。
+    from character_workflow.lib.callers.openai_image import image_family, is_midjourney_entry
+
     if image_family(mid) == "midjourney":
         return "image" if is_midjourney_entry(mid) else "excluded"
     if _is_3d_model_id(mid):
@@ -2438,6 +2470,9 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
         gemini_listing = family == "gemini"
         label = site_name = None
         if family == "new-api":
+            from character_workflow.lib.callers.mj_image import MIDJOURNEY_V1
+            from character_workflow.lib.callers.openai_image import is_midjourney_entry
+
             # 站点名与定价标签并行取：定价表近 1 MB，只在名称规则还有认不出的模型时才读。
             unknown = any(isinstance(row, dict) and row.get("id") and _classify_model(row) == "unknown"
                           for row in rows)

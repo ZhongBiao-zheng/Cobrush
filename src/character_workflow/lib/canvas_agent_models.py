@@ -15,9 +15,10 @@ import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import requests
+if TYPE_CHECKING:
+    import requests
 
 from character_workflow.lib import keys
 from character_workflow.lib.callers.openai_compat import key_api_root
@@ -27,6 +28,23 @@ from character_workflow.lib.llm_protocols import (
 from character_workflow.lib.llm_protocols import anthropic, gemini
 
 logger = logging.getLogger(__name__)
+
+
+def _requests():
+    override = globals().get("requests")
+    if override is not None:
+        return override
+    import requests
+
+    return requests
+
+
+def __getattr__(name: str):
+    if name == "requests":
+        import requests
+
+        return requests
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 CHAT_PROVIDERS = frozenset({"openai", "openrouter", "custom", "seedream", "tokendance", "atelier"})
 CACHE_SECONDS = 600
@@ -132,10 +150,11 @@ def _fetch(key: keys.KeySpec) -> dict[str, dict]:
         # Ollama's enabled chat models and vision capabilities come from /api/show.
         # Its chat catalogue exposes no verified reasoning setting.
         return {}
+    requests_mod = _requests()
     models = enabled_text_models(key)
     out: dict[str, dict] = {}
     if any(speaks_openai(model.protocol) for model in models):
-        response = requests.get(
+        response = requests_mod.get(
             f"{chat_base_url(key)}/models",
             headers={"Authorization": f"Bearer {key.access_key}"},
             timeout=FETCH_TIMEOUT,
@@ -148,17 +167,17 @@ def _fetch(key: keys.KeySpec) -> dict[str, dict]:
         })
     if key.base_url and any(model.protocol == ANTHROPIC_MESSAGES for model in models):
         # Anthropic 的对话模型都支持工具；首版不开思考（飙哥定 Q2），思考档位不显示。带密钥不跟随重定向。
-        response = requests.get(f"{anthropic.models_url(key.base_url)}?limit=1000",
-                                headers=anthropic.headers(key.base_url, key.access_key),
-                                timeout=FETCH_TIMEOUT, allow_redirects=False)
+        response = requests_mod.get(f"{anthropic.models_url(key.base_url)}?limit=1000",
+                                    headers=anthropic.headers(key.base_url, key.access_key),
+                                    timeout=FETCH_TIMEOUT, allow_redirects=False)
         data = _model_items(response, "data")
         out.update({str(item["id"]): {"agent": True, "reasoning": False}
                     for item in data if isinstance(item, dict) and item.get("id")})
     if key.base_url and any(model.protocol == GEMINI_GENERATE_CONTENT for model in models):
         # 首版不开思考控制；New API 的 supportedGenerationMethods 是空数组，非空时才要求 generateContent。
-        response = requests.get(f"{gemini.models_url(key.base_url)}?pageSize=1000",
-                                headers=gemini.headers(key.access_key),
-                                timeout=FETCH_TIMEOUT, allow_redirects=False)
+        response = requests_mod.get(f"{gemini.models_url(key.base_url)}?pageSize=1000",
+                                    headers=gemini.headers(key.access_key),
+                                    timeout=FETCH_TIMEOUT, allow_redirects=False)
         for item in _model_items(response, "models"):
             if not isinstance(item, dict) or not item.get("name"):
                 continue
@@ -168,9 +187,10 @@ def _fetch(key: keys.KeySpec) -> dict[str, dict]:
 
 
 def _refresh(key: keys.KeySpec, previous: _Capabilities) -> _Capabilities:
+    requests_mod = _requests()
     try:
         models = _fetch(key)
-    except (requests.RequestException, ValueError, TypeError) as error:
+    except (requests_mod.RequestException, ValueError, TypeError) as error:
         logger.warning("chat model list failed for %s: %s", key.alias, type(error).__name__)
         return _Capabilities(previous.models, "模型能力获取失败", time.monotonic() + FAIL_CACHE_SECONDS)
     return _Capabilities(models, expires_at=time.monotonic() + CACHE_SECONDS)

@@ -278,6 +278,16 @@
       interceptExports = Boolean(msg.enabled);
       return;
     }
+    if (msg.type === 'cobrush:focus-canvas') {
+      var targetCanvas = document.getElementById('photocraft_canvas');
+      if (targetCanvas) {
+        if (!targetCanvas.hasAttribute('tabindex')) {
+          targetCanvas.setAttribute('tabindex', '0');
+        }
+        targetCanvas.focus({ preventScroll: true });
+      }
+      return;
+    }
     if (msg.type === 'cobrush:open-file') {
       if (!isReady) {
         pendingFiles.push(msg);
@@ -363,15 +373,5 @@
       }
     },
     false
-  );
-
-  // 6. Notify host when user clicks inside PhotoCraft (e.g. menu bar / panels) so empty-canvas
-  //    quick-start overlays yield cleanly and never occlude PhotoCraft's native modals.
-  document.addEventListener(
-    'pointerdown',
-    function () {
-      postToHost({ type: 'photocraft:user-interact' });
-    },
-    { passive: true, capture: true }
   );
 })();
