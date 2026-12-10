@@ -3221,3 +3221,99 @@ it.each([false, true])('即梦画布确认后提交当前节点报价 group=%s',
     { jimeng_quotes: { first: 'quote-first', second: 'quote-second' } }));
   else await waitFor(() => expect(submitCanvasRun).toHaveBeenCalledWith('canvas-one', 'first', 7, 1, 'quote-first'));
 });
+
+it('failed layer_stack edit dismisses failure back to editable state and retry resubmits layer decomposition', async () => {
+  const stack: CanvasNode = {
+    id: 'stack-failed',
+    type: 'layer_stack',
+    title: '拆分图层',
+    position: { x: 0, y: 0 },
+    z_index: 0,
+    data: {
+      source_version_id: 'v-src',
+      base_version_id: null,
+      base_visible: true,
+      prompt: '分离主体',
+      alias: 'tuzi',
+      model: 'gemini-nano-banana-3',
+      resolution: '2K',
+      active_run_id: null,
+      error: '提示词或参考图未通过安全审核',
+      layers: [],
+    },
+  };
+  const failedJob = {
+    job_id: 'job-stack-failed',
+    character_id: 'tuzi',
+    prompt: '分离主体',
+    submitted_at: '2026-12-10T08:00:00Z',
+    model: 'gemini-nano-banana-3',
+    params: { layer_decomposition: true },
+    output_paths: [],
+    status: 'failed',
+    error: '提示词或参考图未通过安全审核',
+    error_code: 'content_rejected',
+    kind: 'image',
+    namespace: 'canvas',
+    canvas_project_id: 'canvas-one',
+    canvas_run: {
+      run_id: 'run-stack-failed',
+      result_node_id: stack.id,
+      snapshot: {
+        snapshot_version: 1,
+        surface_node_id: stack.id,
+        result_node_id: stack.id,
+        mode: 'image',
+        final_prompt: '分离主体',
+        input_policy: 'all_connected',
+        model: 'gemini-nano-banana-3',
+        provider: 'custom',
+        alias: 'tuzi',
+        normalized_params: { layer_decomposition: true },
+        inputs: [],
+        mask_version_id: null,
+        submitted_at: '2026-12-10T08:00:00Z',
+        submitted_by: { kind: 'user', actor_id: null },
+        request_fingerprint: 'fp',
+      },
+      candidates: [{ candidate_id: 'c-1', index: 0, status: 'failed', version_id: null, error: 'rejected' }],
+    },
+  } as Job;
+
+  vi.mocked(getCanvasDocument).mockResolvedValue(documentWith({ nodes: [stack] }));
+  vi.mocked(listCanvasJobs).mockResolvedValue([failedJob]);
+  vi.mocked(submitCanvasLayerDecomposition).mockRejectedValueOnce(new Error('retry reached'));
+
+  render(<CanvasEditor projectId="canvas-one" onBack={vi.fn()} onSwitchProject={vi.fn()} />);
+  await screen.findByRole('button', { name: 'flow-node-stack-failed' });
+
+  act(() => {
+    (canvasContextIdentities.at(-1) as CanvasNodeContextValue).runFailureAction?.(
+      failedJob,
+      { label: '修改提示词', kind: 'edit_prompt' },
+      stack.id,
+    );
+  });
+  await waitFor(() => {
+    const ctx = canvasContextIdentities.at(-1) as CanvasNodeContextValue;
+    expect(ctx.dismissedFailureJobIds?.has(failedJob.job_id)).toBe(true);
+    expect(ctx.findNode?.(stack.id)).toMatchObject({ data: { error: null } });
+  });
+
+  act(() => {
+    (canvasContextIdentities.at(-1) as CanvasNodeContextValue).runFailureAction?.(
+      failedJob,
+      { label: '重试', kind: 'retry' },
+      stack.id,
+    );
+  });
+  await waitFor(() => {
+    expect(lastSavedDocument()?.nodes.find(n => n.id === stack.id)).toMatchObject({ data: { error: null } });
+    expect(submitCanvasLayerDecomposition).toHaveBeenCalledWith(
+      'canvas-one',
+      stack.id,
+      expect.any(Number),
+      { alias: 'tuzi', model: 'gemini-nano-banana-3' },
+    );
+  });
+});

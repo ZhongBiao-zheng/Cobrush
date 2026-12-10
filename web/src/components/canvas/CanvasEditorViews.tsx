@@ -289,9 +289,10 @@ export interface CanvasNodeContextValue {
   ) => void;
   /** 生成提交在前端排队中的节点（前一个提交落地后自动提交）。 */
   queuedNodeIds?: ReadonlySet<string>;
-  /** 节点失败态上的修复动作（按 error_code：更新密钥、更换模型、重试…）。 */
-  runFailureAction?: (job: Job, action: JobErrorAction) => void;
-  askAgentForNodeError?: (nodeId: string, job: Job) => void;
+  /** 节点失败态上的修复动作（按 error_code：更新密钥、更换模型、修改、重试…）。 */
+  runFailureAction?: (job: Job, action: JobErrorAction, nodeId?: string) => void;
+  /** 已通过「修改 / 重试」退回可编辑状态的失败任务 ID（隐藏旧失败遮罩与失败角标）。 */
+  dismissedFailureJobIds?: ReadonlySet<string>;
   /** 本机能不能抠图（进画布时预取）；false 时工具条和配置候选里都不出现抠图。 */
   mattingAvailable?: boolean;
   /** 删除节点（走撤销栈并给撤销 toast），节点「更多」与右键菜单用。 */
@@ -631,7 +632,12 @@ export function CanvasNodeCard({ data, selected, dragging = false }: NodeProps<C
   })();
   const replacingMedia = context.mediaReplaceBusyNodeIds.has(node.id);
   const submittingNode = context.submittingNodeIds.has(node.id);
-  const nodeRunState = canvasNodeRunState(node, context.jobsByRunId, context.jobsByResultNodeId);
+  const rawNodeRunState = canvasNodeRunState(node, context.jobsByRunId, context.jobsByResultNodeId);
+  const failureDismissed = rawNodeRunState.status === 'error'
+    && Boolean(rawNodeRunState.job && context.dismissedFailureJobIds?.has(rawNodeRunState.job.job_id));
+  const nodeRunState = failureDismissed
+    ? { status: 'idle' as const, label: '待编辑', detail: null, job: undefined, reversePrompt: false }
+    : rawNodeRunState;
   const nodeJob = nodeRunState.job;
   const emptyMediaNode = node.type !== 'text' && isCanvasContentNode(node) && !content
     ? node
@@ -1100,9 +1106,11 @@ export function CanvasNodeCard({ data, selected, dragging = false }: NodeProps<C
           ? revealedVersionId !== null
           : Boolean(content || node.type === 'image_edit' || (node.type === 'layer_stack' && node.data.base_version_id))}
         holdUntilReady={content?.kind === 'image' && revealedVersionId !== content.version_id}
-        onFailureAction={groupStep?.job_id === nodeJob?.job_id && nodeJob?.canvas_run?.snapshot?.normalized_params?.group_run
-          && nodeRunState.failureAction?.kind === 'retry' ? undefined : context.runFailureAction}
-        onAskAgent={context.askAgentForNodeError ? job => context.askAgentForNodeError?.(node.id, job) : undefined}
+        canEdit={!context.readOnly}
+        canRetry={!context.readOnly && !(groupStep?.job_id === nodeJob?.job_id && groupOutput)}
+        onFailureAction={context.runFailureAction
+          ? (job, action) => context.runFailureAction?.(job, action, node.id)
+          : undefined}
       />
       {node.type === 'compare' && CANVAS_COMPARE_SLOTS.map(slot => (
         <Handle key={slot} id={slot} type="target" position={Position.Left} className="canvas-node-handle"

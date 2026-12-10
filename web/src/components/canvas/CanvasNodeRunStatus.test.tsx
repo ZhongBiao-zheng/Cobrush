@@ -7,7 +7,7 @@ import {
   type CanvasNodeContextValue,
 } from './CanvasEditorViews';
 import { DEFAULT_CANVAS_UI_PREFERENCES } from './canvasImageToolbar';
-import { canvasNodeRunState } from './CanvasNodeRunStatus';
+import { canvasNodeFailureActions, canvasNodeRunState } from './CanvasNodeRunStatus';
 import type { CanvasContentVersion, CanvasNode } from '@/schema/canvas';
 import type { Job, JobStatus } from '@/schema/jobs';
 
@@ -488,4 +488,88 @@ it('resumes a paused MJ order instead of creating a new generation', () => {
     <NodeCard data={{ domain: imageNode }} selected />
   </CanvasNodeContext.Provider>);
   expect(screen.queryByRole('button', { name: '继续查询 MJ 原任务（不重新下单）' })).not.toBeInTheDocument();
+});
+
+it('always provides edit and retry without Agent troubleshooting on failed nodes, and dismisses overlay back to editable layer stack', () => {
+  const sourceVersion: CanvasContentVersion = {
+    version_id: 'source-v1', kind: 'image', path: 'uploads/source.png', mime_type: 'image/png',
+    bytes: 42, width: 800, height: 1200, duration_ms: null, created_at: '2026-12-10T00:00:00Z',
+    sha256: 'd'.repeat(64), origin: { kind: 'upload', upload_id: 'u1' },
+  };
+  const stackNode: CanvasNode = {
+    id: 'stack-failed',
+    title: '拆分图层',
+    type: 'layer_stack',
+    position: { x: 0, y: 0 },
+    size: { width: 760, height: 640 },
+    z_index: 0,
+    data: {
+      source_version_id: 'source-v1',
+      alias: 'Tuzi',
+      model: 'gemini-nano-banana-3',
+      prompt: '拆分前景与背景',
+      resolution: '2K',
+      base_version_id: null,
+      base_visible: true,
+      layers: [],
+      active_run_id: null,
+      error: '提示词或参考图未通过安全审核',
+    },
+  };
+  const rejectedJob = canvasJob('failed', {
+    job_id: 'job-rejected',
+    error_code: 'content_rejected',
+    error: '提示词或参考图未通过安全审核',
+  }, stackNode.id);
+
+  // Check action matrix across representative error codes.
+  for (const code of ['content_rejected', 'model_unavailable', 'network', 'rate_limited', 'submission_unconfirmed', 'invalid_key', 'insufficient_balance', 'bad_endpoint', 'unknown'] as const) {
+    const state = canvasNodeRunState(
+      { ...imageNode, data: { ...imageNode.data, active_run_id: null } },
+      new Map(),
+      new Map([[imageNode.id, [canvasJob('failed', { error_code: code })]]]),
+    );
+    const { actions } = canvasNodeFailureActions(state);
+    expect(actions.some(a => a.kind === 'edit_prompt' || a.kind === 'change_model')).toBe(true);
+    expect(actions.some(a => a.kind === 'retry')).toBe(true);
+    expect(actions.every(a => !a.label.includes('Agent'))).toBe(true);
+  }
+
+  const runFailureAction = vi.fn();
+  const baseContext = nodeContext(rejectedJob);
+  const context: CanvasNodeContextValue = {
+    ...baseContext,
+    jobsByRunId: new Map(),
+    jobsByResultNodeId: new Map([[stackNode.id, [rejectedJob]]]),
+    resolveVersion: versionResolver({ 'source-v1': sourceVersion }),
+    keys: [{
+      alias: 'Tuzi', provider: 'custom', base_url: 'https://api.tu-zi.com',
+      access_key: '***', secret_key: null, capabilities: [], notes: '', is_default: true,
+      created_at: '2026-12-10T00:00:00Z',
+      models: [{ name: 'Nano Banana 3', id: 'gemini-nano-banana-3', modality: 'image', protocol: null }],
+    }],
+    runFailureAction,
+  };
+
+  const { container, rerender } = render(
+    <CanvasNodeContext.Provider value={context}>
+      <NodeCard data={{ domain: stackNode }} selected />
+    </CanvasNodeContext.Provider>,
+  );
+
+  expect(screen.queryByRole('button', { name: /Agent/ })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '修改提示词' }));
+  expect(runFailureAction).toHaveBeenCalledWith(rejectedJob, { label: '修改提示词', kind: 'edit_prompt' }, stackNode.id);
+
+  fireEvent.click(screen.getByRole('button', { name: '重试' }));
+  expect(runFailureAction).toHaveBeenCalledWith(rejectedJob, { label: '重试', kind: 'retry' }, stackNode.id);
+
+  // Dismissing the failed job clears the overlay so the layer-stack editor is fully usable again.
+  rerender(
+    <CanvasNodeContext.Provider value={{ ...context, dismissedFailureJobIds: new Set([rejectedJob.job_id]) }}>
+      <NodeCard data={{ domain: { ...stackNode, data: { ...stackNode.data, error: null } } }} selected />
+    </CanvasNodeContext.Provider>,
+  );
+  expect(container.querySelector('[data-run-overlay]')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '开始拆分' })).toBeEnabled();
 });

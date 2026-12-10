@@ -157,6 +157,43 @@ export function CanvasNodeRunLiveRegion({ state }: { state: CanvasNodeRunState }
   );
 }
 
+/** 画布失败节点的固定操作组（不出现「让 Agent 排查」）：
+ *  - 服务无响应只给「重新连接」；
+ *  - 其余错误有外链/设置动作（去充值、更新密钥、修改地址）时放首位；
+ *  - 可编辑节点一律提供「修改」（或具体的「修改提示词」「更换模型」），退回原可编辑状态；
+ *  - 允许重试的节点一律提供「重试」。 */
+export function canvasNodeFailureActions(
+  state: CanvasNodeRunState,
+  options: { canEdit?: boolean; canRetry?: boolean } = {},
+): { actions: JobErrorAction[]; primaryIndex: number } {
+  const { canEdit = true, canRetry = true } = options;
+  if (state.status !== 'error' || !state.job) return { actions: [], primaryIndex: -1 };
+  const primary = state.failureAction;
+  if (primary?.kind === 'reconnect') {
+    return { actions: [primary], primaryIndex: 0 };
+  }
+  const actions: JobErrorAction[] = [];
+  const hasSettingsAction = primary?.kind === 'topup' || primary?.kind === 'open_provider' || primary?.kind === 'edit_endpoint';
+  if (hasSettingsAction && primary) {
+    actions.push(primary);
+  }
+  if (canEdit) {
+    if (primary?.kind === 'edit_prompt' || primary?.kind === 'change_model') {
+      actions.push(primary);
+    } else {
+      actions.push({ label: '修改', kind: 'edit_prompt' });
+    }
+  }
+  if (canRetry) {
+    actions.push({ label: '重试', kind: 'retry' });
+  }
+  if (!actions.length) return { actions, primaryIndex: -1 };
+  const primaryIndex = hasSettingsAction || primary?.kind === 'edit_prompt' || primary?.kind === 'change_model'
+    ? 0
+    : Math.max(0, actions.findIndex(item => item.kind === 'retry'));
+  return { actions, primaryIndex };
+}
+
 /** 生成中 / 失败的遮罩。holdUntilReady：结果已经回来、新图还在解码——遮罩按最后一次生成中的样子
  *  继续盖着，新图盖上来以后再淡出（150ms）；整张卡片式的遮罩等新图淡入播完再撤，中途不露出画布。
  *  生成中 → 失败：两层按状态换 key 交叉淡化（150ms），失败说明挂上后原地微抖一次。 */
@@ -164,16 +201,19 @@ export function CanvasNodeRunOverlay({
   state,
   hasContent,
   holdUntilReady = false,
+  canEdit = true,
+  canRetry = true,
   onFailureAction,
-  onAskAgent,
 }: {
   state: CanvasNodeRunState;
   hasContent: boolean;
   holdUntilReady?: boolean;
-  /** 失败态的修复动作（更新密钥、更换模型、重试…）；不传就只显示原因。 */
+  /** 是否允许「修改」退回可编辑状态（例如只读画布为 false）。 */
+  canEdit?: boolean;
+  /** 是否允许直接「重试」（例如整组运行由分组条重跑、或只读画布为 false）。 */
+  canRetry?: boolean;
+  /** 失败态的修复动作（更新密钥、更换模型、修改、重试…）；不传就只显示原因。 */
   onFailureAction?: (job: Job, action: JobErrorAction) => void;
-  /** 失败态一键转交画布 Agent 排查。 */
-  onAskAgent?: (job: Job) => void;
 }) {
   const active = state.status === 'loading' || state.status === 'error';
   const lastLoading = useRef<OverlayFrame | null>(null);
@@ -192,6 +232,9 @@ export function CanvasNodeRunOverlay({
     if (status === 'error' && previous === 'loading') shakeOnError(labelRef.current);
   });
   const phase = shown?.state.status === 'error' ? 'error' : 'loading';
+  const failureButtons = shown && onFailureAction
+    ? canvasNodeFailureActions(shown.state, { canEdit, canRetry })
+    : { actions: [] as JobErrorAction[], primaryIndex: -1 };
   return (
     // custom：交给正在退场的那层——换成失败层时生成中层立即淡出；结果回来（整层撤掉）时才等新图淡入。
     <AnimatePresence custom={shown ? phase : 'done'}>
@@ -259,34 +302,28 @@ export function CanvasNodeRunOverlay({
           >
             {shown.state.detail || shown.state.label}
           </span></Hint>
-          {shown.state.status === 'error' && shown.state.job && (onFailureAction || onAskAgent) && (
-            <div className="pointer-events-auto flex shrink-0 items-center gap-1">
-              {shown.state.failureAction && onFailureAction && (
+          {shown.state.status === 'error' && shown.state.job && failureButtons.actions.length > 0 && (
+            <div className={cn(
+              'pointer-events-auto flex items-center',
+              shown.compact ? 'shrink-0 gap-1' : 'flex-wrap justify-center gap-1.5',
+            )}>
+              {failureButtons.actions.map((action, index) => (
                 <Button
-                  variant="secondary"
+                  key={`${action.kind}-${action.label}`}
+                  variant={index === failureButtons.primaryIndex ? 'secondary' : 'outline'}
                   size="sm"
-                  className="h-6 shrink-0 px-2 text-xs"
+                  className={cn(
+                    'shrink-0 text-xs text-foreground',
+                    shown.compact ? 'h-6 px-2' : 'h-7 px-2.5',
+                  )}
                   onClick={event => {
                     event.stopPropagation();
-                    if (shown.state.job && shown.state.failureAction) onFailureAction(shown.state.job, shown.state.failureAction);
+                    if (shown.state.job) onFailureAction?.(shown.state.job, action);
                   }}
                 >
-                  {shown.state.failureAction.label}
+                  {action.label}
                 </Button>
-              )}
-              {onAskAgent && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-6 shrink-0 px-2 text-xs text-foreground hover:bg-secondary"
-                  onClick={event => {
-                    event.stopPropagation();
-                    if (shown.state.job) onAskAgent(shown.state.job);
-                  }}
-                >
-                  让 Agent 排查
-                </Button>
-              )}
+              ))}
             </div>
           )}
         </motion.div>

@@ -34,7 +34,7 @@ type TrayPhase = 'active' | 'failed' | 'done' | 'hidden';
  *  最后一个结束时换成勾停一下再淡出；本轮有失败时换成「N 个失败」常驻，点开逐条跳转，关掉托盘才清除。 */
 export function CanvasTaskTray({
   nodes, runningNodeIds, queuedNodeIds, jobsByRunId, jobsByResultNodeId, providers,
-  onJump, onStop, onStopAll, onAskAgent,
+  onJump, onStop, onStopAll,
 }: {
   nodes: readonly CanvasNode[];
   runningNodeIds: readonly string[];
@@ -45,7 +45,6 @@ export function CanvasTaskTray({
   onJump: (nodeId: string) => void;
   onStop: (runId: string) => void;
   onStopAll: () => void;
-  onAskAgent?: (nodeId: string, job: Job | undefined) => void;
 }) {
   const tasks = useMemo(
     () => canvasTrayTasks(nodes, runningNodeIds, queuedNodeIds, jobsByRunId, jobsByResultNodeId),
@@ -192,7 +191,6 @@ export function CanvasTaskTray({
                       <TrayRow key={failure.runId} title={failure.title} model={modelName(failure.model)}
                         status="生成失败" failed
                         onJump={() => { setOpen(false); onJump(failure.nodeId); }}
-                        onAskAgent={onAskAgent ? () => { setOpen(false); onAskAgent(failure.nodeId, jobsByRunId.get(failure.runId)); } : undefined}
                         stop={null} />
                     ))}
                   </div>
@@ -211,13 +209,12 @@ function taskStatus(task: CanvasTrayTask, now: number) {
   return elapsed ? `${task.label.replace(/…$/, '')} ${elapsed}` : task.label;
 }
 
-function TrayRow({ title, model, status, failed = false, onJump, onAskAgent, stop }: {
+function TrayRow({ title, model, status, failed = false, onJump, stop }: {
   title: string;
   model: string | null;
   status: string;
   failed?: boolean;
   onJump: () => void;
-  onAskAgent?: () => void;
   stop: { stopping: boolean; run: () => void } | null;
 }) {
   return (
@@ -228,12 +225,6 @@ function TrayRow({ title, model, status, failed = false, onJump, onAskAgent, sto
         {model && <span className="min-w-0 max-w-24 truncate text-xs text-muted-foreground">{model}</span>}
         <span className={cn('shrink-0 text-xs tabular-nums', failed ? 'text-status-failed' : 'text-muted-foreground')}>{status}</span>
       </Button>
-      {onAskAgent && (
-        <Button variant="ghost" size="sm" className="h-7 shrink-0 px-2 text-xs text-primary"
-          onClick={onAskAgent}>
-          让 Agent 排查
-        </Button>
-      )}
       {stop && (
         <Hint label={stop.stopping ? '停止中…' : '停止'}>
           <Button variant="ghost" size="icon" className="size-8 shrink-0" aria-label={`停止 ${title} 的生成`}

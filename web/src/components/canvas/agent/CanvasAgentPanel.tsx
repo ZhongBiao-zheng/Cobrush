@@ -317,18 +317,11 @@ interface QueuedCanvasTurn {
   skill: string | null;
 }
 
-export interface CanvasAgentHandoffRequest {
-  id: string;
-  text: string;
-  nodeIds?: string[];
-}
-
 export function CanvasAgentPanel({
   projectId,
   selectedNodes,
   allNodes,
   otherCanvases = [],
-  handoffRequest = null,
   onClose,
   onUpload,
   onOpenKeySettings,
@@ -344,8 +337,6 @@ export function CanvasAgentPanel({
   allNodes?: CanvasAgentNodeRef[];
   /** 其他已保存画布项目：供 `@` 菜单只读引用对照，不切换当前画布。 */
   otherCanvases?: readonly ReferencedCanvasItem[];
-  /** 「让 Agent 排查」触发的结构化错误上下文。 */
-  handoffRequest?: CanvasAgentHandoffRequest | null;
   onClose: () => void;
   onUpload: () => void;
   /** 缺模型时「去设置」：跳到设置页的 Key 区块。 */
@@ -369,7 +360,6 @@ export function CanvasAgentPanel({
   const { width: panelWidth, startResize, resizeByKey, panelRef } = useAgentPanelWidth();
   const listRef = useRef<HTMLDivElement>(null);
   const sendRef = useRef<HTMLButtonElement>(null);
-  const lastHandoffId = useRef<string | null>(null);
   // 确认卡的结论行：挂在按下时的最后一条消息之后；只在本次打开期间、同一会话里显示。
   const [decision, setDecision] = useState<{ sessionId: string; after: string | null; text: string } | null>(null);
   const status = session?.status ?? 'idle';
@@ -525,28 +515,6 @@ export function CanvasAgentPanel({
   const canSend = canSubmitOrQueue && (!running || detachable);
   // 发送与停止共用一颗按钮：运行中且没输入时是停止；运行中输入了文字则允许排队发送（旁侧仍保留停止按钮）。
   const stopMode = running && text.trim().length === 0;
-
-  // 「让 Agent 排查」回填：填入结构化错误上下文并附带对应节点。
-  useEffect(() => {
-    if (!handoffRequest || handoffRequest.id === lastHandoffId.current) return;
-    lastHandoffId.current = handoffRequest.id;
-    setText(handoffRequest.text);
-    setCaret(handoffRequest.text.length);
-    if (handoffRequest.nodeIds?.length) {
-      const byId = new Map(nodeCatalog.map(node => [node.id, node]));
-      const resolved = handoffRequest.nodeIds
-        .map(id => byId.get(id))
-        .filter((node): node is CanvasAgentNodeRef => Boolean(node));
-      if (resolved.length) {
-        setPinnedNodes(current => {
-          const next = new Map(current.map(item => [item.id, item]));
-          for (const node of resolved) next.set(node.id, node);
-          return [...next.values()];
-        });
-      }
-    }
-    window.requestAnimationFrame(() => textareaRef.current?.focus());
-  }, [handoffRequest, nodeCatalog]);
 
   const mention = useMemo(() => activeMentionQuery(text, caret), [text, caret]);
   const mentionNodes = useMemo(

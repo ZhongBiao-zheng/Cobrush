@@ -433,7 +433,6 @@ export function RoundList({
   onDeleteBatch,
   onDeleteResult,
   onFailureAction,
-  onAskAgent,
   onReuseReferences,
   onEditAsReference,
   onSavePromptAsset,
@@ -467,7 +466,6 @@ export function RoundList({
   /** 删一张结果（多张的一轮里只删这张；只剩一张时等同删这一轮）。 */
   onDeleteResult?: (jobId: string, path: string) => void | Promise<void>;
   onFailureAction?: (action: JobErrorAction, round: Extract<RoundState, { kind: 'failed' }>) => void;
-  onAskAgent?: (round: Extract<RoundState, { kind: 'failed' }>) => void;
   onReuseReferences?: (config: RoundConfig, jobId?: string) => void | Promise<void>;
   onEditAsReference?: (path: string) => void | Promise<void>;
   onSavePromptAsset?: (config: RoundConfig) => void;
@@ -732,7 +730,6 @@ export function RoundList({
         onRegenerate={onRegenerate}
         regenerateHint={regenerateHint}
         onFailureAction={onFailureAction}
-        onAskAgent={onAskAgent}
         onReuseReferences={onReuseReferences}
         mediaActive={mediaActive}
       />
@@ -2212,7 +2209,6 @@ function FailedCard({
   onRegenerate,
   regenerateHint,
   onFailureAction,
-  onAskAgent,
   onReuseReferences,
   mediaActive,
 }: {
@@ -2232,7 +2228,6 @@ function FailedCard({
   onRegenerate?: RegenerateHandler;
   regenerateHint?: (config: RoundConfig) => string;
   onFailureAction?: (action: JobErrorAction, round: Extract<RoundState, { kind: 'failed' }>) => void;
-  onAskAgent?: (round: Extract<RoundState, { kind: 'failed' }>) => void;
   onReuseReferences?: (config: RoundConfig, jobId?: string) => void | Promise<void>;
   mediaActive: boolean;
 }) {
@@ -2304,17 +2299,25 @@ function FailedCard({
           <p className="line-clamp-4 text-xs text-muted-foreground [overflow-wrap:anywhere]">
             {number && <span className="mr-1 tabular-nums">{number}</span>}{summary}
           </p>
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center justify-center gap-1">
             {showAction && (
               <Button variant="secondary" size="sm" type="button" onClick={() => onFailureAction?.(action, round)}
                 className="h-7 px-2.5 text-xs">
                 {action.label}
               </Button>
             )}
-            {!round.canceled && onAskAgent && (
-              <Button variant="ghost" size="sm" type="button" onClick={() => onAskAgent(round)}
-                className="h-7 px-2 text-xs text-primary">
-                让 Agent 排查
+            {!round.canceled && !actionRowShown && config && onReEdit
+              && action?.kind !== 'edit_prompt' && action?.kind !== 'change_model' && (
+              <Button variant="outline" size="sm" type="button" onClick={() => { void onReEdit(config, round.jobId); }}
+                className="h-7 px-2 text-xs text-foreground">
+                修改
+              </Button>
+            )}
+            {!round.canceled && !actionRowShown && config && onRegenerate && !requeryFirst && action?.kind !== 'retry' && (
+              <Button variant="outline" size="sm" type="button"
+                onClick={() => { void onRegenerate(config, round.jobId, round.jobId ? undefined : round.clientKey); }}
+                className="h-7 px-2 text-xs text-foreground">
+                重试
               </Button>
             )}
             {!round.canceled && (
@@ -2422,15 +2425,6 @@ function FailedCard({
             className="h-7 shrink-0 px-2"
           >
             {action.label}
-          </Button>
-        )}
-        {!round.canceled && onAskAgent && (
-          <Button variant="ghost" size="sm"
-            type="button"
-            onClick={() => onAskAgent(round)}
-            className="h-7 shrink-0 px-2 text-xs text-primary"
-          >
-            让 Agent 排查
           </Button>
         )}
         {canDelete && (

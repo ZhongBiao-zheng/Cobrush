@@ -218,7 +218,7 @@ import {
 import { ProjectReferenceLibrary } from '@/components/assets/ProjectReferenceLibrary';
 import { MediaPreview } from '@/components/assets/ProjectReferenceMedia';
 import { ProjectSpecsDrawer } from '@/components/canvas/ProjectSpecsDrawer';
-import { CanvasAgentPanel, type CanvasAgentHandoffRequest } from '@/components/canvas/agent/CanvasAgentPanel';
+import { CanvasAgentPanel } from '@/components/canvas/agent/CanvasAgentPanel';
 import { insertCreationAssetIntoCanvas, listCreationAssets, saveMediaCreationAssetFromPath, updateCreationAssetCategory } from '@/api/creationAssets';
 import { adoptTeamAsset, listRelatedTeamAssets } from '@/api/teamLibraries';
 import { TEAM_ASSET_DRAG_TYPE, readTeamAssetDrag } from '@/schema/teamLibrary';
@@ -346,7 +346,7 @@ import { resolveRecipeModel } from './studioRecipe';
 import { useCanvasAgentIndicator } from '@/components/canvas/useCanvasAgentIndicator';
 import { CanvasTaskTray } from '@/components/canvas/CanvasTaskTray';
 import { errorText } from '@/lib/errorText';
-import { buildAgentErrorHandoff, presentJobError, type JobErrorAction } from '@/lib/errorPresentation';
+import { presentJobError, type JobErrorAction } from '@/lib/errorPresentation';
 import { CanvasContextMenu, type CanvasContextMenuItem } from '@/components/canvas/CanvasContextMenu';
 import {
   isFreshCanvasProject,
@@ -642,7 +642,7 @@ function CanvasEditorInner({
   // 打开资产库时 Agent 面板只是藏起来，不卸载（等待中的确认卡、流式回复都还在），关掉资产库就回来。
   const wideViewport = useWideCanvasViewport();
   const [agentOpen, setAgentOpen] = useState(false);
-  const [agentHandoff, setAgentHandoff] = useState<CanvasAgentHandoffRequest | null>(null);
+  const [dismissedFailureJobIds, setDismissedFailureJobIds] = useState<ReadonlySet<string>>(() => new Set());
   const agentHidden = agentOpen && Boolean(libraryMode) && !wideViewport;
   function toggleAgent() {
     setAddOpen(false);
@@ -6568,21 +6568,27 @@ function CanvasEditorInner({
     void loadHostPlugin(plugin.id).then(module => module?.canvasActions?.[action.id]?.(hostPluginApi, position));
   };
 
-  /** 节点失败态上的修复动作（规格 2.3，与创作台同一张表）：密钥 / 余额 / 地址去供应商设置（有充值地址的直接外链），
-   *  服务无响应重新加载；重试只对普通生成直接再提交一次，反推、智能超清等预设任务与换模型、改提示词一样
-   *  定位并选中发起生成的那个节点，交给用户在面板里改了再点生成。 */
-  const askAgentForNodeError = useCallback((nodeId: string, job?: Job) => {
-    const node = latestDocument.current?.nodes.find(item => item.id === nodeId);
-    const text = buildAgentErrorHandoff({
-      job,
-      nodeId,
-      nodeTitle: node?.title ?? null,
+  const dismissNodeFailure = useCallback((jobId: string, nodeId?: string) => {
+    setDismissedFailureJobIds(current => {
+      if (current.has(jobId)) return current;
+      const next = new Set(current);
+      next.add(jobId);
+      return next;
     });
-    setAgentHandoff({ id: crypto.randomUUID(), text, nodeIds: [nodeId] });
-    setAgentOpen(true);
-  }, []);
+    if (nodeId) {
+      updateNode(nodeId, candidate => (
+        candidate.type === 'layer_stack' && candidate.data.error
+          ? { ...candidate, data: { ...candidate.data, error: null } }
+          : candidate
+      ));
+    }
+  }, [updateNode]);
 
-  const runFailureAction = useCallback((job: Job, action: JobErrorAction) => {
+  /** 节点失败态上的修复动作：
+   *  - 密钥 / 余额 / 地址去供应商设置（有充值地址直接外链），服务无响应重新加载；
+   *  - 重试覆盖普通生成、拆分图层、局部编辑、智能超清、反推提示词与多角度结果节点；
+   *  - 修改（含修改提示词 / 更换模型）立即撤掉失败遮罩退回原始可编辑状态，并打开/聚焦对应编辑入口。 */
+  const runFailureAction = useCallback((job: Job, action: JobErrorAction, nodeId?: string) => {
     if (action.kind === 'topup' || action.kind === 'open_provider' || action.kind === 'edit_endpoint') {
       const href = presentJobError(job, keys.find(key => key.alias === job.alias)).action?.href;
       if (href) {
@@ -6596,29 +6602,101 @@ function CanvasEditorInner({
       window.location.reload();
       return;
     }
+    const nodes = latestDocument.current?.nodes ?? [];
+    const resultId = nodeId ?? job.canvas_run?.result_node_id ?? undefined;
     const surfaceId = job.canvas_run?.snapshot.surface_node_id;
-    const surface = surfaceId ? latestDocument.current?.nodes.find(node => node.id === surfaceId) : undefined;
-    if (!surface) return;
-    const smartUpscaleRetry = action.kind === 'retry' ? smartUpscaleRetryChoice(job) : null;
-    const failedCandidate = job.canvas_run?.candidates[0];
-    if (smartUpscaleRetry && surface.type === 'image') {
-      // 智能超清的结果节点没有生成草稿：按原引擎、档位与细节重提，提交成功后收起这一张失败结果。
-      const retryOptions = smartUpscaleRetry.engine && smartUpscaleRetry.engine !== 'jimeng'
-        ? { engine: smartUpscaleRetry.engine, alias: smartUpscaleRetry.alias }
-        : undefined;
-      void upscaleImage(surface, smartUpscaleRetry.target, smartUpscaleRetry.detail, retryOptions).then(submitted => {
-        if (submitted && failedCandidate) void dismissCandidate(job.canvas_run!.run_id, failedCandidate.candidate_id);
+    const resultNode = resultId ? nodes.find(node => node.id === resultId) : undefined;
+    const surface = surfaceId ? nodes.find(node => node.id === surfaceId) : undefined;
+    const target = resultNode ?? surface;
+    if (!target) return;
+
+    if (action.kind === 'retry') {
+      dismissNodeFailure(job.job_id, target.id);
+      const stack = target.type === 'layer_stack' ? target : surface?.type === 'layer_stack' ? surface : undefined;
+      if (stack && !stack.data.base_version_id) {
+        void submitLayerDecomposition(stack.id);
+        return;
+      }
+      const editNode = surface?.type === 'image_edit' ? surface : target.type === 'image_edit' ? target : undefined;
+      const failedCandidate = job.canvas_run?.candidates[0];
+      if (editNode) {
+        void submitImageEdit(editNode.id).then(submitted => {
+          if (submitted && failedCandidate && job.canvas_run?.result_node_id !== editNode.id) {
+            void dismissCandidate(job.canvas_run!.run_id, failedCandidate.candidate_id);
+          }
+        });
+        return;
+      }
+      const smartUpscaleRetry = smartUpscaleRetryChoice(job);
+      if (smartUpscaleRetry && surface?.type === 'image') {
+        const retryOptions = smartUpscaleRetry.engine && smartUpscaleRetry.engine !== 'jimeng'
+          ? { engine: smartUpscaleRetry.engine, alias: smartUpscaleRetry.alias }
+          : undefined;
+        void upscaleImage(surface, smartUpscaleRetry.target, smartUpscaleRetry.detail, retryOptions).then(submitted => {
+          if (submitted && failedCandidate) void dismissCandidate(job.canvas_run!.run_id, failedCandidate.candidate_id);
+        });
+        return;
+      }
+      if (isReversePromptJob(job) && surface?.type === 'image') {
+        void reversePrompt(surface);
+        return;
+      }
+      const runnable = resultNode && generationDraftForNode(resultNode)
+        ? resultNode
+        : surface && generationDraftForNode(surface)
+          ? surface
+          : null;
+      if (runnable) {
+        void submitRun(runnable.id);
+        return;
+      }
+    }
+
+    dismissNodeFailure(job.job_id, target.id);
+    setDismissedGenerationPanelNodeId(null);
+
+    if (target.type === 'layer_stack') {
+      selectOnlyNode(target.id);
+      locateNode(target.id);
+      window.requestAnimationFrame(() => {
+        const selector = action.kind === 'change_model' ? '[aria-label="选择生成模型"]' : '[role="combobox"]';
+        window.document.querySelector<HTMLElement>(`[data-canvas-node-id="${target.id}"] ${selector}`)?.focus();
       });
       return;
     }
-    const presetTask = Boolean(job.canvas_run?.snapshot.normalized_params.preset_id);
-    if (action.kind === 'retry' && !presetTask && generationDraftForNode(surface)) {
-      void submitRun(surface.id);
+    if (resultNode && editSourceByResultNodeId.has(resultNode.id)) {
+      selectOnlyNode(resultNode.id);
+      locateNode(resultNode.id);
       return;
     }
-    selectOnlyNode(surface.id);
-    locateNode(surface.id);
-  }, [dismissCandidate, keys, leaveCanvas, locateNode, selectOnlyNode, setLocation, submitRun, upscaleImage]);
+    if (surface?.type === 'image_edit') {
+      selectOnlyNode(surface.id);
+      openImageEdit(surface.id);
+      return;
+    }
+    const editable = resultNode && generationDraftForNode(resultNode) ? resultNode : (surface ?? target);
+    selectOnlyNode(editable.id);
+    locateNode(editable.id);
+    window.requestAnimationFrame(() => {
+      const selector = action.kind === 'change_model' ? '[aria-label="选择生成模型"]' : '[role="combobox"]';
+      window.document.querySelector<HTMLElement>(`[data-floating-node-panel="true"] ${selector}`)?.focus();
+    });
+  }, [
+    dismissCandidate,
+    dismissNodeFailure,
+    editSourceByResultNodeId,
+    keys,
+    leaveCanvas,
+    locateNode,
+    openImageEdit,
+    reversePrompt,
+    selectOnlyNode,
+    setLocation,
+    submitImageEdit,
+    submitLayerDecomposition,
+    submitRun,
+    upscaleImage,
+  ]);
 
   const contextValue = useMemo<CanvasNodeContextValue>(() => ({
     saveGroupTemplate: setTemplateGroup,
@@ -6730,11 +6808,11 @@ function CanvasEditorInner({
     deleteNode,
     unlockNode,
     runFailureAction,
-    askAgentForNodeError,
+    dismissedFailureJobIds,
   }), [
     groupRuns, groupSteps, refreshGroupRuns,
     runFailureAction,
-    askAgentForNodeError,
+    dismissedFailureJobIds,
     projectCategories, resolveFinalCategory, finalizationRevision, finalizeNode, saveCategories,
     editWithAnnotation,
     annotationController,
@@ -7072,7 +7150,6 @@ function CanvasEditorInner({
   const taskTray = <CanvasTaskTray nodes={document.nodes} runningNodeIds={runningNodeIds} queuedNodeIds={queuedNodeIds}
       jobsByRunId={jobsByRunId} jobsByResultNodeId={jobsByResultNodeId} providers={providers}
       onJump={jumpToNode} onStop={runId => void cancelRun(runId)}
-      onAskAgent={askAgentForNodeError}
       onStopAll={() => {
         cancelQueuedSubmissions();
         for (const nodeId of runningNodeIds) {
@@ -7755,7 +7832,6 @@ function CanvasEditorInner({
             otherCanvases={projects
               .filter(item => item.project_id !== projectId)
               .map(item => ({ project_id: item.project_id, title: item.name }))}
-            handoffRequest={agentHandoff}
             onClose={() => setAgentOpen(false)}
             onUpload={() => uploadRef.current?.click()}
             onOpenKeySettings={() => leaveCanvas(() => setLocation('/settings/providers'))}
