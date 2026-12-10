@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { allowedNavigation, externalAllowed, isServerUrl, trustedSender } from '../src/security.mjs';
+import {
+  allowedNavigation, externalAllowed, isBuiltinToolUrl, isServerUrl, isToolsWorkspaceUrl, trustedSender,
+} from '../src/security.mjs';
 
 const LOCAL = path.resolve('/Applications/Cobrush.app/Contents/Resources/app.asar/ui/index.html');
 const localUrl = (query = '') => `${pathToFileURL(LOCAL)}${query}`;
@@ -51,4 +53,18 @@ test('IPC is trusted only from the main frame showing the expected page', () => 
   assert.ok(!trustedSender(otherFile, otherFile, 'local', context));
   assert.ok(!trustedSender(null, mainFrame, 'page', context));
   assert.ok(!trustedSender(mainFrame, mainFrame, 'other', context));
+});
+
+test('only same-origin /builtin-tools/ frames match isBuiltinToolUrl and /tools matches isToolsWorkspaceUrl', () => {
+  assert.ok(isBuiltinToolUrl(`${SERVER}/builtin-tools/photocraft/`, SERVER));
+  assert.ok(isBuiltinToolUrl(`${SERVER}/builtin-tools/photocraft/?webgl`, SERVER));
+  assert.ok(!isBuiltinToolUrl(`${SERVER}/api/plugins/foo/package/index.html`, SERVER));
+  assert.ok(!isBuiltinToolUrl('http://127.0.0.1:5175/builtin-tools/photocraft/', SERVER));
+  assert.ok(!isBuiltinToolUrl('https://example.com/builtin-tools/photocraft/', SERVER));
+  assert.ok(!isBuiltinToolUrl('about:srcdoc', SERVER));
+
+  assert.ok(isToolsWorkspaceUrl(`${SERVER}/tools`, SERVER));
+  assert.ok(isToolsWorkspaceUrl(`${SERVER}/tools/photocraft`, SERVER));
+  assert.ok(!isToolsWorkspaceUrl(`${SERVER}/settings/tools`, SERVER));
+  assert.ok(!isToolsWorkspaceUrl(`${SERVER}/canvas/abc`, SERVER));
 });

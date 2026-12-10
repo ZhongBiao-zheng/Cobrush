@@ -224,6 +224,12 @@
     --home-dot-base: var(--background);
     --home-dot-wave: oklch(from var(--primary) 0.75 min(c, 0.17) h);
   }
+  /* 浅色首页点阵波纹（HomeAsciiRipple）：中性墨色与克制透明度，仅在浅色主题主页挂载。 */
+  .home-ascii-ripple {
+    --home-ripple-ink: var(--foreground);
+    color: var(--home-ripple-ink);
+    opacity: 0.24;
+  }
   /* 首页标题前的小球（HomeMascot）：白色球体，左上受光、右下暗部，暗部边缘带一点主题色反光。
      脸（两只眼睛）是贴在球面上的一张平面：球心为原点 rotateY/rotateX 后 translateZ 半径（0.575em），
      球给 perspective、按圆裁切，转到边上的眼睛自然被压扁、出界的部分被球边挡住。
@@ -733,6 +739,33 @@
     left: auto;
     bottom: max(0.75rem, env(safe-area-inset-bottom));
   }
+  /* 画布宽屏与 Agent 并列时资产库靠左停靠：同时避开外层侧边窄轨与画布左侧工具条。 */
+  .canvas-library-panel-left {
+    left: calc(var(--app-rail-width, 0px) + 5rem) !important;
+    right: auto !important;
+  }
+  /* 侧边模式全局布局变量与窄轨表面：暗色抬一档石墨（--panel），浅色沿用 --sidebar，
+     保证暗/浅双主题下 bg-popover 选中行与内层圆角画框边界都清晰可辨。 */
+  :root[data-nav-mode='top'] {
+    --app-rail-width: 0px;
+    --app-top-height: 5rem;
+  }
+  :root[data-nav-mode='sidebar'] {
+    --app-rail-width: 3.5rem;
+    --app-top-height: 0px;
+  }
+  .app-rail-surface {
+    background-color: var(--panel);
+  }
+  .app-rail-surface-fill {
+    color: var(--panel);
+  }
+  :root.light .app-rail-surface {
+    background-color: var(--sidebar);
+  }
+  :root.light .app-rail-surface-fill {
+    color: var(--sidebar);
+  }
   .canvas-config-dock {
     left: max(0.75rem, env(safe-area-inset-left));
     bottom: max(0.75rem, env(safe-area-inset-bottom));
@@ -1129,6 +1162,23 @@
      顶栏要把按钮和把手的宽度一起让出来，否则把手压在主题、设置等按钮的上半截，那半截点不动。 */
   :root[data-shell='windows'][data-titlebar='overlay'] :is(.app-titlebar, .canvas-editor-top) {
     padding-right: calc(var(--titlebar-inset-right) + var(--titlebar-inset));
+  }
+  /* 桌面壳侧边模式：顶部 40px 极窄标题栏整条负责窗口拖动与系统按钮避让；
+     隐藏独立拖动把手，并取消画布内部顶栏的红绿灯 / Windows 窗口按钮冗余内边距。 */
+  :root[data-titlebar='overlay'][data-nav-mode='sidebar'] {
+    --app-top-height: 2.5rem;
+  }
+  :root[data-titlebar='overlay'][data-nav-mode='sidebar'] .desktop-window-handle {
+    display: none;
+  }
+  :root[data-shell='windows'][data-titlebar='overlay'][data-nav-mode='sidebar'] .app-sidebar-titlebar {
+    padding-right: var(--titlebar-inset-right);
+  }
+  :root[data-shell='macos'][data-titlebar='overlay'][data-nav-mode='sidebar'] .canvas-editor-top {
+    padding-left: max(1rem, env(safe-area-inset-left));
+  }
+  :root[data-shell='windows'][data-titlebar='overlay'][data-nav-mode='sidebar'] .canvas-editor-top {
+    padding-right: max(1rem, env(safe-area-inset-right));
   }
   /* 拖动窗口：Electron 只认 app-region。拖动区里的元素收不到指针事件，叠在拖动区上的元素也一样，
      所以顶栏里可交互的元素、挂到 body 下的弹层与对话框都要声明 no-drag。

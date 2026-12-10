@@ -21,7 +21,7 @@ import { errorText } from '@/lib/errorText';
 import { MOTION_DURATION, MOTION_EASE, motionAvailable, prefersReducedMotion } from '@/lib/motion';
 import { notify } from '@/lib/notify';
 import { loadUiPrefs, saveUiPref } from '@/lib/uiPrefs';
-import { AssetMasonry } from './AssetMasonry';
+import { AssetMasonry, computeMasonryLayout } from './AssetMasonry';
 import { ASSET_KIND_LABELS, HISTORY_FILTER_ORDER, SUBTYPE_GRID_LAYOUT, groupItemsByKind, type AssetKindFilter, type HistoryKindFilter } from './assetKinds';
 import { FolderAudioRow, FolderTextCard, HistoryCard, HistoryListRow, historyActions, historyRatio, type HistoryAction } from './HistoryCard';
 import { readTeamMedia } from './teamAssetUse';
@@ -39,6 +39,26 @@ function KindSectionIcon({ kind }: { kind: HistoryKind }) {
 type Reference = (items: HistoryReference[]) => Promise<void>;
 const positionKey = 'asset-panel-position';
 let lastWrite = Promise.resolve();
+const DAY_HEADER_HEIGHT = 32;
+const SECTION_MARGIN = 12;
+const MASONRY_GAP = 8;
+const LIST_ROW_HEIGHT = 58;
+const LIST_ROW_GAP = 4;
+const VIRTUAL_OVERSCAN = 320;
+const SCROLL_BUCKET = 80;
+
+function positionFromPrefs(prefs: Record<string, unknown> | null): Position {
+  const saved = prefs?.[positionKey] as Partial<Position> | null;
+  const savedKind = saved?.kind;
+  const validKind: HistoryKindFilter = savedKind && (HISTORY_FILTER_ORDER as readonly string[]).includes(savedKind)
+    ? savedKind as HistoryKindFilter
+    : 'all';
+  return {
+    kind: validKind,
+    q: typeof saved?.q === 'string' ? saved.q : '',
+    top: Math.max(0, Number(saved?.top) || 0),
+  };
+}
 
 export function dayLabel(value: string, now = new Date()) {
   const date = new Date(value);
@@ -61,38 +81,33 @@ export function HistoryPanel({
   columns?: number;
   viewMode?: 'grid' | 'list';
 }) {
-  const [position, setPosition] = useState<Position | null>(null);
-  const [draft, setDraft] = useState('');
+  const cachedPrefs = loadUiPrefs.peek?.() ?? null;
+  const initialPosition = cachedPrefs ? positionFromPrefs(cachedPrefs) : null;
+  const [position, setPosition] = useState<Position | null>(initialPosition);
+  const [draft, setDraft] = useState(initialPosition?.q ?? '');
   const [composing, setComposing] = useState(false);
   const [selectMode, setSelectMode] = useState(false);
   const ime = useImeGuard();
-  const latest = useRef<Position | null>(null);
+  const latest = useRef<Position | null>(initialPosition);
   const dirty = useRef(false);
 
   useEffect(() => {
     let active = true;
-    void lastWrite.then(loadUiPrefs).then(prefs => {
-      if (!active) return;
-      const saved = prefs?.[positionKey] as Partial<Position> | null;
-      const savedKind = saved?.kind;
-      const validKind: HistoryKindFilter = savedKind && (HISTORY_FILTER_ORDER as readonly string[]).includes(savedKind)
-        ? savedKind as HistoryKindFilter
-        : 'all';
-      const value = {
-        kind: validKind,
-        q: typeof saved?.q === 'string' ? saved.q : '',
-        top: Math.max(0, Number(saved?.top) || 0),
-      };
-      latest.current = value;
-      setPosition(value);
-      setDraft(value.q);
-    });
+    if (!cachedPrefs) {
+      void lastWrite.then(loadUiPrefs).then(prefs => {
+        if (!active) return;
+        const value = positionFromPrefs(prefs);
+        latest.current = value;
+        setPosition(value);
+        setDraft(value.q);
+      });
+    }
     return () => {
       active = false;
       const saved = latest.current;
       if (dirty.current && saved) lastWrite = lastWrite.then(() => saveUiPref(positionKey, saved));
     };
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   function update(kind: Kind, q: string) {
     dirty.current = true;
@@ -269,6 +284,26 @@ export function AssetItemList({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const anchor = useRef<string>();
   const list = useRef<HTMLDivElement>(null);
+  const [viewport, setViewport] = useState({ height: 0, contentWidth: 0 });
+  const [scrollTop, setScrollTop] = useState(0);
+  const lastScrollTop = useRef(0);
+
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    const measure = () => {
+      const nextH = el.clientHeight;
+      const nextW = Math.max(0, el.clientWidth - 24);
+      setViewport(current => (current.height === nextH && current.contentWidth === nextW
+        ? current
+        : { height: nextH, contentWidth: nextW }));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const selecting = selectMode || selection.size > 0;
 
@@ -372,10 +407,52 @@ export function AssetItemList({
     return Array.from(days);
   }, [items, library]);
 
+  const canVirtualize = !library && viewport.height > 0 && viewport.contentWidth > 0;
+  const virtualSections = useMemo(() => {
+    if (!canVirtualize) return null;
+    let cursorY = 0;
+    return groups.map(([label, rows]) => {
+      const headerHeight = label ? DAY_HEADER_HEIGHT : 0;
+      const startY = cursorY;
+      const bodyStartY = startY + headerHeight;
+      if (viewMode === 'list') {
+        const stride = LIST_ROW_HEIGHT + LIST_ROW_GAP;
+        const bodyHeight = rows.length > 0 ? rows.length * stride - LIST_ROW_GAP : 0;
+        cursorY = bodyStartY + bodyHeight + SECTION_MARGIN;
+        return {
+          label,
+          mode: 'list' as const,
+          rows,
+          startY,
+          bodyStartY,
+          bodyHeight,
+          endY: bodyStartY + bodyHeight,
+          totalHeight: headerHeight + bodyHeight + SECTION_MARGIN,
+          layout: null,
+        };
+      }
+      const layout = computeMasonryLayout(rows, historyRatio, columns, viewport.contentWidth, MASONRY_GAP);
+      cursorY = bodyStartY + layout.height + SECTION_MARGIN;
+      return {
+        label,
+        mode: 'grid' as const,
+        rows,
+        startY,
+        bodyStartY,
+        bodyHeight: layout.height,
+        endY: bodyStartY + layout.height,
+        totalHeight: headerHeight + layout.height + SECTION_MARGIN,
+        layout,
+      };
+    });
+  }, [canVirtualize, groups, viewMode, columns, viewport.contentWidth]);
+
   useEffect(() => {
     clear();
     stopAudio();
     restore.current = position.top;
+    lastScrollTop.current = 0;
+    setScrollTop(0);
     if (list.current) list.current.scrollTop = 0;
   }, [position]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -421,6 +498,8 @@ export function AssetItemList({
     if (!el || loading || error || !el.clientHeight) return;
     if (restore.current) {
       el.scrollTop = restore.current;
+      lastScrollTop.current = el.scrollTop;
+      setScrollTop(el.scrollTop);
       if (hasMore && el.scrollTop + 1 < restore.current) { void more().catch(() => {}); return; }
       restore.current = 0;
     }
@@ -653,9 +732,8 @@ export function AssetItemList({
         </div>
       </Collapse>
 
-      <motion.div
+      <div
         ref={list}
-        layoutScroll
         tabIndex={0}
         role="region"
         aria-label={library ? '素材' : '生成历史'}
@@ -663,8 +741,18 @@ export function AssetItemList({
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-b-xl px-3 pb-16 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         onScroll={event => {
           const el = event.currentTarget;
-          if (!restore.current) onScrollTop(el.scrollTop);
-          if (!error && hasMore && el.scrollHeight - el.scrollTop - el.clientHeight < 180) void more().catch(() => {});
+          const nextTop = el.scrollTop;
+          if (!restore.current) onScrollTop(nextTop);
+          if (
+            canVirtualize
+            && (Math.abs(nextTop - lastScrollTop.current) >= SCROLL_BUCKET
+              || nextTop === 0
+              || el.scrollHeight - nextTop - el.clientHeight < 220)
+          ) {
+            lastScrollTop.current = nextTop;
+            setScrollTop(nextTop);
+          }
+          if (!error && hasMore && el.scrollHeight - nextTop - el.clientHeight < 180) void more().catch(() => {});
         }}
         onKeyDown={event => {
           if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'a' || busy) return;
@@ -725,6 +813,81 @@ export function AssetItemList({
               )}
             </section>
           ) : null
+        ) : virtualSections ? (
+          virtualSections.map(section => {
+            const winTop = scrollTop - VIRTUAL_OVERSCAN;
+            const winBottom = scrollTop + viewport.height + VIRTUAL_OVERSCAN;
+            const hasRestored = restored.size > 0 && section.rows.some(row => restored.has(historyKey(row)));
+            if (!hasRestored && (section.endY < winTop || section.startY > winBottom)) {
+              return <div key={section.label} aria-hidden="true" style={{ height: section.totalHeight }} />;
+            }
+            if (section.mode === 'list') {
+              const stride = LIST_ROW_HEIGHT + LIST_ROW_GAP;
+              const firstIdx = Math.max(0, Math.floor((winTop - section.bodyStartY) / stride));
+              const lastIdx = Math.min(section.rows.length - 1, Math.ceil((winBottom - section.bodyStartY) / stride));
+              const visibleRows: { row: HistoryItem; index: number }[] = [];
+              for (let i = 0; i < section.rows.length; i++) {
+                const row = section.rows[i];
+                if ((i >= firstIdx && i <= lastIdx) || restored.has(historyKey(row))) {
+                  visibleRows.push({ row, index: i });
+                }
+              }
+              return (
+                <section key={section.label} className={cn('mb-3 transition-opacity', stale && 'opacity-60')}>
+                  {section.label && (
+                    <h3 className="sticky top-0 z-10 bg-panel py-2 text-xs font-medium text-muted-foreground tabular-nums">
+                      {section.label}
+                    </h3>
+                  )}
+                  <div className="relative" style={{ height: section.bodyHeight }}>
+                    {visibleRows.map(({ row, index }) => (
+                      <div
+                        key={historyKey(row)}
+                        style={{ position: 'absolute', left: 0, right: 0, top: index * stride }}
+                      >
+                        <HistoryListRow {...cardProps(row)} />
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              );
+            }
+            const layout = section.layout!;
+            const visibleCards = layout.items.filter(card => {
+              const absTop = section.bodyStartY + card.top;
+              const absBottom = absTop + card.height;
+              return (absBottom >= winTop && absTop <= winBottom) || restored.has(historyKey(card.item));
+            });
+            return (
+              <section key={section.label} className={cn('mb-3 transition-opacity', stale && 'opacity-60')}>
+                {section.label && (
+                  <h3 className="sticky top-0 z-10 bg-panel py-2 text-xs font-medium text-muted-foreground tabular-nums">
+                    {section.label}
+                  </h3>
+                )}
+                <div className="relative" style={{ height: section.bodyHeight }}>
+                  {visibleCards.map(card => {
+                    const absTop = section.bodyStartY + card.top;
+                    const absBottom = absTop + card.height;
+                    const eager = absBottom >= scrollTop - 120 && absTop <= scrollTop + viewport.height + 120;
+                    return (
+                      <div
+                        key={historyKey(card.item)}
+                        style={{
+                          position: 'absolute',
+                          left: card.left,
+                          top: card.top,
+                          width: card.width,
+                        }}
+                      >
+                        <HistoryCard {...cardProps(card.item)} eager={eager} />
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })
         ) : (
           groups.map(([label, rows]) => (
             <section key={label} className={cn('mb-3 transition-opacity', stale && 'opacity-60')}>
@@ -758,7 +921,7 @@ export function AssetItemList({
                 : '还没有生成记录'}
           </p>
         )}
-      </motion.div>
+      </div>
 
       <AnimatePresence>
         {selection.size > 0 && (

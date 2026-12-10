@@ -87,6 +87,8 @@ def _write(job: Job) -> Job:
     if job.error_code and job.error:
         payload["params"][_ERROR_CODE_PARAM] = job.error_code
     atomic_write_text(p, json.dumps(payload, ensure_ascii=False, indent=2))
+    from character_workflow.lib import history_index
+    history_index.mark_job_dirty(job.job_id)
     return job
 
 
@@ -475,10 +477,13 @@ def trash_studio_job(job_id: str, output_path: str | None = None, *,
                 if path.exists() and not path.resolve().is_relative_to(output_dir.resolve()):
                     paths.append(path)
         archive_for_usage(job)
-        return trash.move_to_trash(
+        trash_id = trash.move_to_trash(
             "round", _round_label(job), paths,
             {"job_id": job_id, "session_id": job.studio_agent_session_id},
         )
+        from character_workflow.lib import history_index
+        history_index.mark_job_dirty(job_id)
+        return trash_id
 
 
 def _reinsert_outputs(job_id: str, outputs: list[tuple[int, str]], metadata=None) -> None:

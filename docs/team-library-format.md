@@ -71,7 +71,7 @@ UTF-8 JSON，不带 BOM。读模型对每一层都忽略未知字段（向前兼
 | `kind` | string | 是 | `generation` / `media` / `prompt` |
 | `title` | string | 是 | 1–120 字符 |
 | `tags` | string[] | 否 | 缺省为空；≤ 20 个；本产品写出时每个 ≤ 40 字符、去首尾空白、忽略大小写去重 |
-| `category` | string | 否 | 类别名，1–24 字符、去首尾空白；采用时副本沿用它（见 [ADR-0031](adr/0031-team-library-carries-categories-and-specs.md)） |
+| `category` | string | 否 | 类别名，1–24 字符、去首尾空白；采用时副本沿用它 |
 | `author` | object | 是 | `{"display_name": string}`，1–40 字符 |
 | `shared_at` | string | 是 | 首次分享时刻 |
 | `updated_at` | string | 是 | 最后修改时刻；读方靠它判断「来源已更新」 |
@@ -283,7 +283,7 @@ UTF-8 JSON，不带 BOM。读模型对每一层都忽略未知字段（向前兼
 
 ## 8. 权限
 
-「只有作者能改、能撤回」是界面层约定：本产品只在 `shared/<自己的 author-slug>/` 里、且 `author.display_name` 等于本机显示名时才允许改或撤回。文件层不设防，任何能写这个目录的人或工具都能改任何文件。这是有意的取舍，见 [ADR-0020](adr/0020-team-library-is-a-synced-folder.md)。
+「只有作者能改、能撤回」是界面层约定：本产品只在 `shared/<自己的 author-slug>/` 里、且 `author.display_name` 等于本机显示名时才允许改或撤回。文件层不设防，任何能写这个目录的人或工具都能改任何文件。这是有意的取舍：团队库以同步文件夹为接口，同步与文件权限交给团队自有工具。
 
 ## 9. 完整示例
 

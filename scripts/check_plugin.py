@@ -16,6 +16,7 @@ from pathlib import Path
 MAX_SIZE_MB = 30
 REQUIRED_TOP_FIELDS = ("name", "version", "description")
 EXCLUDED_TOP_LEVEL = {
+    ".cache",  # Built-in web tools dev cache (git-ignored, packaged into release tools/ layer).
     ".claude",
     ".config",
     ".git",

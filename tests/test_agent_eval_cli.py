@@ -89,10 +89,12 @@ def test_installer_payload_excludes_eval_but_keeps_runtime_scripts(tmp_path, mon
         "skills",
         ".claude-plugin",
         "plugins",
+        "tools",
         "scripts/agent_eval",
     ]:
         (repo / directory).mkdir(parents=True)
     (repo / ".claude-plugin/plugin.json").write_text('{"version":"1.0.0"}')
+    (repo / "tools/manifest.lock.json").write_text('{"format":1,"tools":{}}')
     (repo / "scripts/bootstrap.py").write_text("# runtime")
     (repo / "scripts/agent_eval/__main__.py").write_text("# offline harness")
     for filename in ("pyproject.toml", "uv.lock", ".python-version", "LICENSE"):
@@ -106,10 +108,17 @@ def test_installer_payload_excludes_eval_but_keeps_runtime_scripts(tmp_path, mon
         if "--output-file" in args:
             Path(args[args.index("--output-file") + 1]).touch()
 
+    def fake_install_tools(payload, *, cache_dir=None):
+        target = payload / "tools" / "photocraft"
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "index.html").write_text("<title>PhotoCraft</title>")
+        return payload / "tools"
+
     monkeypatch.setattr(build_release.subprocess, "run", fake_uv)
     monkeypatch.setattr(
         build_release.subprocess, "check_output", lambda *args, **kwargs: str(interpreter)
     )
+    monkeypatch.setattr(build_release, "install_tools", fake_install_tools)
     out = tmp_path / "out"
     build_release.build(out, "fixture")
     scripts = out / "GameAtelier/versions/1.0.0/app/scripts"

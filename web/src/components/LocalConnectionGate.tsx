@@ -8,6 +8,7 @@ import { Hint } from '@/components/ui/tooltip';
 import { SwapLabel } from '@/components/ui/swap-label';
 import { StartupScreen } from '@/components/StartupScreen';
 import { MOTION_DURATION, MOTION_EASE, motionAvailable } from '@/lib/motion';
+import { NAV_MODE_CHANGED } from '@/lib/navMode';
 import { notify } from '@/lib/notify';
 import { cn } from '@/lib/utils';
 
@@ -87,7 +88,17 @@ export function LocalConnectionGate({ children }: { children: ReactNode }) {
     if (fieldsetRef.current) fieldsetRef.current.inert = quietBlocked;
   }, [quietBlocked]);
   const showViewOnly = activated && ((ready && viewOnly) || takingOver);
-  const viewOnlyAnchor = useWordmarkAnchor(showViewOnly && !immersiveCanvas);
+  const [sidebarNavMode, setSidebarNavMode] = useState(
+    () => typeof document !== 'undefined' && document.documentElement.dataset.navMode === 'sidebar',
+  );
+  useEffect(() => {
+    const sync = () => setSidebarNavMode(document.documentElement.dataset.navMode === 'sidebar');
+    sync();
+    window.addEventListener(NAV_MODE_CHANGED, sync);
+    return () => window.removeEventListener(NAV_MODE_CHANGED, sync);
+  }, []);
+  const centeredViewOnly = immersiveCanvas || sidebarNavMode;
+  const viewOnlyAnchor = useWordmarkAnchor(showViewOnly && !centeredViewOnly);
 
   useLayoutEffect(() => { void localConnection.start({ editing }); }, [editing]);
   useEffect(() => {
@@ -217,8 +228,8 @@ export function LocalConnectionGate({ children }: { children: ReactNode }) {
         initial={motionAvailable() ? { opacity: 0, y: -4 } : false}
         animate={{ opacity: 1, y: 0, transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } }}
         exit={motionAvailable() ? { opacity: 0, transition: { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle } } : undefined}
-        className={`fixed z-50 flex h-10 items-center gap-2.5 rounded-full border border-border bg-glass pl-1.5 pr-1.5 text-sm backdrop-blur-glass sm:pl-3.5 ${immersiveCanvas ? 'inset-x-3 top-3 mx-auto w-fit' : viewOnlyAnchor ? '' : 'left-20 top-2 sm:left-24 lg:left-32 lg:top-5'}`}
-        style={viewOnlyAnchor && !immersiveCanvas ? { left: viewOnlyAnchor.left, top: viewOnlyAnchor.top } : { marginTop: 'env(safe-area-inset-top)' }}>
+        className={`fixed z-50 flex h-10 items-center gap-2.5 rounded-full border border-border bg-glass pl-1.5 pr-1.5 text-sm backdrop-blur-glass sm:pl-3.5 ${centeredViewOnly ? 'inset-x-3 top-3 mx-auto w-fit' : viewOnlyAnchor ? '' : 'left-20 top-2 sm:left-24 lg:left-32 lg:top-5'}`}
+        style={viewOnlyAnchor && !centeredViewOnly ? { left: viewOnlyAnchor.left, top: viewOnlyAnchor.top } : { marginTop: 'env(safe-area-inset-top)' }}>
         <span aria-hidden className="hidden size-1.5 rounded-full bg-status-running sm:block" />
         <p role="status" className="hidden sm:block">只读</p>
         {/* 手机宽度下字标与右侧按钮之间只容得下两个字 */}

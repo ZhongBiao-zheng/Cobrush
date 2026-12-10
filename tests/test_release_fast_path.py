@@ -218,7 +218,7 @@ def test_release_commit_touching_other_plugin_fields_counts_as_code(history):
     assert _decide(tag)["ci_sha"] == tag
 
 
-@pytest.mark.parametrize("change", ["uv.lock", "desktop/src/main.mjs", "src/viewer_server/bundle_download.py"])
+@pytest.mark.parametrize("change", ["uv.lock", "desktop/src/main.mjs", "src/viewer_server/bundle_download.py", "tools/manifest.lock.json"])
 def test_patch_release_falls_back_to_full_when_the_change_needs_real_builds(history, change):
     repo, plugin = history
     _commit(repo, {change: "x\n"}, "change")

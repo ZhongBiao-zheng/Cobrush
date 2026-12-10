@@ -60,9 +60,13 @@ afterEach(() => {
   connection.forceReady = false;
   window.localStorage.removeItem('atelier:team-reminded');
   window.localStorage.removeItem('atelier:theme');
+  window.localStorage.removeItem('atelier:nav-mode');
   window.localStorage.removeItem('atelier:changelog-seen');
   window.localStorage.removeItem('atelier:announcements-seen');
   document.documentElement.classList.remove('light');
+  delete document.documentElement.dataset.navMode;
+  delete document.documentElement.dataset.titlebar;
+  delete document.documentElement.dataset.shell;
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 });
 });
 
@@ -98,7 +102,7 @@ describe('AppShell', () => {
     renderAt('/canvas');
     const nav = screen.getByRole('navigation');
     const labels = within(nav).getAllByRole('link').map(link => link.textContent);
-    expect(labels).toEqual(['主页', '创作台', '画布']);
+    expect(labels).toEqual(['主页', '创作台', '画布', '工具']);
     expect(screen.getByText('画布')).toHaveAttribute('aria-current', 'page');
   });
 
@@ -524,5 +528,119 @@ describe('in-app update controls', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(sessionStorage.getItem('atelier:pending-update')).toBeNull();
+  });
+});
+
+describe('sidebar navigation mode', () => {
+  function mockShellFetch(prefs: Record<string, unknown> = {}) {
+    const mock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/ui-prefs') return new Response(JSON.stringify({ prefs }));
+      if (url.startsWith('/api/ui-prefs/')) return new Response(JSON.stringify({ ok: true }));
+      if (url.startsWith('/api/gallery/recent')) return new Response(JSON.stringify({ items: [] }));
+      if (url.startsWith('/api/canvas/projects/')) return new Response(JSON.stringify({ detail: 'not found' }), { status: 404 });
+      if (url.startsWith('/api/canvas/projects')) return new Response(JSON.stringify({ projects: [] }));
+      if (url.startsWith('/api/canvas/ui-preferences')) {
+        return new Response(JSON.stringify({
+          revision: 1,
+          image_toolbar: { visible_actions: [] },
+          generation_defaults: { text: {}, image: {}, video: {}, audio: {} },
+        }));
+      }
+      if (url.includes('/assets')) return new Response(JSON.stringify({ assets: [] }));
+      return new Response(JSON.stringify({ keys: [], jobs: [], sessions: [], items: [], assets: [] }));
+    });
+    vi.stubGlobal('fetch', mock);
+    return mock;
+  }
+
+  it('toggles between top bar and sidebar mode and persists preference to server and localStorage', async () => {
+    const fetchMock = mockShellFetch();
+    renderAt('/');
+
+    expect(document.documentElement.dataset.navMode).toBe('top');
+    expect(screen.queryByTestId('app-sidebar')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('nav-mode-toggle'));
+
+    expect(document.documentElement.dataset.navMode).toBe('sidebar');
+    expect(screen.getByTestId('app-sidebar')).toBeInTheDocument();
+    expect(window.localStorage.getItem('atelier:nav-mode')).toBe('sidebar');
+    await waitFor(() => {
+      const putCall = fetchMock.mock.calls.find(([url, init]) => String(url) === '/api/ui-prefs/nav-mode' && init?.method === 'PUT');
+      expect(putCall).toBeDefined();
+      expect(JSON.parse(String(putCall?.[1]?.body))).toEqual({ value: 'sidebar' });
+    });
+
+    fireEvent.click(screen.getByTestId('nav-mode-toggle'));
+    expect(document.documentElement.dataset.navMode).toBe('top');
+    expect(screen.queryByTestId('app-sidebar')).toBeNull();
+    expect(window.localStorage.getItem('atelier:nav-mode')).toBe('top');
+  });
+
+  it('hydrates sidebar mode from /api/ui-prefs on load', async () => {
+    mockShellFetch({ 'nav-mode': 'sidebar' });
+    renderAt('/');
+    expect(await screen.findByTestId('app-sidebar')).toBeInTheDocument();
+    expect(document.documentElement.dataset.navMode).toBe('sidebar');
+  });
+
+  it('falls back to top bar below 768px without overwriting stored sidebar preference', () => {
+    window.localStorage.setItem('atelier:nav-mode', 'sidebar');
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 375 });
+    mockShellFetch();
+    renderAt('/');
+
+    expect(document.documentElement.dataset.navMode).toBe('top');
+    expect(screen.queryByTestId('app-sidebar')).toBeNull();
+    expect(window.localStorage.getItem('atelier:nav-mode')).toBe('sidebar');
+  });
+
+  it('keeps the narrow sidebar rail on immersive canvas while hiding top bar in top mode', () => {
+    mockShellFetch();
+    const { unmount } = renderAt('/canvas/demo-project');
+    expect(document.querySelector('[data-app-header]')).toBeNull();
+    expect(screen.queryByTestId('app-sidebar')).toBeNull();
+    unmount();
+
+    window.localStorage.setItem('atelier:nav-mode', 'sidebar');
+    renderAt('/canvas/demo-project');
+    expect(screen.getByTestId('app-sidebar')).toBeInTheDocument();
+  });
+
+  it('renders a thin desktop titlebar in sidebar mode under data-titlebar="overlay" without duplicating toggle', () => {
+    window.localStorage.setItem('atelier:nav-mode', 'sidebar');
+    document.documentElement.dataset.shell = 'macos';
+    document.documentElement.dataset.titlebar = 'overlay';
+    mockShellFetch();
+    renderAt('/');
+
+    const header = document.querySelector('[data-app-header]');
+    expect(header).not.toBeNull();
+    expect(header?.querySelector('.app-sidebar-titlebar')).not.toBeNull();
+    expect(screen.getAllByTestId('nav-mode-toggle')).toHaveLength(1);
+    expect(within(screen.getByTestId('app-sidebar')).queryByTestId('nav-mode-toggle')).toBeNull();
+  });
+
+  it('renders rail-variant update button inside AppSidebar when a bundle update is ready', async () => {
+    window.localStorage.setItem('atelier:nav-mode', 'sidebar');
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/update/state') {
+        return new Response(JSON.stringify({
+          runtime_mode: 'bundle', current: '5.156.0', status: 'ready', to: '5.157.0', ready: '5.157.0',
+          maintenance: false, waiting: 0, phase: 'idle', service_mode: false,
+        }));
+      }
+      if (url === '/api/ui-prefs') return new Response(JSON.stringify({ prefs: { 'nav-mode': 'sidebar' } }));
+      if (url.startsWith('/api/gallery/recent')) return new Response(JSON.stringify({ items: [] }));
+      return new Response(JSON.stringify({ keys: [], jobs: [], sessions: [], items: [] }));
+    }));
+    const { hook } = memoryLocation({ path: '/', static: true });
+    await act(async () => {
+      render(<Router hook={hook}><AppShell runtimeMode="bundle" /></Router>);
+    });
+    const sidebar = screen.getByTestId('app-sidebar');
+    expect(within(sidebar).getByRole('button', { name: '立即重启' })).toBeInTheDocument();
   });
 });

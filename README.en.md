@@ -23,7 +23,7 @@ No Git, uv, Python or Node needed. Later versions update inside the app. Folder 
 
 ### Source installs no longer update
 
-Installing from source (`git clone` plus the one-click launcher) no longer receives updates. Switch to the release package above; it keeps using your data folder ([ADR-0053](docs/adr/0053-private-source-public-releases-repo.md), Chinese).
+Installing from source (`git clone` plus the one-click launcher) no longer receives updates. Switch to the release package above; it keeps using your data folder.
 
 ### Optional: connect Claude Code / Codex
 
@@ -73,7 +73,7 @@ Data lives apart from the program; deleting or moving the install folder does no
 └── .config/keys.json         # model provider settings
 ```
 
-Files under the old workshop's characters/ and projects/ are kept as they were; archive them by hand if you like. Why the workshop was retired: [ADR-0027](docs/adr/0027-canvas-project-is-the-project.md) (Chinese).
+Files under the old workshop's characters/ and projects/ are kept as they were; archive them by hand if you like. Projects are unified under canvases (see [CONTEXT.md](CONTEXT.md), Chinese).
 
 ## Supported image providers
 

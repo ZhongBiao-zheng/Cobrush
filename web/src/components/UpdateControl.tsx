@@ -323,10 +323,107 @@ export function UpdateProvider({ children, runtimeMode, latestRelease }: {
   </UpdateContext.Provider>;
 }
 
-export function UpdateButton({ mobile = false }: { mobile?: boolean }) {
+export function UpdateButton({ mobile = false, variant = 'header', expanded = false }: {
+  mobile?: boolean;
+  variant?: 'header' | 'rail';
+  expanded?: boolean;
+}) {
   const update = useContext(UpdateContext);
   if (!update) return null;
   const { state, mode, latest, submitting } = update;
+  if (variant === 'rail') {
+    const labelClass = expanded
+      ? 'min-w-0 truncate text-left opacity-100 transition-opacity duration-150'
+      : 'pointer-events-none w-0 overflow-hidden opacity-0 transition-opacity duration-150';
+    if (mode === 'bundle') {
+      if (state?.ready) {
+        const patch = isPatchUpdate(state.current, state.ready);
+        const hint = patch ? `立即重启更新到 ${state.ready}` : `查看 ${state.ready} 更新内容并重启`;
+        return (
+          <Hint label={expanded ? '' : hint} side="right">
+            <Button
+              variant="ghost"
+              type="button"
+              disabled={submitting}
+              aria-label="立即重启"
+              onClick={update.requestApply}
+              className="content-swap-in relative flex h-10 w-full items-center justify-start gap-0 rounded-md border-0 p-0 text-xs font-medium text-primary hover:border-transparent hover:bg-primary/15 hover:text-primary hover:backdrop-blur-none disabled:opacity-50"
+            >
+              <span className="relative flex size-10 shrink-0 items-center justify-center">
+                <RetryIcon size="md" aria-hidden />
+                <span aria-hidden className="absolute right-2 top-2 size-1.5 rounded-full bg-primary" />
+              </span>
+              <span className={labelClass}>立即重启</span>
+            </Button>
+          </Hint>
+        );
+      }
+      const activity = updateActivity(state);
+      if (!activity) return null;
+      if (activity.stage === 'preparing' || activity.stage === 'verifying') {
+        const isPrep = activity.stage === 'preparing';
+        const hint = isPrep ? `准备下载 ${activity.version}` : `校验 ${activity.version}`;
+        const text = isPrep ? '准备下载' : '校验中…';
+        return (
+          <Hint label={expanded ? '' : hint} side="right">
+            <Link
+              href="/settings/preferences#updates"
+              role="status"
+              aria-label={text}
+              className="content-swap-in relative flex h-10 w-full items-center rounded-md text-xs tabular-nums text-muted-foreground hover:bg-secondary/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              <span className="flex size-10 shrink-0 items-center justify-center">
+                <LoadingIcon size="md" className="animate-spin" aria-hidden />
+              </span>
+              <span className={labelClass}>{text}</span>
+            </Link>
+          </Hint>
+        );
+      }
+      const hint = [`下载 ${activity.version}`, activity.percent !== null && `${activity.percent}%`, activity.remaining].filter(Boolean).join(' · ');
+      return (
+        <Hint label={expanded ? '' : hint} side="right">
+          <Link
+            href="/settings/preferences#updates"
+            role="status"
+            aria-label={hint}
+            className="content-swap-in relative flex h-10 w-full items-center overflow-hidden rounded-md text-xs tabular-nums text-muted-foreground hover:bg-secondary/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            {activity.percent !== null && (
+              <span aria-hidden className="pointer-events-none absolute inset-y-0 left-0 bg-primary/10 transition-[width] duration-300" style={{ width: `${activity.percent}%` }} />
+            )}
+            <span className="relative flex size-10 shrink-0 items-center justify-center">
+              <LoadingIcon size="md" className="animate-spin" aria-hidden />
+              <span aria-hidden className="absolute right-2 top-2 size-1.5 rounded-full bg-status-running" />
+            </span>
+            <span className={labelClass}>
+              下载中{activity.rateLabel ? ` · ${activity.rateLabel}` : ''}
+            </span>
+          </Link>
+        </Hint>
+      );
+    }
+    if (!latest) return null;
+    const text = mode === 'source' ? `新版本 ${latest}` : `有新版本 ${latest}`;
+    const hint = mode === 'source' ? '源码版已停止更新，请下载安装包' : text;
+    return (
+      <Hint label={expanded ? '' : hint} side="right">
+        <a
+          href={releaseUrl(latest)}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={text}
+          className="relative flex h-10 w-full items-center rounded-md text-xs text-primary hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          <span className="relative flex size-10 shrink-0 items-center justify-center">
+            <RetryIcon size="md" aria-hidden />
+            <span aria-hidden className="absolute right-2 top-2 size-1.5 rounded-full bg-primary" />
+          </span>
+          <span className={labelClass}>{text}</span>
+        </a>
+      </Hint>
+    );
+  }
   if (mode === 'bundle') {
     if (mobile) return null;
     if (state?.ready) {

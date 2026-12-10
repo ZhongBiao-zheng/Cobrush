@@ -68,6 +68,7 @@ import {
   cancelCanvasRun,
   resumeCanvasMjEdit,
   canvasDownloadUrl,
+  canvasMediaUrl,
   downloadCanvasMediaArchive,
   canvasMediaUrlAtWidth,
   canvasThumbnailWidth,
@@ -147,7 +148,9 @@ import {
 } from '@/components/canvas/CanvasGenerationPreferencesDialog';
 import { JimengKeyDialog } from '@/components/JimengKeyDialog';
 import { smartUpscaleRetryChoice } from '@/lib/smartUpscale';
-import { ApiError } from '@/api/http';
+import { ApiError, request } from '@/api/http';
+import { fetchCanvasNodeSourcePsd } from '@/api/tools';
+import { enqueueToolHandoff } from '@/tools/handoff';
 import { rebaseOwnerHistory } from './canvas/sharedOwnerHistory';
 import { useCollabRoom, type RoomMember } from './canvas/useCollabRoom';
 import { RoomPresence, RoomPresenceOverlay, focusPointForMember, type RoomAiActivity } from './canvas/RoomPresence';
@@ -208,6 +211,7 @@ import { TemplateNameDialog } from '@/components/assets/TemplateNameDialog';
 import { CanvasRecipeCaptureDialog } from '@/components/canvas/CanvasRecipeCaptureDialog';
 import { saveUiPref } from '@/lib/uiPrefs';
 import { AssetPanel } from '@/components/assets/AssetPanel';
+import { useGlobalAssetPanel } from '@/components/assets/AssetPanelContext';
 import {
   type CreationAssetSaveRequest,
 } from '@/components/assets/creationAssetPanelModel';
@@ -647,6 +651,19 @@ function CanvasEditorInner({
     if (!libraryMode || wideViewport) { setAgentOpen(true); return; }
     closeLibrary(); setAgentOpen(true);
   }
+  // 侧边模式下画布内仍保留左轨：把左轨底部「资产库」按钮桥接到画布自管实例，确保回填与选材上下文一致。
+  const globalAssetPanel = useGlobalAssetPanel();
+  const registerExternalHost = globalAssetPanel?.registerExternalHost;
+  const toggleAssetLibraryRef = useRef<(() => void) | null>(null);
+  const canvasLibraryOpen = Boolean(libraryMode);
+  useEffect(() => {
+    if (!registerExternalHost) return;
+    registerExternalHost({
+      open: canvasLibraryOpen,
+      toggle: () => toggleAssetLibraryRef.current?.(),
+    });
+    return () => registerExternalHost(null);
+  }, [registerExternalHost, canvasLibraryOpen]);
   // 提示条的「看看」等延后回调会在旧渲染的闭包里跑，判断面板开没开要读当前值。
   const [creationAssetSaveRequest, setCreationAssetSaveRequest] = useState<CreationAssetSaveRequest | null>(null);
   const [submittingNodeIds, setSubmittingNodeIds] = useState<Set<string>>(() => new Set());
@@ -4547,6 +4564,46 @@ function CanvasEditorInner({
     }
   }, [commit, flowStore, lockedIn, runViewportCommand, setViewport]);
 
+  const openInPhotoCraft = useCallback((node: CanvasNode, mode: 'open' | 'place' = 'open') => {
+    const cleanStem = (node.title || '画布素材').replace(/[<>:"/\\|?*]/g, '-').trim().slice(0, 48) || 'canvas';
+    if (node.type === 'layer_stack') {
+      enqueueToolHandoff('photocraft', {
+        mode: 'open',
+        filename: `${cleanStem}.psd`,
+        mime: 'image/vnd.adobe.photoshop',
+        origin: {
+          kind: 'canvas-layer-stack',
+          projectId,
+          nodeId: node.id,
+          title: node.title,
+          hasSourcePsd: Boolean(node.data.source_psd_path),
+        },
+        loadBytes: async () => (await fetchCanvasNodeSourcePsd(projectId, node.id)).bytes,
+      });
+      setLocation('/tools/photocraft');
+      return;
+    }
+    if (node.type === 'image' && node.data.current_version_id) {
+      const version = latestDocument.current?.content_versions[node.data.current_version_id];
+      const mime = version?.kind === 'image' && version.mime_type ? version.mime_type : 'image/png';
+      const ext = mime === 'image/jpeg' ? '.jpg' : mime === 'image/webp' ? '.webp' : '.png';
+      const url = canvasMediaUrl(projectId, node.data.current_version_id);
+      enqueueToolHandoff('photocraft', {
+        mode,
+        filename: `${cleanStem}${ext}`,
+        mime,
+        origin: {
+          kind: 'canvas-image',
+          projectId,
+          nodeId: node.id,
+          title: node.title,
+        },
+        loadBytes: async () => (await request(url, '读取画布图片')).arrayBuffer(),
+      });
+      setLocation('/tools/photocraft');
+    }
+  }, [projectId, setLocation]);
+
   /** 撤销 / 重做之后点出变化在哪（Q7）：视口里的受影响节点闪一圈描边；一处都看不到时边缘给胶囊。 */
   const announceHistoryChange = useCallback((action: '撤销' | '重做', before: CanvasDocument, after: CanvasDocument) => {
     const bounds = editorRegionRef.current?.getBoundingClientRect();
@@ -6636,6 +6693,7 @@ function CanvasEditorInner({
     replaceMedia,
     replaceLayerStackSource,
     expandLayerStack,
+    openInPhotoCraft,
     toggleFreeResize,
     openMediaOperation,
     splitImage,
@@ -6679,6 +6737,7 @@ function CanvasEditorInner({
     editSourceByResultNodeId,
     locateNode,
     createLayerDecomposition,
+    openInPhotoCraft,
     deleteNode,
     unlockNode,
     dismissedGenerationPanelNodeId,
@@ -6887,6 +6946,7 @@ function CanvasEditorInner({
     if (libraryMode) closeLibrary();
     else setLibraryMode('prompts');
   };
+  toggleAssetLibraryRef.current = toggleAssetLibrary;
   /** ⌘K 选中节点：视口平滑移到节点上（屏外未测量的节点也按文档尺寸算）并选中它。收起的结果组成员先展开所属组
    *  （展开换批后原成员不在了就改为封面），组在生成中展开不了就定位到封面——不选中看不见的节点。
    *  取材模式下照常展开、定位，但不选中：选中在取材模式里等于确认取材连线。返回实际定位到的节点 id。 */
@@ -7633,7 +7693,7 @@ function CanvasEditorInner({
             templatesRefreshKey={assetsRevision}
             onAddTemplate={addTemplate}
             onApplyRecipe={applyRecipeToCanvas}
-            className={cn('canvas-library-panel', wideViewport && agentOpen && 'left-20! right-auto!')}
+            className={cn('canvas-library-panel', wideViewport && agentOpen && 'canvas-library-panel-left')}
             projectId={projectId}
             openLibrary={libraryMode === 'team'}
             saveRequest={creationAssetSaveRequest}

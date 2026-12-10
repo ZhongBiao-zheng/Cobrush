@@ -14,6 +14,8 @@ import zipfile
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sync_builtin_tools  # noqa: E402  标准库实现，同步并校验内置 Web 工具
 from viewer_server import python_layer  # noqa: E402  标准库实现，与下载器共用同一份清单格式
 
 # 发布文件名与下载器、外壳共用 src/viewer_server/release_sources.json。
@@ -100,11 +102,11 @@ def write_checksum(archive: Path) -> None:
 
 
 def write_app_layer(folder: Path, version: str, archive: Path) -> None:
-    """代码层包：与整包同样的 `GameAtelier/versions/<版本>/` 前缀，只是不带 python/。应用内更新在本机
-    已有相同 python 层（python-layer.json 一致）时只下载它。"""
+    """代码层包：与整包同样的 `GameAtelier/versions/<版本>/` 前缀，去掉 python/ 与 tools/ 两个重层。
+    应用内更新在本机已有相同 python-layer.json 与 tools-layer.json 时只下载它。"""
     payload = folder / "versions" / version
     files = sorted(p for p in payload.rglob("*")
-                   if p.is_file() and p.relative_to(payload).parts[0] != "python")
+                   if p.is_file() and p.relative_to(payload).parts[0] not in ("python", "tools"))
     if archive.name.endswith(".zip"):
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as target:
             for path in files:
@@ -159,7 +161,7 @@ def write_code(payload: Path, version: str) -> None:
     ], cwd=REPO, check=True, stdout=subprocess.DEVNULL)
     app = payload / "app"
     app.mkdir()
-    for name in ("src", "web/dist", "scripts", "skills", ".claude-plugin", "plugins"):
+    for name in ("src", "web/dist", "scripts", "skills", ".claude-plugin", "plugins", "tools"):
         excluded = ["__pycache__", "*.pyc"]
         if name == "scripts":
             excluded.append("agent_eval")
@@ -171,7 +173,19 @@ def write_code(payload: Path, version: str) -> None:
     (payload / "BUILD_ID").write_text(build_id(payload) + "\n", encoding="utf-8")
 
 
-def build(output: Path, platform: str) -> Path:
+def install_tools(payload: Path, *, cache_dir: Path | None = None) -> Path:
+    """按 tools/manifest.lock.json 下载校验内置工具（如 PhotoCraft + CJK 字体）并放进 payload/tools。"""
+    target = payload / "tools"
+    sync_builtin_tools.sync(
+        target,
+        lock_path=REPO / "tools" / "manifest.lock.json",
+        cache_dir=cache_dir or sync_builtin_tools.DEFAULT_CACHE,
+        force=True,
+    )
+    return target
+
+
+def build(output: Path, platform: str, *, tools_cache: Path | None = None) -> Path:
     version = current_version()
     output = output.resolve()
     folder = output / "GameAtelier"
@@ -182,6 +196,10 @@ def build(output: Path, platform: str) -> Path:
         (folder / pointer).write_text(version + "\n", encoding="utf-8")
     shutil.move(install_python(output, payload / "requirements.txt"), payload / "python")
     (payload / python_layer.MANIFEST).write_bytes(python_layer.build_manifest(payload))
+    install_tools(payload, cache_dir=tools_cache)
+    (payload / python_layer.TOOLS_MANIFEST).write_bytes(
+        python_layer.build_manifest(payload, layer_name="tools")
+    )
     write_launchers(folder, windows=os.name == "nt")
     archive = Path(shutil.make_archive(
         str(output / f"GameAtelier-{version}-{platform}"),
@@ -193,7 +211,9 @@ def build(output: Path, platform: str) -> Path:
         version=version, platform=platform, ext=".zip" if os.name == "nt" else ".tar.gz")
     write_app_layer(folder, version, app)
     manifest = (payload / python_layer.MANIFEST).read_bytes()
+    tools_manifest = (payload / python_layer.TOOLS_MANIFEST).read_bytes()
     print(f"python layer: {python_layer.digest(manifest)}")
+    print(f"tools layer: {python_layer.digest(tools_manifest)}")
     for built in (archive, app):
         print(f"{built.name}: {built.stat().st_size / 1024**2:.1f} MiB")
     return archive
@@ -203,5 +223,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--platform", choices=("windows-x64", "macos-arm64", "linux-x64"), required=True)
+    parser.add_argument("--tools-cache", type=Path, default=None)
     args = parser.parse_args()
-    build(args.output, args.platform)
+    build(args.output, args.platform, tools_cache=args.tools_cache)

@@ -477,8 +477,8 @@ class BundleDownloader:
         extract_version(archive, staging, version)
         return archive
 
-    def _donors(self, version: str) -> list[tuple[Path, str]]:
-        """本机已装、带 python 层清单的版本目录 → (目录, 清单摘要)，正在用的版本排前面。"""
+    def _donors(self, version: str, manifest_name: str = python_layer.MANIFEST) -> list[tuple[Path, str]]:
+        """本机已装、带指定层清单的版本目录 → (目录, 清单摘要)，正在用的版本排前面。"""
         from viewer_server.bundle_update import version_key
         names = []
         for pointer in ("current", "last-good", "previous"):
@@ -498,16 +498,37 @@ class BundleDownloader:
                 continue
             seen.add(name)
             try:
-                manifest = (folder / python_layer.MANIFEST).read_bytes()
+                manifest = (folder / manifest_name).read_bytes()
             except OSError:
                 continue
             donors.append((folder, python_layer.digest(manifest)))
         return donors
 
+    def _copy_layer_from_donors(
+        self, version: str, staging: Path, manifest: bytes, *, layer_name: str, manifest_name: str,
+    ) -> bool:
+        wanted = python_layer.digest(manifest)
+        for donor, key in self._donors(version, manifest_name):
+            if key != wanted:
+                continue
+            try:
+                if layer_name == "python":
+                    python_layer.copy_layer(manifest, donor, staging, self.cancel.is_set)
+                else:
+                    python_layer.copy_layer(
+                        manifest, donor, staging, self.cancel.is_set, layer_name=layer_name,
+                    )
+                return True
+            except InterruptedError:
+                raise DownloadCancelled from None  # 代码层包留着，下次直接用
+            except (python_layer.LayerMismatch, OSError):
+                shutil.rmtree(staging / layer_name, ignore_errors=True)
+        return False
+
     def _stage_layered(self, version: str, staging: Path) -> Path | None:
-        """只下载代码层，python 目录从本机已装版本按清单复制（逐个文件校验）。返回下载的代码层包；
+        """只下载代码层，python/ 与 tools/ 从本机已装版本按清单复制（逐个文件校验）。返回下载的代码层包；
         用不上分层时返回 None，由调用方改下整包：本机没有带清单的版本（分层更新之前装的）、
-        这一版没发代码层包、python 层变了（本机没有相同清单的版本）、本机那份与清单不符。"""
+        这一版没发代码层包、python/tools 层变了（本机没有相同清单的版本）、本机那份与清单不符。"""
         donors = self._donors(version)
         full = self.updates / asset_name(version, _platform_name())
         # 已经开始（或下完）这一版的整包：上次已判定代码层用不上，接着下整包，不再先下代码层。
@@ -525,17 +546,21 @@ class BundleDownloader:
             # 代码层包解不开（校验通过但内容不对）：不卡在这里反复失败，改下整包。
             manifest = None
         if manifest is not None and not (staging / "python").exists():
-            wanted = python_layer.digest(manifest)
-            for donor, key in donors:
-                if key != wanted:
-                    continue
-                try:
-                    python_layer.copy_layer(manifest, donor, staging, self.cancel.is_set)
+            if self._copy_layer_from_donors(
+                version, staging, manifest, layer_name="python", manifest_name=python_layer.MANIFEST,
+            ):
+                tools_manifest_path = staging / python_layer.TOOLS_MANIFEST
+                if not tools_manifest_path.is_file() or (staging / "tools").exists():
                     return archive
-                except InterruptedError:
-                    raise DownloadCancelled from None  # 代码层包留着，下次直接用
-                except (python_layer.LayerMismatch, OSError):
-                    shutil.rmtree(staging / "python", ignore_errors=True)
+                try:
+                    tools_manifest = tools_manifest_path.read_bytes()
+                except OSError:
+                    tools_manifest = None
+                if tools_manifest is not None and self._copy_layer_from_donors(
+                    version, staging, tools_manifest,
+                    layer_name="tools", manifest_name=python_layer.TOOLS_MANIFEST,
+                ):
+                    return archive
         shutil.rmtree(staging, ignore_errors=True)
         archive.unlink(missing_ok=True)
         return None

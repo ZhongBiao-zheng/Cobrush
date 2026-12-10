@@ -2708,6 +2708,8 @@ def post_gallery_hidden(patch: _GalleryHiddenPatch) -> dict:
         if canvas_project_ids:
             data["canvas_project_ids"] = canvas_project_ids
         atomic_write_json(_gallery_hidden_file(), data)
+    from character_workflow.lib import history_index
+    history_index.mark_gallery_hidden_dirty()
     return {"paths": paths, "canvas_project_ids": canvas_project_ids}
 
 
@@ -3873,6 +3875,36 @@ async def post_canvas_upload(
     return CanvasUploadResponse(version=version, filename=filename, document=document)
 
 
+@router.post("/canvas/projects/{project_id}/import-psd")
+def post_canvas_import_psd(
+    project_id: str,
+    file: UploadFile = File(...),
+    title: str | None = Form(None),
+    x: float | None = Form(None),
+    y: float | None = Form(None),
+    replace_node_id: str | None = Form(None),
+) -> dict:
+    from character_workflow.lib.canvas_psd_import import PSD_UPLOAD_MAX_BYTES, import_canvas_psd
+
+    if file.size is not None and file.size > PSD_UPLOAD_MAX_BYTES:
+        raise HTTPException(413, detail="PSD 文件超过 100 MiB 上限")
+    body = file.file.read(PSD_UPLOAD_MAX_BYTES + 1)
+    if len(body) > PSD_UPLOAD_MAX_BYTES:
+        raise HTTPException(413, detail="PSD 文件超过 100 MiB 上限")
+    try:
+        document, node = import_canvas_psd(
+            project_id, body, filename=file.filename or "PSD", title=title,
+            position={"x": x or 0, "y": y or 0}, replace_node_id=replace_node_id,
+        )
+    except KeyError:
+        raise HTTPException(404, detail="找不到这个画布项目或要替换的节点") from None
+    except PermissionError as error:
+        raise HTTPException(403, detail=str(error)) from error
+    except ValueError as error:
+        raise _canvas_document_http_error(error) from error
+    return {"document": document.model_dump(mode="json"), "node": node.model_dump(mode="json")}
+
+
 @router.post(
     "/canvas/projects/{project_id}/nodes/{node_id}/replace",
     response_model=CanvasUploadResponse,
@@ -4171,6 +4203,25 @@ class _LayerArchiveResponse(FileResponse):
             await super().__call__(scope, receive, send)
         finally:
             Path(self.path).unlink(missing_ok=True)
+
+
+@router.get("/canvas/projects/{project_id}/nodes/{node_id}/source-psd")
+def get_canvas_node_source_psd(project_id: str, node_id: str) -> FileResponse:
+    from character_workflow.lib.canvas_psd_import import resolve_canvas_node_source_psd
+
+    try:
+        path, filename, should_unlink = resolve_canvas_node_source_psd(project_id, node_id)
+    except KeyError:
+        raise HTTPException(404, detail="找不到这个画布项目或拆分图层节点") from None
+    except FileNotFoundError:
+        raise HTTPException(404, detail="找不到 PSD 原件或图层文件") from None
+    except PermissionError:
+        raise HTTPException(403, detail="文件不属于这个画布项目") from None
+    except ValueError as error:
+        raise _canvas_document_http_error(error) from error
+    response = _LayerArchiveResponse if should_unlink else FileResponse
+    return response(path, filename=filename, media_type="image/vnd.adobe.photoshop",
+                    headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/canvas/projects/{project_id}/nodes/{node_id}/layers/download")

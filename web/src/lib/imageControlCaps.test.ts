@@ -34,6 +34,12 @@ describe('imageControlCaps', () => {
       expect(imageControlCaps(model, 'openai').gifOutput).toBe(false);
     }
     expect(imageControlCaps('gpt-image-2.6-flare', 'comfyui').complexities).toBeNull();
+    // 非 OpenAI Images 协议早退渠道不得暴露 GPT Image 2.6 专属扩展参数
+    for (const provider of ['web_account', 'pippit_cli', 'comfyui', 'jimeng_cli', 'chatgpt', 'openrouter'] as const) {
+      const caps = imageControlCaps('gpt-image-2.6-sunburst', provider);
+      expect(caps.complexities, `${provider} 不应暴露 complexities`).toBeNull();
+      expect(caps.gifOutput, `${provider} 不应暴露 gifOutput`).toBe(false);
+    }
     const viaRouter = imageControlCaps('openai/gpt-image-2.6-flare', 'openrouter', 'https://openrouter.ai/api/v1');
     expect(viaRouter.complexities).toBeNull();
     expect(viaRouter.gifOutput).toBe(false);

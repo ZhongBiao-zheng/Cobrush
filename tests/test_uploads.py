@@ -71,8 +71,7 @@ def test_upload_rejects_unknown_extension(client):
 
 
 def test_upload_rejects_oversized_file(client):
-    # 上限 10MB；构造 11MB 触发拒绝
-    big = b"\x89PNG" + b"\x00" * (11 * 1024 * 1024)
+    big = b"\x89PNG" + b"\x00" * (51 * 1024 * 1024)
     r = client.post(
         "/api/uploads",
         files={"file": ("huge.png", io.BytesIO(big), "image/png")},
@@ -80,7 +79,7 @@ def test_upload_rejects_oversized_file(client):
     assert r.status_code == 413
     detail = r.json()["detail"]
     assert "huge.png" in detail and "太大" in detail
-    assert "11MB" in detail and "10MB" in detail
+    assert "51MB" in detail and "50MB" in detail
 
 
 def test_upload_filename_uniqueness(client, runtime):
@@ -136,13 +135,13 @@ def test_upload_rejects_oversized_video(client):
     assert r.status_code == 413
 
 
-def test_upload_image_still_capped_at_10mb(client):
-    big = b"\x00" * (11 * 1024 * 1024)  # 11 MB > 10 MB image cap
+def test_upload_image_above_previous_cap(client):
+    big = PNG_MAGIC + b"\x00" * (11 * 1024 * 1024)
     r = client.post(
         "/api/uploads",
         files={"file": ("huge.png", io.BytesIO(big), "image/png")},
     )
-    assert r.status_code == 413
+    assert r.status_code == 200
 
 
 # ── GET /api/raw 扩展 ────────────────────────────────────────────────

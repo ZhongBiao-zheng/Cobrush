@@ -1,6 +1,4 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react';
-import { motion } from 'motion/react';
-import { MOTION_SPRING } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 
 export interface MediaSize { width: number; height: number; duration?: number }
@@ -101,8 +99,6 @@ function useStableColumns<T>(
   return columns;
 }
 
-const CARD_SHIFT = { layout: MOTION_SPRING.snappy };
-
 const GRID_COLS_CLASS: Record<number, string> = {
   1: 'grid-cols-1',
   2: 'grid-cols-2',
@@ -111,6 +107,63 @@ const GRID_COLS_CLASS: Record<number, string> = {
   5: 'grid-cols-5',
   6: 'grid-cols-6',
 };
+
+export interface MasonryPlacement<T> {
+  item: T;
+  col: number;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface MasonryLayout<T> {
+  items: MasonryPlacement<T>[];
+  height: number;
+}
+
+/** 确定性瀑布流坐标计算：与 distributeColumns 使用相同的最短列贪心规则，供虚拟滚动按像素窗口裁剪。 */
+export function computeMasonryLayout<T>(
+  items: T[],
+  ratio: (item: T) => number,
+  columnCount: number,
+  containerWidth: number,
+  gap: number,
+): MasonryLayout<T> {
+  const count = Math.max(1, Math.min(6, Math.round(columnCount)));
+  const colWidth = Math.max(1, (containerWidth - gap * (count - 1)) / count);
+  const heights = Array.from({ length: count }, () => 0);
+  const placed: MasonryPlacement<T>[] = new Array(items.length);
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    let col = 0;
+    let min = heights[0];
+    for (let c = 1; c < count; c++) {
+      if (heights[c] < min) {
+        min = heights[c];
+        col = c;
+      }
+    }
+    const r = ratio(item);
+    const cardHeight = colWidth / (r > 0 && Number.isFinite(r) ? r : 1);
+    const top = heights[col];
+    placed[i] = {
+      item,
+      col,
+      left: col * (colWidth + gap),
+      top,
+      width: colWidth,
+      height: cardHeight,
+    };
+    heights[col] = top + cardHeight + gap;
+  }
+  let maxH = 0;
+  for (let c = 0; c < count; c++) {
+    const h = heights[c] > 0 ? heights[c] - gap : 0;
+    if (h > maxH) maxH = h;
+  }
+  return { items: placed, height: maxH };
+}
 
 export function AssetMasonry<T>({
   items,
@@ -133,18 +186,15 @@ export function AssetMasonry<T>({
   const cols = useStableColumns(items, itemKey, ratio, layoutKey, count);
   return (
     <div key={`masonry-${count}`} className={cn('grid items-start', GRID_COLS_CLASS[count] ?? 'grid-cols-2', compact ? 'gap-2' : 'gap-2.5')}>
-      {cols.map((col, idx) => {
-        const dep = col.map(itemKey).join('\0');
-        return (
-          <div key={idx} className={compact ? 'min-w-0 space-y-2' : 'min-w-0 space-y-2.5'}>
-            {col.map(item => (
-              <motion.div key={itemKey(item)} layout="position" layoutDependency={dep} transition={CARD_SHIFT}>
-                {children(item)}
-              </motion.div>
-            ))}
-          </div>
-        );
-      })}
+      {cols.map((col, idx) => (
+        <div key={idx} className={compact ? 'min-w-0 space-y-2' : 'min-w-0 space-y-2.5'}>
+          {col.map(item => (
+            <div key={itemKey(item)}>
+              {children(item)}
+            </div>
+          ))}
+        </div>
+      ))}
     </div>
   );
 }

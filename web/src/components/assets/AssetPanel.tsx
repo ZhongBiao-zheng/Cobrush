@@ -40,17 +40,29 @@ export function AssetPanel(props: CreationAssetPanelProps & {
   onApplyRecipe?: (recipeId: string, paramValues: Record<string, string | number | boolean>) => Promise<void>;
 }) {
   const directed = Boolean(props.saveRequest || props.openLibrary);
+  const cachedPrefs = loadUiPrefs.peek?.() ?? null;
+  const cachedTab: Tab | null = cachedPrefs
+    ? (cachedPrefs['asset-panel'] === 'library' || cachedPrefs['asset-panel'] === 'templates'
+      ? cachedPrefs['asset-panel'] as Tab
+      : 'history')
+    : null;
+  const cachedMode = cachedPrefs?.['asset-panel-view-mode'];
+  const cachedTarget = typeof cachedPrefs?.['asset-library-position'] === 'string'
+    ? cachedPrefs['asset-library-position'] as string
+    : null;
   const [source, setSource] = useState<Source>(directed || props.openTemplates ? 'mine' : lastSource);
-  const [tab, setTab] = useState<Tab | null>(directed ? 'library' : props.openTemplates ? 'templates' : lastTab);
-  const [viewMode, setViewMode] = useState<ViewMode>(lastViewMode);
+  const [tab, setTab] = useState<Tab | null>(directed ? 'library' : props.openTemplates ? 'templates' : lastTab ?? cachedTab);
+  const [viewMode, setViewMode] = useState<ViewMode>(
+    cachedMode === 'grid' || cachedMode === 'list' ? cachedMode : lastViewMode,
+  );
   const interacted = useRef(directed || Boolean(props.openTemplates));
   const shownOnce = useRef(tab !== null);
   useEffect(() => { if (tab) shownOnce.current = true; }, [tab]);
-  const [target, setTarget] = useState<string | null>(null);
+  const [target, setTarget] = useState<string | null>(cachedTarget);
   const touchedTarget = useRef(false);
   const asideRef = useRef<HTMLElement>(null);
 
-  const pinnedLeft = Boolean(props.className?.includes('left-20'));
+  const pinnedLeft = Boolean(props.className?.includes('left-20') || props.className?.includes('canvas-library-panel-left'));
   const {
     bounds,
     effectiveWidth,
@@ -71,15 +83,6 @@ export function AssetPanel(props: CreationAssetPanelProps & {
 
   useEffect(() => {
     let active = true;
-    void loadUiPrefs().then(prefs => {
-      const saved = prefs?.['asset-library-position'];
-      if (active && !touchedTarget.current && typeof saved === 'string') setTarget(saved);
-      const savedMode = prefs?.['asset-panel-view-mode'];
-      if (active && (savedMode === 'grid' || savedMode === 'list')) {
-        lastViewMode = savedMode;
-        setViewMode(savedMode);
-      }
-    });
     const open = (event: Event) => {
       interacted.current = true;
       navigate((event as CustomEvent<string>).detail);
@@ -90,27 +93,32 @@ export function AssetPanel(props: CreationAssetPanelProps & {
       void saveUiPref('asset-panel', 'library');
     };
     window.addEventListener(OPEN_FOLDER, open);
+    if (!cachedPrefs) {
+      void loadUiPrefs().then(prefs => {
+        if (!active) return;
+        const saved = prefs?.['asset-library-position'];
+        if (!touchedTarget.current && typeof saved === 'string') setTarget(saved);
+        const savedMode = prefs?.['asset-panel-view-mode'];
+        if (savedMode === 'grid' || savedMode === 'list') {
+          lastViewMode = savedMode;
+          setViewMode(savedMode);
+        }
+        if (interacted.current) return;
+        if (!prefs) {
+          setTab(current => current ?? lastTab ?? 'history');
+          return;
+        }
+        const pref = prefs['asset-panel'];
+        const savedTab: Tab = pref === 'library' || pref === 'templates' ? pref : 'history';
+        lastTab = savedTab;
+        setTab(savedTab);
+      });
+    }
     return () => {
       active = false;
       window.removeEventListener(OPEN_FOLDER, open);
     };
-  }, []);
-
-  useEffect(() => {
-    let active = true;
-    void loadUiPrefs().then(prefs => {
-      if (!active || interacted.current) return;
-      if (!prefs) {
-        setTab(current => current ?? lastTab ?? 'history');
-        return;
-      }
-      const pref = prefs['asset-panel'];
-      const saved: Tab = pref === 'library' || pref === 'templates' ? pref : 'history';
-      lastTab = saved;
-      setTab(saved);
-    });
-    return () => { active = false; };
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (directed) {

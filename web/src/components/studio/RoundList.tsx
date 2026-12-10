@@ -2,7 +2,10 @@ import { displaySubjectPrompt, SavedSubjectText } from '@/components/assets/Subj
 import type { Job, JobParams } from '@/schema/jobs';
 import { type ButtonHTMLAttributes, forwardRef, Fragment, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AddImageIcon, AudioIcon, BookmarkIcon, CanvasIcon, CheckIcon, CopyIcon, DeleteIcon, DownloadIcon, EditIcon, FavoriteIcon, HideIcon, InfoIcon, MoreIcon, SaveAssetIcon, ShareIcon, ShowIcon, StopIcon, TextIcon, VideoIcon, WarningIcon, WorkflowIcon } from '@/components/ui/icons';
+import { AddImageIcon, AudioIcon, BookmarkIcon, CanvasIcon, CheckIcon, CopyIcon, DeleteIcon, DownloadIcon, EditIcon, FavoriteIcon, HideIcon, InfoIcon, MoreIcon, SaveAssetIcon, ShareIcon, ShowIcon, StopIcon, TextIcon, ToolsIcon, VideoIcon, WarningIcon, WorkflowIcon } from '@/components/ui/icons';
+import { useLocation } from 'wouter';
+import { request } from '@/api/http';
+import { enqueueToolHandoff } from '@/tools/handoff';
 import type { JobErrorAction } from '@/lib/errorPresentation';
 import { useCopyFeedback } from '@/lib/useCopyFeedback';
 
@@ -1519,11 +1522,12 @@ type SaveResultAssetHandler = (request: SaveResultAssetRequest) => void;
 
 /** 单张结果的「更多」菜单。没有可做的事就不渲染；删除排在最后，分隔线隔开，destructive 色。 */
 function ResultMoreMenu({
-  index, onSave, onShare, canvasTargets, onAddToCanvas, onReEdit, onDelete, deleteLabel, inline = false,
+  index, onSave, onShare, onEditInPhotoCraft, canvasTargets, onAddToCanvas, onReEdit, onDelete, deleteLabel, inline = false,
 }: {
   index: number;
   onSave?: () => void;
   onShare?: () => void;
+  onEditInPhotoCraft?: () => void;
   canvasTargets?: CanvasTarget[];
   onAddToCanvas?: (projectId: string) => void;
   onReEdit?: () => void;
@@ -1532,7 +1536,7 @@ function ResultMoreMenu({
   inline?: boolean;
 }) {
   const canvasMenu = onAddToCanvas && canvasTargets && canvasTargets.length > 0;
-  const hasActions = Boolean(onSave || onShare || canvasMenu || onReEdit);
+  const hasActions = Boolean(onSave || onShare || onEditInPhotoCraft || canvasMenu || onReEdit);
   if (!hasActions && !onDelete) return null;
   return (
     <DropdownMenu>
@@ -1544,6 +1548,7 @@ function ResultMoreMenu({
         onClick={event => event.stopPropagation()}><MoreIcon /></Button></DropdownMenuTrigger>
       <DropdownMenuContent align="end" onClick={event => event.stopPropagation()}>
         {onReEdit && <DropdownMenuItem onSelect={onReEdit}><EditIcon />重新编辑</DropdownMenuItem>}
+        {onEditInPhotoCraft && <DropdownMenuItem aria-label={`在 PhotoCraft 中编辑生成结果 ${index + 1}`} onSelect={onEditInPhotoCraft}><ToolsIcon />在 PhotoCraft 中编辑</DropdownMenuItem>}
         {onSave && <DropdownMenuItem aria-label={`保存生成结果 ${index + 1} 到资产`} onSelect={onSave}><SaveAssetIcon />保存到资产</DropdownMenuItem>}
         {onShare && <DropdownMenuItem aria-label={`分享生成结果 ${index + 1}`} onSelect={onShare}><ShareIcon />分享到团队库</DropdownMenuItem>}
         {canvasMenu && (
@@ -1659,8 +1664,9 @@ function DoneBatch({
     : undefined;
   const startedAt = Date.parse(round.submittedAt);
   // skill / 归档来的记录只作溯源展示，删除只对创作台自家出图开放。
+  const [, setLocation] = useLocation();
   const deletable = round.shareable !== false;
-  // 每张结果的「更多」：保存、分享、加入画布；嵌在 Agent 回合里没有整轮操作行时，重新编辑与删除也放这里。
+  // 每张结果的「更多」：保存、分享、加入画布、发送到 PhotoCraft；嵌在 Agent 回合里没有整轮操作行时，重新编辑与删除也放这里。
   const resultMenu = (
     index: number,
     path: string,
@@ -1670,6 +1676,22 @@ function DoneBatch({
     <ResultMoreMenu
       index={index}
       inline={inline}
+      onEditInPhotoCraft={mediaKind === 'image' ? () => {
+        const stem = (round.config.prompt || '创作台结果').replace(/[<>:"/\\|?*]/g, '-').trim().slice(0, 48) || 'studio';
+        const extMatch = /\.(png|jpe?g|webp)$/i.exec(path);
+        const filename = `${stem}${extMatch ? extMatch[0].toLowerCase() : '.png'}`;
+        enqueueToolHandoff('photocraft', {
+          mode: 'open',
+          filename,
+          mime: extMatch?.[1]?.toLowerCase() === 'webp' ? 'image/webp' : extMatch?.[1]?.toLowerCase()?.startsWith('jp') ? 'image/jpeg' : 'image/png',
+          origin: { kind: 'studio', title: stem },
+          loadBytes: async () => {
+            const res = await request(imageSrc(path), '读取生成结果图片');
+            return res.arrayBuffer();
+          },
+        });
+        setLocation('/tools/photocraft');
+      } : undefined}
       onSave={saveResult && mediaKind !== 'subtitle' ? () => saveResult(index, path, mediaKind) : undefined}
       onShare={share && mediaKind !== 'subtitle' ? () => share(round.jobId, index, path, round.config) : undefined}
       canvasTargets={round.shareable ? canvasTargets : undefined}

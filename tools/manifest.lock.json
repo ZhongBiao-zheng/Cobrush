@@ -1,0 +1,34 @@
+{
+  "format": 1,
+  "tools": {
+    "photocraft": {
+      "version": "0.24.4",
+      "license": "MIT OR Apache-2.0",
+      "archive": {
+        "filename": "photocraft-web-0.24.4.zip",
+        "urls": [
+          "https://github.com/storytold/photocraft/releases/download/v0.24.4/photocraft-web-0.24.4.zip"
+        ],
+        "sha256": "049f57d4b2b7bf2f58bd878e783d92e61ddaeb3c30860b783b453c6b9057e1b4",
+        "strip_prefix": "photocraft-web-0.24.4",
+        "mirror_snippets_to_app": true
+      },
+      "fonts": [
+        {
+          "family": "Noto Sans CJK SC",
+          "style": "Regular",
+          "scripts": "Hans,Latn",
+          "filename": "NotoSansCJKsc-Regular.otf",
+          "urls": [
+            "https://raw.githubusercontent.com/storytold/craft-fonts/main/fonts/noto-sans-cjk-sc/NotoSansCJKsc-Regular.otf"
+          ],
+          "sha256": "2c76254f6fc379fddfce0a7e84fb5385bb135d3e399294f6eeb6680d0365b74b",
+          "license_filename": "OFL.txt",
+          "license_urls": [
+            "https://raw.githubusercontent.com/storytold/craft-fonts/main/fonts/noto-sans-cjk-sc/OFL.txt"
+          ]
+        }
+      ]
+    }
+  }
+}

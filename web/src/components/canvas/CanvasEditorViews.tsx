@@ -37,7 +37,8 @@ import {
   type OnResizeEnd,
 } from '@xyflow/react';
 import type { GroupRun } from '@/api/canvasGroupRuns';
-import { AddIcon, AiIcon, AudioFileIcon, BrushIcon, ChatIcon, CheckIcon, ChevronRightIcon, CloseIcon, CompareIcon, DeleteIcon, DownloadIcon, EditIcon, ExchangeIcon, ExpandIcon, ExportFileIcon, HelpIcon, HideIcon, ImageFileIcon, LayersIcon, LoadingIcon, LockIcon, MoreIcon, MuteIcon, OutpaintIcon, ParamsIcon, PauseIcon, PlayIcon, ReplaceFileIcon, SaveAssetIcon, ShareIcon, ShowIcon, StopIcon, TextIcon, UnlockIcon, VideoFileIcon, VolumeIcon } from '@/components/ui/icons';
+import { AddIcon, AddImageIcon, AiIcon, AudioFileIcon, BrushIcon, ChatIcon, CheckIcon, ChevronRightIcon, CloseIcon, CompareIcon, DeleteIcon, DownloadIcon, EditIcon, ExchangeIcon, ExpandIcon, ExportFileIcon, HelpIcon, HideIcon, ImageFileIcon, LayersIcon, LoadingIcon, LockIcon, MoreIcon, MuteIcon, OutpaintIcon, ParamsIcon, PauseIcon, PlayIcon, ReplaceFileIcon, SaveAssetIcon, ShareIcon, ShowIcon, StopIcon, TextIcon, ToolsIcon, UnlockIcon, VideoFileIcon, VolumeIcon } from '@/components/ui/icons';
+import { isToolMounted } from '@/tools/handoff';
 import {
   createContext, forwardRef, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo,
   useRef, useState,
@@ -378,6 +379,8 @@ export interface CanvasNodeContextValue {
   canEditVideo?: boolean;
   /** false：不显示图层 ZIP/PSD 导出入口（默认 true）。 */
   canExportLayers?: boolean;
+  /** 将画布图片节点或图层拆分节点发送到内置 PhotoCraft 工具。 */
+  openInPhotoCraft?: (node: CanvasNode, mode?: 'open' | 'place') => void;
   /** 共享画布访客自定义插件节点体（如 SharedPluginNodeBody）。 */
   renderPluginNode?: (node: CanvasPluginNode) => React.ReactNode;
   /** false：不显示节点工具条。 */
@@ -1972,6 +1975,14 @@ function CanvasNodeToolbar({
           >
             <LayersIcon />
           </MediaToolButton>}
+          {context.openInPhotoCraft && <MediaToolButton
+            label="在 PhotoCraft 中编辑图层"
+            text="PhotoCraft"
+            disabled={!layersReady}
+            onClick={() => context.openInPhotoCraft?.(node, 'open')}
+          >
+            <ToolsIcon />
+          </MediaToolButton>}
         </>
       )}
       {node.type === 'compare' && (
@@ -2450,6 +2461,19 @@ function ImageNodeToolbar({
               <ShareIcon />{CANVAS_SHARE_TEXT}
             </DropdownMenuItem>
           )}
+          {content?.kind === 'image' && context.openInPhotoCraft && <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem aria-label={`在 PhotoCraft 中编辑 ${node.title}`} disabled={replacing} className="gap-2"
+              onSelect={() => context.openInPhotoCraft?.(node, 'open')}>
+              <ToolsIcon />在 PhotoCraft 中编辑
+            </DropdownMenuItem>
+            {isToolMounted('photocraft') && (
+              <DropdownMenuItem aria-label={`置入 ${node.title} 到 PhotoCraft`} disabled={replacing} className="gap-2"
+                onSelect={() => context.openInPhotoCraft?.(node, 'place')}>
+                <AddImageIcon />置入 PhotoCraft 为图层
+              </DropdownMenuItem>
+            )}
+          </>}
           {content?.kind === 'image' && context.createPluginNodeFromMedia && pluginImageActions.length > 0 && <>
             <DropdownMenuSeparator />
             {pluginImageActions.map(({ plugin, action, Icon }) => (

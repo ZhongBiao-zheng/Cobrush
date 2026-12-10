@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 ## 排障经验
 
-排查安装、启动或更新故障时，读取仓库根 MEMORY.md 对应小节；项目规范和 Agent 经验由画布管理。
+排查安装、启动或更新故障时，先查看 `<data_root>/.runtime/server.log` 与 `bootstrap.py --check` 输出；项目规范和 Agent 经验由画布管理。
 
 ## 启动自检（bootstrap）
 
@@ -69,9 +69,7 @@ Skill 调用路径必须带 `--background`，否则前台 server 会阻塞当前
 ## 图片呈现（/api/raw）
 
 `GET /api/raw?path=<相对路径>&job_id=<job_id>` 是**把本地图片以 HTTP 呈现给画师**的通道之一：
-用于「HTML 渲染且不能访问本地文件」（`http://` 页面，如 DeepSeek Harness GUI / 远程网页）的场景。
-完整规则见 `docs/references/image-presentation.md`（三渲染通道：终端内联图像 / HTML 可访问本地 /
-HTML 不可访问本地——本接口只服务第三种有后端的情况；无后端时用 base64 data URI 兜底），要点：
+用于「HTML 渲染且不能访问本地文件」（`http://` 页面）的场景（无后端时用 base64 data URI 兜底），要点：
 
 - 相对路径基准 = data root（如 `canvases/<id>/outputs/<job_id>/v2.png`），不是 CWD。
 - **必须带 job_id**：以该 job 的 `output_paths` / `reference_images` / `source_image` 作白名单，

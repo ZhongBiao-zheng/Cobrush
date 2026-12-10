@@ -65,4 +65,12 @@ describe('desktop shell bridge', () => {
       }
     }
   });
+
+  it('in sidebar overlay mode, hides the standalone drag handle and removes redundant canvas-editor-top insets', () => {
+    const css = readFileSync(`${process.cwd()}/src/styles/tokens.css`, 'utf-8').replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(css).toMatch(/:root\[data-titlebar='overlay'\]\[data-nav-mode='sidebar'\]\s*\{\s*--app-top-height:\s*2\.5rem;\s*\}/);
+    expect(css).toMatch(/:root\[data-titlebar='overlay'\]\[data-nav-mode='sidebar'\] \.desktop-window-handle\s*\{\s*display:\s*none;\s*\}/);
+    expect(css).toMatch(/:root\[data-shell='macos'\]\[data-titlebar='overlay'\]\[data-nav-mode='sidebar'\] \.canvas-editor-top\s*\{\s*padding-left:\s*max\(1rem, env\(safe-area-inset-left\)\);\s*\}/);
+    expect(css).toMatch(/:root\[data-shell='windows'\]\[data-titlebar='overlay'\]\[data-nav-mode='sidebar'\] \.canvas-editor-top\s*\{\s*padding-right:\s*max\(1rem, env\(safe-area-inset-right\)\);\s*\}/);
+  });
 });

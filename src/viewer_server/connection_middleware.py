@@ -178,7 +178,7 @@ class ConnectionMiddleware:
             await connection_error(error)(scope, receive, send)
             return
 
-        keep_cache_header = is_media_route(path)
+        keep_cache_header = is_media_route(path) or path.startswith("/builtin-tools/")
 
         async def private_send(message: dict) -> None:
             if message["type"] == "http.response.start":
