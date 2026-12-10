@@ -15,6 +15,7 @@ static_router = APIRouter()
 
 _HASHED_ASSET_RE = re.compile(r"-[0-9a-f]{12,}(?:_[a-z0-9]+)?(?:\.[a-z0-9-]+)?$", re.IGNORECASE)
 _BRIDGE_TAG = '<script src="./cobrush-bridge.js"></script>'
+_THEME_CSS_TAG = '<link rel="stylesheet" href="./cobrush-theme.css">'
 _COMMON_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": "frame-ancestors 'self'",
@@ -34,11 +35,18 @@ def _photocraft_root() -> Path:
 
 
 def _inject_bridge(html: str) -> str:
-    if _BRIDGE_TAG in html:
-        return html
-    if "<head>" in html:
-        return html.replace("<head>", f"<head>\n  {_BRIDGE_TAG}", 1)
-    return _BRIDGE_TAG + "\n" + html
+    out = html
+    if _BRIDGE_TAG not in out:
+        if "<head>" in out:
+            out = out.replace("<head>", f"<head>\n  {_BRIDGE_TAG}", 1)
+        else:
+            out = _BRIDGE_TAG + "\n" + out
+    if _THEME_CSS_TAG not in out:
+        if "</head>" in out:
+            out = out.replace("</head>", f"  {_THEME_CSS_TAG}\n</head>", 1)
+        else:
+            out = out + "\n" + _THEME_CSS_TAG
+    return out
 
 
 @static_router.get("/builtin-tools/photocraft")
@@ -65,6 +73,18 @@ def serve_photocraft_bridge() -> FileResponse:
     return FileResponse(
         bridge,
         media_type="text/javascript; charset=utf-8",
+        headers={**_COMMON_HEADERS, "Cache-Control": "no-cache"},
+    )
+
+
+@static_router.get("/builtin-tools/photocraft/cobrush-theme.css")
+def serve_photocraft_theme_css() -> FileResponse:
+    css = builtin_tools.BRIDGE_DIR / "photocraft_theme.css"
+    if not css.is_file():
+        raise HTTPException(404, detail="缺少 PhotoCraft 主题样式")
+    return FileResponse(
+        css,
+        media_type="text/css; charset=utf-8",
         headers={**_COMMON_HEADERS, "Cache-Control": "no-cache"},
     )
 

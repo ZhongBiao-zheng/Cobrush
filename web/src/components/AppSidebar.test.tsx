@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { Router } from 'wouter';
 import { memoryLocation } from 'wouter/memory-location';
 
-import { AiIcon, CanvasIcon, HomeIcon } from '@/components/ui/icons';
+import { AiIcon, BackIcon, CanvasIcon, ExportFileIcon, HomeIcon, RetryIcon } from '@/components/ui/icons';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import {
   AppSidebar,
@@ -172,5 +172,50 @@ describe('AppSidebar', () => {
     renderSidebar({ insetFrame: false });
     expect(screen.queryByTestId('sidebar-fillet-top')).toBeNull();
     expect(screen.queryByTestId('sidebar-fillet-bottom')).toBeNull();
+  });
+
+  it('renders contextual tool actions, locks nav toggle during focused mode, and clears origin', () => {
+    const onBack = vi.fn();
+    const onToggleExport = vi.fn();
+    const onClearOrigin = vi.fn();
+    const onReload = vi.fn();
+    renderSidebar({
+      navModeLocked: true,
+      preferredNavMode: 'top',
+      toolChrome: {
+        toolId: 'photocraft',
+        title: 'PhotoCraft',
+        version: '0.24.4',
+        originText: '画布节点 · 角色立绘',
+        onClearOrigin,
+        actions: [
+          { id: 'back-catalog', label: '全部工具', hint: '返回目录', icon: BackIcon, onClick: onBack },
+          { id: 'export-mode', label: '导出到 Cobrush', hint: '回传模式', icon: ExportFileIcon, active: true, onClick: onToggleExport },
+        ],
+        menuLabel: 'PhotoCraft 更多选项',
+        menuItems: [
+          { id: 'reload', label: '重新加载', icon: RetryIcon, onSelect: onReload },
+        ],
+      },
+    });
+
+    const toggle = screen.getByTestId('nav-mode-toggle');
+    expect(toggle).toBeDisabled();
+    expect(screen.getByTestId('sidebar-tool-actions')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '导出到 Cobrush' }));
+    expect(onToggleExport).toHaveBeenCalledOnce();
+
+    // 悬停展开后可见来源关联与清除按钮。
+    const aside = screen.getByTestId('app-sidebar');
+    fireEvent.pointerEnter(aside, { pointerType: 'mouse' });
+    act(() => { vi.advanceTimersByTime(SIDEBAR_HOVER_ENTRY_MS); });
+    expect(screen.getByText('画布节点 · 角色立绘')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '清除来源关联' }));
+    expect(onClearOrigin).toHaveBeenCalledOnce();
+
+    fireEvent.click(screen.getByRole('button', { name: '全部工具' }));
+    expect(onBack).toHaveBeenCalledOnce();
+    expect(aside).toHaveAttribute('data-expanded', 'false');
   });
 });

@@ -6,6 +6,7 @@ import { memoryLocation } from 'wouter/memory-location';
 
 import type { useSSE as UseSSE } from '@/hooks/useSSE';
 import { AppShell } from './AppShell';
+import { resetToolsWorkspaceStateForTests } from '@/tools/handoff';
 import { updateStudioView } from '@/pages/studioDraft';
 import type { UpdateState } from '@/api/update';
 
@@ -56,6 +57,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  resetToolsWorkspaceStateForTests();
   sseCalls.splice(0);
   connection.forceReady = false;
   window.localStorage.removeItem('atelier:team-reminded');
@@ -642,5 +644,67 @@ describe('sidebar navigation mode', () => {
     });
     const sidebar = screen.getByTestId('app-sidebar');
     expect(within(sidebar).getByRole('button', { name: '立即重启' })).toBeInTheDocument();
+  });
+
+  it('auto-switches into focused sidebar on /tools/photocraft without mutating stored top preference and restores top on leave', async () => {
+    window.localStorage.setItem('atelier:nav-mode', 'top');
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/tools/status') {
+        return new Response(JSON.stringify({ tools: { photocraft: { ready: true, version: '0.24.4', missing_reason: null } } }));
+      }
+      if (url === '/api/ui-prefs') return new Response(JSON.stringify({ prefs: { 'nav-mode': 'top' } }));
+      if (url.startsWith('/api/gallery/recent')) return new Response(JSON.stringify({ items: [] }));
+      return new Response(JSON.stringify({ keys: [], jobs: [], sessions: [], items: [] }));
+    }));
+
+    const loc = memoryLocation({ path: '/', record: true });
+    render(<Router hook={loc.hook}><AppShell /></Router>);
+
+    // Initially in user-preferred top bar mode.
+    expect(document.documentElement.dataset.navMode).toBe('top');
+    expect(screen.queryByTestId('app-sidebar')).toBeNull();
+
+    // Enter focused tool route: auto-activates 56px sidebar + contextual actions without writing localStorage.
+    act(() => { loc.navigate('/tools/photocraft'); });
+    const sidebar = await screen.findByTestId('app-sidebar');
+    expect(document.documentElement.dataset.navMode).toBe('sidebar');
+    expect(document.querySelector('[data-app-header]')).toBeNull();
+    expect(window.localStorage.getItem('atelier:nav-mode')).toBe('top');
+    expect(within(sidebar).getByTestId('nav-mode-toggle')).toBeDisabled();
+
+    const toolActions = await within(sidebar).findByTestId('sidebar-tool-actions');
+    expect(within(toolActions).getByRole('button', { name: '全部工具' })).toBeInTheDocument();
+    expect(within(toolActions).getByRole('button', { name: '导出到 Cobrush' })).toBeInTheDocument();
+    expect(within(toolActions).getByRole('button', { name: 'PhotoCraft 更多选项' })).toBeInTheDocument();
+
+    // Leaving back to Home restores original top bar mode seamlessly.
+    act(() => { loc.navigate('/'); });
+    await waitFor(() => {
+      expect(document.documentElement.dataset.navMode).toBe('top');
+      expect(screen.queryByTestId('app-sidebar')).toBeNull();
+    });
+    expect(window.localStorage.getItem('atelier:nav-mode')).toBe('top');
+  });
+
+  it('keeps thin 40px overlay titlebar when entering /tools/photocraft under Electron overlay mode', async () => {
+    window.localStorage.setItem('atelier:nav-mode', 'top');
+    document.documentElement.dataset.shell = 'macos';
+    document.documentElement.dataset.titlebar = 'overlay';
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/tools/status') {
+        return new Response(JSON.stringify({ tools: { photocraft: { ready: true, version: '0.24.4', missing_reason: null } } }));
+      }
+      if (url === '/api/ui-prefs') return new Response(JSON.stringify({ prefs: { 'nav-mode': 'top' } }));
+      return new Response(JSON.stringify({ keys: [], jobs: [], sessions: [], items: [] }));
+    }));
+
+    renderAt('/tools/photocraft');
+    expect(await screen.findByTestId('app-sidebar')).toBeInTheDocument();
+    const header = document.querySelector('[data-app-header]');
+    expect(header).not.toBeNull();
+    expect(header?.querySelector('.app-sidebar-titlebar')).not.toBeNull();
+    expect(within(header as HTMLElement).getByTestId('nav-mode-toggle')).toBeDisabled();
   });
 });

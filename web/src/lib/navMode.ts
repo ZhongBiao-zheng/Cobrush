@@ -53,7 +53,12 @@ export function applyNavModeAttribute(mode: NavMode) {
   }
 }
 
-export function useNavMode() {
+export interface UseNavModeOptions {
+  /** 专注工具激活期间临时强制使用侧边模式，不改写用户持久化的首选模式。 */
+  forceSidebar?: boolean;
+}
+
+export function useNavMode(options?: UseNavModeOptions) {
   const [preferredMode, setPreferredMode] = useState<NavMode>(() => loadNavMode());
   const [isDesktop, setIsDesktop] = useState<boolean>(() => queryDesktopViewport());
   const userTouchedRef = useRef(false);
@@ -85,7 +90,8 @@ export function useNavMode() {
     };
   }, []);
 
-  const effectiveMode: NavMode = isDesktop ? preferredMode : 'top';
+  const forcedSidebar = Boolean(options?.forceSidebar) && isDesktop;
+  const effectiveMode: NavMode = forcedSidebar ? 'sidebar' : (isDesktop ? preferredMode : 'top');
 
   useLayoutEffect(() => {
     applyNavModeAttribute(effectiveMode);
@@ -112,6 +118,7 @@ export function useNavMode() {
     mode: effectiveMode,
     preferredMode,
     canUseSidebar: isDesktop,
+    forcedSidebar,
     setMode,
     toggleMode,
   };

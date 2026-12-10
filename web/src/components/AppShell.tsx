@@ -4,6 +4,8 @@ import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, MOTION_SPRING, mo
 import { Link, Redirect, Route, Switch, useLocation } from 'wouter';
 import { AiIcon, CanvasIcon, DarkModeIcon, HomeIcon, LibraryIcon, LightModeIcon, SettingsIcon, SidebarLeftIcon, ToolsIcon } from '@/components/ui/icons';
 import { ToolsWorkspaceHost } from '@/tools/ToolsWorkspaceHost';
+import { ToolChromeProvider, useToolChrome } from '@/tools/ToolChromeContext';
+import { focusedToolForLocation } from '@/tools/registry';
 import { rememberLastCanvasProject } from '@/tools/handoff';
 import { AssetPanel } from '@/components/assets/AssetPanel';
 import { AssetPanelProvider, useGlobalAssetPanel } from '@/components/assets/AssetPanelContext';
@@ -132,13 +134,25 @@ function NavTab({ to, label, isActive, fromNone, noneActive, icon: Icon, badge =
 }
 
 export function AppShell({ latestRelease = null, runtimeMode = 'source' }: { latestRelease?: string | null; runtimeMode?: 'source' | 'bundle' }) {
-  return <UpdateProvider latestRelease={latestRelease} runtimeMode={runtimeMode}><AssetPanelProvider><AppShellContent /></AssetPanelProvider></UpdateProvider>;
+  return (
+    <UpdateProvider latestRelease={latestRelease} runtimeMode={runtimeMode}>
+      <AssetPanelProvider>
+        <ToolChromeProvider>
+          <AppShellContent />
+        </ToolChromeProvider>
+      </AssetPanelProvider>
+    </UpdateProvider>
+  );
 }
 
 function AppShellContent() {
   const [loc, setLocation] = useLocation();
   const assetPanel = useGlobalAssetPanel();
-  const { mode: navMode, canUseSidebar, toggleMode } = useNavMode();
+  const toolChrome = useToolChrome();
+  const focusedTool = focusedToolForLocation(loc);
+  const { mode: navMode, preferredMode, canUseSidebar, forcedSidebar, toggleMode } = useNavMode({
+    forceSidebar: focusedTool !== null,
+  });
   const desktopTitlebarOverlay = useDesktopTitlebarOverlay();
   const sidebarMode = navMode === 'sidebar';
   const sidebarDesktopTitlebar = sidebarMode && desktopTitlebarOverlay;
@@ -148,6 +162,7 @@ function AppShellContent() {
   const justChangedNavMode = prevNavModeRef.current !== navMode;
   useEffect(() => { prevNavModeRef.current = navMode; }, [navMode]);
   const handleToggleNavMode = () => {
+    if (forcedSidebar) return;
     switchedByUserRef.current = navMode === 'top';
     toggleMode();
   };
@@ -356,19 +371,22 @@ function AppShellContent() {
                 transition={SHELL_MODE_SPRING}
                 className="inline-flex shrink-0"
               >
-                <Hint label="切换到顶栏模式">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    type="button"
-                    data-testid="nav-mode-toggle"
-                    aria-label="切换到顶栏模式"
-                    aria-pressed="true"
-                    onClick={handleToggleNavMode}
-                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border-0 text-foreground hover:border-transparent hover:bg-secondary/60 hover:backdrop-blur-none"
-                  >
-                    <SidebarLeftIcon size="md" aria-hidden />
-                  </Button>
+                <Hint label={forcedSidebar ? (preferredMode === 'top' ? '专注工具期间保持侧边模式，离开后恢复顶栏' : '专注工具期间保持侧边模式') : '切换到顶栏模式'}>
+                  <span className="inline-flex">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      type="button"
+                      data-testid="nav-mode-toggle"
+                      aria-label={forcedSidebar ? '专注工具期间保持侧边模式' : '切换到顶栏模式'}
+                      aria-pressed="true"
+                      disabled={forcedSidebar}
+                      onClick={handleToggleNavMode}
+                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border-0 text-foreground hover:border-transparent hover:bg-secondary/60 hover:backdrop-blur-none disabled:opacity-50"
+                    >
+                      <SidebarLeftIcon size="md" aria-hidden />
+                    </Button>
+                  </span>
                 </Hint>
               </motion.span>
               <Link href="/" className="flex shrink-0 items-center gap-1.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
@@ -399,6 +417,9 @@ function AppShellContent() {
             hasDesktopTitlebar={sidebarDesktopTitlebar}
             insetFrame={useInsetFrame}
             initialLocked={switchedByUserRef.current}
+            navModeLocked={forcedSidebar}
+            preferredNavMode={preferredMode}
+            toolChrome={toolChrome}
             onToggleMode={handleToggleNavMode}
             assetPanelOpen={assetPanel?.activeOpen ?? false}
             onToggleAssetPanel={assetPanel?.toggle}

@@ -1,0 +1,79 @@
+/* Cobrush host theme layer for PhotoCraft iframe boot/loading/stopped states.
+   All color values are hydrated synchronously from Cobrush tokens by cobrush-bridge.js. */
+:root {
+  --cobrush-bg: #0a0a0b;
+  --cobrush-panel: #18181b;
+  --cobrush-fg: #ededef;
+  --cobrush-muted: #8e8e93;
+  --cobrush-subtle: #5c5c61;
+  --cobrush-border: rgba(255, 255, 255, 0.08);
+  --cobrush-primary: #d4f53c;
+  --cobrush-primary-fg: #0a0a0b;
+  --cobrush-scrim: rgba(0, 0, 0, 0.62);
+  --cobrush-font-sans: "Inter Variable", "Noto Sans SC Variable", -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
+  --cobrush-font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+html,
+body {
+  background: var(--cobrush-bg);
+  color: var(--cobrush-fg);
+  font-family: var(--cobrush-font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+#photocraft_canvas {
+  background: var(--cobrush-bg);
+}
+
+#photocraft_loading {
+  background: var(--cobrush-bg);
+  color: var(--cobrush-muted);
+  font-family: var(--cobrush-font-sans);
+  font-size: 13px;
+  gap: 6px;
+}
+
+#photocraft_loading p {
+  margin: 0;
+  max-width: 380px;
+  line-height: 1.55;
+}
+
+#photocraft_loading a {
+  color: var(--cobrush-fg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+#photocraft_stalled {
+  color: var(--cobrush-subtle);
+  font-size: 12px;
+}
+
+#photocraft_stopped {
+  background: var(--cobrush-scrim);
+  color: var(--cobrush-fg);
+  font-family: var(--cobrush-font-sans);
+  font-size: 13px;
+  backdrop-filter: blur(28px);
+  -webkit-backdrop-filter: blur(28px);
+}
+
+#photocraft_stopped p {
+  margin: 0 0 8px;
+  max-width: 420px;
+  line-height: 1.55;
+}
+
+#photocraft_stopped a {
+  color: var(--cobrush-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+#photocraft_stopped_detail {
+  color: var(--cobrush-muted);
+  font-family: var(--cobrush-font-mono);
+  font-size: 12px;
+}

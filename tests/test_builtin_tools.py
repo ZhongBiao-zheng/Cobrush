@@ -89,18 +89,29 @@ def test_builtin_photocraft_routes_serve_bridge_mime_fonts_and_404(tmp_path, mon
     assert redir.status_code == 307
     assert redir.headers["location"] == "/builtin-tools/photocraft/"
 
-    # HTML injects cobrush-bridge.js before boot scripts
+    # HTML injects cobrush-bridge.js before boot scripts and cobrush-theme.css before </head>
     index = client.get("/builtin-tools/photocraft/")
     assert index.status_code == 200
     assert '<script src="./cobrush-bridge.js"></script>' in index.text
+    assert '<link rel="stylesheet" href="./cobrush-theme.css">' in index.text
+    assert index.text.index("./cobrush-bridge.js") < index.text.index("./cobrush-theme.css")
     assert index.headers["cache-control"] == "no-cache"
     assert index.headers["content-security-policy"] == "frame-ancestors 'self'"
 
-    # Bridge script served with JS MIME
+    # Bridge script & theme CSS served with proper MIME and Cobrush theme protocol hooks
     bridge = client.get("/builtin-tools/photocraft/cobrush-bridge.js")
     assert bridge.status_code == 200
     assert "javascript" in bridge.headers["content-type"]
     assert "photocraft:export" in bridge.text
+    assert "cobrush:set-theme" in bridge.text
+    assert "__cobrushInitialTheme" in bridge.text
+    assert "autoShowHomeScreen" in bridge.text
+
+    theme_css = client.get("/builtin-tools/photocraft/cobrush-theme.css")
+    assert theme_css.status_code == 200
+    assert "text/css" in theme_css.headers["content-type"]
+    assert theme_css.headers["cache-control"] == "no-cache"
+    assert "--cobrush-bg" in theme_css.text
 
     # WASM and part MIME & caching
     wasm = client.get("/builtin-tools/photocraft/photocraft-web-boot-abcdef123456_bg.wasm")

@@ -2,6 +2,8 @@ import type { ComponentType } from 'react';
 import { LayersIcon, ToolsIcon, type AppIcon } from '@/components/ui/icons';
 
 export type ToolRuntimeKind = 'embedded-web' | 'native';
+export type ToolLayoutMode = 'focused' | 'standard';
+export type ToolThemeProtocol = 'native' | 'plugin-theme' | 'cobrush-bridge';
 export type ToolMediaKind = 'image' | 'psd' | 'layer_stack' | 'video' | 'audio';
 
 export type ToolHandoffOrigin =
@@ -26,6 +28,10 @@ export interface BuiltinToolDefinition {
   summary: string;
   icon: AppIcon;
   runtime: ToolRuntimeKind;
+  /** focused：进入工具后自动切入 56px 悬停侧栏并隐藏全局顶栏，退出后恢复原导航模式。 */
+  layout: ToolLayoutMode;
+  /** 工具界面遵循的 Cobrush 主题同步契约（见 docs/design/embedded-tools.md）。 */
+  themeProtocol: ToolThemeProtocol;
   keepAlive: boolean;
   accepts: readonly ToolMediaKind[];
   produces: readonly ToolMediaKind[];
@@ -41,6 +47,8 @@ export const TOOL_REGISTRY: readonly BuiltinToolDefinition[] = [
     summary: '图层、蒙版、调色与 PSD 精修',
     icon: LayersIcon,
     runtime: 'embedded-web',
+    layout: 'focused',
+    themeProtocol: 'cobrush-bridge',
     keepAlive: true,
     accepts: ['image', 'psd', 'layer_stack'],
     produces: ['image', 'psd'],
@@ -58,4 +66,12 @@ export function findTool(toolId: string | null | undefined): BuiltinToolDefiniti
 
 export function toolsAccepting(kind: ToolMediaKind): BuiltinToolDefinition[] {
   return TOOL_REGISTRY.filter(tool => tool.accepts.includes(kind));
+}
+
+/** 命中声明了 `layout: 'focused'` 的工具子路由（`/tools/:toolId`）时返回该工具定义。 */
+export function focusedToolForLocation(location: string): BuiltinToolDefinition | null {
+  const match = /^\/tools\/([^/?#]+)$/.exec(location);
+  if (!match) return null;
+  const tool = findTool(decodeURIComponent(match[1]));
+  return tool?.layout === 'focused' ? tool : null;
 }

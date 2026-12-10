@@ -4,6 +4,7 @@ import { Router } from 'wouter';
 import { memoryLocation } from 'wouter/memory-location';
 import { AssetPanelProvider } from '@/components/assets/AssetPanelContext';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { ToolChromeProvider, useToolChrome } from './ToolChromeContext';
 import { ToolsWorkspaceHost } from './ToolsWorkspaceHost';
 import { enqueueToolHandoff, getToolsWorkspaceState, resetToolsWorkspaceStateForTests } from './handoff';
 
@@ -44,14 +45,30 @@ vi.mock('@/lib/notify', () => ({
   },
 }));
 
+function ToolChromeProbe() {
+  const chrome = useToolChrome();
+  if (!chrome) return null;
+  return (
+    <div data-testid="tool-chrome-probe" data-tool-id={chrome.toolId}>
+      <span>{chrome.title}</span>
+      {chrome.actions.map(action => (
+        <span key={action.id}>{action.label}</span>
+      ))}
+    </div>
+  );
+}
+
 function renderHost(initialPath: string) {
   const loc = memoryLocation({ path: initialPath, record: true });
   const view = render(
     <TooltipProvider>
       <AssetPanelProvider>
-        <Router hook={loc.hook}>
-          <ToolsWorkspaceHost location={initialPath} />
-        </Router>
+        <ToolChromeProvider>
+          <Router hook={loc.hook}>
+            <ToolChromeProbe />
+            <ToolsWorkspaceHost location={initialPath} />
+          </Router>
+        </ToolChromeProvider>
       </AssetPanelProvider>
     </TooltipProvider>,
   );
@@ -60,9 +77,12 @@ function renderHost(initialPath: string) {
     view.rerender(
       <TooltipProvider>
         <AssetPanelProvider>
-          <Router hook={loc.hook}>
-            <ToolsWorkspaceHost location={path} />
-          </Router>
+          <ToolChromeProvider>
+            <Router hook={loc.hook}>
+              <ToolChromeProbe />
+              <ToolsWorkspaceHost location={path} />
+            </Router>
+          </ToolChromeProvider>
         </AssetPanelProvider>
       </TooltipProvider>,
     );
@@ -213,5 +233,52 @@ describe('ToolsWorkspaceHost', () => {
       nodeId: 'node-base',
       title: '主图',
     });
+  });
+
+  it('registers sidebar chrome, embeds with embed=cobrush, and broadcasts live cobrush:set-theme updates', async () => {
+    const { rerenderPath } = renderHost('/tools/photocraft');
+    const iframe = (await screen.findByTitle('PhotoCraft')) as HTMLIFrameElement;
+    expect(iframe.getAttribute('src')).toContain('embed=cobrush');
+
+    const probe = screen.getByTestId('tool-chrome-probe');
+    expect(probe).toHaveAttribute('data-tool-id', 'photocraft');
+    expect(probe.textContent).toContain('全部工具');
+    expect(probe.textContent).toContain('导出到 Cobrush');
+
+    const postMessageSpy = vi.fn();
+    const fakeFrameWindow = { postMessage: postMessageSpy } as unknown as Window;
+    Object.defineProperty(iframe, 'contentWindow', { value: fakeFrameWindow, configurable: true });
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        origin: window.location.origin,
+        source: fakeFrameWindow,
+        data: { type: 'photocraft:ready' },
+      }));
+    });
+
+    await waitFor(() => {
+      expect(postMessageSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'cobrush:set-theme', dark: true, themeJson: expect.any(String) }),
+        window.location.origin,
+      );
+    });
+
+    postMessageSpy.mockClear();
+    act(() => {
+      document.documentElement.classList.add('light');
+    });
+
+    await waitFor(() => {
+      expect(postMessageSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'cobrush:set-theme', dark: false, themeJson: expect.any(String) }),
+        window.location.origin,
+      );
+    });
+
+    // Leaving /tools/photocraft clears the contextual sidebar tool chrome cleanly.
+    rerenderPath('/canvas');
+    expect(screen.queryByTestId('tool-chrome-probe')).toBeNull();
+    document.documentElement.classList.remove('light');
   });
 });

@@ -1,21 +1,111 @@
-/* Cobrush <-> PhotoCraft same-origin host bridge (Phase 1, zero Rust fork). */
+/* Cobrush <-> PhotoCraft same-origin host bridge (theme sync, preference seeding, file handoff & export capture). */
 (function () {
   'use strict';
 
   var ORIGIN = window.location.origin;
+  var THEME_STORAGE_KEY = 'cobrush:photocraft-theme-v1';
+  var PREFS_SEED_KEY = 'cobrush:photocraft-prefs-v2';
 
-  // 1. Pre-seed Simplified Chinese before PhotoCraft reads localStorage.
+  function applyThemePayload(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    if (typeof payload.themeJson === 'string' && payload.themeJson.length > 0) {
+      window.__cobrushInitialTheme = {
+        dark: Boolean(payload.dark),
+        themeJson: payload.themeJson,
+      };
+    }
+    var root = document.documentElement;
+    if (!root) return;
+    if (typeof payload.dark === 'boolean') {
+      root.dataset.cobrushMode = payload.dark ? 'dark' : 'light';
+    }
+    if (payload.cssVars && typeof payload.cssVars === 'object') {
+      var keys = Object.keys(payload.cssVars);
+      for (var i = 0; i < keys.length; i++) {
+        var key = keys[i];
+        var val = payload.cssVars[key];
+        if (typeof val === 'string' && key.indexOf('--cobrush-') === 0) {
+          root.style.setProperty(key, val);
+        }
+      }
+    }
+  }
+
+  // 0. Synchronously hydrate Cobrush theme tokens BEFORE WASM & first paint to prevent dark-grey flash.
+  (function hydrateInitialTheme() {
+    try {
+      if (
+        window.parent &&
+        window.parent !== window &&
+        typeof window.parent.__cobrushBuildPhotoCraftTheme === 'function'
+      ) {
+        applyThemePayload(window.parent.__cobrushBuildPhotoCraftTheme());
+        return;
+      }
+    } catch (err) {
+      // Cross-origin or parent not mounted yet: fall back to sessionStorage cache.
+    }
+    try {
+      var cached = window.sessionStorage.getItem(THEME_STORAGE_KEY);
+      if (cached) {
+        applyThemePayload(JSON.parse(cached));
+      }
+    } catch (err) {
+      // Ignore storage access errors in restricted frames.
+    }
+  })();
+
+  // 1. Pre-seed Cobrush defaults before PhotoCraft reads localStorage:
+  //    Simplified Chinese UI, hairline canvas border, and direct-to-workspace launch (skip welcome screen).
   try {
     var raw = window.localStorage.getItem('photocraft.preferences');
     var prefs = raw ? JSON.parse(raw) : {};
     if (!prefs || typeof prefs !== 'object') prefs = {};
     if (!prefs.interface || typeof prefs.interface !== 'object') prefs.interface = {};
+    if (!prefs.general || typeof prefs.general !== 'object') prefs.general = {};
+
+    var dirtyPrefs = false;
     if (!prefs.interface.language) {
       prefs.interface.language = 'zh-hans';
+      dirtyPrefs = true;
+    }
+    if (!prefs.interface.canvasBorder) {
+      prefs.interface.canvasBorder = 'line';
+      dirtyPrefs = true;
+    }
+
+    var seededV2 = window.localStorage.getItem(PREFS_SEED_KEY) === '1';
+    if (!seededV2) {
+      prefs.general.autoShowHomeScreen = false;
+      prefs.general.automaticallyCheckUpdates = false;
+      window.localStorage.setItem(PREFS_SEED_KEY, '1');
+      dirtyPrefs = true;
+    }
+
+    if (dirtyPrefs) {
       window.localStorage.setItem('photocraft.preferences', JSON.stringify(prefs));
     }
   } catch (err) {
-    console.warn('[cobrush-photocraft-bridge] failed to seed language preference:', err);
+    console.warn('[cobrush-photocraft-bridge] failed to seed preferences:', err);
+  }
+
+  function localizeBootChrome() {
+    var loading = document.getElementById('photocraft_loading');
+    if (loading) {
+      var paragraphs = loading.querySelectorAll('p');
+      if (paragraphs.length > 0 && /Loading PhotoCraft/i.test(paragraphs[0].textContent || '')) {
+        paragraphs[0].textContent = 'PhotoCraft 加载中…';
+      }
+      var stalled = document.getElementById('photocraft_stalled');
+      if (stalled && /taking longer than usual/i.test(stalled.textContent || '')) {
+        stalled.innerHTML = '加载时间较长，可尝试 <a href="">重新加载</a> 或在左侧菜单切换 WebGL2 兼容模式。';
+      }
+    }
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', localizeBootChrome, { once: true });
+  } else {
+    localizeBootChrome();
   }
 
   function postToHost(payload, transfer) {
@@ -78,7 +168,7 @@
     return origAnchorClick.apply(this, arguments);
   };
 
-  // 3. Inbound host commands: open as new document or place as layer on active canvas.
+  // 3. Inbound host commands: theme sync, export intercept, open/place file on canvas.
   var isReady = false;
   var activityReported = false;
   var pendingFiles = [];
@@ -108,10 +198,6 @@
     // Workaround for PhotoCraft v0.24.4 double-drop bug (upstream #10100):
     // both craft::files::seen (on_begin_pass) and WebShell::logic read
     // input.raw.dropped_files in the same frame and call file.arrayBuffer().
-    // Defer the 1st read by 1 frame tick: if a 2nd read arrives concurrently,
-    // reject the 1st cleanly (craft::files::seen drops Err without UI alert)
-    // and fulfill the 2nd (WebShell::logic, which honors listen_drag coords).
-    // On future PhotoCraft builds that only read once, the 1st read resolves.
     var origArrayBuffer = Blob.prototype.arrayBuffer;
     var readCalls = 0;
     var firstTimer = null;
@@ -155,12 +241,10 @@
       dt.files[0].arrayBuffer = dedupedArrayBuffer;
     }
     var rect = canvas.getBoundingClientRect();
-    // Drop outside document area opens a new document tab; center places as layer on active document.
     var isPlace = msg.mode === 'place';
     var clientX = isPlace ? rect.left + rect.width / 2 : rect.left + 8;
     var clientY = isPlace ? rect.top + rect.height / 2 : rect.top + 8;
 
-    // Non-bubbling dispatch prevents hitting both canvas and ancestor listeners (which would duplicate layers).
     var dragOver = new DragEvent('dragover', {
       bubbles: false,
       cancelable: true,
@@ -194,6 +278,10 @@
     var msg = ev.data;
     if (!msg || typeof msg !== 'object') return;
 
+    if (msg.type === 'cobrush:set-theme') {
+      applyThemePayload(msg);
+      return;
+    }
     if (msg.type === 'cobrush:set-intercept') {
       interceptExports = Boolean(msg.enabled);
       return;

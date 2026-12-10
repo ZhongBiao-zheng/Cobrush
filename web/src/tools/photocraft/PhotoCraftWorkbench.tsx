@@ -5,26 +5,18 @@ import { fetchBuiltinToolsStatus, type BuiltinToolStatusItem } from '@/api/tools
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Button } from '@/components/ui/button';
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import {
   BackIcon,
   CloseIcon,
   DownloadIcon,
   ExportFileIcon,
   LayersIcon,
   LoadingIcon,
-  MoreIcon,
   RetryIcon,
   WarningIcon,
 } from '@/components/ui/icons';
-import { Hint } from '@/components/ui/tooltip';
 import { errorText } from '@/lib/errorText';
 import { notify } from '@/lib/notify';
+import { useRegisterToolChrome, type ToolSidebarChrome } from '@/tools/ToolChromeContext';
 import {
   setToolOrigin,
   takeToolHandoffs,
@@ -33,12 +25,21 @@ import {
 } from '@/tools/handoff';
 import type { ToolHandoffOrigin, ToolHandoffPayload } from '@/tools/registry';
 import {
+  buildPhotoCraftThemePayload,
+  watchTheme,
+  type PhotoCraftHostThemePayload,
+} from './cobrushToolTheme';
+import {
   PhotoCraftExportBar,
   type CapturedPhotoCraftExport,
 } from './PhotoCraftExportBar';
 
 const WEBGL_PREF_KEY = 'atelier:photocraft:webgl';
 const LARGE_FILE_WARN_BYTES = 30 * 1024 * 1024;
+
+type HostWindow = Window & {
+  __cobrushBuildPhotoCraftTheme?: () => PhotoCraftHostThemePayload;
+};
 
 function readWebglPref(): boolean {
   if (typeof window === 'undefined') return false;
@@ -105,9 +106,42 @@ export function PhotoCraftWorkbench({
   const [captured, setCaptured] = useState<CapturedPhotoCraftExport | null>(null);
   const [confirmAction, setConfirmAction] = useState<'close' | 'reload' | null>(null);
 
+  // 同步预写入当前 Cobrush 主题到 sessionStorage 并向同源 iframe 暴露构建器，消除首次启动闪烁。
+  const syncThemeToFrame = useCallback(() => {
+    const payload = buildPhotoCraftThemePayload();
+    const frameWindow = iframeRef.current?.contentWindow;
+    if (frameWindow) {
+      frameWindow.postMessage(
+        {
+          type: 'cobrush:set-theme',
+          dark: payload.dark,
+          themeJson: payload.themeJson,
+          cssVars: payload.cssVars,
+        },
+        window.location.origin,
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    const host = window as HostWindow;
+    host.__cobrushBuildPhotoCraftTheme = buildPhotoCraftThemePayload;
+    buildPhotoCraftThemePayload();
+    const stopWatch = watchTheme(() => {
+      syncThemeToFrame();
+    });
+    return () => {
+      stopWatch();
+      if (host.__cobrushBuildPhotoCraftTheme === buildPhotoCraftThemePayload) {
+        delete host.__cobrushBuildPhotoCraftTheme;
+      }
+    };
+  }, [syncThemeToFrame]);
+
   const iframeSrc = useMemo(() => {
-    const query = webglFallback ? '?webgl' : '';
-    return `/builtin-tools/photocraft/${query}`;
+    const params = new URLSearchParams({ embed: 'cobrush' });
+    if (webglFallback) params.set('webgl', '1');
+    return `/builtin-tools/photocraft/?${params.toString()}`;
   }, [webglFallback]);
 
   useEffect(() => {
@@ -197,6 +231,7 @@ export function PhotoCraftWorkbench({
           { type: 'cobrush:set-intercept', enabled: interceptExports },
           window.location.origin,
         );
+        syncThemeToFrame();
         flushPending();
       } else if (data.type === 'photocraft:activity') {
         setDirty(true);
@@ -214,9 +249,9 @@ export function PhotoCraftWorkbench({
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [flushPending, interceptExports]);
+  }, [flushPending, interceptExports, syncThemeToFrame]);
 
-  const doReload = (nextWebgl?: boolean) => {
+  const doReload = useCallback((nextWebgl?: boolean) => {
     readyRef.current = false;
     setIframeReady(false);
     setStoppedDetail(null);
@@ -227,20 +262,20 @@ export function PhotoCraftWorkbench({
       writeWebglPref(nextWebgl);
     }
     setReloadKey(k => k + 1);
-  };
+  }, []);
 
-  const requestReload = () => {
+  const requestReload = useCallback(() => {
     if (dirty) setConfirmAction('reload');
     else doReload();
-  };
+  }, [dirty, doReload]);
 
-  const requestClose = () => {
+  const requestClose = useCallback(() => {
     if (dirty) setConfirmAction('close');
     else {
       unmountTool('photocraft');
       setLocation('/tools');
     }
-  };
+  }, [dirty, setLocation]);
 
   const handleConfirm = () => {
     const action = confirmAction;
@@ -256,93 +291,68 @@ export function PhotoCraftWorkbench({
 
   const originText = originLabel(origin);
 
+  const sidebarChrome = useMemo<ToolSidebarChrome>(() => ({
+    toolId: 'photocraft',
+    title: 'PhotoCraft',
+    version: status?.version ?? null,
+    originText,
+    onClearOrigin: originText ? () => setToolOrigin('photocraft', null) : undefined,
+    actions: [
+      {
+        id: 'back-catalog',
+        label: '全部工具',
+        hint: '返回全部工具（保持当前编辑在后台运行）',
+        icon: BackIcon,
+        onClick: onOpenCatalog,
+      },
+      {
+        id: 'export-mode',
+        label: interceptExports ? '导出到 Cobrush' : '直接下载',
+        hint: interceptExports
+          ? '导出时由 Cobrush 接管回传画布/资产'
+          : '导出时直接保存到本机下载目录',
+        icon: interceptExports ? ExportFileIcon : DownloadIcon,
+        active: interceptExports,
+        onClick: () => setInterceptExports(prev => !prev),
+      },
+    ],
+    menuLabel: 'PhotoCraft 更多选项',
+    menuItems: [
+      {
+        id: 'render-mode',
+        label: webglFallback ? '切回自动渲染（WebGPU 优先）' : '切换 WebGL2 兼容模式',
+        onSelect: () => doReload(!webglFallback),
+      },
+      {
+        id: 'reload',
+        label: '重新加载',
+        icon: RetryIcon,
+        onSelect: requestReload,
+      },
+      {
+        id: 'close',
+        label: '关闭并释放内存',
+        icon: CloseIcon,
+        destructive: true,
+        separatorBefore: true,
+        onSelect: requestClose,
+      },
+    ],
+  }), [
+    doReload,
+    interceptExports,
+    onOpenCatalog,
+    originText,
+    requestClose,
+    requestReload,
+    status?.version,
+    webglFallback,
+  ]);
+
+  useRegisterToolChrome('photocraft', active ? sidebarChrome : null);
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-background" data-testid="photocraft-workbench">
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <Hint label="返回全部工具（保持当前编辑在后台运行）">
-            <Button
-              variant="ghost"
-              size="sm"
-              type="button"
-              onClick={onOpenCatalog}
-              className="gap-1.5 text-muted-foreground hover:text-foreground"
-            >
-              <BackIcon />
-              全部工具
-            </Button>
-          </Hint>
-          <span aria-hidden="true" className="h-4 w-px bg-border" />
-          <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground">
-            <LayersIcon size="sm" className="shrink-0 text-primary" />
-            <span className="truncate">PhotoCraft</span>
-            {status?.version && (
-              <span className="shrink-0 rounded bg-secondary px-1.5 py-0.5 font-mono text-xs font-normal text-muted-foreground">
-                v{status.version}
-              </span>
-            )}
-          </div>
-          {originText && (
-            <div className="hidden min-w-0 items-center gap-1 rounded-full border border-border bg-secondary/70 px-2.5 py-0.5 text-xs text-muted-foreground sm:inline-flex">
-              <span className="truncate">{originText}</span>
-              <Button
-                variant="ghost"
-                size="icon"
-                type="button"
-                aria-label="清除来源关联"
-                className="size-4 p-0 text-muted-foreground hover:text-foreground"
-                onClick={() => setToolOrigin('photocraft', null)}
-              >
-                <CloseIcon size="sm" />
-              </Button>
-            </div>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          <Hint label={interceptExports ? 'PhotoCraft 导出时由 Cobrush 接管回传画布/资产' : 'PhotoCraft 导出时直接保存到本机下载目录'}>
-            <Button
-              variant="outline"
-              size="sm"
-              type="button"
-              onClick={() => setInterceptExports(prev => !prev)}
-              className="gap-1.5 text-xs"
-            >
-              {interceptExports ? <ExportFileIcon size="sm" /> : <DownloadIcon size="sm" />}
-              {interceptExports ? '导出到 Cobrush' : '直接下载'}
-            </Button>
-          </Hint>
-
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                type="button"
-                aria-label="PhotoCraft 更多选项"
-                className="size-8 text-muted-foreground hover:text-foreground"
-              >
-                <MoreIcon />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-44">
-              <DropdownMenuItem onSelect={() => doReload(!webglFallback)}>
-                {webglFallback ? '切回自动渲染（WebGPU 优先）' : '切换 WebGL2 兼容模式'}
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={requestReload}>
-                <RetryIcon />
-                重新加载
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem destructive onSelect={requestClose}>
-                <CloseIcon />
-                关闭并释放内存
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </div>
-
       {captured && (
         <PhotoCraftExportBar
           captured={captured}
@@ -355,28 +365,40 @@ export function PhotoCraftWorkbench({
 
       <div className="relative min-h-0 flex-1 bg-background">
         {statusError && (
-          <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-            <WarningIcon className="text-destructive" />
-            <p className="text-sm text-foreground">读取内置工具状态失败</p>
-            <p className="max-w-md text-xs text-muted-foreground">{statusError}</p>
-            <Button size="sm" variant="outline" onClick={() => setStatusTick(t => t + 1)}>
-              <RetryIcon />
-              重试
-            </Button>
+          <div className="flex h-full items-center justify-center p-6">
+            <div className="flex max-w-sm flex-col items-center gap-3 rounded-xl border border-border bg-card p-6 text-center">
+              <span className="inline-flex size-10 items-center justify-center rounded-lg bg-secondary text-destructive">
+                <WarningIcon />
+              </span>
+              <div className="space-y-1">
+                <p className="text-sm font-medium text-foreground">读取内置工具状态失败</p>
+                <p className="text-xs text-muted-foreground">{statusError}</p>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => setStatusTick(t => t + 1)}>
+                <RetryIcon />
+                重试
+              </Button>
+            </div>
           </div>
         )}
 
         {!statusError && status && !status.ready && (
-          <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-            <LayersIcon className="text-muted-foreground" />
-            <p className="text-sm font-medium text-foreground">内置 PhotoCraft 资源尚未就绪</p>
-            <p className="max-w-md text-xs text-muted-foreground">
-              {status.missing_reason || '请运行 scripts/sync_builtin_tools.py 同步内置工具包后重试。'}
-            </p>
-            <Button size="sm" variant="outline" onClick={() => setStatusTick(t => t + 1)}>
-              <RetryIcon />
-              重新检测
-            </Button>
+          <div className="flex h-full items-center justify-center p-6">
+            <div className="flex max-w-sm flex-col items-center gap-3 rounded-xl border border-border bg-card p-6 text-center">
+              <span className="inline-flex size-10 items-center justify-center rounded-lg bg-secondary text-muted-foreground">
+                <LayersIcon />
+              </span>
+              <div className="space-y-1">
+                <p className="text-sm font-medium text-foreground">内置 PhotoCraft 资源尚未就绪</p>
+                <p className="text-xs text-muted-foreground">
+                  {status.missing_reason || '请运行 scripts/sync_builtin_tools.py 同步内置工具包后重试。'}
+                </p>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => setStatusTick(t => t + 1)}>
+                <RetryIcon />
+                重新检测
+              </Button>
+            </div>
           </div>
         )}
 
@@ -394,27 +416,34 @@ export function PhotoCraftWorkbench({
               ref={iframeRef}
               src={iframeSrc}
               title="PhotoCraft"
+              onLoad={syncThemeToFrame}
               allow="fullscreen; clipboard-read; clipboard-write"
-              className="block h-full w-full border-0"
+              className="block h-full w-full border-0 bg-background"
             />
             {stoppedDetail && (
               <div
                 role="alert"
-                className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-background/95 p-6 text-center"
+                className="absolute inset-0 z-20 flex items-center justify-center bg-scrim p-6 backdrop-blur-glass"
               >
-                <WarningIcon className="text-destructive" />
-                <p className="text-sm font-medium text-foreground">PhotoCraft 运行中止</p>
-                <p className="max-w-md text-xs text-muted-foreground">{stoppedDetail}</p>
-                <div className="flex items-center gap-2">
-                  {!webglFallback && (
-                    <Button size="sm" onClick={() => doReload(true)}>
-                      切到 WebGL2 重载
+                <div className="flex max-w-sm flex-col items-center gap-3 rounded-xl border border-border bg-card p-6 text-center">
+                  <span className="inline-flex size-10 items-center justify-center rounded-lg bg-secondary text-destructive">
+                    <WarningIcon />
+                  </span>
+                  <div className="space-y-1">
+                    <p className="text-sm font-medium text-foreground">PhotoCraft 运行中止</p>
+                    <p className="text-xs text-muted-foreground">{stoppedDetail}</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {!webglFallback && (
+                      <Button size="sm" onClick={() => doReload(true)}>
+                        切到 WebGL2 重载
+                      </Button>
+                    )}
+                    <Button size="sm" variant="outline" onClick={() => doReload()}>
+                      <RetryIcon />
+                      重新加载
                     </Button>
-                  )}
-                  <Button size="sm" variant="outline" onClick={() => doReload()}>
-                    <RetryIcon />
-                    重新加载
-                  </Button>
+                  </div>
                 </div>
               </div>
             )}

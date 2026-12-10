@@ -202,17 +202,17 @@ export function PhotoCraftExportBar({
       role="region"
       aria-label="PhotoCraft 导出回传"
       data-testid="photocraft-export-bar"
-      className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-secondary/70 px-3 py-2 text-xs"
+      className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border bg-card px-4 py-2 text-xs"
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2.5">
         {previewUrl ? (
           <img
             src={previewUrl}
             alt={captured.name}
-            className="size-8 shrink-0 rounded border border-border object-cover"
+            className="media-edge size-9 shrink-0 rounded-md object-cover"
           />
         ) : (
-          <span className="inline-flex size-8 shrink-0 items-center justify-center rounded border border-border bg-card font-mono text-xs text-muted-foreground">
+          <span className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-secondary font-mono text-xs text-muted-foreground">
             {isPsd ? 'PSD' : 'FILE'}
           </span>
         )}

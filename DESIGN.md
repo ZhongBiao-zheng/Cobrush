@@ -17,3 +17,4 @@
   - 按钮加载/状态切换用 `SwapLabel` 防止按钮宽度跳动；后台完成或错误经 `lib/notify.ts` 发 toast（不把上游报错原文直接塞进 toast，用 `errorText` / `presentJobError`）。
   - 减弱动态效果（`prefers-reduced-motion`）去掉位移/缩放/模糊，保留 ≤150ms 淡变。
 - **进程文案**：一律「X中…」（如「加载中…」「导出中…」「保存中…」），不拟人、不加「请稍候」（禁用「正在X」已由 `designDrift.test.ts` 守卫）。
+- **嵌入式工具**：一级工作区 `/tools` 下的专注操作工具一律走 56px 悬停侧栏（0px 额外副顶栏，副动作进侧栏上下文区，离开恢复原导航模式）并实时跟随 Cobrush 深浅主题与动态主色，细则见 `docs/design/embedded-tools.md`（由 `embeddedToolsGuard.test.ts` 守卫）。

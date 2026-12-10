@@ -1,6 +1,6 @@
 # CLAUDE.md / AGENTS.md
 
-> 本文件同时服务于 Claude Code 和 Codex（`AGENTS.md` 是软链接）。自动化守卫已覆盖的部分不再复述，详见 `tests/test_architecture_guards.py`、`web/src/test/designDrift.test.ts`、`web/src/test/nativeControlsGuard.test.ts`。
+> 本文件同时服务于 Claude Code 和 Codex（`AGENTS.md` 是软链接）。自动化守卫已覆盖的部分不再复述，详见 `tests/test_architecture_guards.py`、`web/src/test/designDrift.test.ts`、`web/src/test/nativeControlsGuard.test.ts`、`web/src/test/embeddedToolsGuard.test.ts`。
 
 ## 项目与运行
 
@@ -24,5 +24,6 @@
 - 领域术语、产品语义边界与界面用语：`CONTEXT.md`
 - 视觉美学、交互手感与动效规则：`DESIGN.md`
 - UI 组件选用表：`docs/design/components.md`
+- 嵌入式工具 UI 接入规范：`docs/design/embedded-tools.md`
 - 新增模型与生成参数全链路清单：`docs/agents/model-onboarding.md`
 - 工程与测试规范：`docs/standards.md`

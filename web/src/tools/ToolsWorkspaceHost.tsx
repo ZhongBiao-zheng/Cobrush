@@ -46,6 +46,11 @@ export function ToolsWorkspaceHost({ location }: { location: string }) {
   const registerBridge = assetPanel?.registerBridge;
   const openAssetPanel = assetPanel?.openPanel;
 
+  const handleOpenCatalog = useCallback(() => {
+    setShowCatalog(true);
+    setLocation('/tools');
+  }, [setLocation]);
+
   const handleSaveToAssetLibrary = useCallback((file: File, title: string) => {
     setSaveRequest({
       requestId: `pc_save_${Date.now()}`,
@@ -139,10 +144,7 @@ export function ToolsWorkspaceHost({ location }: { location: string }) {
               <PhotoCraftWorkbench
                 active={visible}
                 onSaveToAssetLibrary={handleSaveToAssetLibrary}
-                onOpenCatalog={() => {
-                  setShowCatalog(true);
-                  setLocation('/tools');
-                }}
+                onOpenCatalog={handleOpenCatalog}
               />
             ) : NativeComponent ? (
               <NativeComponent active={visible} />

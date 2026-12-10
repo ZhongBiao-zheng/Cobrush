@@ -1,22 +1,35 @@
-import { useCallback, useEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type PointerEvent } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type PointerEvent } from 'react';
 import { animate, motion, useMotionValue, useTransform } from 'motion/react';
 import { Link } from 'wouter';
 import {
+  CloseIcon,
   DarkModeIcon,
+  LayersIcon,
   LibraryIcon,
   LightModeIcon,
+  MoreIcon,
   SettingsIcon,
   SidebarLeftIcon,
   type AppIcon,
 } from '@/components/ui/icons';
 import { AtelierMark } from '@/components/AtelierMark';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { SwapIcon } from '@/components/ui/swap-icon';
 import { Hint } from '@/components/ui/tooltip';
 import { UpdateButton } from '@/components/UpdateControl';
 import { MOTION_DURATION, MOTION_EASE, motionAvailable, prefersReducedMotion } from '@/lib/motion';
+import type { NavMode } from '@/lib/navMode';
 import { setTheme, useTheme, type Theme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
+import type { ToolSidebarChrome } from '@/tools/ToolChromeContext';
 
 export const SIDEBAR_COLLAPSED_WIDTH = 56;
 export const SIDEBAR_EXPANDED_WIDTH = 224;
@@ -77,6 +90,11 @@ export interface AppSidebarProps {
   insetFrame: boolean;
   /** 从顶栏刚切入侧边模式时设为 true，指针移出侧栏前抑制立刻弹开，并放开飞行裁剪。 */
   initialLocked?: boolean;
+  /** 专注工具激活期间临时锁定侧边模式，离开工具后自动恢复用户原模式。 */
+  navModeLocked?: boolean;
+  preferredNavMode?: NavMode;
+  /** 当前专注工具向左侧窄轨注册的上下文操作（0px 额外副顶栏）。 */
+  toolChrome?: ToolSidebarChrome | null;
   onToggleMode: () => void;
   assetPanelOpen?: boolean;
   onToggleAssetPanel?: () => void;
@@ -90,6 +108,9 @@ export function AppSidebar({
   hasDesktopTitlebar,
   insetFrame,
   initialLocked = false,
+  navModeLocked = false,
+  preferredNavMode = 'sidebar',
+  toolChrome = null,
   onToggleMode,
   assetPanelOpen = false,
   onToggleAssetPanel,
@@ -101,13 +122,24 @@ export function AppSidebar({
   const settingsLabel = changelogUnread ? '设置（有未读更新日志）' : '设置';
 
   const [expanded, setExpanded] = useState(false);
+  const [toolMenuOpen, setToolMenuOpen] = useState(false);
 
   const asideRef = useRef<HTMLElement>(null);
   const pointerInsideRef = useRef(false);
+  const toolMenuOpenRef = useRef(false);
   const pointerLockedRef = useRef(initialLocked);
   const cooldownUntilRef = useRef(initialLocked ? Date.now() + SIDEBAR_CLICK_COOLDOWN_MS : 0);
   const entryTimerRef = useRef<number | undefined>();
   const exitTimerRef = useRef<number | undefined>();
+
+  useEffect(() => {
+    toolMenuOpenRef.current = toolMenuOpen;
+  }, [toolMenuOpen]);
+
+  // 切离专注工具时确保浮层菜单关闭。
+  useEffect(() => {
+    if (!toolChrome) setToolMenuOpen(false);
+  }, [toolChrome]);
 
   // 单一进度源（0 收起 ↔ 1 展开）：同时驱动抽屉 GPU 位移、动态内凹圆角、行宽同步与文字微移淡入，零相位漂移。
   const progress = useMotionValue(0);
@@ -163,14 +195,26 @@ export function AppSidebar({
     pointerInsideRef.current = false;
     pointerLockedRef.current = false;
     window.clearTimeout(entryTimerRef.current);
+    if (toolMenuOpenRef.current) return;
     const active = document.activeElement;
     if (active && asideRef.current?.contains(active) && active.matches?.(':focus-visible')) {
       return;
     }
     window.clearTimeout(exitTimerRef.current);
     exitTimerRef.current = window.setTimeout(() => {
-      if (!pointerInsideRef.current) setExpanded(false);
+      if (!pointerInsideRef.current && !toolMenuOpenRef.current) setExpanded(false);
     }, SIDEBAR_HOVER_EXIT_MS);
+  }, []);
+
+  const handleToolMenuOpenChange = useCallback((open: boolean) => {
+    toolMenuOpenRef.current = open;
+    setToolMenuOpen(open);
+    if (!open && !pointerInsideRef.current) {
+      window.clearTimeout(exitTimerRef.current);
+      exitTimerRef.current = window.setTimeout(() => {
+        if (!pointerInsideRef.current && !toolMenuOpenRef.current) setExpanded(false);
+      }, SIDEBAR_HOVER_EXIT_MS);
+    }
   }, []);
 
   const handleFocus = useCallback((event: FocusEvent<HTMLElement>) => {
@@ -257,22 +301,31 @@ export function AppSidebar({
               transition={SHELL_MODE_SPRING}
               className="inline-flex shrink-0"
             >
-              <Hint label={expanded ? '' : '切换到顶栏模式'} side="right">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  type="button"
-                  data-testid="nav-mode-toggle"
-                  aria-label="切换到顶栏模式"
-                  aria-pressed="true"
-                  onClick={() => {
-                    clearTimers();
-                    onToggleMode();
-                  }}
-                  className="flex size-10 shrink-0 items-center justify-center rounded-md border-0 text-foreground hover:border-transparent hover:bg-secondary/60 hover:backdrop-blur-none"
-                >
-                  <SidebarLeftIcon size="md" aria-hidden />
-                </Button>
+              <Hint
+                label={navModeLocked
+                  ? (preferredNavMode === 'top' ? '专注工具期间保持侧边模式，离开后恢复顶栏' : '专注工具期间保持侧边模式')
+                  : (expanded ? '' : '切换到顶栏模式')}
+                side="right"
+              >
+                <span className="inline-flex">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    type="button"
+                    data-testid="nav-mode-toggle"
+                    aria-label={navModeLocked ? '专注工具期间保持侧边模式' : '切换到顶栏模式'}
+                    aria-pressed="true"
+                    disabled={navModeLocked}
+                    onClick={() => {
+                      if (navModeLocked) return;
+                      clearTimers();
+                      onToggleMode();
+                    }}
+                    className="flex size-10 shrink-0 items-center justify-center rounded-md border-0 text-foreground hover:border-transparent hover:bg-secondary/60 hover:backdrop-blur-none disabled:opacity-50"
+                  >
+                    <SidebarLeftIcon size="md" aria-hidden />
+                  </Button>
+                </span>
               </Hint>
             </motion.span>
             <motion.div style={labelStyle} className={cn('ml-1 flex min-w-0 flex-1', !expanded && 'pointer-events-none')}>
@@ -289,7 +342,7 @@ export function AppSidebar({
           </div>
         )}
 
-        <nav aria-label="主导航" className="flex min-h-0 flex-1 flex-col gap-1.5 px-2">
+        <nav aria-label="主导航" className="flex shrink-0 flex-col gap-1.5 px-2">
           {items.map((item, index) => {
             const isActive = activeIndex === index;
             const Icon = item.icon;
@@ -342,6 +395,123 @@ export function AppSidebar({
             );
           })}
         </nav>
+
+        {toolChrome && (
+          <div
+            data-testid="sidebar-tool-actions"
+            aria-label={`${toolChrome.title} 操作`}
+            className="mt-2 flex shrink-0 flex-col gap-1 border-t border-border px-2 pt-2"
+          >
+            {toolChrome.originText && (
+              <div className="flex h-8 w-full shrink-0 items-center rounded-md bg-secondary/50 text-xs text-muted-foreground">
+                <Hint label={expanded ? '' : toolChrome.originText} side="right">
+                  <span className="flex size-10 shrink-0 items-center justify-center text-primary">
+                    <LayersIcon size="sm" aria-hidden />
+                  </span>
+                </Hint>
+                <motion.span style={labelStyle} className={cn(labelBaseClass, 'truncate text-xs text-foreground')}>
+                  {toolChrome.originText}
+                </motion.span>
+                {toolChrome.onClearOrigin && expanded && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    type="button"
+                    aria-label="清除来源关联"
+                    onClick={toolChrome.onClearOrigin}
+                    className="mr-1 size-6 shrink-0 border-0 p-0 text-muted-foreground hover:border-transparent hover:bg-secondary hover:text-foreground hover:backdrop-blur-none"
+                  >
+                    <CloseIcon size="sm" aria-hidden />
+                  </Button>
+                )}
+              </div>
+            )}
+
+            {toolChrome.actions.map(action => {
+              const ActionIcon = action.icon;
+              return (
+                <Hint key={action.id} label={expanded ? action.hint : `${action.label} · ${action.hint}`} side="right">
+                  <Button
+                    variant="ghost"
+                    type="button"
+                    aria-label={action.label}
+                    aria-pressed={action.active}
+                    onClick={() => {
+                      action.onClick();
+                      if (action.id === 'back-catalog') collapseWithLock();
+                    }}
+                    className={cn(
+                      'flex h-10 w-full shrink-0 items-center justify-start gap-0 rounded-md border-0 p-0 text-sm font-medium transition-colors hover:border-transparent hover:bg-secondary/60 hover:text-foreground hover:backdrop-blur-none',
+                      action.active ? 'text-foreground' : 'text-muted-foreground',
+                    )}
+                  >
+                    <span className="relative flex size-10 shrink-0 items-center justify-center">
+                      <ActionIcon size="md" aria-hidden />
+                      {action.active && (
+                        <span aria-hidden className="absolute right-2 top-2 size-1.5 rounded-full bg-primary ring-2 ring-background" />
+                      )}
+                    </span>
+                    <motion.span style={labelStyle} className={labelBaseClass}>
+                      {action.label}
+                    </motion.span>
+                  </Button>
+                </Hint>
+              );
+            })}
+
+            {toolChrome.menuItems && toolChrome.menuItems.length > 0 && (
+              <DropdownMenu open={toolMenuOpen} onOpenChange={handleToolMenuOpenChange}>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    type="button"
+                    aria-label={toolChrome.menuLabel ?? `${toolChrome.title} 更多选项`}
+                    className={cn(
+                      'flex h-10 w-full shrink-0 items-center justify-start gap-0 rounded-md border-0 p-0 text-sm font-medium transition-colors hover:border-transparent hover:bg-secondary/60 hover:text-foreground hover:backdrop-blur-none',
+                      toolMenuOpen ? 'bg-popover text-foreground' : 'text-muted-foreground',
+                    )}
+                  >
+                    <span className="flex size-10 shrink-0 items-center justify-center">
+                      <MoreIcon size="md" aria-hidden />
+                    </span>
+                    <motion.span style={labelStyle} className={labelBaseClass}>
+                      更多选项
+                    </motion.span>
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent side="right" align="start" sideOffset={8} className="min-w-48">
+                  <DropdownMenuLabel className="flex items-center justify-between gap-2 text-xs font-medium text-foreground">
+                    <span>{toolChrome.title}</span>
+                    {toolChrome.version && (
+                      <span className="font-mono font-normal text-muted-foreground">v{toolChrome.version}</span>
+                    )}
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  {toolChrome.menuItems.map(item => {
+                    const ItemIcon = item.icon;
+                    return (
+                      <Fragment key={item.id}>
+                        {item.separatorBefore && <DropdownMenuSeparator />}
+                        <DropdownMenuItem
+                          destructive={item.destructive}
+                          onSelect={() => {
+                            collapseWithLock();
+                            item.onSelect();
+                          }}
+                        >
+                          {ItemIcon && <ItemIcon aria-hidden />}
+                          {item.label}
+                        </DropdownMenuItem>
+                      </Fragment>
+                    );
+                  })}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </div>
+        )}
+
+        <div aria-hidden className="min-h-2 flex-1" />
 
         <motion.div
           initial={animated && initialLocked ? { opacity: 0, y: 6 } : false}
