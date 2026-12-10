@@ -240,7 +240,7 @@ async def get_attachment(project_id: str, session_id: str, attachment_id: str):
     path = await _call(canvas_agent_upload_path, project_id, session_id, attachment_id)
     if not path.is_file():
         raise CanvasToolError("INVALID_TARGET", "附件不存在", 404)
-    return FileResponse(path)
+    return FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
 @router.post(f"{SESSION}/messages", response_model=CanvasAgentSession, status_code=202)

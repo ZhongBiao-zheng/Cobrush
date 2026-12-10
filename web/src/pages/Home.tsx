@@ -4,7 +4,9 @@ import { Collapse } from '@/components/ui/collapse';
 import { RevealImage } from '@/components/ui/reveal-image';
 import { SwapIcon } from '@/components/ui/swap-icon';
 
-import { fetchGalleryRecent, setGalleryHidden, type GalleryItem } from '@/api/gallery';
+import { fetchGalleryRecent, galleryFullUrl, galleryThumbUrl, setGalleryHidden, type GalleryItem } from '@/api/gallery';
+import { HISTORY_CHANGED, HISTORY_JOB_FINISHED } from '@/api/history';
+import { invalidateGalleryRecentCache, readCachedGalleryRecent, writeCachedGalleryRecent } from '@/api/pageCache';
 import { GalleryViewer, type GalleryViewerAction } from '@/components/GalleryViewer';
 import { displaySubjectPrompt } from '@/components/assets/SubjectMentions';
 import { errorText } from '@/lib/errorText';
@@ -21,15 +23,19 @@ type State =
   | { kind: 'success'; items: GalleryItem[] }
   | { kind: 'error' };
 
-const galleryImageSrc = (item: GalleryItem) => `/api/gallery/image?path=${encodeURIComponent(item.path)}`;
-
-export function Home() {
-  const [state, setState] = useState<State>({ kind: 'loading' });
+export const Home = memo(function Home({ active = true }: { active?: boolean } = {}) {
+  const [state, setState] = useState<State>(() => {
+    const cached = readCachedGalleryRecent();
+    return cached ? { kind: 'success', items: cached } : { kind: 'loading' };
+  });
   const { toggleFavorite, isFavorited } = useGalleryFavorites();
   const colCount = useColumnCount();
   // 大图按身份（路径）记当前项：隐藏一张后列表变了也不会错位。
   const [viewingPath, setViewingPath] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const dirtyWhileHiddenRef = useRef(false);
   // 与项目列表、供应商页同一延迟：本机读取多半在这之前就回来，不闪骨架。
   const [showSkeleton, setShowSkeleton] = useState(false);
   useEffect(() => {
@@ -41,12 +47,41 @@ export function Home() {
   useEffect(() => {
     let cancel = false;
     fetchGalleryRecent()
-      .then((items) => !cancel && setState({ kind: 'success', items }))
-      .catch(() => !cancel && setState({ kind: 'error' }));
+      .then((items) => {
+        if (cancel) return;
+        writeCachedGalleryRecent(items);
+        setState({ kind: 'success', items });
+      })
+      .catch(() => {
+        if (cancel) return;
+        setState(prev => (prev.kind === 'success' ? prev : { kind: 'error' }));
+      });
     return () => {
       cancel = true;
     };
   }, [attempt]);
+
+  // 后台保活期间有新图生成或隐藏清单变化：回到首页时静默刷新，不闪骨架。
+  useEffect(() => {
+    const markDirty = () => {
+      invalidateGalleryRecentCache();
+      if (activeRef.current) setAttempt(n => n + 1);
+      else dirtyWhileHiddenRef.current = true;
+    };
+    window.addEventListener(HISTORY_JOB_FINISHED, markDirty);
+    window.addEventListener(HISTORY_CHANGED, markDirty);
+    return () => {
+      window.removeEventListener(HISTORY_JOB_FINISHED, markDirty);
+      window.removeEventListener(HISTORY_CHANGED, markDirty);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (active && dirtyWhileHiddenRef.current) {
+      dirtyWhileHiddenRef.current = false;
+      setAttempt(n => n + 1);
+    }
+  }, [active]);
 
   const items = useMemo(() => (state.kind === 'success' ? state.items : []), [state]);
   // 一次取回全部，按滚动分批挂到墙上：滚到离底部不远时再接一批，没有总数上限。
@@ -54,8 +89,13 @@ export function Home() {
   const shown = useMemo(() => items.slice(0, visibleCount), [items, visibleCount]);
   const hasMore = visibleCount < items.length;
   const showMore = useCallback(() => setVisibleCount(count => count + PAGE_SIZE), []);
-  // 图片比例（高 / 宽）：载入后记下，往下接新卡片时按真实高度挑最短的列。
+  // 图片比例（高 / 宽）：优先使用服务端文件头探测结果，载入前就按真实比例分列，零跳动。
   const ratioRef = useRef(new Map<string, number>());
+  for (const item of shown) {
+    if (item.width && item.height && !ratioRef.current.has(item.path)) {
+      ratioRef.current.set(item.path, item.height / item.width);
+    }
+  }
   // 分到哪一列记一次就不再变：撤下、放回、往下接新卡片都不让已有卡片换列；只有列数变了才整体重排。
   const layoutRef = useRef<{ count: number; columnOf: ReadonlyMap<string, number> }>({ count: 0, columnOf: new Map() });
   const columnOf = useMemo(() => {
@@ -108,7 +148,7 @@ export function Home() {
     if (viewingIndex >= 0 && hasMore && viewingIndex >= viewerSource.length - 2) showMore();
   }, [viewingIndex, viewerSource.length, hasMore, showMore]);
   const viewerItems = useMemo(() => viewerSource.map(item => ({
-    key: item.path, src: galleryImageSrc(item), caption: displaySubjectPrompt(item.prompt?.trim() ?? ''),
+    key: item.path, src: galleryFullUrl(item), caption: displaySubjectPrompt(item.prompt?.trim() ?? ''),
   })), [viewerSource]);
 
   /** 从首页撤下一张：直接写隐藏清单（画布图也收得进），给撤销 toast，撤销放回原位。 */
@@ -152,13 +192,13 @@ export function Home() {
 
   return (
     <div className="relative isolate px-8 pb-12" aria-label="作品集首页">
-      {/* 波点垫在所有内容下面；看大图时停帧 */}
-      <HomeDottedBackground className="-z-10" paused={viewing !== null} />
+      {/* 波点垫在所有内容下面；看大图或切离首页后台保活时停帧，零 GPU 空转 */}
+      <HomeDottedBackground className="-z-10" paused={!active || viewing !== null} />
 
       {/* ========== Studio 区域 ========== */}
       <section className="relative min-h-[520px] flex items-center justify-center">
         <div className="relative z-10 w-full">
-          <Studio compact />
+          <Studio compact active={active} />
         </div>
       </section>
 
@@ -235,7 +275,7 @@ export function Home() {
       )}
     </div>
   );
-}
+});
 
 /** 作品墙上某张图的 <img>：大图从它的位置放大、关闭时缩回去，并借它已载入的原始尺寸排版。 */
 function galleryCardImage(path: string): HTMLImageElement | null {
@@ -257,6 +297,7 @@ const GalleryCard = memo(function GalleryCard({ item, favorited, measured: alrea
   onOpen: (path: string) => void;
   onHide: (item: GalleryItem) => void;
 }) {
+  const hasServerRatio = Boolean(item.width && item.height);
   const [measured, setMeasured] = useState(alreadyMeasured);
   const markMeasured = (image?: HTMLImageElement) => {
     setMeasured(true);
@@ -267,9 +308,10 @@ const GalleryCard = memo(function GalleryCard({ item, favorited, measured: alrea
     // 不再用 <a> 套 <button>（非法嵌套交互），喜欢点击也无需 stopPropagation 兜底。
     <div
       data-gallery-key={item.path}
-      className={`media-edge group overflow-hidden rounded-xl ${measured ? '' : 'aspect-square bg-card/40'}`}
+      style={hasServerRatio && !measured ? { aspectRatio: `${item.width} / ${item.height}` } : undefined}
+      className={`media-edge group overflow-hidden rounded-xl ${measured ? '' : hasServerRatio ? 'bg-card/40' : 'aspect-square bg-card/40'}`}
     >
-      {/* Pinterest 式瀑布流：图片直出，只留内侧发丝边，hover 淡入操作按钮；点图先看大图 */}
+      {/* Pinterest 式瀑布流：卡片走 512px WebP 缩略图 + immutable 缓存；点图在 GalleryViewer 看原分辨率大图 */}
       <Button
         variant="ghost"
         type="button"
@@ -278,9 +320,12 @@ const GalleryCard = memo(function GalleryCard({ item, favorited, measured: alrea
         className="block h-auto w-full cursor-zoom-in rounded-none border-0 p-0 duration-150 hover:border-transparent hover:bg-transparent motion-safe:group-hover:scale-[1.02]"
       >
         <RevealImage
-          src={galleryImageSrc(item)}
+          src={galleryThumbUrl(item, 512)}
           alt=""
-          className="media-checker w-full block"
+          width={item.width}
+          height={item.height}
+          decoding="async"
+          className="media-checker h-auto w-full block"
           loading="lazy"
           onLoad={event => markMeasured(event.currentTarget)}
           onError={() => markMeasured()}

@@ -364,4 +364,14 @@
     },
     false
   );
+
+  // 6. Notify host when user clicks inside PhotoCraft (e.g. menu bar / panels) so empty-canvas
+  //    quick-start overlays yield cleanly and never occlude PhotoCraft's native modals.
+  document.addEventListener(
+    'pointerdown',
+    function () {
+      postToHost({ type: 'photocraft:user-interact' });
+    },
+    { passive: true, capture: true }
+  );
 })();

@@ -14,9 +14,26 @@ export interface GalleryItem {
   path: string;
   job_id: string | null;
   mtime: number;
+  /** 文件版本指纹（mtime_ns-size），拼入媒体查询串即可启用 immutable 浏览器强缓存。 */
+  v?: string;
+  /** 服务端文件头探测到的真实像素宽高，用于瀑布流首帧零跳动占位。 */
+  width?: number;
+  height?: number;
   rating?: number;
   /** 来源任务的主体提示词（大图说明行）；找不到任务为空串。 */
   prompt?: string;
+}
+
+/** 首页瀑布流缩略图地址（WebP 缓存 + immutable 强缓存）。 */
+export function galleryThumbUrl(item: Pick<GalleryItem, 'path' | 'v'>, width = 512): string {
+  const base = `/api/gallery/image?path=${encodeURIComponent(item.path)}&w=${width}`;
+  return item.v ? `${base}&v=${encodeURIComponent(item.v)}` : base;
+}
+
+/** 大图查看 / 原件下载地址（保留原分辨率 + immutable 强缓存）。 */
+export function galleryFullUrl(item: Pick<GalleryItem, 'path' | 'v'>): string {
+  const base = `/api/gallery/image?path=${encodeURIComponent(item.path)}`;
+  return item.v ? `${base}&v=${encodeURIComponent(item.v)}` : base;
 }
 
 /** 首页作品展示的全部图片（已按喜欢、评分排好）；首页按滚动分批渲染。 */

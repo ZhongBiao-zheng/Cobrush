@@ -52,7 +52,7 @@ export const RevealImage = forwardRef<HTMLImageElement, RevealImageProps>(functi
       ref={setRefs}
       src={src}
       {...props}
-      className={cn('transition-opacity duration-200', ready ? 'opacity-100' : 'opacity-0', className)}
+      className={cn('transition-opacity duration-150', ready ? 'opacity-100' : 'opacity-0', className)}
       onLoad={event => {
         onLoad?.(event);
         const id = request.id;

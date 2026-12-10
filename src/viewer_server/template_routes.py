@@ -61,4 +61,8 @@ def delete_template(template_id: str):
 @router.get("/{template_id}/cover")
 def template_cover(template_id: str):
     with _errors():
-        return Response(templates.template_cover(template_id).read_bytes(), media_type="image/webp")
+        return Response(
+            templates.template_cover(template_id).read_bytes(),
+            media_type="image/webp",
+            headers={"Cache-Control": "private, max-age=3600"},
+        )

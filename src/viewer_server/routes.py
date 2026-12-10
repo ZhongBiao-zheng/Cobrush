@@ -48,7 +48,7 @@ from character_workflow.lib.jobs import (
     request_job_cancel, trash_studio_job,
     new_job_id, save_job, update_job_status, write_job_under_lock,
 )
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from pydantic import field_validator
 
 from character_workflow.lib.schemas import (
@@ -95,19 +95,15 @@ def _project_root() -> Path:
     return data_root.resolve_data_root()
 
 
+_JOBS_LIST_ADAPTER = TypeAdapter(list[Job])
+
+
 @router.get("/jobs", response_model=list[Job])
-def get_jobs() -> list[Job]:
-    jobs_dir = _runtime() / "jobs"
-    if not jobs_dir.exists():
-        return []
-    out: list[Job] = []
-    for p in sorted(jobs_dir.glob("*.json")):
-        # 一条坏文件（半写 / 手改 schema 不符）不能拖垮整个列表 → 跳过并留日志。
-        try:
-            out.append(_load_job(json.loads(read_text_with_retry(p))))
-        except (OSError, json.JSONDecodeError, ValidationError):
-            logger.warning("skipping bad job file: %s", p.name)
-    return out
+def get_jobs() -> Response:
+    return Response(
+        content=_JOBS_LIST_ADAPTER.dump_json(list_jobs()),
+        media_type="application/json",
+    )
 
 
 @router.get("/jobs/{job_id}", response_model=Job)
@@ -275,8 +271,42 @@ def post_clipboard_attempt(attempt: ClipboardAttempt) -> dict:
     return {"ok": True}
 
 
+def _serve_cached_media(
+    target: Path,
+    *,
+    cache_key: str,
+    width: int | None = None,
+    version_param: str | None = None,
+    media_type: str | None = None,
+) -> FileResponse:
+    """为只读媒体路由补齐浏览器缓存与可选 WebP 缩略图，避免 connection_middleware 落 no-store。"""
+    from character_workflow.lib.canvas_thumbnails import resolve_gallery_thumbnail
+
+    st = target.stat()
+    version = f"{st.st_mtime_ns}-{st.st_size}"
+    cache_control = (
+        "private, max-age=31536000, immutable"
+        if version_param == version
+        else "private, max-age=3600"
+    )
+    headers = {"Cache-Control": cache_control}
+    if width is not None and target.suffix.lower() in _THUMBNAIL_EXTS:
+        try:
+            thumb = resolve_gallery_thumbnail(cache_key, target, version, width)
+        except OSError:
+            thumb = None
+        if thumb is not None:
+            return FileResponse(thumb, media_type="image/webp", headers=headers)
+    return FileResponse(str(target), media_type=media_type, headers=headers)
+
+
 @router.get("/raw")
-def get_raw_image(path: str, job_id: str | None = None) -> FileResponse:
+def get_raw_image(
+    path: str,
+    job_id: str | None = None,
+    w: int | None = Query(default=None, ge=1),
+    v: str | None = None,
+) -> FileResponse:
     """两条鉴权路径：
     - `job_id` 在场：以 job.output_paths / params 参考路径 / source_image 作为白名单
     - 否则只放行 .runtime/uploads/ 下的文件（画师刚上传，还没绑到 job 上时的 preview 用）
@@ -326,11 +356,17 @@ def get_raw_image(path: str, job_id: str | None = None) -> FileResponse:
         }
         if str(target) not in normalized_whitelist:
             raise HTTPException(403, detail="读图被拒：这个路径不在该 job 登记的产物列表里")
-        return FileResponse(str(target), media_type="application/x-subrip" if target.suffix.lower() == ".srt" else None)
+        return _serve_cached_media(
+            target,
+            cache_key=f"raw:{target}",
+            width=w,
+            version_param=v,
+            media_type="application/x-subrip" if target.suffix.lower() == ".srt" else None,
+        )
     uploads_dir = (_runtime() / "uploads").resolve()
     if not target.is_relative_to(uploads_dir) or target == uploads_dir:
         raise HTTPException(403, detail="读图被拒：不带 job_id 只能读取刚上传的参考文件")
-    return FileResponse(str(target))
+    return _serve_cached_media(target, cache_key=f"raw:{target}", width=w, version_param=v)
 
 
 from character_workflow.lib.canvas_projects import (  # noqa: E402
@@ -2550,18 +2586,22 @@ def gallery_recent(limit: int | None = Query(default=None, ge=1)) -> dict:
     Studio 只混入已完成任务登记的图片产物。
     show_canvas_on_home（默认开）时混入画布上正在显示、没打码的生成图。
     """
+    from character_workflow.lib.canvas_thumbnails import cached_image_dimensions
+
     items: list[dict] = []
     hidden_paths, hidden_canvas_ids = _read_gallery_hidden_state()
     hidden = set(hidden_paths)
     hidden_canvases = set(hidden_canvas_ids)
-    studio_dir = _project_root() / "studio"
+    root_resolved = _project_root().resolve()
+    studio_dir = root_resolved / "studio"
+    all_jobs = list_jobs()
+    jobs_by_id = {job.job_id: job for job in all_jobs}
     prompts: dict[str, str] = {}
     if studio_dir.exists():
-        studio_root = studio_dir.resolve()
         seen_studio_paths: set[str] = set()
         # 文件存在不代表生成成功：目录里可能留下测试图或落盘后未完成登记的产物。
         # PARTIAL 已有成功结果，不能因为同批其他图片失败就把它们一起隐藏。
-        for job in list_jobs():
+        for job in all_jobs:
             if (
                 job.namespace != "studio"
                 or job.kind != JobKind.IMAGE
@@ -2571,20 +2611,21 @@ def gallery_recent(limit: int | None = Query(default=None, ge=1)) -> dict:
             for raw_path in job.output_paths:
                 try:
                     f = Path(raw_path)
-                    f = (f if f.is_absolute() else _project_root() / f).resolve()
-                    if not f.is_relative_to(studio_root) or not f.is_file():
+                    f = (f if f.is_absolute() else root_resolved / f).resolve()
+                    if not f.is_relative_to(studio_dir) or not f.is_file():
                         continue
                     if f.suffix.lower() not in _GALLERY_EXTS:
                         continue
-                    rel = f.relative_to(_project_root()).as_posix()
+                    rel = f.relative_to(root_resolved).as_posix()
                     if rel in hidden or rel in seen_studio_paths:
                         continue
-                    mtime = f.stat().st_mtime
+                    st = f.stat()
                 except (OSError, ValueError, RuntimeError):
                     continue
                 seen_studio_paths.add(rel)
                 prompts.setdefault(job.job_id, _gallery_prompt(job))
-                items.append({
+                dims = cached_image_dimensions(f)
+                item: dict[str, Any] = {
                     "character_id": None,
                     "project_id": None,
                     "asset_slot": None,
@@ -2592,8 +2633,12 @@ def gallery_recent(limit: int | None = Query(default=None, ge=1)) -> dict:
                     "filename": f.name,
                     "path": rel,
                     "job_id": job.job_id,
-                    "mtime": mtime,
-                })
+                    "mtime": st.st_mtime,
+                    "v": f"{st.st_mtime_ns}-{st.st_size}",
+                }
+                if dims is not None:
+                    item["width"], item["height"] = dims
+                items.append(item)
     from character_workflow.lib.canvas_projects import list_canvas_gallery_images
     show_canvas = bool(_read_config().get("show_canvas_on_home", True))
     for canvas_project_id, canvas_job_id, canvas_node_id, f in (
@@ -2603,13 +2648,14 @@ def gallery_recent(limit: int | None = Query(default=None, ge=1)) -> dict:
         try:
             if f.suffix.lower() not in _GALLERY_EXTS:
                 continue
-            rel = f.relative_to(_project_root().resolve()).as_posix()
+            rel = f.relative_to(root_resolved).as_posix()
             if rel in hidden:
                 continue
-            mtime = f.stat().st_mtime
+            st = f.stat()
         except (OSError, ValueError):
             continue
-        items.append({
+        dims = cached_image_dimensions(f)
+        item = {
             "character_id": None,
             "project_id": None,
             "asset_slot": None,
@@ -2619,15 +2665,23 @@ def gallery_recent(limit: int | None = Query(default=None, ge=1)) -> dict:
             "filename": f.name,
             "path": rel,
             "job_id": canvas_job_id,
-            "mtime": mtime,
-        })
+            "mtime": st.st_mtime,
+            "v": f"{st.st_mtime_ns}-{st.st_size}",
+        }
+        if dims is not None:
+            item["width"], item["height"] = dims
+        items.append(item)
     for it in items:
         job_id = it["job_id"]
         if job_id and job_id not in prompts:
-            try:
-                prompts[job_id] = _gallery_prompt(read_job(job_id))
-            except (FileNotFoundError, OSError, ValueError):
-                prompts[job_id] = ""
+            cached_job = jobs_by_id.get(job_id)
+            if cached_job is not None:
+                prompts[job_id] = _gallery_prompt(cached_job)
+            else:
+                try:
+                    prompts[job_id] = _gallery_prompt(read_job(job_id))
+                except (FileNotFoundError, OSError, ValueError):
+                    prompts[job_id] = ""
         it["prompt"] = (prompts.get(job_id) or "") if job_id else ""
     favorites = set(_read_gallery_favorites())
     ratings = _read_gallery_ratings()
@@ -2809,7 +2863,11 @@ def post_gallery_ratings(patch: _GalleryRatingPatch) -> dict:
 
 
 @router.get("/gallery/image")
-def gallery_image(path: str) -> FileResponse:
+def gallery_image(
+    path: str,
+    w: int | None = Query(default=None, ge=1),
+    v: str | None = None,
+) -> FileResponse:
     """Serve gallery media from the explicit asset roots. Reject traversal."""
     root = _project_root()
     target = (root / path).resolve()
@@ -2829,7 +2887,7 @@ def gallery_image(path: str) -> FileResponse:
         raise HTTPException(status_code=400, detail="path outside allowed roots")
     if not target.is_file():
         raise HTTPException(status_code=404)
-    return FileResponse(target)
+    return _serve_cached_media(target, cache_key=f"gallery:{target}", width=w, version_param=v)
 
 
 _STUDIO_REQUEST_ID_PATTERN = r"^\d{14}[0-9a-f]{8}$"
@@ -3701,10 +3759,14 @@ def post_creation_asset_use(asset_id: str, payload: CreationAssetUseRequest):
 
 
 @router.get("/creation-assets/{asset_id}/content")
-def get_creation_asset_content(asset_id: str):
+def get_creation_asset_content(asset_id: str, w: int | None = Query(default=None, ge=1)):
     from character_workflow.lib.project_reference_assets import creation_asset_media_path
     try:
-        return FileResponse(creation_asset_media_path(asset_id))
+        return _serve_cached_media(
+            creation_asset_media_path(asset_id),
+            cache_key=f"asset:{asset_id}",
+            width=w,
+        )
     except (KeyError, ValueError) as error:
         _raise_creation_asset_error(error)
 
@@ -3715,7 +3777,7 @@ def get_creation_asset_input(asset_id: str, order: int):
     from character_workflow.lib.project_reference_assets import creation_asset_input_path
     try:
         path, mime_type = creation_asset_input_path(asset_id, order)
-        return FileResponse(path, media_type=mime_type)
+        return FileResponse(path, media_type=mime_type, headers={"Cache-Control": "private, max-age=3600"})
     except (FileNotFoundError, KeyError, ValueError) as error:
         _raise_creation_asset_error(error)
 

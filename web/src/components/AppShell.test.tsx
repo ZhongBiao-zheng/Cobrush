@@ -97,7 +97,7 @@ describe('AppShell', () => {
 
   it('highlights 创作台 tab on /studio', () => {
     renderAt('/studio');
-    expect(screen.getByText('创作台')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: '创作台' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('shows only current navigation and highlights 画布', () => {
@@ -105,19 +105,19 @@ describe('AppShell', () => {
     const nav = screen.getByRole('navigation');
     const labels = within(nav).getAllByRole('link').map(link => link.textContent);
     expect(labels).toEqual(['主页', '创作台', '画布', '工具']);
-    expect(screen.getByText('画布')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: '画布' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('does not highlight either tab on /', () => {
     renderAt('/');
-    expect(screen.getByText('创作台')).not.toHaveAttribute('aria-current');
+    expect(screen.getByRole('link', { name: '创作台' })).not.toHaveAttribute('aria-current');
     expect(screen.queryByText('工坊')).toBeNull();
-    expect(screen.getByText('主页')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: '主页' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('active tab keeps size; the sliding pill carries the liquid glass', () => {
     renderAt('/');
-    const tab = screen.getByText('主页');
+    const tab = screen.getByRole('link', { name: '主页' });
     expect(tab.className).toContain('h-10');
     expect(tab.className).toContain('rounded-full');
     // 玻璃质感移到 magic-move 滑动药丸：active tab 内渲染共享 layoutId 的玻璃元素
@@ -706,5 +706,51 @@ describe('sidebar navigation mode', () => {
     expect(header).not.toBeNull();
     expect(header?.querySelector('.app-sidebar-titlebar')).not.toBeNull();
     expect(within(header as HTMLElement).getByTestId('nav-mode-toggle')).toBeDisabled();
+  });
+
+  it('keeps nav-mode-toggle geometry aligned (40x40 at x=8, y=20) between top bar and sidebar modes', () => {
+    window.localStorage.setItem('atelier:nav-mode', 'top');
+    mockShellFetch();
+    renderAt('/');
+
+    const topHeader = document.querySelector('[data-app-header] .app-titlebar');
+    expect(topHeader).toHaveClass('md:pl-2', 'lg:pl-2');
+    const topToggle = screen.getByTestId('nav-mode-toggle');
+    expect(topToggle).toHaveClass('size-10');
+
+    fireEvent.click(topToggle);
+    const sidebar = screen.getByTestId('app-sidebar');
+    expect(sidebar).toHaveClass('pt-5');
+    const sidebarToggle = within(sidebar).getByTestId('nav-mode-toggle');
+    expect(sidebarToggle).toHaveClass('size-10');
+
+    // Returning to top bar renders animated label wrappers on all primary nav tabs.
+    fireEvent.click(sidebarToggle);
+    expect(screen.getByTestId('nav-label-/')).toHaveTextContent('主页');
+    expect(screen.getByTestId('nav-label-/studio')).toHaveTextContent('创作台');
+    expect(screen.getByTestId('nav-label-/canvas')).toHaveTextContent('画布');
+    expect(screen.getByTestId('nav-label-/tools')).toHaveTextContent('工具');
+  });
+
+  it('keeps visited primary tabs mounted and inert in background for instant repeat switches', async () => {
+    window.localStorage.setItem('atelier:nav-mode', 'top');
+    mockShellFetch();
+    const loc = memoryLocation({ path: '/', record: true });
+    render(<Router hook={loc.hook}><AppShell /></Router>);
+
+    expect(screen.getByLabelText('作品集首页')).toBeInTheDocument();
+
+    act(() => { loc.navigate('/canvas'); });
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: '画布项目' })).toBeInTheDocument();
+    });
+    // Home stays mounted in background with inert + aria-hidden so switching back is instant.
+    const homePane = screen.getByLabelText('作品集首页').parentElement;
+    expect(homePane).toHaveAttribute('aria-hidden', 'true');
+    expect(homePane).toHaveAttribute('inert');
+
+    act(() => { loc.navigate('/'); });
+    expect(homePane).toHaveAttribute('aria-hidden', 'false');
+    expect(homePane).not.toHaveAttribute('inert');
   });
 });

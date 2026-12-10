@@ -10,8 +10,11 @@
 """
 from __future__ import annotations
 
+import hashlib
 import re
 import shutil
+import struct
+import threading
 import warnings
 from io import BytesIO
 from pathlib import Path
@@ -120,6 +123,85 @@ def cached_image_thumbnail(cached: Path, source: Path, target_width: int) -> Pat
     return cached
 
 
+_IMAGE_DIM_LOCK = threading.Lock()
+_IMAGE_DIM_CACHE: dict[Path, tuple[int, int, tuple[int, int] | None]] = {}
+_IMAGE_DIM_CACHE_MAX = 4096
+
+
+def _fast_png_dimensions(source: Path) -> tuple[int, int] | None:
+    """PNG 宽高就在文件头第 16–24 字节的 IHDR 块里，直接读 24 字节，绝不扫描整张几十 MB 的 IDAT。"""
+    try:
+        with source.open("rb") as fh:
+            header = fh.read(24)
+    except OSError:
+        return None
+    if len(header) >= 24 and header[:8] == b"\x89PNG\r\n\x1a\n" and header[12:16] == b"IHDR":
+        w, h = struct.unpack(">II", header[16:24])
+        if w > 0 and h > 0:
+            return (int(w), int(h))
+    return None
+
+
+def cached_image_dimensions(source: Path) -> tuple[int, int] | None:
+    """只读图片文件头（JPEG 读 EXIF 旋转方向，PNG 仅读 24 字节 IHDR），不解码像素；按 (mtime_ns, size) 缓存。"""
+    from PIL import Image, UnidentifiedImageError
+
+    try:
+        st = source.stat()
+    except OSError:
+        return None
+    mtime_ns, size = st.st_mtime_ns, st.st_size
+    with _IMAGE_DIM_LOCK:
+        entry = _IMAGE_DIM_CACHE.get(source)
+        if entry is not None and entry[0] == mtime_ns and entry[1] == size:
+            return entry[2]
+    dims: tuple[int, int] | None = None
+    suffix = source.suffix.lower()
+    if suffix == ".png":
+        dims = _fast_png_dimensions(source)
+    if dims is None:
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", Image.DecompressionBombWarning)
+                with Image.open(source) as opened:
+                    w, h = opened.size
+                    if suffix in {".jpg", ".jpeg"} and hasattr(opened, "getexif"):
+                        orientation = opened.getexif().get(274)
+                        if orientation in (5, 6, 7, 8):
+                            w, h = h, w
+                    if w > 0 and h > 0:
+                        dims = (int(w), int(h))
+        except (OSError, UnidentifiedImageError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
+            dims = None
+    with _IMAGE_DIM_LOCK:
+        if len(_IMAGE_DIM_CACHE) >= _IMAGE_DIM_CACHE_MAX:
+            _IMAGE_DIM_CACHE.clear()
+        _IMAGE_DIM_CACHE[source] = (mtime_ns, size, dims)
+    return dims
+
+
+def gallery_thumbnails_dir() -> Path:
+    return data_root.runtime_dir() / "gallery-thumbnails"
+
+
+def resolve_gallery_thumbnail(
+    cache_key: str,
+    source: Path,
+    version: str,
+    width: int,
+) -> Path | None:
+    """首页 / 创作台等通用图片路由的按需 WebP 缩略图缓存，按路径哈希 + 文件版本 + 档位宽度落盘。"""
+    target_width = snap_thumbnail_width(width)
+    if target_width is None:
+        return None
+    dims = cached_image_dimensions(source)
+    if dims is not None and dims[0] <= target_width:
+        return None
+    digest = hashlib.sha256(cache_key.encode("utf-8")).hexdigest()[:24]
+    cached = gallery_thumbnails_dir() / f"{digest}-{_SAFE_ID.sub('-', version)}-{target_width}.webp"
+    return cached_image_thumbnail(cached, source, target_width)
+
+
 def _render_thumbnail(source: Path, target_width: int) -> bytes | None:
     from PIL import Image, ImageOps
     with warnings.catch_warnings():
@@ -139,5 +221,6 @@ def _render_thumbnail(source: Path, target_width: int) -> bytes | None:
                 (target_width, height), Image.Resampling.LANCZOS
             )
             buffer = BytesIO()
-            resized.save(buffer, format="WEBP", quality=_THUMBNAIL_QUALITY, method=2)
+            # method=0 比 method=2 编码快 ~2x，LANCZOS 画质与体积几乎一致，显著降低首次冷出缩略图延迟。
+            resized.save(buffer, format="WEBP", quality=_THUMBNAIL_QUALITY, method=0)
             return buffer.getvalue()

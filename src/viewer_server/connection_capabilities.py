@@ -466,6 +466,8 @@ MEDIA_ROUTES = frozenset({
     "/api/canvas/projects/{project_id}/versions/{version_id}/download",
     "/api/canvas/projects/{project_id}/nodes/{node_id}/layers/download",
     "/api/canvas/projects/{project_id}/nodes/{node_id}/source-psd",
+    "/api/canvas/projects/{project_id}/agent/sessions/{session_id}/attachments/{attachment_id}",
+    "/api/studio/agent/sessions/{session_id}/attachments/{attachment_id}",
     "/api/team-libraries/{library_id}/assets/{entry_id}/content",
     "/api/team-libraries/{library_id}/assets/{entry_id}/thumb",
     "/api/team-libraries/{library_id}/assets/{entry_id}/previews/{file}/thumb",

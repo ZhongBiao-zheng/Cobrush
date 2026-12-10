@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import secrets
+import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -24,6 +26,47 @@ logger = logging.getLogger(__name__)
 
 
 _UNSET = object()
+# 按文件绝对路径 + (mtime_ns, size) 缓存已解析的 Job：list_jobs / studio jobs 不再每请求重跑 400+ 次 Pydantic 校验。
+_JOB_CACHE_LOCK = threading.Lock()
+_JOB_CACHE: dict[Path, tuple[int, int, Job]] = {}
+_JOB_CACHE_MAX = 4096
+
+
+def _clone_cached_job(job: Job) -> Job:
+    copied = job.model_copy(deep=False)
+    copied._retired_interface = job._retired_interface
+    return copied
+
+
+def _invalidate_job_cache(path: Path) -> None:
+    try:
+        key = path.resolve()
+    except OSError:
+        key = path
+    with _JOB_CACHE_LOCK:
+        _JOB_CACHE.pop(key, None)
+
+
+def _read_job_path_cached(path: Path, *, resolved_key: Path | None = None, st: os.stat_result | None = None) -> Job:
+    if st is None:
+        st = path.stat()
+    mtime_ns, size = st.st_mtime_ns, st.st_size
+    key = resolved_key if resolved_key is not None else path.resolve()
+    with _JOB_CACHE_LOCK:
+        cached = _JOB_CACHE.get(key)
+        if cached is not None and cached[0] == mtime_ns and cached[1] == size:
+            return _clone_cached_job(cached[2])
+    job = _load_job(json.loads(read_text_with_retry(path)))
+    try:
+        st_after = path.stat()
+        mtime_ns, size = st_after.st_mtime_ns, st_after.st_size
+    except OSError:
+        return job
+    with _JOB_CACHE_LOCK:
+        if len(_JOB_CACHE) >= _JOB_CACHE_MAX:
+            _JOB_CACHE.clear()
+        _JOB_CACHE[key] = (mtime_ns, size, job)
+    return _clone_cached_job(job)
 
 
 def _runtime_dir() -> Path:
@@ -87,6 +130,7 @@ def _write(job: Job) -> Job:
     if job.error_code and job.error:
         payload["params"][_ERROR_CODE_PARAM] = job.error_code
     atomic_write_text(p, json.dumps(payload, ensure_ascii=False, indent=2))
+    _invalidate_job_cache(p)
     from character_workflow.lib import history_index
     history_index.mark_job_dirty(job.job_id)
     return job
@@ -159,7 +203,12 @@ def _load_job(data: Any) -> Job:
 def list_jobs(*, strict: bool = False) -> list[Job]:
     jobs_dir = _runtime_dir() / "jobs"
     try:
-        paths = sorted(path for path in jobs_dir.iterdir() if path.suffix == ".json")
+        jobs_dir_resolved = jobs_dir.resolve()
+        with os.scandir(jobs_dir_resolved) as it:
+            entries = sorted(
+                (entry for entry in it if entry.name.endswith(".json")),
+                key=lambda entry: entry.name,
+            )
     except FileNotFoundError:
         return []
     except PermissionError:
@@ -167,13 +216,16 @@ def list_jobs(*, strict: bool = False) -> list[Job]:
             raise
         return []
     jobs: list[Job] = []
-    for p in paths:
+    for entry in entries:
+        p = jobs_dir_resolved / entry.name
         # 一条坏文件（半写 / 手改 schema 不符）不能拖垮整个列表 → 跳过并留日志。
         try:
-            jobs.append(_load_job(json.loads(read_text_with_retry(p))))
+            jobs.append(_read_job_path_cached(p, resolved_key=p, st=entry.stat()))
         except FileNotFoundError:
+            _invalidate_job_cache(p)
             continue  # 枚举后被并发删除。
         except (OSError, json.JSONDecodeError, ValidationError):
+            _invalidate_job_cache(p)
             if strict:
                 raise
             logger.warning("skipping bad job file: %s", p.name)
@@ -238,7 +290,7 @@ def write_job(
 
 def read_job(job_id: str) -> Job:
     # 锁外读：写入方持 job_lock 原子替换，Windows 上替换那一刻打开会 PermissionError，读取方重试越过。
-    return _load_job(json.loads(read_text_with_retry(_path(job_id))))
+    return _read_job_path_cached(_path(job_id))
 
 
 def update_job_status(

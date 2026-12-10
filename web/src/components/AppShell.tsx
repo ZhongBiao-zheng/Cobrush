@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, MOTION_SPRING, motionAvailable, prefersReducedMotion, useAnimateOnChange } from '@/lib/motion';
 import { Link, Redirect, Route, Switch, useLocation } from 'wouter';
@@ -22,9 +22,11 @@ import { DesktopDownloadNotice } from '@/components/DesktopDownloadNotice';
 import { Toaster } from '@/components/ui/sonner';
 import { useSSE } from '@/hooks/useSSE';
 import { HISTORY_JOB_FINISHED, HISTORY_RECONNECTED } from '@/api/history';
+import { invalidateCanvasProjectsCache, invalidateGalleryRecentCache, invalidateStudioJobsCache, schedulePrimaryTabPrefetch } from '@/api/pageCache';
 import { publishGatewayTask, publishGatewayConnected } from '@/api/gatewayEvents';
 import { Home } from '@/pages/Home';
 import { Studio } from '@/pages/Studio';
+import { DEFAULT_STUDIO_SESSION_ID } from '@/pages/studioDraft';
 import { CanvasProjectIndex } from '@/pages/CanvasProjectIndex';
 import { remoteCanvasTransport } from '@/pages/canvas/canvasTransport';
 import { CanvasEditor } from '@/pages/CanvasEditor';
@@ -86,8 +88,11 @@ function useDesktopTitlebarOverlay(): boolean {
   return overlay;
 }
 
-function NavTab({ to, label, isActive, fromNone, noneActive, icon: Icon, badge = 0, navSpring }: { to: string; label: string; isActive: boolean; fromNone: boolean; noneActive: boolean; icon: typeof HomeIcon; badge?: number; navSpring: typeof MOTION_SPRING.snappy | typeof SHELL_MODE_SPRING }) {
+function NavTab({ to, label, isActive, fromNone, noneActive, icon: Icon, badge = 0, navSpring, enteringFromSidebar = false }: { to: string; label: string; isActive: boolean; fromNone: boolean; noneActive: boolean; icon: typeof HomeIcon; badge?: number; navSpring: typeof MOTION_SPRING.snappy | typeof SHELL_MODE_SPRING; enteringFromSidebar?: boolean }) {
   const animated = motionAvailable() && !prefersReducedMotion();
+  // 锁定挂载瞬间的「来自侧边栏」标志：避免飞行中途触发重渲染把延迟过渡提前打断成 0ms 硬闪。
+  const fromSidebarRef = useRef(enteringFromSidebar);
+  const revealLabel = animated && fromSidebarRef.current;
   return (
     <Link
       href={to}
@@ -127,8 +132,16 @@ function NavTab({ to, label, isActive, fromNone, noneActive, icon: Icon, badge =
       >
         <Icon size="lg" />
       </motion.span>
-      {label}
-      {badge > 0 && <span aria-hidden className="ml-0.5 rounded-full bg-primary px-1.5 text-xs leading-4 text-primary-foreground">{badge}</span>}
+      <motion.span
+        data-testid={`nav-label-${to}`}
+        initial={revealLabel ? { opacity: 0, x: -6 } : false}
+        animate={{ opacity: 1, x: 0 }}
+        transition={revealLabel ? { delay: 0.14, duration: MOTION_DURATION.base, ease: MOTION_EASE.out } : { duration: 0 }}
+        className="inline-flex items-center gap-1 whitespace-nowrap"
+      >
+        {label}
+        {badge > 0 && <span aria-hidden className="ml-0.5 rounded-full bg-primary px-1.5 text-xs leading-4 text-primary-foreground">{badge}</span>}
+      </motion.span>
     </Link>
   );
 }
@@ -171,8 +184,50 @@ function AppShellContent() {
   }, [sidebarMode]);
   const onStudio = loc === '/studio';
   const onCanvas = loc.startsWith('/canvas');
+  const onCanvasIndex = loc === '/canvas';
   const onTools = loc === '/tools' || loc.startsWith('/tools/');
   const onHome = loc === '/';
+  // 顶层高频工作区懒挂载 + 后台保活（同 ToolsWorkspaceHost 机制），再次切页 0ms 零卸载重绘。
+  const [visitedTabs, setVisitedTabs] = useState(() => ({
+    home: onHome,
+    studio: onStudio,
+    canvas: onCanvasIndex,
+  }));
+  useEffect(() => {
+    setVisitedTabs(prev => {
+      const home = prev.home || onHome;
+      const studio = prev.studio || onStudio;
+      const canvas = prev.canvas || onCanvasIndex;
+      if (home === prev.home && studio === prev.studio && canvas === prev.canvas) return prev;
+      return { home, studio, canvas };
+    });
+  }, [onHome, onStudio, onCanvasIndex]);
+  // 首屏挂载后空闲预热其余顶层标签数据，使首次点击「创作台 / 画布」也几乎瞬时呈现。
+  useEffect(() => {
+    schedulePrimaryTabPrefetch(loc, DEFAULT_STUDIO_SESSION_ID);
+    // 仅首屏安排一次空闲预热。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const handleOpenCanvasProject = useCallback(
+    (projectId: string) => {
+      invalidateCanvasProjectsCache();
+      setLocation(`/canvas/${encodeURIComponent(projectId)}`);
+    },
+    [setLocation],
+  );
+  const homePaneRef = useRef<HTMLDivElement>(null);
+  const studioPaneRef = useRef<HTMLDivElement>(null);
+  const canvasPaneRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const toggleInert = (el: HTMLDivElement | null, visible: boolean) => {
+      if (!el) return;
+      if (visible) el.removeAttribute('inert');
+      else el.setAttribute('inert', '');
+    };
+    toggleInert(homePaneRef.current, onHome);
+    toggleInert(studioPaneRef.current, onStudio);
+    toggleInert(canvasPaneRef.current, onCanvasIndex);
+  }, [onHome, onStudio, onCanvasIndex, visitedTabs]);
   useEffect(() => {
     rememberCreativeLocation(loc + window.location.search);
     const localCanvasMatch = /^\/canvas\/([^/]+)$/.exec(loc);
@@ -210,8 +265,8 @@ function AppShellContent() {
   const onSettings = loc.startsWith('/settings');
   const changelogUnread = useChangelogUnread();
   const immersiveCanvas = /^\/canvas\/(?:shared\/[^/]+\/)?[^/]+$/.test(loc);
-  // 这些页面自带滚动容器；外层再留一条滚动槽会让内容右侧多出 10px 空白。
-  const pageOwnsScroll = loc === '/studio' || loc === '/canvas' || onTools;
+  // 首页、创作台、画布列表与工具均在各自保活容器内滚动；外层仅控制台需要独立滚动槽。
+  const pageOwnsScroll = onHome || onStudio || onCanvasIndex || onTools;
   const activeIndex = onHome ? 0 : onStudio ? 1 : onCanvas ? 2 : onTools ? 3 : -1;
   // 从「没有选中项」（控制台）回到某个 tab：药丸淡入，而不是凭空出现。
   const previousActive = useRef(activeIndex);
@@ -223,23 +278,29 @@ function AppShellContent() {
     onTeamLibraryChanged: event => reminderRef.current?.notify(event),
     // 生成历史开着时，画布或创作台刚出的结果要直接出现在顶部。
     onJobChanged: ({ status }) => {
-      if (status === 'done' || status === 'partial') window.dispatchEvent(new Event(HISTORY_JOB_FINISHED));
+      if (status === 'done' || status === 'partial') {
+        invalidateGalleryRecentCache();
+        invalidateStudioJobsCache();
+        window.dispatchEvent(new Event(HISTORY_JOB_FINISHED));
+      }
     },
     onGatewayTask: publishGatewayTask,
     onConnect: reconnected => {
       reminderRef.current?.refreshProfile();
       publishGatewayConnected();
       // 断线期间完成的任务收不到事件：重连后让历史面板整表重载。
-      if (reconnected) window.dispatchEvent(new Event(HISTORY_RECONNECTED));
+      if (reconnected) {
+        invalidateGalleryRecentCache();
+        invalidateStudioJobsCache();
+        window.dispatchEvent(new Event(HISTORY_RECONNECTED));
+      }
     },
   });
 
   const ContentTag = onSettings ? 'div' : 'main';
-  // 换顶层分区（主页 / 创作台 / 画布 / 控制台，进出沉浸式画布）：内容区 150ms 只淡入透明度，不位移、不重排，
-  // 盖住这一帧的整页替换（输入壳从首页中央换到底部、顶栏卸载挂回时内容上下跳 80px）。子路由（控制台各页、画布筛选）不算。
-  // 减弱动态效果时同样是这一下淡入。
+  // 顶层工作区（主页 / 创作台 / 画布列表 / 工具）之间走零延迟单帧切换；仅进出沉浸式画布或设置页保留 150ms 柔和淡入。
   const contentRef = useRef<HTMLElement>(null);
-  const area = immersiveCanvas ? 'immersive' : onSettings ? 'settings' : String(activeIndex);
+  const area = immersiveCanvas ? 'immersive' : onSettings ? 'settings' : 'workspace';
   useAnimateOnChange(area, () => {
     const content = contentRef.current;
     if (content) clearOnFinish(animate(content, { opacity: [0, 1] }, { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle }), content, ['opacity']);
@@ -277,8 +338,9 @@ function AppShellContent() {
       >
         {!sidebarMode && !immersiveCanvas && <header data-app-header="" className="sticky top-0 z-30 shrink-0">
           {/* 桌面版隐藏了系统标题栏：顶栏空白处拖动窗口、双击缩放（tokens.css 的 app-region）；浏览器里没有作用。
-              md 起单行 80px（控制台侧栏按这个高度算）：md–lg 导航夹在品牌与右侧按钮之间，lg 起整页居中。 */}
-          <div className="app-titlebar mx-auto grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 md:h-20 md:grid-cols-[auto_minmax(0,1fr)_auto] md:px-4 md:py-0 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:gap-4 lg:px-8">
+              md 起单行 80px（控制台侧栏按这个高度算）：md–lg 导航夹在品牌与右侧按钮之间，lg 起整页居中。
+              左内边距锁定 8px（pl-2）+ 40×40px 切换钮，与侧边栏顶行（x=8, y=20, 40×40px）严丝合缝，切换零位移。 */}
+          <div className="app-titlebar mx-auto grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 py-2 md:h-20 md:grid-cols-[auto_minmax(0,1fr)_auto] md:pl-2 md:pr-4 md:py-0 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:gap-4 lg:pl-2 lg:pr-8">
             <div className="flex shrink-0 items-center gap-2 justify-self-start">
               {canUseSidebar && (
                 <motion.span
@@ -296,9 +358,9 @@ function AppShellContent() {
                       aria-label="切换到侧边模式"
                       aria-pressed="false"
                       onClick={handleToggleNavMode}
-                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border-0 text-muted-foreground transition-colors hover:border-transparent hover:bg-secondary/60 hover:text-foreground hover:backdrop-blur-none"
+                      className="inline-flex size-10 shrink-0 items-center justify-center rounded-md border-0 text-muted-foreground transition-colors hover:border-transparent hover:bg-secondary/60 hover:text-foreground hover:backdrop-blur-none"
                     >
-                      <SidebarLeftIcon size="lg" aria-hidden />
+                      <SidebarLeftIcon size="md" aria-hidden />
                     </Button>
                   </Hint>
                 </motion.span>
@@ -306,7 +368,7 @@ function AppShellContent() {
               <motion.div
                 initial={animatedShell && justChangedNavMode ? { opacity: 0, x: -6 } : false}
                 animate={{ opacity: 1, x: 0 }}
-                transition={{ duration: MOTION_DURATION.base, ease: MOTION_EASE.out }}
+                transition={{ delay: animatedShell && justChangedNavMode ? 0.08 : 0, duration: MOTION_DURATION.base, ease: MOTION_EASE.out }}
               >
                 <Link href="/" className="flex shrink-0 items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm">
                   <AtelierMark />
@@ -316,13 +378,13 @@ function AppShellContent() {
             </div>
             <nav className="order-last col-span-2 flex min-w-0 items-center justify-center gap-1 max-md:overflow-x-auto no-scrollbar px-2 md:order-none md:col-span-1 md:overflow-visible lg:gap-3 lg:px-3">
               {NAV_TABS.map((t, i) => (
-                <NavTab key={t.to} to={t.to} label={t.label} isActive={activeIndex === i} fromNone={fromNone} noneActive={activeIndex === -1} icon={t.icon} navSpring={navPillSpring} />
+                <NavTab key={t.to} to={t.to} label={t.label} isActive={activeIndex === i} fromNone={fromNone} noneActive={activeIndex === -1} icon={t.icon} navSpring={navPillSpring} enteringFromSidebar={animatedShell && justChangedNavMode} />
               ))}
             </nav>
             <motion.div
               initial={animatedShell && justChangedNavMode ? { opacity: 0, y: -4 } : false}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: MOTION_DURATION.base, ease: MOTION_EASE.out }}
+              transition={{ delay: animatedShell && justChangedNavMode ? 0.08 : 0, duration: MOTION_DURATION.base, ease: MOTION_EASE.out }}
               className="flex min-w-0 shrink-0 items-center justify-end gap-1 sm:gap-2"
             >
               <UpdateButton />
@@ -440,8 +502,8 @@ function AppShellContent() {
           )}
         >
           <Switch>
-            <Route path="/">{() => <Home />}</Route>
-            <Route path="/studio">{() => <Studio />}</Route>
+            <Route path="/">{() => null}</Route>
+            <Route path="/studio">{() => null}</Route>
             <Route path="/canvas/shared/:peerKey/:projectId">{params => (
               <CanvasEditor key={params.peerKey + '/' + params.projectId} projectId={params.projectId}
                 transport={remoteCanvasTransport(params.peerKey)}
@@ -456,11 +518,7 @@ function AppShellContent() {
                 onSwitchProject={projectId => setLocation(`/canvas/${encodeURIComponent(projectId)}`)}
               />
             )}</Route>
-            <Route path="/canvas">{() => (
-              <CanvasProjectIndex
-                onOpenProject={projectId => setLocation(`/canvas/${encodeURIComponent(projectId)}`)}
-              />
-            )}</Route>
+            <Route path="/canvas">{() => null}</Route>
             <Route path="/tools">{() => null}</Route>
             <Route path="/tools/:toolId">{() => null}</Route>
             <Route path="/settings">{() => <Redirect to="/settings/providers" replace />}</Route>
@@ -471,6 +529,42 @@ function AppShellContent() {
               <Redirect to="/" replace />
             </Route>
           </Switch>
+          {visitedTabs.home && (
+            <div
+              ref={homePaneRef}
+              aria-hidden={!onHome}
+              className={onHome
+                ? 'stable-scroll relative h-full w-full overflow-y-auto'
+                : 'pointer-events-none invisible absolute inset-0 -z-10 overflow-hidden'}
+            >
+              <Home active={onHome} />
+            </div>
+          )}
+          {visitedTabs.studio && (
+            <div
+              ref={studioPaneRef}
+              aria-hidden={!onStudio}
+              className={onStudio
+                ? 'relative h-full w-full overflow-hidden'
+                : 'pointer-events-none invisible absolute inset-0 -z-10 overflow-hidden'}
+            >
+              <Studio active={onStudio} />
+            </div>
+          )}
+          {visitedTabs.canvas && (
+            <div
+              ref={canvasPaneRef}
+              aria-hidden={!onCanvasIndex}
+              className={onCanvasIndex
+                ? 'relative h-full w-full overflow-hidden'
+                : 'pointer-events-none invisible absolute inset-0 -z-10 overflow-hidden'}
+            >
+              <CanvasProjectIndex
+                active={onCanvasIndex}
+                onOpenProject={handleOpenCanvasProject}
+              />
+            </div>
+          )}
           <ToolsWorkspaceHost location={loc} />
         </ContentTag>
       </div>

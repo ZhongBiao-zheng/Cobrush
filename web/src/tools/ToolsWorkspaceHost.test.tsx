@@ -365,4 +365,59 @@ describe('ToolsWorkspaceHost', () => {
       delete document.documentElement.dataset.shell;
     }
   });
+
+  it('shows empty-canvas quick-start overlay when ready with 0 docs, yields on user interact, and hides when a doc opens', async () => {
+    renderHost('/tools/photocraft');
+    const iframe = (await screen.findByTitle('PhotoCraft')) as HTMLIFrameElement;
+    const postMessageSpy = vi.fn();
+    const fakeFrameWindow = { postMessage: postMessageSpy } as unknown as Window;
+    Object.defineProperty(iframe, 'contentWindow', { value: fakeFrameWindow, configurable: true });
+
+    // Before ready, quick-start overlay is not shown.
+    expect(screen.queryByTestId('photocraft-quick-start')).toBeNull();
+
+    // Once ready with 0 docs, quick-start card appears.
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        origin: window.location.origin,
+        source: fakeFrameWindow,
+        data: { type: 'photocraft:ready' },
+      }));
+    });
+    expect(await screen.findByTestId('photocraft-quick-start')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '新建画布' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '打开本地文件' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '1920×1080' })).toBeInTheDocument();
+
+    // Clicking inside PhotoCraft yields centered card to compact bottom pill so native dialogs are never blocked.
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        origin: window.location.origin,
+        source: fakeFrameWindow,
+        data: { type: 'photocraft:user-interact' },
+      }));
+    });
+    expect(screen.queryByTestId('photocraft-quick-start')).toBeNull();
+    expect(screen.getByTestId('photocraft-quick-pill')).toBeInTheDocument();
+
+    // Opening a document removes quick-start completely; closing back to 0 docs restores centered card.
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        origin: window.location.origin,
+        source: fakeFrameWindow,
+        data: { type: 'photocraft:session-state', docCount: 1, hasUnsaved: false },
+      }));
+    });
+    expect(screen.queryByTestId('photocraft-quick-pill')).toBeNull();
+    expect(screen.queryByTestId('photocraft-quick-start')).toBeNull();
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        origin: window.location.origin,
+        source: fakeFrameWindow,
+        data: { type: 'photocraft:session-state', docCount: 0, hasUnsaved: false },
+      }));
+    });
+    expect(screen.getByTestId('photocraft-quick-start')).toBeInTheDocument();
+  });
 });

@@ -390,7 +390,11 @@ def get_team_asset_content(library_id: str, entry_id: str) -> FileResponse:
         path = idx.entry_content_path(mount, entry)
     except (FileNotFoundError, OSError):
         raise HTTPException(404, detail="找不到这条团队资产的文件") from None
-    return FileResponse(path, media_type=entry.mime_type or "application/octet-stream")
+    return FileResponse(
+        path,
+        media_type=entry.mime_type or "application/octet-stream",
+        headers={"Cache-Control": "private, max-age=300"},
+    )
 
 
 @team_library_router.get("/team-libraries/{library_id}/assets/{entry_id}/thumb")

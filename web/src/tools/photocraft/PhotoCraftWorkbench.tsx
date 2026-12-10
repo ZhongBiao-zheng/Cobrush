@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
 import { markUnsavedChanges } from '@/api/connection';
 import { fetchBuiltinToolsStatus, type BuiltinToolStatusItem } from '@/api/tools';
+import { useGlobalAssetPanel } from '@/components/assets/AssetPanelContext';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Button } from '@/components/ui/button';
 import {
@@ -38,6 +39,8 @@ import {
   PhotoCraftExportBar,
   type CapturedPhotoCraftExport,
 } from './PhotoCraftExportBar';
+import { createBlankCanvasPng, type BlankCanvasFill } from './blankCanvas';
+import { PhotoCraftQuickStart } from './PhotoCraftQuickStart';
 import { PhotoCraftShortcutGuideDialog } from './PhotoCraftShortcutGuideDialog';
 
 const WEBGL_PREF_KEY = 'atelier:photocraft:webgl';
@@ -94,12 +97,14 @@ export function PhotoCraftWorkbench({
   onOpenCatalog,
 }: PhotoCraftWorkbenchProps) {
   const [, setLocation] = useLocation();
+  const assetPanel = useGlobalAssetPanel();
   const workspace = useToolsWorkspaceState();
   const origin = workspace.originByTool.photocraft ?? null;
   const pendingCount = workspace.pendingByTool.photocraft?.length ?? 0;
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const readyRef = useRef(false);
+  const prevDocCountRef = useRef(0);
   const [status, setStatus] = useState<BuiltinToolStatusItem | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [statusTick, setStatusTick] = useState(0);
@@ -109,6 +114,8 @@ export function PhotoCraftWorkbench({
   const [iframeReady, setIframeReady] = useState(false);
   const [docCount, setDocCount] = useState(0);
   const [hasUnsaved, setHasUnsaved] = useState(false);
+  const [emptyCardDismissed, setEmptyCardDismissed] = useState(false);
+  const [quickActionBusy, setQuickActionBusy] = useState(false);
   const [stoppedDetail, setStoppedDetail] = useState<string | null>(null);
   const [captured, setCaptured] = useState<CapturedPhotoCraftExport | null>(null);
   const [confirmAction, setConfirmAction] = useState<'close' | 'reload' | null>(null);
@@ -214,6 +221,103 @@ export function PhotoCraftWorkbench({
     }
   }, [active]);
 
+  const postOpenFileToFrame = useCallback(
+    (name: string, mime: string, bytes: ArrayBuffer, nextOrigin?: ToolHandoffOrigin) => {
+      const frameWindow = iframeRef.current?.contentWindow;
+      if (!frameWindow) return;
+      if (bytes.byteLength >= LARGE_FILE_WARN_BYTES) {
+        notify.info('图片体积较大，浏览器端编辑可能占用较多内存');
+      }
+      if (nextOrigin) setToolOrigin('photocraft', nextOrigin);
+      frameWindow.postMessage(
+        {
+          type: 'cobrush:open-file',
+          requestId: `quick_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          mode: 'open',
+          name,
+          mime,
+          bytes,
+        },
+        window.location.origin,
+        [bytes],
+      );
+    },
+    [],
+  );
+
+  const handleQuickCreateBlank = useCallback(
+    async (width: number, height: number, fill: BlankCanvasFill) => {
+      if (quickActionBusy) return;
+      setQuickActionBusy(true);
+      try {
+        const bytes = await createBlankCanvasPng(width, height, fill);
+        postOpenFileToFrame(
+          `未命名画布-${width}x${height}.png`,
+          'image/png',
+          bytes,
+          { kind: 'local', title: `${width}×${height}` },
+        );
+      } catch (error) {
+        notify.error(errorText(error, '新建空白画布失败'));
+      } finally {
+        setQuickActionBusy(false);
+      }
+    },
+    [postOpenFileToFrame, quickActionBusy],
+  );
+
+  const handleQuickOpenLocalFile = useCallback(
+    async (file: File) => {
+      if (quickActionBusy) return;
+      setQuickActionBusy(true);
+      try {
+        const bytes = await file.arrayBuffer();
+        postOpenFileToFrame(
+          file.name || 'image.png',
+          file.type || 'application/octet-stream',
+          bytes,
+          { kind: 'local', title: file.name || '本地文件' },
+        );
+      } catch (error) {
+        notify.error(errorText(error, `打开文件失败：${file.name}`));
+      } finally {
+        setQuickActionBusy(false);
+      }
+    },
+    [postOpenFileToFrame, quickActionBusy],
+  );
+
+  const handleQuickPasteClipboard = useCallback(async () => {
+    if (quickActionBusy) return;
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.read) {
+      notify.info('当前浏览器不支持直接读取剪贴板，请使用 ⌘V / Ctrl+V 粘贴');
+      return;
+    }
+    setQuickActionBusy(true);
+    try {
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const imgType = item.types.find(t => t.startsWith('image/'));
+        if (!imgType) continue;
+        const blob = await item.getType(imgType);
+        const bytes = await blob.arrayBuffer();
+        const ext = (imgType.split('/')[1] || 'png').replace('jpeg', 'jpg');
+        postOpenFileToFrame(
+          `剪贴板图像.${ext}`,
+          imgType,
+          bytes,
+          { kind: 'local', title: '剪贴板图像' },
+        );
+        return;
+      }
+      notify.info('剪贴板中没有可用图片');
+    } catch (error) {
+      notify.error(errorText(error, '读取剪贴板失败，请检查权限或直接使用 ⌘V / Ctrl+V'));
+    } finally {
+      setQuickActionBusy(false);
+    }
+  }, [postOpenFileToFrame, quickActionBusy]);
+
   const sendHandoffToFrame = useCallback(async (item: ToolHandoffPayload) => {
     const frameWindow = iframeRef.current?.contentWindow;
     if (!frameWindow) return;
@@ -281,8 +385,14 @@ export function PhotoCraftWorkbench({
           ? Math.max(0, Math.floor(data.docCount))
           : 0;
         const nextUnsaved = Boolean(data.hasUnsaved);
+        if (prevDocCountRef.current > 0 && nextDocs === 0) {
+          setEmptyCardDismissed(false);
+        }
+        prevDocCountRef.current = nextDocs;
         setDocCount(nextDocs);
         setHasUnsaved(nextUnsaved);
+      } else if (data.type === 'photocraft:user-interact') {
+        setEmptyCardDismissed(true);
       } else if (data.type === 'photocraft:stopped') {
         setStoppedDetail(typeof data.detail === 'string' && data.detail.trim() ? data.detail : 'WebAssembly 模块意外中止');
       } else if (data.type === 'photocraft:export' && data.bytes instanceof ArrayBuffer) {
@@ -301,10 +411,12 @@ export function PhotoCraftWorkbench({
 
   const doReload = useCallback((nextWebgl?: boolean) => {
     readyRef.current = false;
+    prevDocCountRef.current = 0;
     setIframeReady(false);
     setStoppedDetail(null);
     setDocCount(0);
     setHasUnsaved(false);
+    setEmptyCardDismissed(false);
     setToolSessionState('photocraft', { docCount: 0, hasUnsaved: false });
     setCaptured(null);
     if (typeof nextWebgl === 'boolean') {
@@ -496,6 +608,19 @@ export function PhotoCraftWorkbench({
               allow="fullscreen; clipboard-read; clipboard-write"
               className="block h-full w-full border-0 bg-background"
             />
+            {iframeReady && docCount === 0 && !stoppedDetail && (
+              <PhotoCraftQuickStart
+                dismissed={emptyCardDismissed}
+                busy={quickActionBusy}
+                canOpenAssetLibrary={Boolean(assetPanel)}
+                onDismiss={() => setEmptyCardDismissed(true)}
+                onRestore={() => setEmptyCardDismissed(false)}
+                onCreateBlank={(w, h, fill) => void handleQuickCreateBlank(w, h, fill)}
+                onOpenLocalFile={file => void handleQuickOpenLocalFile(file)}
+                onOpenAssetLibrary={() => assetPanel?.openPanel()}
+                onPasteClipboard={() => void handleQuickPasteClipboard()}
+              />
+            )}
             {stoppedDetail && (
               <div
                 role="alert"

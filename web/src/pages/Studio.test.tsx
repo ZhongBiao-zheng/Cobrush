@@ -973,7 +973,7 @@ describe('Studio', () => {
     const image = await screen.findByRole('img', { name: '生成结果 1' });
     expect(image).toHaveAttribute(
       'src',
-      '/api/gallery/image?path=%2FUsers%2Fme%2Fproject%2Fstudio%2Fjob-studio-1%2Fv1.png',
+      '/api/gallery/image?path=%2FUsers%2Fme%2Fproject%2Fstudio%2Fjob-studio-1%2Fv1.png&w=1024',
     );
     expect(screen.getByRole('link', { name: '下载生成结果 1' })).toHaveAttribute(
       'href',
@@ -1188,7 +1188,7 @@ describe('Studio', () => {
     await waitFor(() => {
       expect(screen.getByRole('img', { name: '生成结果 1' })).toHaveAttribute(
         'src',
-        '/api/gallery/image?path=%2Ftmp%2Fstudio%2Fjob-pending-2%2Fv1.png',
+        '/api/gallery/image?path=%2Ftmp%2Fstudio%2Fjob-pending-2%2Fv1.png&w=1024',
       );
     });
     expect(screen.queryByTestId('studio-pending-job-pending-2')).not.toBeInTheDocument();
@@ -1234,7 +1234,7 @@ describe('Studio', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
 
     expect(screen.getByRole('img', { name: '生成结果 1' })).toHaveAttribute(
-      'src', '/api/gallery/image?path=%2Ftmp%2Fstudio%2Fjob-poll-1%2Fv1.png',
+      'src', '/api/gallery/image?path=%2Ftmp%2Fstudio%2Fjob-poll-1%2Fv1.png&w=1024',
     );
     expect(screen.queryByTestId('studio-pending-job-poll-1')).not.toBeInTheDocument();
     const jobsCalls = fetchMock.mock.calls.filter(([u]) => u === sessionJobsPath).length;
@@ -1262,7 +1262,7 @@ describe('Studio', () => {
     );
     expect(screen.getByRole('img', { name: '参考素材' })).toHaveAttribute(
       'src',
-      '/api/raw?path=%2Ftmp%2Fref.png&job_id=job-studio-1',
+      '/api/raw?path=%2Ftmp%2Fref.png&job_id=job-studio-1&w=256',
     );
     await waitFor(() => expect(screen.getAllByText(/图片 4.7/).length).toBeGreaterThan(0));
     expect(screen.getByText(/4:3/)).toBeInTheDocument();

@@ -13,6 +13,7 @@ from weakref import WeakValueDictionary
 from fastapi import APIRouter, File, Header, HTTPException, Response, UploadFile
 from fastapi.concurrency import contextmanager_in_threadpool
 from fastapi.responses import FileResponse
+from pydantic import TypeAdapter
 
 from character_workflow.lib.agent_context import MEDIA_SCHEME
 from character_workflow.lib import (
@@ -34,6 +35,7 @@ from character_workflow.lib.schemas import (
     CanvasAgentMessageCreate,
     CanvasAgentSessionId,
     CanvasAgentSessionUpdate,
+    Job,
     StudioAgentTurn,
 )
 from character_workflow.lib.studio_agent import (
@@ -340,12 +342,17 @@ def usage(session_id: CanvasAgentSessionId):
                                       messages=row.messages)
 
 
+_JOBS_JSON_ADAPTER = TypeAdapter(list[Job])
+
+
 @router.get(T + "/jobs")
 def jobs(session_id: CanvasAgentSessionId):
     sessions.read(session_id)
-    return {
-        "jobs": [job for job in list_jobs() if sessions.owns_job(session_id, job)]
-    }
+    matched = [job for job in list_jobs() if sessions.owns_job(session_id, job)]
+    return Response(
+        content=b'{"jobs":' + _JOBS_JSON_ADAPTER.dump_json(matched) + b"}",
+        media_type="application/json",
+    )
 
 
 @router.post(T + "/attachments", status_code=201)
@@ -377,4 +384,4 @@ def attachment(session_id: CanvasAgentSessionId, attachment_id: str):
         path, _ = media_path(session_id, "upload:" + attachment_id)
     except ValueError:
         raise HTTPException(404, detail="附件不存在") from None
-    return FileResponse(path)
+    return FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})

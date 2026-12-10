@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, type Transition } from 'motion/react';
 import { Link, useLocation } from 'wouter';
 import { SharedCanvasSettingsDialog } from '@/components/canvas/SharedCanvasSettingsDialog';
@@ -8,6 +8,11 @@ import { stopCollabShare } from '@/api/collab';
 import type { CollabCard } from '@/schema/collab';
 import { AddIcon, DeleteIcon, DownloadIcon, EditIcon, HideIcon, MoreIcon, RetryIcon, SearchIcon, ShowIcon, ShareIcon, UploadIcon } from '@/components/ui/icons';
 import { fetchHiddenCanvasProjects, setCanvasProjectGalleryHidden } from '@/api/gallery';
+import {
+  invalidateCanvasProjectsCache,
+  readCachedCanvasProjects,
+  writeCachedCanvasProjects,
+} from '@/api/pageCache';
 
 import {
   canvasMediaUrl,
@@ -57,23 +62,32 @@ const CARD_EXIT: Transition = { duration: MOTION_DURATION.fast, ease: MOTION_EAS
 type ListMotion = 'reveal' | 'instant';
 
 
-export function CanvasProjectIndex({ onOpenProject }: { onOpenProject: (projectId: string) => void }) {
+export const CanvasProjectIndex = memo(function CanvasProjectIndex({
+  onOpenProject,
+  active = true,
+}: {
+  onOpenProject: (projectId: string) => void;
+  active?: boolean;
+}) {
   const [, navigate] = useLocation();
   const [shared, setShared] = useState(() => new URLSearchParams(window.location.search).get('view') === 'shared');
   const peers = useSharedCanvases();
   const ownShares = peers.cards.filter(card => card.is_self);
   const [settings, setSettings] = useState<CanvasProjectSummary | null>(null);
   const shownSettings = useRetainedSession(settings);
-  const [projects, setProjects] = useState<CanvasProjectSummary[]>([]);
+  const initialCache = useRef(readCachedCanvasProjects());
+  const [projects, setProjects] = useState<CanvasProjectSummary[]>(() => initialCache.current?.projects ?? []);
   const [query, setQuery] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => initialCache.current === null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyProjectId, setBusyProjectId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [importedIds, setImportedIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [hiddenOnHomeIds, setHiddenOnHomeIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [hiddenOnHomeIds, setHiddenOnHomeIds] = useState<ReadonlySet<string>>(
+    () => new Set(initialCache.current?.hiddenIds ?? []),
+  );
   const importRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!importedIds.size) return;
@@ -101,27 +115,41 @@ export function CanvasProjectIndex({ onOpenProject }: { onOpenProject: (projectI
   const lastBannerError = useRef<string | null>(null);
   if (bannerError) lastBannerError.current = bannerError;
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async ({ silent = false }: { silent?: boolean } = {}) => {
+    if (!silent) setLoading(true);
     setLoadError(null);
     try {
       const [list, hiddenIds] = await Promise.all([
         listCanvasProjects(),
         fetchHiddenCanvasProjects().catch(() => [] as string[]),
       ]);
+      writeCachedCanvasProjects(list, hiddenIds);
       setProjects(list);
       setHiddenOnHomeIds(new Set(hiddenIds));
     } catch (error) {
-      setLoadError((error as Error).message);
+      if (!silent) setLoadError((error as Error).message);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load({ silent: initialCache.current !== null });
+  }, [load]);
+
+  const wasActiveRef = useRef(active);
+  useEffect(() => {
+    const becameActive = active && !wasActiveRef.current;
+    wasActiveRef.current = active;
+    if (becameActive && !readCachedCanvasProjects()) {
+      void load({ silent: true });
+    }
+  }, [active, load]);
+
   useEffect(() => {
     const drop = (event: Event) => {
       const projectId = (event as CustomEvent<string>).detail;
+      invalidateCanvasProjectsCache();
       setProjects(current => current.filter(item => item.project_id !== projectId));
     };
     window.addEventListener(CANVAS_PROJECT_DISCARDED_EVENT, drop);
@@ -352,6 +380,7 @@ export function CanvasProjectIndex({ onOpenProject }: { onOpenProject: (projectI
               >
                 <CanvasProjectCard
                   project={project}
+                  eagerCover={index < 12}
                   hiddenOnHome={hiddenOnHomeIds.has(project.project_id)}
                   share={ownShares.find(card => card.project_id === project.project_id)}
                   onShare={() => setSettings(project)}
@@ -377,7 +406,7 @@ export function CanvasProjectIndex({ onOpenProject }: { onOpenProject: (projectI
 
     </section>
   );
-}
+});
 
 
 /** 卡片进出场：进场 200ms 淡入上移 8px；删除 150ms 淡出微缩；筛选掉的直接消失。减弱动态效果时 MotionConfig 去掉位移与缩放。 */
@@ -392,6 +421,7 @@ const CARD_VARIANTS = {
 
 function CanvasProjectCard({
   project, share, onShare, onStop,
+  eagerCover = false,
   hiddenOnHome,
   onOpen,
   onInlineRename,
@@ -405,6 +435,7 @@ function CanvasProjectCard({
   share?: CollabCard;
   onShare: () => void;
   onStop: () => void;
+  eagerCover?: boolean;
   hiddenOnHome: boolean;
   onOpen: () => void;
   onInlineRename: (name: string) => Promise<void>;
@@ -437,7 +468,8 @@ function CanvasProjectCard({
             <RevealImage
               src={canvasMediaUrl(project.project_id, project.cover.version_id, 360)}
               alt=""
-              loading="lazy"
+              loading={eagerCover ? 'eager' : 'lazy'}
+              decoding="async"
               className="media-checker aspect-[16/10] w-full object-cover"
             />
           </div>

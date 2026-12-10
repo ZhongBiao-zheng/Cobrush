@@ -2,7 +2,7 @@ import { useJimengApproval } from '@/components/useJimengApproval';
 import { displaySubjectPrompt } from '@/components/assets/SubjectMentions';
 import { connectionFetch } from '@/api/connection';
 import { useHeicAsJpeg } from '@/lib/heicImages';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, motionAvailable } from '@/lib/motion';
 import { useLocation, useSearch } from 'wouter';
@@ -10,6 +10,7 @@ import { ScrollBottomIcon } from '@/components/ui/icons';
 
 import { addStudioResultToCanvas, createStudioJob, deleteStudioRound, findStudioJobByRequest, getStudioJob, newStudioRequestId, requeryStudioJob, resolveImageReferencePaths, submissionRejected, uploadReferenceImage } from '@/api/studio';
 import { HISTORY_CHANGED } from '@/api/history';
+import { invalidateStudioJobsCache, readCachedStudioJobs, writeCachedStudioJobs } from '@/api/pageCache';
 import { restoreTrash } from '@/api/trash';
 import { agentSessionPath } from '@/api/canvas';
 import { notify, clipName, UNDO_DURATION_MS } from '@/lib/notify';
@@ -224,11 +225,11 @@ function saveSelection(sel: SavedSelection): void {
   }
 }
 
-export function Studio({ compact = false }: { compact?: boolean }) {
-  return compact ? <StudioCompact /> : <StudioFull />;
-}
+export const Studio = memo(function Studio({ compact = false, active = true }: { compact?: boolean; active?: boolean }) {
+  return compact ? <StudioCompact active={active} /> : <StudioFull active={active} />;
+});
 
-function StudioFull() {
+function StudioFull({ active = true }: { active?: boolean }) {
   const { approve: approveCredits, beginPreparation, dialog: creditDialog } = useJimengApproval();
   const composer = useStudioComposer();
   const scopedId = composer.agent.selectedSessionId;
@@ -240,7 +241,9 @@ function StudioFull() {
   const [historyFilters, setHistoryFilters] = useState<HistoryFilters>(DEFAULT_HISTORY_FILTERS);
   const { favorites, toggleFavorite } = useGalleryFavorites();
   const { hiddenPaths, toggleHidden } = useGalleryHidden();
-  const [persistedJobs, setPersistedJobs] = useState<Job[]>([]);
+  const [persistedJobs, setPersistedJobs] = useState<Job[]>(() => (
+    scopedId ? (readCachedStudioJobs(scopedId) ?? []) : []
+  ));
   const [pending, setPending] = useState(false);
   // 提交（含参考上传）失败的次数：每多一次，提交按钮水平微抖一下，失败原因落在记录里的失败卡上。
   const [submitFailures, setSubmitFailures] = useState(0);
@@ -390,18 +393,19 @@ function StudioFull() {
     })),
   ], [canvasTargetOptions, sharedTargets]);
   useEffect(() => {
-    let active = true;
+    if (!active) return;
+    let alive = true;
     async function refresh() {
       try {
         const cards = await listCollabPeers();
-        if (active) setSharedTargets(cards.filter(card => !card.is_self && card.mode === 'edit'
+        if (alive) setSharedTargets(cards.filter(card => !card.is_self && card.mode === 'edit'
           && card.protocol_version === COLLAB_PROTOCOL_VERSION));
-      } catch { if (active) setSharedTargets([]); }
+      } catch { if (alive) setSharedTargets([]); }
     }
     void refresh();
     const timer = window.setInterval(refresh, 10000);
-    return () => { active = false; window.clearInterval(timer); };
-  }, []);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [active]);
   const [promptAssetSourceTitle, setPromptAssetSourceTitle] = useState<string | null>(draft?.promptAssetSourceTitle ?? null);
   const [referenceImages, setReferenceImages] = useState<File[]>(draft?.referenceImages ?? []);
   const kind: JobKind = composer.mode === 'video' ? 'video' : composer.mode === 'audio' ? 'audio' : 'image';
@@ -752,7 +756,7 @@ function StudioFull() {
 
   // 首页作品深链（/studio?job=<id>）：目标轮出现在历史里后滚动定位（居中），一次性消费。
   useEffect(() => {
-    if (!keysLoaded || composer.agent.loading) return;
+    if (!active || !keysLoaded || composer.agent.loading) return;
     const shared = takeSharedStudioInput();
     if (!shared) return;
     if (shared.kind === 'reference') {
@@ -788,7 +792,7 @@ function StudioFull() {
     offerUndo(before);
     // Consume the explicit handoff once the destination session and local model list are available.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [keysLoaded, composer.agent.loading]);
+  }, [active, keysLoaded, composer.agent.loading]);
   const search = useSearch();
   const targetJobId = useMemo(() => new URLSearchParams(search).get('job'), [search]);
   const selectSession = composer.agent.selectSession;
@@ -885,6 +889,7 @@ function StudioFull() {
     if (!scopedId) return;
     const atStart = new Map(latestJobs.current.map(job => [job.job_id, job]));
     const { jobs } = await listStudioAgentJobs(scopedId);
+    writeCachedStudioJobs(scopedId, jobs);
     if (scopeRef.current !== scopedId || request !== snapshotRequest.current) return;
     setAgentJobsLoadedFor(scopedId);
     setPersistedJobs(current => {
@@ -899,11 +904,27 @@ function StudioFull() {
       return [...updated, ...Array.from(incoming.values()).filter(job => !atStart.has(job.job_id) || retained.has(job.job_id))];
     });
   }, [scopedId]);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const dirtyWhileHiddenRef = useRef(false);
   useEffect(() => {
-    const refresh = () => { void refreshPersistedJobs().catch(() => {}); };
+    const refresh = () => {
+      invalidateStudioJobsCache();
+      if (activeRef.current) void refreshPersistedJobs().catch(() => {});
+      else dirtyWhileHiddenRef.current = true;
+    };
     window.addEventListener(HISTORY_CHANGED, refresh);
     return () => window.removeEventListener(HISTORY_CHANGED, refresh);
   }, [refreshPersistedJobs]);
+  const wasActiveRef = useRef(active);
+  useEffect(() => {
+    const becameActive = active && !wasActiveRef.current;
+    wasActiveRef.current = active;
+    if (becameActive && (dirtyWhileHiddenRef.current || (scopedId && !readCachedStudioJobs(scopedId)))) {
+      dirtyWhileHiddenRef.current = false;
+      void refreshPersistedJobs().catch(() => undefined);
+    }
+  }, [active, scopedId, refreshPersistedJobs]);
   const submissions = useMemo(() => {
     if (!session || session.session_id !== scopedId) return null;
     return session.turns.reduce((count, turn) => count + turn.steps.filter(step =>
@@ -1991,7 +2012,7 @@ function StudioFull() {
       </div>
       {/* 与画布右侧面板同一套进退场：从右滑入淡入，关闭淡出，不一帧出现或消失。 */}
       <AnimatePresence>
-      {assetPanelOpen && (
+      {active && assetPanelOpen && (
         <SidePanelMotion key="assets">
         <AssetPanel
           key={assetPanelMount}

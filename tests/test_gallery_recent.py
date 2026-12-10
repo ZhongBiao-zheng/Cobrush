@@ -221,3 +221,32 @@ def test_gallery_image_endpoint_serves_studio(client, tmp_path):
 def test_gallery_image_endpoint_404_for_missing_file(client, tmp_path):
     resp = client.get("/api/gallery/image?path=studio/foo/missing.png")
     assert resp.status_code == 404
+
+
+def test_gallery_image_endpoint_caches_and_serves_webp_thumbnails(client, tmp_path):
+    from PIL import Image
+
+    target = tmp_path / "studio" / "job-x" / "hero.png"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (1200, 800), (40, 120, 200)).save(target, format="PNG")
+    _studio_job(tmp_path, outputs=("hero.png",))
+
+    recent = client.get("/api/gallery/recent").json()["items"]
+    item = next(it for it in recent if it["path"] == "studio/job-x/hero.png")
+    assert item["width"] == 1200
+    assert item["height"] == 800
+    assert isinstance(item["v"], str) and "-" in item["v"]
+
+    # Unversioned direct request caches for 1 hour (never no-store).
+    plain = client.get("/api/gallery/image?path=studio/job-x/hero.png")
+    assert plain.status_code == 200
+    assert plain.headers.get("cache-control") == "private, max-age=3600"
+
+    # Versioned + width request serves cached WebP thumbnail with immutable cache-control.
+    thumb = client.get(
+        f"/api/gallery/image?path=studio/job-x/hero.png&w=512&v={item['v']}"
+    )
+    assert thumb.status_code == 200
+    assert thumb.headers.get("content-type") == "image/webp"
+    assert thumb.headers.get("cache-control") == "private, max-age=31536000, immutable"
+    assert len(thumb.content) > 0

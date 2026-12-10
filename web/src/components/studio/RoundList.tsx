@@ -994,6 +994,11 @@ function imageSrc(path: string) {
   return `/api/gallery/image?path=${encodeURIComponent(path)}`;
 }
 
+/** 创作台卡片内联预览走 1024px WebP 缩略图，点开大图与下载仍走原分辨率 imageSrc。 */
+function imageThumbSrc(path: string) {
+  return `/api/gallery/image?path=${encodeURIComponent(path)}&w=1024`;
+}
+
 // 视频复用与图片相同的字节端点（output_paths 白名单内）。
 function videoSrc(path: string) {
   return `/api/gallery/image?path=${encodeURIComponent(path)}`;
@@ -1019,6 +1024,13 @@ function refImageSrc(path: string, jobId?: string) {
     return `/api/gallery/image?path=${encodeURIComponent(path)}`;
   }
   return `/api/raw?path=${encodeURIComponent(path)}`;
+}
+
+/** 参考缩略小图（18px–64px 槽位）走 256px WebP 缓存，大图查看仍走原图 refImageSrc。 */
+function refThumbSrc(path: string, jobId?: string) {
+  const full = refImageSrc(path, jobId);
+  if (full.startsWith('http')) return full;
+  return `${full}&w=256`;
 }
 
 // 历史参考堆叠合并三类素材（视频 round 常只有视频/音频参考，单看图片会整组消失）。
@@ -1450,7 +1462,7 @@ function MentionChip({ label, kind, path, jobId, onHover, mediaActive }: {
   mediaActive: boolean;
 }) {
   const frame = useVideoFrame(kind === 'video' ? refImageSrc(path, jobId) : null, mediaActive);
-  const thumb = kind === 'image' ? refImageSrc(path, jobId) : frame;
+  const thumb = kind === 'image' ? refThumbSrc(path, jobId) : frame;
   return (
     <span
       data-mention={label}
@@ -1481,7 +1493,7 @@ function RefThumb({ src, jobId, mediaActive }: { src: string; jobId?: string; me
     !isImage && !isAudio ? refImageSrc(src, jobId) : null,
     mediaActive,
   );
-  const thumb = isImage ? refImageSrc(src, jobId) : frame;
+  const thumb = isImage ? refThumbSrc(src, jobId) : frame;
   if (thumb) {
     return <img src={thumb} alt="参考素材" className="h-full w-full object-cover" draggable={false} />;
   }
@@ -1904,7 +1916,7 @@ function DoneBatch({
                   onClick={() => onLightbox?.(imageSrc(path))}
                   media={({ onSize, onReady }) => (
                     <RevealImage
-                      src={imageSrc(path)}
+                      src={imageThumbSrc(path)}
                       alt={`生成结果 ${index + 1}`}
                       draggable={Boolean(onEditAsReference)}
                       onDragStart={event => {

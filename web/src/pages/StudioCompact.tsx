@@ -76,7 +76,7 @@ function saveSelection(sel: SavedSelection): void {
   }
 }
 
-export function StudioCompact() {
+export function StudioCompact({ active = true }: { active?: boolean } = {}) {
   const { approve: approveCredits, beginPreparation, dialog: creditDialog } = useJimengApproval();
   const composer = useStudioComposer(true);
   const [, setLocation] = useLocation();
@@ -733,13 +733,13 @@ export function StudioCompact() {
   const globalAssetPanel = useGlobalAssetPanel();
   const registerBridge = globalAssetPanel?.registerBridge;
   useEffect(() => {
-    if (!registerBridge) return;
+    if (!registerBridge || !active) return;
     registerBridge({
       onHistoryReference: (items, placeOnCanvas) => bridgeHandlers.current.onHistoryReference(items, placeOnCanvas),
       onSubject: token => bridgeHandlers.current.onSubject(token),
     });
     return () => registerBridge(null);
-  }, [registerBridge]);
+  }, [registerBridge, active]);
 
   useAnimateOnChange(heroHeading, () => {
     const element = headingRef.current;

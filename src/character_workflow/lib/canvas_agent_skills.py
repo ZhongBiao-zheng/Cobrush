@@ -13,9 +13,11 @@ import io
 import json
 import logging
 import mimetypes
+import os
 import re
 import shutil
 import stat
+import threading
 import uuid
 import zipfile
 from dataclasses import dataclass, field
@@ -257,10 +259,52 @@ def _registry_lock():
     return file_lock(data_root.runtime_dir() / "locks" / "agent-skills.lock")
 
 
+_SKILLS_CACHE_LOCK = threading.Lock()
+_SKILLS_CACHE: dict[Path, tuple[tuple[tuple[str, int, int], ...], list[SkillInfo]]] = {}
+
+
+def _skills_fingerprint(roots: tuple[Path, ...]) -> tuple[tuple[str, int, int], ...]:
+    items: list[tuple[str, int, int]] = []
+    for root in roots:
+        if not root.is_dir():
+            items.append((str(root), -1, -1))
+            continue
+        try:
+            st = root.stat()
+            items.append((str(root), st.st_mtime_ns, st.st_size))
+            for dirpath, dirnames, filenames in os.walk(root):
+                dirnames.sort()
+                filenames.sort()
+                for name in filenames:
+                    fp = os.path.join(dirpath, name)
+                    try:
+                        fst = os.lstat(fp)
+                        items.append((fp, fst.st_mtime_ns, fst.st_size))
+                    except OSError:
+                        continue
+        except OSError:
+            items.append((str(root), -2, -2))
+    return tuple(items)
+
+
 def list_skills() -> list[SkillInfo]:
+    user_root = skills_dir()
+    roots = (user_root, BUILTIN_ROOT)
+    fp = _skills_fingerprint(roots)
+    cache_key = user_root.resolve() if user_root.exists() else user_root
+    with _SKILLS_CACHE_LOCK:
+        cached = _SKILLS_CACHE.get(cache_key)
+        if cached is not None and cached[0] == fp:
+            return list(cached[1])
     # 创建会话快照时，避免在同名包替换的两次重命名之间枚举目录。
     with _registry_lock():
-        return _list_installed()
+        rows = _list_installed()
+    fp_after = _skills_fingerprint(roots)
+    with _SKILLS_CACHE_LOCK:
+        if len(_SKILLS_CACHE) > 32:
+            _SKILLS_CACHE.clear()
+        _SKILLS_CACHE[cache_key] = (fp_after, list(rows))
+    return rows
 
 
 def personal_text_bytes(rows: list[SkillInfo] | None = None, *, exclude_name: str | None = None) -> int:

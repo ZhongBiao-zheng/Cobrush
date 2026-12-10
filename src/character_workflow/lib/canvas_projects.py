@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import json
 import hashlib
+import os
 import re
 import secrets
+import threading
 from collections.abc import Callable, Collection, Iterable
 from datetime import datetime, timezone
 from io import BytesIO
@@ -923,10 +925,48 @@ def canvas_media_response_metadata(version: CanvasMediaVersion) -> tuple[str, st
     return media_type, f"{stem or 'canvas-media'}{suffix}"
 
 
-def _cover_for_project(
+_CANVAS_LIST_CACHE_LOCK = threading.Lock()
+# project_dir.resolve() -> (proj_mtime_ns, proj_size, CanvasProject)
+_CANVAS_OPTION_CACHE: dict[Path, tuple[int, int, CanvasProject]] = {}
+# project_dir.resolve() -> (proj_mtime_ns, proj_size, canvas_mtime_ns, canvas_size, cover_path, CanvasProjectSummary)
+_CANVAS_SUMMARY_CACHE: dict[Path, tuple[int, int, int, int, Path | None, CanvasProjectSummary]] = {}
+# project_dir.resolve() -> (canvas_mtime_ns, canvas_size, job_sigs, list[(project_id, job_id, node_id, target)])
+_CANVAS_GALLERY_CACHE: dict[
+    Path,
+    tuple[int, int, tuple[tuple[Path, int, int], ...], list[tuple[str, str, str, Path]]],
+] = {}
+
+
+def _dir_has_entries(directory: Path) -> bool:
+    try:
+        with os.scandir(directory) as it:
+            return next(it, None) is not None
+    except OSError:
+        return False
+
+
+def _has_pending_canvas_transactions(project_dir: Path) -> bool:
+    runtime = project_dir / ".runtime"
+    if not runtime.is_dir():
+        return False
+    return (
+        _dir_has_entries(runtime / "transactions")
+        or _dir_has_entries(runtime / "media-operations")
+    )
+
+
+def _file_sig(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+def _cover_for_project_with_path(
     project_id: str,
     document: CanvasDocument,
-) -> CanvasProjectCover | None:
+) -> tuple[CanvasProjectCover | None, Path | None]:
     for node in reversed(document.nodes):
         # 打码的节点不当封面：封面是原图，不走节点上的模糊显示。
         if node.type != "image" or node.hidden or node.data.current_version_id is None:
@@ -939,8 +979,16 @@ def _cover_for_project(
         except (KeyError, OSError, PermissionError, ValueError):
             continue
         if target.is_file():
-            return CanvasProjectCover(version_id=version.version_id)
-    return None
+            return CanvasProjectCover(version_id=version.version_id), target
+    return None, None
+
+
+def _cover_for_project(
+    project_id: str,
+    document: CanvasDocument,
+) -> CanvasProjectCover | None:
+    cover, _ = _cover_for_project_with_path(project_id, document)
+    return cover
 
 
 def list_canvas_gallery_images() -> list[tuple[str, str, str, Path]]:
@@ -953,9 +1001,23 @@ def list_canvas_gallery_images() -> list[tuple[str, str, str, Path]]:
     root = canvas_projects_root()
     if not root.exists():
         return []
+    jobs_dir = data_root.runtime_dir() / "jobs"
     images: list[tuple[str, str, str, Path]] = []
     for path in root.glob("*/project.json"):
-        project_id = path.parent.name
+        pdir = path.parent
+        project_id = pdir.name
+        canvas_path = pdir / "canvas.json"
+        if not _has_pending_canvas_transactions(pdir):
+            csig = _file_sig(canvas_path)
+            if csig is not None:
+                key = pdir.resolve()
+                with _CANVAS_LIST_CACHE_LOCK:
+                    cached = _CANVAS_GALLERY_CACHE.get(key)
+                if cached is not None and cached[0] == csig[0] and cached[1] == csig[1]:
+                    job_sigs, cached_rows = cached[2], cached[3]
+                    if all(_file_sig(jp) == (jm, js) for jp, jm, js in job_sigs):
+                        images.extend(row for row in cached_rows if row[3].is_file())
+                        continue
         try:
             with file_lock(canvas_project_lock_path(project_id)):
                 _recover_canvas_transactions_unlocked(project_id)
@@ -963,6 +1025,8 @@ def list_canvas_gallery_images() -> list[tuple[str, str, str, Path]]:
         except (OSError, RuntimeError, ValueError, ValidationError, json.JSONDecodeError, KeyError):
             continue
         seen: set[str] = set()
+        proj_rows: list[tuple[str, str, str, Path]] = []
+        job_sig_map: dict[Path, tuple[int, int]] = {}
         for node in document.nodes:
             version_id = node.data.current_version_id if node.type == "image" else None
             if node.hidden or version_id is None or version_id in seen:
@@ -976,7 +1040,21 @@ def list_canvas_gallery_images() -> list[tuple[str, str, str, Path]]:
                 continue
             if target.is_file():
                 seen.add(version_id)
-                images.append((project_id, version.origin.job_id, node.id, target))
+                proj_rows.append((project_id, version.origin.job_id, node.id, target))
+                jp = jobs_dir / f"{version.origin.job_id}.json"
+                jsig = _file_sig(jp)
+                if jsig is not None:
+                    job_sig_map[jp] = jsig
+        csig_after = _file_sig(canvas_path)
+        if csig_after is not None:
+            job_sigs_tuple = tuple((jp, sig[0], sig[1]) for jp, sig in job_sig_map.items())
+            with _CANVAS_LIST_CACHE_LOCK:
+                if len(_CANVAS_GALLERY_CACHE) > 256:
+                    _CANVAS_GALLERY_CACHE.clear()
+                _CANVAS_GALLERY_CACHE[pdir.resolve()] = (
+                    csig_after[0], csig_after[1], job_sigs_tuple, proj_rows,
+                )
+        images.extend(proj_rows)
     return images
 
 
@@ -1045,7 +1123,26 @@ def list_canvas_projects() -> list[CanvasProjectSummary]:
         return []
     projects: list[CanvasProjectSummary] = []
     for path in root.glob("*/project.json"):
-        project_id = path.parent.name
+        pdir = path.parent
+        project_id = pdir.name
+        canvas_path = pdir / "canvas.json"
+        if not _has_pending_canvas_transactions(pdir):
+            psig = _file_sig(path)
+            csig = _file_sig(canvas_path)
+            if psig is not None and csig is not None:
+                key = pdir.resolve()
+                with _CANVAS_LIST_CACHE_LOCK:
+                    cached = _CANVAS_SUMMARY_CACHE.get(key)
+                if (
+                    cached is not None
+                    and cached[0] == psig[0]
+                    and cached[1] == psig[1]
+                    and cached[2] == csig[0]
+                    and cached[3] == csig[1]
+                    and (cached[4] is None or cached[4].is_file())
+                ):
+                    projects.append(cached[5])
+                    continue
         try:
             with file_lock(canvas_project_lock_path(project_id)):
                 _recover_canvas_transactions_unlocked(project_id)
@@ -1055,14 +1152,24 @@ def list_canvas_projects() -> list[CanvasProjectSummary]:
                     # 「跳过这个坏项目」信号，列表接口不能因为一个坏目录整体失败。
                     raise ValueError("canvas project_id does not match its directory")
                 document = _read_canvas_document_unlocked(project_id)
-                projects.append(
-                    CanvasProjectSummary(
-                        **project.model_dump(),
-                        cover=_cover_for_project(project_id, document),
-                        node_count=len(document.nodes),
-                        connection_count=len(document.connections),
-                    )
+                cover, cover_path = _cover_for_project_with_path(project_id, document)
+                summary = CanvasProjectSummary(
+                    **project.model_dump(),
+                    cover=cover,
+                    node_count=len(document.nodes),
+                    connection_count=len(document.connections),
                 )
+                projects.append(summary)
+                psig_after = _file_sig(path)
+                csig_after = _file_sig(canvas_path)
+                if psig_after is not None and csig_after is not None:
+                    with _CANVAS_LIST_CACHE_LOCK:
+                        if len(_CANVAS_SUMMARY_CACHE) > 256:
+                            _CANVAS_SUMMARY_CACHE.clear()
+                        _CANVAS_SUMMARY_CACHE[pdir.resolve()] = (
+                            psig_after[0], psig_after[1], csig_after[0], csig_after[1],
+                            cover_path, summary,
+                        )
         except (OSError, RuntimeError, ValueError, ValidationError, json.JSONDecodeError, KeyError):
             continue
     return sorted(projects, key=lambda item: (item.updated_at, item.project_id), reverse=True)
@@ -1075,7 +1182,17 @@ def list_canvas_project_options() -> list[CanvasProject]:
         return []
     projects: list[CanvasProject] = []
     for path in root.glob("*/project.json"):
-        project_id = path.parent.name
+        pdir = path.parent
+        project_id = pdir.name
+        if not _has_pending_canvas_transactions(pdir):
+            psig = _file_sig(path)
+            if psig is not None:
+                key = pdir.resolve()
+                with _CANVAS_LIST_CACHE_LOCK:
+                    cached = _CANVAS_OPTION_CACHE.get(key)
+                if cached is not None and cached[0] == psig[0] and cached[1] == psig[1]:
+                    projects.append(cached[2])
+                    continue
         try:
             with file_lock(canvas_project_lock_path(project_id)):
                 _recover_canvas_transactions_unlocked(project_id)
@@ -1085,6 +1202,12 @@ def list_canvas_project_options() -> list[CanvasProject]:
                     # 「跳过这个坏项目」信号，列表接口不能因为一个坏目录整体失败。
                     raise ValueError("canvas project_id does not match its directory")
                 projects.append(project)
+                psig_after = _file_sig(path)
+                if psig_after is not None:
+                    with _CANVAS_LIST_CACHE_LOCK:
+                        if len(_CANVAS_OPTION_CACHE) > 256:
+                            _CANVAS_OPTION_CACHE.clear()
+                        _CANVAS_OPTION_CACHE[pdir.resolve()] = (psig_after[0], psig_after[1], project)
         except (OSError, RuntimeError, ValueError, ValidationError, json.JSONDecodeError, KeyError):
             continue
     return sorted(projects, key=lambda item: (item.updated_at, item.project_id), reverse=True)

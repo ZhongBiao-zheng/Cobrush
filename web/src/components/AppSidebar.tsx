@@ -258,7 +258,11 @@ export function AppSidebar({
       onBlur={handleBlur}
       onKeyDown={handleKeyDown}
       style={{ width: railWidth }}
-      className="absolute inset-y-0 left-0 z-30 flex flex-col py-3"
+      className={cn(
+        'absolute inset-y-0 left-0 z-30 flex flex-col pb-3',
+        // 无桌面独立标题条时顶边距 20px（pt-5），使 40×40px 切换钮落在 (x=8, y=20)，与 80px 顶栏完全重合。
+        hasDesktopTitlebar ? 'pt-3' : 'pt-5',
+      )}
     >
       {/* GPU 合成抽屉表面 + 右缘动态内凹圆角：通过 translateX 平移，展开与收起全程保持完整内圆角。 */}
       <motion.div
