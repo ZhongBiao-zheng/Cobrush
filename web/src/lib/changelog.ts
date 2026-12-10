@@ -32,6 +32,9 @@ export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = {
 
 /** 新版在前，最新日志必须覆盖插件当前版本。 */
 export const CHANGELOG: ChangelogEntry[] = [
+  { version: '5.156.6', date: '2026-12-10', headline: '画布拆分图层支持 Tuzi 等中转与 OpenRouter 的 Nano Banana 3', changes: [
+    { kind: 'fix', text: '修复画布「拆分图层」节点无法选择 Tuzi、OpenRouter 及其他中转渠道的 Nano Banana 3（含通过团队网关共享的线路）的问题，并补齐多图层原生接口适配。' },
+  ] },
   { version: '5.156.5', date: '2026-12-09', headline: '优化顶栏更新体验与通用设置宽屏排版，修复 Windows 后台操作弹出终端窗口', changes: [
     { kind: 'fix', text: '顶栏更新入口移至资产库左侧避免图标跳动，全程展示「准备下载 → 下载中（实时速度）→ 校验中… → 立即重启」；补丁版点「立即重启」直接切版，功能版先展示更新内容再确认重启，不再打断进行中的创作。' },
     { kind: 'fix', text: '通用、存储与外部工具设置页统一居中排版并与标题左缘齐平，通用页收口为外观、常规、连接与排查、关于四个分组，主题色色卡改为 8 列单行排列消除换行留白。' },
