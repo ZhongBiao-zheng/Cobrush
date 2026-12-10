@@ -49,3 +49,21 @@ export function trustedSender(frame, mainFrame, kind, { serverOrigin, localPageP
   if (kind === 'local') return isLocalPage(frame.url, localPagePath);
   return false;
 }
+
+/** Same-origin built-in web tool iframe (e.g. /builtin-tools/photocraft/). */
+export function isBuiltinToolUrl(url, serverOrigin) {
+  const u = parse(url);
+  return Boolean(
+    serverOrigin && u && isServerUrl(url) && u.origin === serverOrigin
+    && u.pathname.startsWith('/builtin-tools/'),
+  );
+}
+
+/** Main frame currently showing the /tools workspace (where Ctrl/Cmd+R belongs to PhotoCraft). */
+export function isToolsWorkspaceUrl(url, serverOrigin) {
+  const u = parse(url);
+  return Boolean(
+    serverOrigin && u && isServerUrl(url) && u.origin === serverOrigin
+    && (u.pathname === '/tools' || u.pathname.startsWith('/tools/')),
+  );
+}

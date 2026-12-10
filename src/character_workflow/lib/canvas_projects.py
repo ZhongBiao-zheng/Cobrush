@@ -92,7 +92,7 @@ class CanvasStorageError(CanvasDocumentError):
 IMAGE_UPLOAD_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp"})
 VIDEO_UPLOAD_EXTS = frozenset({".mp4", ".webm", ".mov"})
 AUDIO_UPLOAD_EXTS = frozenset({".mp3", ".wav", ".m4a", ".aac"})
-IMAGE_UPLOAD_MAX_BYTES = 10 * 1024 * 1024  # 10MB — stills
+IMAGE_UPLOAD_MAX_BYTES = 50 * 1024 * 1024  # 50 MiB — stills
 MEDIA_UPLOAD_MAX_BYTES = 100 * 1024 * 1024  # 100MB — video/audio reference assets
 
 
@@ -739,7 +739,7 @@ def _new_upload_version(
     body: bytes,
     media_kind: str,
     timestamp: str,
-    *, generated_pcm: bool = False,
+    *, generated_pcm: bool = False, image_size: tuple[int, int] | None = None,
 ) -> tuple[CanvasMediaVersion, Path]:
     upload_id = secrets.token_hex(16)
     detected_mime = ("audio/pcm" if generated_pcm and media_kind == "audio" and ext == ".pcm" and body
@@ -757,7 +757,7 @@ def _new_upload_version(
     width: int | None = None
     height: int | None = None
     if media_kind == "image":
-        width, height = _display_image_dimensions(body)
+        width, height = image_size or _display_image_dimensions(body)
     elif media_kind == "video" and detected_mime in {"video/mp4", "video/quicktime"}:
         # 上传视频与出片视频同一条规则：有像素尺寸节点才能按真实比例占位，否则落默认横版。
         dimensions = mp4_track_dimensions(body)

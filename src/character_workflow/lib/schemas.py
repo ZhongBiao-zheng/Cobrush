@@ -1123,6 +1123,10 @@ class CanvasLayerStackLayer(BaseModel):
 class CanvasLayerStackData(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source_version_id: str = Field(min_length=1, max_length=160)
+    source_psd_path: str | None = Field(
+        default=None, pattern=r"^uploads/[0-9a-f]{32}\.psd$", max_length=240,
+        exclude_if=lambda value: value is None,
+    )
     alias: str | None = Field(default=None, min_length=1, max_length=120)
     model: str | None = Field(default=None, min_length=1, max_length=240)
     prompt: str = Field(default="", max_length=4000)

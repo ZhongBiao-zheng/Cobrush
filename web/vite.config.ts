@@ -48,6 +48,7 @@ export default defineConfig({
     proxy: {
       '/api': { target: 'http://127.0.0.1:5174', changeOrigin: true, ws: true },
       '/events': { target: 'http://127.0.0.1:5174', changeOrigin: true, ws: false },
+      '/builtin-tools': { target: 'http://127.0.0.1:5174', changeOrigin: true, ws: false },
     },
   },
   test: {

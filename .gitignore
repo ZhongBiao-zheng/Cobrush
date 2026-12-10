@@ -65,5 +65,8 @@ web/tsconfig.tsbuildinfo
 
 .gstack/
 
+# 本地缓存（内置工具开发态拉取产物等，不进 Git）
+.cache/
+
 # Vercel CLI 本地项目链接（含项目 / 组织 id，不入库）
 .vercel

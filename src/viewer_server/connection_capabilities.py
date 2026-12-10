@@ -66,6 +66,7 @@ POST /api/trash/{trash_id}/restore
 DELETE /api/trash/{trash_id}
 DELETE /api/trash
 GET /api/plugins
+GET /api/tools/status
 POST /api/plugins/{plugin_id}/enable
 POST /api/plugins/{plugin_id}/disable
 GET /api/plugins/{plugin_id}/package/{file:path}
@@ -313,6 +314,7 @@ POST /api/canvas/projects/{project_id}/paste
 POST /api/canvas/projects/{project_id}/templates/{template_id}/paste
 POST /api/canvas/projects/{project_id}/recipes/{recipe_id}/apply
 POST /api/canvas/projects/{project_id}/uploads
+POST /api/canvas/projects/{project_id}/import-psd
 POST /api/canvas/projects/{project_id}/nodes/{node_id}/replace
 POST /api/canvas/projects/{project_id}/media-operations
 GET /api/canvas/matting-model
@@ -320,6 +322,7 @@ POST /api/canvas/matting-model
 GET /api/canvas/projects/{project_id}/versions/{version_id}/media
 GET /api/canvas/projects/{project_id}/versions/{version_id}/download
 GET /api/canvas/projects/{project_id}/nodes/{node_id}/layers/download
+GET /api/canvas/projects/{project_id}/nodes/{node_id}/source-psd
 POST /api/canvas/projects/{project_id}/media/archive
 GET /api/canvas/projects/{project_id}/media/archive/{token}
 GET /api/canvas/projects/{project_id}/jobs
@@ -462,6 +465,7 @@ MEDIA_ROUTES = frozenset({
     "/api/canvas/projects/{project_id}/versions/{version_id}/media",
     "/api/canvas/projects/{project_id}/versions/{version_id}/download",
     "/api/canvas/projects/{project_id}/nodes/{node_id}/layers/download",
+    "/api/canvas/projects/{project_id}/nodes/{node_id}/source-psd",
     "/api/team-libraries/{library_id}/assets/{entry_id}/content",
     "/api/team-libraries/{library_id}/assets/{entry_id}/thumb",
     "/api/team-libraries/{library_id}/assets/{entry_id}/previews/{file}/thumb",

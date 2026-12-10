@@ -130,8 +130,13 @@ jobs:
         with:
           version: "0.13.12"
           cache-dependency-glob: uv.lock
+      - name: Cache built-in tools downloads
+        uses: actions/cache@v4
+        with:
+          path: .cache/builtin-tools-downloads
+          key: builtin-tools-${{ hashFiles('tools/manifest.lock.json') }}
       - name: Build from locked dependencies and committed UI
-        run: uv run --no-project python scripts/build_release.py --output release-build --platform ${{ matrix.platform }}
+        run: uv run --no-project python scripts/build_release.py --output release-build --platform ${{ matrix.platform }} --tools-cache .cache/builtin-tools-downloads
       # 依赖没变而 python 层变了，用户这次更新会退回下载整包：报 warning 并写进 run 摘要，不挡发布。
       - name: Compare python layer with previous release
         env:

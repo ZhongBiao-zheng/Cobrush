@@ -167,6 +167,7 @@ export const TextFileIcon = defineIcon(Huge.FileTextIcon, 'text-file');
 export const TextIcon = defineIcon(Huge.TextFontIcon, 'text');
 export const ThinkingIcon = defineIcon(Huge.AiBrain01Icon, 'thinking');
 export const ToolIcon = defineIcon(Huge.Wrench01Icon, 'tool');
+export const ToolsIcon = defineIcon(Huge.ToolsIcon, 'tools');
 export const UndoIcon = defineIcon(Huge.Undo02Icon, 'undo');
 export const UnlockIcon = defineIcon(Huge.SquareUnlock02Icon, 'unlock');
 export const UploadIcon = defineIcon(Huge.Upload01Icon, 'upload');

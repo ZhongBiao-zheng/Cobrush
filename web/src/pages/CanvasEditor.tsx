@@ -68,6 +68,7 @@ import {
   cancelCanvasRun,
   resumeCanvasMjEdit,
   canvasDownloadUrl,
+  canvasMediaUrl,
   downloadCanvasMediaArchive,
   canvasMediaUrlAtWidth,
   canvasThumbnailWidth,
@@ -147,7 +148,9 @@ import {
 } from '@/components/canvas/CanvasGenerationPreferencesDialog';
 import { JimengKeyDialog } from '@/components/JimengKeyDialog';
 import { smartUpscaleRetryChoice } from '@/lib/smartUpscale';
-import { ApiError } from '@/api/http';
+import { ApiError, request } from '@/api/http';
+import { fetchCanvasNodeSourcePsd } from '@/api/tools';
+import { enqueueToolHandoff } from '@/tools/handoff';
 import { rebaseOwnerHistory } from './canvas/sharedOwnerHistory';
 import { useCollabRoom, type RoomMember } from './canvas/useCollabRoom';
 import { RoomPresence, RoomPresenceOverlay, focusPointForMember, type RoomAiActivity } from './canvas/RoomPresence';
@@ -4561,6 +4564,46 @@ function CanvasEditorInner({
     }
   }, [commit, flowStore, lockedIn, runViewportCommand, setViewport]);
 
+  const openInPhotoCraft = useCallback((node: CanvasNode, mode: 'open' | 'place' = 'open') => {
+    const cleanStem = (node.title || '画布素材').replace(/[<>:"/\\|?*]/g, '-').trim().slice(0, 48) || 'canvas';
+    if (node.type === 'layer_stack') {
+      enqueueToolHandoff('photocraft', {
+        mode: 'open',
+        filename: `${cleanStem}.psd`,
+        mime: 'image/vnd.adobe.photoshop',
+        origin: {
+          kind: 'canvas-layer-stack',
+          projectId,
+          nodeId: node.id,
+          title: node.title,
+          hasSourcePsd: Boolean(node.data.source_psd_path),
+        },
+        loadBytes: async () => (await fetchCanvasNodeSourcePsd(projectId, node.id)).bytes,
+      });
+      setLocation('/tools/photocraft');
+      return;
+    }
+    if (node.type === 'image' && node.data.current_version_id) {
+      const version = latestDocument.current?.content_versions[node.data.current_version_id];
+      const mime = version?.kind === 'image' && version.mime_type ? version.mime_type : 'image/png';
+      const ext = mime === 'image/jpeg' ? '.jpg' : mime === 'image/webp' ? '.webp' : '.png';
+      const url = canvasMediaUrl(projectId, node.data.current_version_id);
+      enqueueToolHandoff('photocraft', {
+        mode,
+        filename: `${cleanStem}${ext}`,
+        mime,
+        origin: {
+          kind: 'canvas-image',
+          projectId,
+          nodeId: node.id,
+          title: node.title,
+        },
+        loadBytes: async () => (await request(url, '读取画布图片')).arrayBuffer(),
+      });
+      setLocation('/tools/photocraft');
+    }
+  }, [projectId, setLocation]);
+
   /** 撤销 / 重做之后点出变化在哪（Q7）：视口里的受影响节点闪一圈描边；一处都看不到时边缘给胶囊。 */
   const announceHistoryChange = useCallback((action: '撤销' | '重做', before: CanvasDocument, after: CanvasDocument) => {
     const bounds = editorRegionRef.current?.getBoundingClientRect();
@@ -6650,6 +6693,7 @@ function CanvasEditorInner({
     replaceMedia,
     replaceLayerStackSource,
     expandLayerStack,
+    openInPhotoCraft,
     toggleFreeResize,
     openMediaOperation,
     splitImage,
@@ -6693,6 +6737,7 @@ function CanvasEditorInner({
     editSourceByResultNodeId,
     locateNode,
     createLayerDecomposition,
+    openInPhotoCraft,
     deleteNode,
     unlockNode,
     dismissedGenerationPanelNodeId,

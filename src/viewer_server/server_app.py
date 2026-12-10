@@ -429,10 +429,9 @@ class RevalidatedStaticFiles(StaticFiles):
         return response
 
 
-# 宿主页面不允许任何子框架发起网络加载。插件界面是 srcdoc 沙箱帧（不走网络，不受影响）；
-# 没有任何 CSP 指令能阻止沙箱帧把自己导航走，只有父页面的 frame-src 能拦住那次加载，
-# 否则恶意插件可以把读到的数据拼进地址带出去（ADR-0037，B2 安全验收 S2）。
-HOST_PAGE_CSP = "frame-src 'none'"
+# 宿主页面仅允许本机同源子框架（内置工具 `/builtin-tools/`），禁止向外部域名发起任何网络导航。
+# 沙箱插件使用 srcdoc 且无 allow-same-origin，同源 `/api/*` 亦被请求边界拦截，外部数据外泄链路仍完全阻断（ADR-0037）。
+HOST_PAGE_CSP = "frame-src 'self'"
 
 
 def _revalidated_file(path: Path) -> FileResponse:
@@ -559,6 +558,12 @@ def build_app(dist_dir: Path | None = None, *, instance_id: str | None = None) -
     register_canvas_chat_routes(app)
     from viewer_server.studio_agent_routes import router as studio_agent_router
     app.include_router(studio_agent_router)
+    from viewer_server.builtin_tool_routes import (
+        api_router as builtin_tools_api_router,
+        static_router as builtin_tools_static_router,
+    )
+    app.include_router(builtin_tools_api_router)
+    app.include_router(builtin_tools_static_router)
 
     if dist_dir is None:
         dist_dir = Path(__file__).resolve().parents[2] / "web" / "dist"

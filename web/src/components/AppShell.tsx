@@ -2,7 +2,9 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
 import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, MOTION_SPRING, motionAvailable, prefersReducedMotion, useAnimateOnChange } from '@/lib/motion';
 import { Link, Redirect, Route, Switch, useLocation } from 'wouter';
-import { AiIcon, CanvasIcon, DarkModeIcon, HomeIcon, LibraryIcon, LightModeIcon, SettingsIcon, SidebarLeftIcon } from '@/components/ui/icons';
+import { AiIcon, CanvasIcon, DarkModeIcon, HomeIcon, LibraryIcon, LightModeIcon, SettingsIcon, SidebarLeftIcon, ToolsIcon } from '@/components/ui/icons';
+import { ToolsWorkspaceHost } from '@/tools/ToolsWorkspaceHost';
+import { rememberLastCanvasProject } from '@/tools/handoff';
 import { AssetPanel } from '@/components/assets/AssetPanel';
 import { AssetPanelProvider, useGlobalAssetPanel } from '@/components/assets/AssetPanelContext';
 import { AppSidebar, SHELL_MODE_SPRING, SIDEBAR_COLLAPSED_WIDTH } from '@/components/AppSidebar';
@@ -58,6 +60,7 @@ const NAV_TABS: { to: string; label: string; icon: typeof HomeIcon }[] = [
   { to: '/', label: '主页', icon: HomeIcon },
   { to: '/studio', label: '创作台', icon: AiIcon },
   { to: '/canvas', label: '画布', icon: CanvasIcon },
+  { to: '/tools', label: '工具', icon: ToolsIcon },
 ];
 
 /** 选中药丸：tab 之间靠 layoutId 滑动；进出控制台（没有选中项）时淡入、150ms 淡出。
@@ -153,8 +156,15 @@ function AppShellContent() {
   }, [sidebarMode]);
   const onStudio = loc === '/studio';
   const onCanvas = loc.startsWith('/canvas');
+  const onTools = loc === '/tools' || loc.startsWith('/tools/');
   const onHome = loc === '/';
-  useEffect(() => { rememberCreativeLocation(loc + window.location.search); }, [loc]);
+  useEffect(() => {
+    rememberCreativeLocation(loc + window.location.search);
+    const localCanvasMatch = /^\/canvas\/([^/]+)$/.exec(loc);
+    if (localCanvasMatch && localCanvasMatch[1] !== 'shared') {
+      rememberLastCanvasProject(decodeURIComponent(localCanvasMatch[1]));
+    }
+  }, [loc]);
   useEffect(() => {
     const navigate = (event: Event) => {
       const path = desktopNavigatePath(event);
@@ -186,8 +196,8 @@ function AppShellContent() {
   const changelogUnread = useChangelogUnread();
   const immersiveCanvas = /^\/canvas\/(?:shared\/[^/]+\/)?[^/]+$/.test(loc);
   // 这些页面自带滚动容器；外层再留一条滚动槽会让内容右侧多出 10px 空白。
-  const pageOwnsScroll = loc === '/studio' || loc === '/canvas';
-  const activeIndex = onHome ? 0 : onStudio ? 1 : onCanvas ? 2 : -1;
+  const pageOwnsScroll = loc === '/studio' || loc === '/canvas' || onTools;
+  const activeIndex = onHome ? 0 : onStudio ? 1 : onCanvas ? 2 : onTools ? 3 : -1;
   // 从「没有选中项」（控制台）回到某个 tab：药丸淡入，而不是凭空出现。
   const previousActive = useRef(activeIndex);
   const fromNone = previousActive.current === -1 && activeIndex !== -1;
@@ -401,7 +411,7 @@ function AppShellContent() {
           ref={contentRef as React.RefObject<HTMLDivElement>}
           data-testid="app-content-frame"
           className={cn(
-            'min-w-0 flex-1 min-h-0 transition-[margin,border-radius,border-color] duration-300 ease-out',
+            'relative min-w-0 flex-1 min-h-0 transition-[margin,border-radius,border-color] duration-300 ease-out',
             immersiveCanvas || pageOwnsScroll ? 'overflow-hidden' : 'overflow-y-auto stable-scroll',
             useInsetFrame
               ? cn('m-2 ml-0 rounded-r-xl border-y border-r border-border bg-background', sidebarDesktopTitlebar && 'mt-0')
@@ -430,6 +440,8 @@ function AppShellContent() {
                 onOpenProject={projectId => setLocation(`/canvas/${encodeURIComponent(projectId)}`)}
               />
             )}</Route>
+            <Route path="/tools">{() => null}</Route>
+            <Route path="/tools/:toolId">{() => null}</Route>
             <Route path="/settings">{() => <Redirect to="/settings/providers" replace />}</Route>
             <Route path="/settings/:page">{() => <ConsoleLayout />}</Route>
             <Route path="/settings/providers/:alias">{() => <ConsoleLayout />}</Route>
@@ -438,6 +450,7 @@ function AppShellContent() {
               <Redirect to="/" replace />
             </Route>
           </Switch>
+          <ToolsWorkspaceHost location={loc} />
         </ContentTag>
       </div>
       {/* 全局资产库侧边栏：首页、画布列表、设置页由 AppShell 托管；创作台与沉浸式画布使用带上下文回填的实例。 */}
@@ -455,7 +468,7 @@ function AppShellContent() {
                 assetPanel.bridge?.onCloseExtra?.();
               }}
               onHistoryReference={assetPanel.bridge?.onHistoryReference ?? (async () => {
-                notify.info('请进入首页、创作台或画布使用素材');
+                notify.info('请进入首页、创作台、画布或工具使用素材');
               })}
             />
           </SidePanelMotion>

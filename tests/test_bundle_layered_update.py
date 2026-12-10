@@ -322,3 +322,54 @@ def test_ready_older_version_still_serves_as_python_donor_before_it_is_removed(l
     assert _archives(hits) == [APP]
     assert not (root / "versions" / OLD).exists()
     assert [d["version"] for d in result["discarded"]] == [OLD]
+
+
+def _attach_tools_layer(payload: Path, content: bytes = b"wasm-v1") -> bytes:
+    tool_file = payload / "tools" / "photocraft" / "index.html"
+    tool_file.parent.mkdir(parents=True, exist_ok=True)
+    tool_file.write_bytes(content)
+    manifest = python_layer.build_manifest(payload, layer_name="tools")
+    (payload / python_layer.TOOLS_MANIFEST).write_bytes(manifest)
+    return manifest
+
+
+def test_same_tools_layer_reuses_local_tools_with_app_only_download(layered):
+    root, publish, hits, files = layered
+    _attach_tools_layer(root / "versions" / OLD, b"photocraft-v1")
+    payload = _payload(root.parent / "release_tools", NEW)
+    _attach_tools_layer(payload, b"photocraft-v1")
+    archive = Path(shutil.make_archive(
+        str(files / FULL.removesuffix(".tar.gz")), "gztar",
+        root_dir=root.parent / "release_tools", base_dir="GameAtelier",
+    ))
+    archive.with_name(archive.name + ".sha256").write_text(
+        hashlib.sha256(archive.read_bytes()).hexdigest() + "  " + archive.name, encoding="ascii",
+    )
+    build_release.write_app_layer(root.parent / "release_tools/GameAtelier", NEW, files / APP)
+
+    result = download.BundleDownloader(root, OLD).check()
+
+    assert result["status"] == "ready" and result["layer"] == "app"
+    assert _archives(hits) == [APP]
+    assert (root / "versions" / NEW / "tools" / "photocraft" / "index.html").read_bytes() == b"photocraft-v1"
+
+
+def test_changed_tools_layer_falls_back_to_full_bundle(layered):
+    root, publish, hits, files = layered
+    _attach_tools_layer(root / "versions" / OLD, b"photocraft-v1")
+    payload = _payload(root.parent / "release_tools2", NEW)
+    _attach_tools_layer(payload, b"photocraft-v2")
+    archive = Path(shutil.make_archive(
+        str(files / FULL.removesuffix(".tar.gz")), "gztar",
+        root_dir=root.parent / "release_tools2", base_dir="GameAtelier",
+    ))
+    archive.with_name(archive.name + ".sha256").write_text(
+        hashlib.sha256(archive.read_bytes()).hexdigest() + "  " + archive.name, encoding="ascii",
+    )
+    build_release.write_app_layer(root.parent / "release_tools2/GameAtelier", NEW, files / APP)
+
+    result = download.BundleDownloader(root, OLD).check()
+
+    assert result["status"] == "ready" and result["layer"] == "full"
+    assert _archives(hits) == [APP, FULL]
+    assert (root / "versions" / NEW / "tools" / "photocraft" / "index.html").read_bytes() == b"photocraft-v2"

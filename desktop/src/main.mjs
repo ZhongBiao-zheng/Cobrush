@@ -17,7 +17,9 @@ import * as rt from './runtime.mjs';
 import {
   clearDownloadDir, downloadTarget, saveDownloadDir, usableFolder,
 } from './storage.mjs';
-import { allowedNavigation, externalAllowed, trustedSender } from './security.mjs';
+import {
+  allowedNavigation, externalAllowed, isBuiltinToolUrl, isToolsWorkspaceUrl, trustedSender,
+} from './security.mjs';
 import { unpackRuntime } from './unpack.mjs';
 import { initialBounds, MIN_SIZE, saveBounds } from './window-state.mjs';
 
@@ -647,13 +649,24 @@ function openSettings() {
   dispatch(NAVIGATE_EVENT, { path: '/settings/providers' });
 }
 
+function currentServerOrigin() {
+  return state.shown ? `http://127.0.0.1:${state.shown.port}` : null;
+}
+
+function inToolsWorkspace() {
+  return isToolsWorkspaceUrl(state.win?.webContents.getURL(), currentServerOrigin());
+}
+
 /** Windows has no menu bar: the menu's shortcuts are handled here. */
 function windowsShortcut(event, input) {
   if (input.type !== 'keyDown' || input.alt || input.meta) return;
   const key = input.key.toLowerCase();
   if (input.control && key === ',') openSettings();
-  else if (key === 'f5' || (input.control && key === 'r')) state.win?.webContents.reload();
-  else if (key === 'f11') state.win?.setFullScreen(!state.win.isFullScreen());
+  else if (key === 'f5' || (input.control && key === 'r')) {
+    // PhotoCraft uses Ctrl+R for rulers; avoid reloading away unsaved documents while in /tools.
+    if (inToolsWorkspace()) return;
+    state.win?.webContents.reload();
+  } else if (key === 'f11') state.win?.setFullScreen(!state.win.isFullScreen());
   else return;
   event.preventDefault();
 }
@@ -753,18 +766,22 @@ function createTray() {
 function setupSession() {
   const ses = session.defaultSession;
   const allowed = new Set(['clipboard-sanitized-write', 'fullscreen']);
-  const serverOrigin = () => (state.shown ? `http://127.0.0.1:${state.shown.port}` : null);
-  const permitted = (permission, origin, isMainFrame) => {
+  const serverOrigin = currentServerOrigin;
+  const permitted = (permission, origin, isMainFrame, requestingUrl) => {
     let requested = null;
-    try { requested = new URL(origin).origin; } catch { /* opaque */ }
-    return allowed.has(permission) && isMainFrame !== false && requested !== null && requested === serverOrigin();
+    try { requested = new URL(requestingUrl || origin).origin; } catch { /* opaque */ }
+    if (!allowed.has(permission) || requested === null || requested !== serverOrigin()) return false;
+    if (isMainFrame !== false) return true;
+    return isBuiltinToolUrl(requestingUrl || origin, serverOrigin());
   };
   ses.setPermissionRequestHandler((_wc, permission, callback, details) => {
-    const ok = permitted(permission, details.requestingUrl, details.isMainFrame);
+    const ok = permitted(permission, details.requestingUrl, details.isMainFrame, details.requestingUrl);
     if (!ok) log(`denied permission ${permission} for ${details.requestingUrl}`);
     callback(ok);
   });
-  ses.setPermissionCheckHandler((_wc, permission, origin, details) => permitted(permission, origin, details?.isMainFrame));
+  ses.setPermissionCheckHandler((_wc, permission, origin, details) => permitted(
+    permission, origin, details?.isMainFrame, details?.requestingUrl || origin,
+  ));
   ses.on('will-download', (_event, item) => {
     const { dir } = downloadTarget(profile, systemDownloads());
     const url = item.getURLChain()[0] ?? item.getURL();
@@ -852,8 +869,8 @@ function setupMenu() {
   app.setAboutPanelOptions({ applicationName: app.getName(), applicationVersion: app.getVersion(), version: '' });
   Menu.setApplicationMenu(buildMenu(app.getName(), {
     settings: openSettings,
-    reload: () => state.win?.webContents.reload(),
-    actualSize: () => state.win?.webContents.setZoomLevel(0),
+    reload: () => { if (!inToolsWorkspace()) state.win?.webContents.reload(); },
+    actualSize: () => { if (!inToolsWorkspace()) state.win?.webContents.setZoomLevel(0); },
     openLog,
     quit: () => { quit(); },
   }));

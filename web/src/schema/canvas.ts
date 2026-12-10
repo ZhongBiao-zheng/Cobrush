@@ -255,6 +255,7 @@ export interface CanvasLayerStackNode extends CanvasNodeBase {
   type: 'layer_stack';
   data: {
     source_version_id: string;
+    source_psd_path?: string | null;
     alias: string | null;
     model: string | null;
     prompt: string;

@@ -102,7 +102,7 @@ describe('AppShell', () => {
     renderAt('/canvas');
     const nav = screen.getByRole('navigation');
     const labels = within(nav).getAllByRole('link').map(link => link.textContent);
-    expect(labels).toEqual(['主页', '创作台', '画布']);
+    expect(labels).toEqual(['主页', '创作台', '画布', '工具']);
     expect(screen.getByText('画布')).toHaveAttribute('aria-current', 'page');
   });
 

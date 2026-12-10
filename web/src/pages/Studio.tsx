@@ -752,7 +752,7 @@ function StudioFull() {
 
   // 首页作品深链（/studio?job=<id>）：目标轮出现在历史里后滚动定位（居中），一次性消费。
   useEffect(() => {
-    if (!keysLoaded) return;
+    if (!keysLoaded || composer.agent.loading) return;
     const shared = takeSharedStudioInput();
     if (!shared) return;
     if (shared.kind === 'reference') {
@@ -786,9 +786,9 @@ function StudioFull() {
       setPromptText(snapshot.prompt);
     }
     offerUndo(before);
-    // Consume the explicit handoff once the local model list is available.
+    // Consume the explicit handoff once the destination session and local model list are available.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [keysLoaded]);
+  }, [keysLoaded, composer.agent.loading]);
   const search = useSearch();
   const targetJobId = useMemo(() => new URLSearchParams(search).get('job'), [search]);
   const selectSession = composer.agent.selectSession;

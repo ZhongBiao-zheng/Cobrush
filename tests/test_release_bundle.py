@@ -50,6 +50,10 @@ def test_relocated_archive_runs_without_system_tools_and_preserves_data(tmp_path
     boot = payload / "app/scripts/bootstrap.py"
     # 官方插件随安装包发布：包目录必须在 app/ 下，注册表按 app/plugins 扫描。
     assert (payload / "app/plugins/sprite-sheet/package/manifest.lock.json").is_file()
+    # 内置工具（PhotoCraft + 兜底 CJK 字体）随安装包进入独立 tools/ 层，离线可用。
+    assert (payload / "tools/photocraft/index.html").is_file()
+    assert (payload / "tools/photocraft/app/snippets").is_dir()
+    assert (payload / "tools-layer.json").is_file()
     data = tmp_path / "data"
     (data / ".config").mkdir(parents=True)
     sentinel = data / ".config/keep.txt"
@@ -95,6 +99,12 @@ def test_relocated_archive_runs_without_system_tools_and_preserves_data(tmp_path
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=2) as response:
                     assert response.status == 200
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/builtin-tools/photocraft/", timeout=2) as response:
+                    assert response.status == 200
+                    assert b"cobrush-bridge.js" in response.read()
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/builtin-tools/photocraft/fonts/manifest.txt", timeout=2) as response:
+                    assert response.status == 200
+                    assert b"Noto Sans CJK SC" in response.read()
                 break
             except OSError:
                 if time.monotonic() >= deadline:
