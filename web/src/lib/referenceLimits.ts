@@ -29,7 +29,7 @@ export function maxReferenceImages(modelId?: string | null): number {
   const bare = (modelId ?? '').replace(/^models\//, '');
   const tail = bare.split('/').at(-1) ?? '';
   const limit = (catalog.gemini_reference_limits as Record<string, number>)[
-    tail === 'gemini-nano-banana-3' ? tail : bare
+    tail === 'gemini-nano-banana-3' || tail === 'nano-banana-3' ? 'gemini-nano-banana-3' : bare
   ];
   if (typeof limit === 'number') return limit;
   return FAMILY_LIMITS[imageFamily(modelId)];

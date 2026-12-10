@@ -707,7 +707,7 @@ def test_nb3_decomposition_persists_layers_and_resumes_without_source(key, monke
     src = tmp_path / "source.png"
     src.write_bytes(image_bytes((96, 64)))
     params = {"layer_decomposition": True, "size": "1.5K", "reference_images": [str(src)],
-              "background": "transparent", "thinking_level": "minimal"}
+              "background": "transparent"}
     posted, _ = wire(monkeypatch, polls=[Response(success(6, usage={"cost": {"usd": 0.3}}))])
     snapshots, costs = [], []
     options = dict(model=model, prompt="", alias="evo", params=params, output_dir=tmp_path,
@@ -727,6 +727,25 @@ def test_nb3_decomposition_persists_layers_and_resumes_without_source(key, monke
     src.unlink()
     assert evolink.render(**options) == paths
     assert len(posted) == 2
+
+
+def test_nb3_decomposition_supports_4k_explicit_ratio_and_minimal_thinking(key, monkeypatch, tmp_path):
+    model = "gemini-nano-banana-3"
+    src = tmp_path / "source.png"
+    src.write_bytes(image_bytes((96, 64)))
+    params = {"layer_decomposition": True, "size": "4K", "ratio": "9:16",
+              "thinking_level": "minimal", "reference_images": [str(src)]}
+    posted, _ = wire(
+        monkeypatch,
+        polls=[Response(success(2))],
+        downloads=[Response(content=image_bytes((48, 84)))] * 2,
+    )
+    paths = evolink.render(model=model, prompt="", alias="evo", params=params, output_dir=tmp_path / "out")
+    body = posted[1][1]["json"]
+    assert body["quality"] == "4K"
+    assert body["size"] == "9:16"
+    assert body["model_params"] == {"thinking_level": "min"}
+    assert Image.open(paths[0]).size == (48, 84)
 
 
 @pytest.mark.parametrize("size,target,accepted", [((1024, 1024), "8K", False),

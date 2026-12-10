@@ -46,13 +46,22 @@ function hostOf(baseUrl?: string | null): string {
   try { return new URL(baseUrl ?? '').hostname.toLowerCase(); } catch { return ''; }
 }
 
-/** 能强制透明背景的模型（Seedream 5.5、Google 直连 / EvoLink 的 Nano Banana 3）；与后端同判据。 */
+function isTuziNb3(modelId?: string | null, provider?: string | null, baseUrl?: string | null): boolean {
+  if (provider === 'openrouter') return false;
+  const host = hostOf(baseUrl);
+  if (host !== 'tu-zi.com' && !host.endsWith('.tu-zi.com')) return false;
+  const nid = normalizedModelId(modelId).replace(/\./g, '-');
+  return nid === 'gemini-nano-banana-3' || nid === 'nano-banana-3';
+}
+
+/** 能强制透明背景的模型（Seedream 5.5、Google 直连 / EvoLink / Tuzi 的 Nano Banana 3）；与后端同判据。 */
 export function supportsTransparentBackground(
   modelId?: string | null,
   provider?: string | null,
   baseUrl?: string | null,
 ): boolean {
   if (provider === 'openrouter') return false;
+  if (isTuziNb3(modelId, provider, baseUrl)) return true;
   const nid = normalizedModelId(modelId).replace(/\./g, '-');
   if (nid.includes('seedream-5-5')) return true;
   if (nid === 'gemini-nano-banana-3') {
@@ -68,6 +77,7 @@ export function supportsThinkingLevel(
   baseUrl?: string | null,
 ): boolean {
   if (provider === 'openrouter') return false;
+  if (isTuziNb3(modelId, provider, baseUrl)) return true;
   const nid = normalizedModelId(modelId).replace(/\./g, '-');
   if (hostOf(baseUrl) === 'generativelanguage.googleapis.com') {
     return nid === 'gemini-nano-banana-3' || nid === 'gemini-nano-banana-2-1';
@@ -239,6 +249,13 @@ export function imageControlCaps(
     transparentBackground: supportsTransparentBackground(modelId, provider, baseUrl),
     thinkingLevels: supportsThinkingLevel(modelId, provider, baseUrl) ? THINKING_LEVELS : null,
   };
+  if (isTuziNb3(modelId, provider, baseUrl)) return {
+    ...base, family, ratios: sizeOptions.ratios, resolutions: sizeOptions.resolutions,
+    showResolution: true, showAutoSize: false, sizeKind: 'ratio', maxRefImages: maxReferenceImages(modelId),
+    qualities: null, complexities: null, gifOutput: false,
+    transparentBackground: true,
+    thinkingLevels: THINKING_LEVELS,
+  };
   const isHk = host === 'openai-hk.com' || host.endsWith('.openai-hk.com');
   const isTuzi = host === 'tu-zi.com' || host.endsWith('.tu-zi.com');
   // 2026-09-17 实测：Tuzi / OpenAI-HK 的 gpt-image-2.5 系也接受 size=auto 并正常出图，
@@ -263,8 +280,7 @@ export function imageControlCaps(
   const tuziGptImageTiers = isTuzi && family === 'gpt-image';
   const tuziGpt25 = isTuzi && TUZI_GPT_TIERED.test(modelId ?? '');
   const tuziNanoWithoutQuality = isTuzi && family === 'nano-banana'
-    && !['nano-banana-pro', 'nano-banana-2', 'gemini-nano-banana-2.1', 'nano-banana-2.1',
-      'gemini-nano-banana-3', 'nano-banana-3'].includes(normalized);
+    && !['nano-banana-pro', 'nano-banana-2', 'gemini-nano-banana-2.1', 'nano-banana-2.1'].includes(normalized);
   const qualities: Quality[] | null = tuziGpt25 ? ['low', 'medium', 'high', 'xhigh', 'max']
     : supportsImageQuality(modelId) && !tuziNanoWithoutQuality
     ? base.qualities

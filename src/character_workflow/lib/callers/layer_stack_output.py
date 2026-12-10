@@ -9,7 +9,36 @@ from character_workflow.lib.schemas import LayerDecompositionResult
 
 
 def map_nb3_layer_resolution(raw: str | None) -> str:
-    return "1K" if raw == "1K" else "2K"
+    value = (raw or "").strip().upper()
+    if value in {"1K", "4K"}:
+        return value
+    return "2K"
+
+
+def map_nb3_layer_thinking_level(raw: str | None) -> str:
+    value = (raw or "").strip().lower()
+    return value if value in {"minimal", "medium", "high"} else "high"
+
+
+def resolve_nb3_layer_aspect_ratio(
+    raw: str | None,
+    source_size: tuple[int, int],
+) -> tuple[str, tuple[int, int] | None]:
+    """Return (aspect_ratio, resample_target_size) for Nano Banana 3 layer decomposition.
+
+    Default (`None` / `"auto"`): match nearest ratio to `source_size` and resample outputs
+    back to `source_size`. Explicit ratio: send that ratio and keep the model's returned canvas size.
+    """
+    from character_workflow.lib.image_size_catalog import gemini_image_options
+    from character_workflow.lib.video_caps import nearest_ratio
+
+    ratios = tuple(gemini_image_options("gemini-nano-banana-3")["ratios"])
+    value = (raw or "").strip()
+    if value and value != "auto":
+        if value not in ratios:
+            raise ValueError("Nano Banana 3 拆分图层不支持所选比例")
+        return value, None
+    return nearest_ratio(*source_size, ratios), source_size
 
 
 def build_nb3_layer_decomposition_prompt(user_prompt: str) -> str:

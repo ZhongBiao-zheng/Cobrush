@@ -104,6 +104,8 @@ def _project_with_decomposition_node(
     model: str = "doubao-seedream-5-0-pro-260628",
     prompt: str = "",
     resolution: str = "auto",
+    ratio: str | None = None,
+    thinking_level: str | None = None,
 ):
     project, current, version = _project_with_source_image()
     stack = CanvasLayerStackNode(
@@ -119,6 +121,8 @@ def _project_with_decomposition_node(
             model=model,
             prompt=prompt,
             resolution=resolution,
+            ratio=ratio,
+            thinking_level=thinking_level,
         ),
     )
     edge = CanvasInputConnection(
@@ -596,6 +600,40 @@ def test_nb3_layer_canvas_run_registers_returned_layers(monkeypatch, provider, h
     stack = next(node.data for node in document.nodes if node.id == "layer-stack")
     assert stack.active_run_id is None and stack.base_version_id in document.content_versions
     assert len(stack.layers) == 1 and stack.layers[0].version_id in document.content_versions
+
+
+def test_layer_decomposition_freezes_nb3_params_and_rejects_seedream_4k(isolated_data_root):
+    from character_workflow.lib.canvas_runs import CanvasRunCommandError
+
+    write_keys_db(KeysDB(keys=[
+        KeySpec(
+            alias="Tuzi", provider="custom", base_url="https://api.tu-zi.com",
+            access_key="tuzi", created_at="today",
+            models=[ModelSpec(id="gemini-nano-banana-3", name="NB3", modality="image")],
+        ),
+        KeySpec(
+            alias="ark", provider="seedream", base_url="https://ark.cn-beijing.volces.com/api/v3",
+            access_key="ark", created_at="today",
+            models=[ModelSpec(id="doubao-seedream-5-0-pro-260628", name="Seedream", modality="image")],
+        ),
+    ]))
+    project, current, _ = _project_with_decomposition_node(
+        alias="Tuzi", model="gemini-nano-banana-3", resolution="4K", ratio="9:16", thinking_level="minimal",
+    )
+    job, _ = submit_layer_decomposition_run(project.project_id, "layer-stack", current.revision, "Tuzi", "gemini-nano-banana-3")
+    assert job.params.size == "4K"
+    assert job.params.ratio == "9:16"
+    assert job.params.thinking_level == "minimal"
+    assert job.canvas_run.snapshot.normalized_params["ratio"] == "9:16"
+    assert job.canvas_run.snapshot.normalized_params["thinking_level"] == "minimal"
+
+    bad_project, bad_doc, _ = _project_with_decomposition_node(
+        alias="ark", model="doubao-seedream-5-0-pro-260628", resolution="4K",
+    )
+    with pytest.raises(CanvasRunCommandError, match="不支持 4K"):
+        submit_layer_decomposition_run(
+            bad_project.project_id, "layer-stack", bad_doc.revision, "ark", "doubao-seedream-5-0-pro-260628",
+        )
 
 
 def _layer_png(image):

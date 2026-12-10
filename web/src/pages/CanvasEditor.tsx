@@ -4315,7 +4315,15 @@ function CanvasEditorInner({
   // 已完成的拆分节点不能再提交：改提示词重拆 = 从同一张来源图新建一个拆分节点放在下方并立即提交。
   const rerunLayerDecomposition = useCallback(async (
     stackId: string,
-    settings: { alias: string; model: string; prompt: string; max_images?: number | null },
+    settings: {
+      alias: string;
+      model: string;
+      prompt: string;
+      resolution?: CanvasLayerStackNode['data']['resolution'];
+      ratio?: string | null;
+      thinking_level?: CanvasLayerStackNode['data']['thinking_level'];
+      max_images?: number | null;
+    },
   ) => {
     const current = latestDocument.current;
     const previous = current?.nodes.find(node => node.id === stackId);
@@ -4337,7 +4345,13 @@ function CanvasEditorInner({
       source,
       sourceVersion,
       { x: previous.position.x, y: previous.position.y + previousSize.height + 72 },
-      { max_images: previous.data.max_images ?? null, ...settings, resolution: previous.data.resolution },
+      {
+        resolution: previous.data.resolution,
+        ratio: previous.data.ratio ?? null,
+        thinking_level: previous.data.thinking_level ?? null,
+        max_images: previous.data.max_images ?? null,
+        ...settings,
+      },
     );
     history.current.past.push(current);
     history.current.past = history.current.past.slice(-50);
@@ -8597,7 +8611,7 @@ function newLayerStackNode(
   source: Extract<CanvasContentNode, { type: 'image' }>,
   sourceVersion: CanvasMediaVersion,
   preferred: XYPosition,
-  settings: Pick<CanvasLayerStackNode['data'], 'alias' | 'model' | 'prompt' | 'resolution' | 'max_images'>,
+  settings: Pick<CanvasLayerStackNode['data'], 'alias' | 'model' | 'prompt' | 'resolution' | 'ratio' | 'thinking_level' | 'max_images'>,
 ): CanvasLayerStackNode {
   const size = layerStackSizeForCanvasVersion(sourceVersion);
   return {

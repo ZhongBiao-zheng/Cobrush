@@ -1,5 +1,7 @@
 import { modelModality, type KeyView } from '@/api/keys';
 import type { CanvasModelChoice } from '@/components/canvas/CanvasGenerationControls';
+import type { ThinkingLevel } from '@/lib/imageControlCaps';
+import { imageSizeOptions } from '@/lib/imageSizeCatalog';
 
 /** 与后端 openai_image._is_tokendance_gateway 同判据：只看 host，不看路径。 */
 function isTokendanceGateway(baseUrl: string | null | undefined): boolean {
@@ -46,6 +48,18 @@ const NB3_RELAY_PROTOCOLS = new Set<string | null | undefined>([null, undefined,
 export const LAYER_MAX_IMAGES_OPTIONS = [10, 30, 60, 100] as const;
 export const LAYER_MAX_IMAGES_DEFAULT = 30;
 
+export type LayerDecompositionResolution = 'auto' | '1K' | '1.5K' | '2K' | '4K';
+
+/** Nano Banana 3 图层拆分可选比例：默认 'auto'（跟随原图），其余与 NB3 原生 14 档比例一致。 */
+export const LAYER_DECOMPOSITION_NB3_RATIOS: readonly string[] = [
+  'auto',
+  ...imageSizeOptions('gemini-nano-banana-3', 'custom', 'https://generativelanguage.googleapis.com').ratios,
+];
+
+/** Nano Banana 3 图层拆分思考等级：默认高（high），保持拆图精度不变。 */
+export const LAYER_DECOMPOSITION_THINKING_LEVELS: readonly ThinkingLevel[] = ['minimal', 'medium', 'high'];
+export const LAYER_DECOMPOSITION_DEFAULT_THINKING_LEVEL: ThinkingLevel = 'high';
+
 function normalizedLayerModelId(modelId: string | null | undefined): string {
   return (modelId ?? '').split('/').pop()!.toLowerCase().replace(/[._]/g, '-');
 }
@@ -66,11 +80,11 @@ export function layerDecompositionMaxOutputs(modelId: string | null | undefined)
   return 17;
 }
 
-/** 拆分图层可选分辨率档位：Nano Banana 3 无 1.5K 档（后端把智能与 1.5K 映射到 2K）。 */
+/** 拆分图层可选分辨率档位：Nano Banana 3 支持智能(2K)/1K/2K/4K；Seedream 支持智能/1K/1.5K/2K。 */
 export function layerDecompositionResolutions(
   modelId: string | null | undefined,
-): ReadonlyArray<'auto' | '1K' | '1.5K' | '2K'> {
-  return isNanoBananaLayerModel(modelId) ? ['auto', '1K', '2K'] : ['auto', '1K', '1.5K', '2K'];
+): ReadonlyArray<LayerDecompositionResolution> {
+  return isNanoBananaLayerModel(modelId) ? ['auto', '1K', '2K', '4K'] : ['auto', '1K', '1.5K', '2K'];
 }
 
 /** 图层拆分模型判据的 TS 版；Python 版是 openai_image.supports_layer_decomposition，改一边必须改另一边。

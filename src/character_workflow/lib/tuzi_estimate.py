@@ -5,7 +5,7 @@ import math
 
 from character_workflow.lib.callers.openai_image import (
     _image_generation_payload, _normalize_size_for_provider, image_family,
-    supports_image_quality, tuzi_image_quality, tuzi_outbound_image_model,
+    is_nb3_layer_model, supports_image_quality, tuzi_image_quality, tuzi_outbound_image_model,
 )
 from character_workflow.lib.image_size_catalog import (
     image_size_options, is_nano_image_size_model,
@@ -15,7 +15,7 @@ from character_workflow.lib.tuzi_prices import load_snapshot
 
 
 def request_fields(*, model_id, provider, base_url, billing_group, n, size, quality,
-                   reference_image_count=0):
+                   resolution=None, reference_image_count=0):
     family = image_family(model_id)
     size = _normalize_size_for_provider(size, family == "seedream", model_id)
     if is_nano_image_size_model(model_id) and size in image_size_options(
@@ -30,17 +30,22 @@ def request_fields(*, model_id, provider, base_url, billing_group, n, size, qual
     # Reference contents are never needed for supported pricing probes. Only the
     # actual single-string / multi-image-array shape is represented here.
     refs = ["reference"] * reference_image_count
-    return _image_generation_payload(
+    payload = _image_generation_payload(
         model=tuzi_outbound_image_model(model_id), prompt="", size=size, n=n,
         quality=outbound_quality, image=refs[0] if len(refs) == 1 else refs or None,
         seedream=family == "seedream", seedream_png=False,
     )
+    if is_nb3_layer_model(model_id) and resolution:
+        payload["generationConfig"] = {"imageConfig": {"imageSize": str(resolution).strip().upper()}}
+        if not quality:
+            payload.pop("quality", None)
+    return payload
 
 
 def estimate(*, model_id, provider, base_url, billing_group, protocol, n, size, quality,
-             reference_image_count=0, layer_decomposition=False):
+             resolution=None, reference_image_count=0, layer_decomposition=False):
     group = (billing_group or "").strip()
-    if not group or protocol not in {None, "openai", "ark"} or layer_decomposition:
+    if not group or protocol not in {None, "openai", "ark", "gemini-generate-content"} or layer_decomposition:
         return None
     if image_family(model_id) == "midjourney":
         return None  # Explicit user decision: MJ remains unpriced pending billing evidence.
@@ -51,7 +56,8 @@ def estimate(*, model_id, provider, base_url, billing_group, protocol, n, size, 
             return None
         params = request_fields(
             model_id=model_id, provider=provider, base_url=base_url, billing_group=group,
-            n=n, size=size, quality=quality, reference_image_count=reference_image_count,
+            n=n, size=size, quality=quality, resolution=resolution,
+            reference_image_count=reference_image_count,
         )
         model = params["model"]
         pricing = snapshot.get("models", {}).get(model, {})

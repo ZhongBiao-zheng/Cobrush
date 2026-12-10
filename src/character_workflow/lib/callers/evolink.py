@@ -30,7 +30,7 @@ from character_workflow.lib.smart_upscale import (
 )
 from .layer_stack_output import (
     build_nb3_layer_decomposition_prompt, map_nb3_layer_resolution,
-    write_registered_layer_decomposition_outputs,
+    map_nb3_layer_thinking_level, write_registered_layer_decomposition_outputs,
 )
 from .image_edit import hard_mask_png
 from character_workflow.lib.callers import task_submission
@@ -479,10 +479,21 @@ def _nb3_canvas_body(model: str, prompt: str, params: dict, key, state: dict) ->
             raise EvoLinkError(error[1])
         body = {"model": model, "quality": target}
     else:
-        state["source_size"] = list(size)  # Resume downloads without opening the original again.
+        spec = evolink_image_spec(model)
+        raw_ratio = str(params.get("ratio") or "").strip()
+        if raw_ratio and raw_ratio != "auto":
+            if raw_ratio not in spec["ratios"]:
+                raise EvoLinkError("EvoLink Nano Banana 3 不支持该图片比例")
+            layer_size = raw_ratio
+            state["source_size"] = None
+        else:
+            layer_size = "auto"
+            state["source_size"] = list(size)  # Resume downloads without opening the original again.
+        thinking = map_nb3_layer_thinking_level(params.get("thinking_level"))
         body = {"model": model, "prompt": build_nb3_layer_decomposition_prompt(prompt),
                 "quality": map_nb3_layer_resolution(params.get("resolution") or params.get("size")),
-                "size": "auto", "model_params": {"thinking_level": "high"}}
+                "size": layer_size,
+                "model_params": {"thinking_level": "min" if thinking == "minimal" else thinking}}
     body["image_urls"] = [_upload(content, mime, key)]
     return body
 

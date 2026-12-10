@@ -986,11 +986,23 @@ def _google_image_channel(protocol: str | None, base_url: str | None) -> bool:
     )
 
 
+def is_tuzi_nb3_channel(provider: str, model: str, *, protocol: str | None = None,
+                        base_url: str | None = None) -> bool:
+    return (
+        provider in {"custom", "openai"}
+        and is_nb3_layer_model(model)
+        and _is_tuzi_gateway(base_url or "")
+        and protocol in {None, "openai", "gemini-generate-content"}
+    )
+
+
 def supports_transparent_background(provider: str, model: str, *, protocol: str | None = None,
                                     base_url: str | None = None) -> bool:
     normalized = normalized_model_id(model)
     if provider == "openrouter":
         return False
+    if is_tuzi_nb3_channel(provider, model, protocol=protocol, base_url=base_url):
+        return True
     if normalized == "gemini-nano-banana-3":
         return provider == "evolink" or _google_image_channel(protocol, base_url)
     return any(family in normalized for family in TRANSPARENT_BACKGROUND_FAMILIES)
@@ -1003,6 +1015,8 @@ def supports_thinking_level(provider: str, model: str, *, protocol: str | None =
         return False
     if provider == "evolink":
         return nid == "gemini-nano-banana-3"
+    if is_tuzi_nb3_channel(provider, model, protocol=protocol, base_url=base_url):
+        return True
     return nid in {"gemini-nano-banana-3", "gemini-nano-banana-2-1"} and (
         _google_image_channel(protocol, base_url)
     )

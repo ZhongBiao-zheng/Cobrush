@@ -67,7 +67,7 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
             except CanvasToolError:
                 continue
             from character_workflow.lib.callers.openai_image import (
-                fixed_nano_resolution_quality, image_family, max_reference_images,
+                fixed_nano_resolution_quality, image_family, is_tuzi_nb3_channel, max_reference_images,
                 supports_gif_output, supports_image_complexity, supports_image_quality,
                 supports_thinking_level, supports_transparent_background,
             )
@@ -158,6 +158,10 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
                 count = {"min": 1, "max": 1}
                 duration = price = quality = ratios = resolutions = None
             if configured.protocol == "gemini-interactions":
+                quality = None
+            if kind == "image" and is_tuzi_nb3_channel(
+                key.provider, model.id, protocol=configured.protocol, base_url=key.base_url,
+            ):
                 quality = None
             if configured.protocol == "modelscope-image" and "image" not in configured.input_modalities and not any(
                 hint in model.id.lower() for hint in ("edit", "klein", "kontext")

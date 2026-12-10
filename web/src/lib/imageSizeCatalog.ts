@@ -52,6 +52,11 @@ export function imageSizeOptions(model?: string | null, provider?: string | null
     const native = (catalog.gemini_native as Record<string, ImageSizeOptions>)[(model ?? '').replace(/^models\//, '')];
     if (native) return native;
   }
+  const normalized = normalizedModelId(model).replace(/\./g, '-');
+  if ((host === 'tu-zi.com' || host.endsWith('.tu-zi.com'))
+    && (normalized === 'gemini-nano-banana-3' || normalized === 'nano-banana-3')) {
+    return (catalog.gemini_native as Record<string, ImageSizeOptions>)['gemini-nano-banana-3'];
+  }
   const hk = host === 'openai-hk.com' || host.endsWith('.openai-hk.com');
   return { ratios: hk && isNanoImageSizeModel(model) ? catalog.hk_nano_ratios : catalog.common_ratios, resolutions: [] };
 }

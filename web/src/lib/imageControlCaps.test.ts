@@ -97,11 +97,20 @@ describe('imageControlCaps', () => {
     expect(c.qualities).toBeNull();
   });
 
-  it('Tuzi 的 Nano Banana 3 暴露 1K/2K/4K 质量档（与 2.1 一致）', () => {
-    const c = imageControlCaps('gemini-nano-banana-3', 'custom', 'https://api.tu-zi.com');
-    expect(c.family).toBe('nano-banana');
-    expect(c.sizeKind).toBe('ratio');
-    expect(c.qualities).toEqual(['low', 'medium', 'high']);
+  it('Tuzi 的 Nano Banana 3 走 Gemini 原生全量能力（14 比例 / 1K-8K / 透明背景 / 思考等级 / 14 参考图）', () => {
+    for (const modelId of ['gemini-nano-banana-3', 'nano-banana-3']) {
+      const c = imageControlCaps(modelId, 'custom', 'https://api.tu-zi.com');
+      expect(c.family).toBe('nano-banana');
+      expect(c.sizeKind).toBe('ratio');
+      expect(c.showResolution).toBe(true);
+      expect(c.resolutions).toEqual(['1K', '2K', '4K', '8K']);
+      expect(c.ratios).toContain('8:1');
+      expect(c.ratios).toHaveLength(14);
+      expect(c.qualities).toBeNull();
+      expect(c.transparentBackground).toBe(true);
+      expect(c.thinkingLevels).toEqual(['minimal', 'medium', 'high']);
+      expect(c.maxRefImages).toBe(14);
+    }
   });
 });
 

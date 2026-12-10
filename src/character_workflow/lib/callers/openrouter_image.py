@@ -29,6 +29,8 @@ from character_workflow.lib.callers.image_output import write_image
 from .layer_stack_output import (
     build_nb3_layer_decomposition_prompt,
     map_nb3_layer_resolution,
+    map_nb3_layer_thinking_level,
+    resolve_nb3_layer_aspect_ratio,
     write_registered_layer_decomposition_outputs,
 )
 from .openai_image import (
@@ -166,8 +168,6 @@ def _render_layer_decomposition(
     record_cost: Callable[[dict[str, Any]], None],
 ) -> list[str]:
     from PIL import Image
-    from character_workflow.lib.image_size_catalog import gemini_image_options
-    from character_workflow.lib.video_caps import nearest_ratio
 
     if not is_nb3_layer_model(model):
         raise OpenAIImageError("当前 OpenRouter 模型不支持图层拆分")
@@ -188,14 +188,12 @@ def _render_layer_decomposition(
     with Image.open(refs[0]) as source_img:
         source_size = source_img.size
     resolution = map_nb3_layer_resolution(params.get("resolution") or params.get("size"))
-    aspect_ratio = nearest_ratio(
-        *source_size, tuple(gemini_image_options("gemini-nano-banana-3")["ratios"]),
-    )
+    aspect_ratio, target_size = resolve_nb3_layer_aspect_ratio(params.get("ratio"), source_size)
+    thinking = map_nb3_layer_thinking_level(params.get("thinking_level"))
     payload: dict[str, Any] = {
         "model": model,
         "modalities": ["image", "text"],
         "image_config": {"aspect_ratio": aspect_ratio, "image_size": resolution},
-        "reasoning": {"effort": "high"},
         "messages": [{
             "role": "user",
             "content": [
@@ -204,12 +202,15 @@ def _render_layer_decomposition(
             ],
         }],
     }
+    # OpenRouter NB3 supported_efforts: high / minimal / none（不声明 medium，中档交由上游默认）。
+    if thinking in {"high", "minimal"}:
+        payload["reasoning"] = {"effort": thinking}
     if timeout == net_env.DEFAULT_TIMEOUT:
         timeout = (net_env.DEFAULT_TIMEOUT[0], 600.0)
     data = _post_json(f"{base}/chat/completions", key.access_key, payload, timeout=timeout)
     record_cost(data)
     raw_images = _extract_chat_images(data)
-    paths, result = write_registered_layer_decomposition_outputs(raw_images, output_dir, source_size)
+    paths, result = write_registered_layer_decomposition_outputs(raw_images, output_dir, target_size)
     params["layer_decomposition_result"] = result
     params["actual_n"] = len(paths)
     callback = kwargs.get("on_params_changed")

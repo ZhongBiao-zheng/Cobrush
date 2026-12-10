@@ -849,6 +849,52 @@ it('configures and starts layer decomposition inside the new node', () => {
   expect(context.submitLayerDecomposition).toHaveBeenCalledWith('layer-stack-draft');
 });
 
+it('exposes 4K, aspect ratio, and thinking level for Nano Banana 3 layer decomposition with preserved defaults', () => {
+  const source: CanvasContentVersion = {
+    version_id: 'source', kind: 'image', path: 'uploads/source.png', mime_type: 'image/png', bytes: 42,
+    width: 1200, height: 800, duration_ms: null, created_at: '2026-12-10T00:00:00Z',
+    sha256: 'c'.repeat(64), origin: { kind: 'upload', upload_id: 'source-upload' },
+  };
+  const layerStack = {
+    id: 'layer-stack-nb3', title: '拆分图层', type: 'layer_stack', position: { x: 0, y: 0 }, z_index: 0,
+    size: { width: 760, height: 640 },
+    data: {
+      source_version_id: 'source', alias: 'Tuzi', model: 'gemini-nano-banana-3', prompt: '', resolution: 'auto',
+      base_version_id: null, base_visible: true, layers: [], active_run_id: null, error: null,
+    },
+  } satisfies Extract<CanvasNode, { type: 'layer_stack' }>;
+  const context = nodeContext({
+    keys: [{
+      alias: 'Tuzi', provider: 'custom', base_url: 'https://api.tu-zi.com',
+      access_key: '***', secret_key: null, capabilities: [], notes: '', is_default: true,
+      created_at: '2026-12-10T00:00:00Z',
+      models: [{
+        name: 'Nano Banana 3', id: 'gemini-nano-banana-3', modality: 'image', protocol: null,
+      }],
+    }],
+    resolveVersion: versionResolver({ source }),
+  });
+
+  render(<CanvasLayerStackSurface node={layerStack} context={context} />);
+  expect(screen.getByRole('radio', { name: '智能' })).toHaveAttribute('aria-checked', 'true');
+  expect(screen.getByRole('radio', { name: '4K' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '选择拆分比例' })).toHaveTextContent('自动');
+  expect(screen.getByRole('radio', { name: '高' })).toHaveAttribute('aria-checked', 'true');
+
+  fireEvent.click(screen.getByRole('radio', { name: '4K' }));
+  expect(vi.mocked(context.updateNode).mock.calls.at(-1)?.[1](layerStack))
+    .toMatchObject({ data: { resolution: '4K' } });
+
+  fireEvent.click(screen.getByRole('button', { name: '选择拆分比例' }));
+  fireEvent.click(screen.getByRole('radio', { name: '9:16' }));
+  expect(vi.mocked(context.updateNode).mock.calls.at(-1)?.[1](layerStack))
+    .toMatchObject({ data: { ratio: '9:16' } });
+
+  fireEvent.click(screen.getByRole('radio', { name: '低' }));
+  expect(vi.mocked(context.updateNode).mock.calls.at(-1)?.[1](layerStack))
+    .toMatchObject({ data: { thinking_level: 'minimal' } });
+});
+
 it('treats an uploaded image as a pure material with toolbar and one direct replace action only', async () => {
   const uploadedImage = {
     ...nodes[1],

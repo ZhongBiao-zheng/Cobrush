@@ -51,10 +51,11 @@ def wan26_sizes() -> dict[str, str]:
 
 
 def gemini_reference_limit(model: str) -> int | None:
-    # NB3 explicitly supports 14 on OpenRouter as well. Other model slugs retain their channel limits.
+    # NB3 explicitly supports 14 across native, OpenRouter, and Tuzi channels.
     bare = model.removeprefix("models/")
     tail = bare.rsplit("/", 1)[-1]
-    return _CATALOG["gemini_reference_limits"].get(tail if tail == "gemini-nano-banana-3" else bare)
+    lookup = "gemini-nano-banana-3" if tail in {"gemini-nano-banana-3", "nano-banana-3"} else bare
+    return _CATALOG["gemini_reference_limits"].get(lookup)
 
 
 def agnes_image_options() -> dict[str, list[str]]:
@@ -92,6 +93,10 @@ def image_size_options(provider: str, base_url: str | None, model: str) -> dict[
         return {"ratios": list(_CATALOG["common_ratios"]), "resolutions": ["1K"]}
     if host == "generativelanguage.googleapis.com" and (options := gemini_image_options(model)):
         return options
+    if (host == "tu-zi.com" or host.endswith(".tu-zi.com")) and normalized in {
+        "gemini-nano-banana-3", "nano-banana-3",
+    }:
+        return {k: list(v) for k, v in gemini_image_options("gemini-nano-banana-3").items()}
     nano = is_nano_image_size_model(model)
     ratios = _CATALOG["common_ratios"]
     if nano and (host == "openai-hk.com" or host.endswith(".openai-hk.com")):

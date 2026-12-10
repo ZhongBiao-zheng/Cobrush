@@ -168,7 +168,7 @@ def test_nb3_hard_mask_rejected_before_post(monkeypatch, tmp_path, size, mask_si
 
 @pytest.mark.parametrize("resolution,mapped,rate", [
     (None, "2K", 0.0504), ("auto", "2K", 0.0504), ("1.5K", "2K", 0.0504),
-    ("2K", "2K", 0.0504), ("1K", "1K", 0.0336),
+    ("2K", "2K", 0.0504), ("1K", "1K", 0.0336), ("4K", "4K", 0.113),
 ])
 def test_nb3_layer_request_and_settlement(monkeypatch, tmp_path, resolution, mapped, rate):
     from PIL import Image
@@ -188,7 +188,7 @@ def test_nb3_layer_request_and_settlement(monkeypatch, tmp_path, resolution, map
     blocks = payload["steps"][0]["content"]
     blocks.extend([{"type": "image", "data": base64.b64encode(empty.getvalue()).decode()}, blocks[-1]])
     post = mock_interaction(monkeypatch, payload)
-    params = {"size": resolution, "background": "transparent", "thinking_level": "minimal",
+    params = {"size": resolution, "background": "transparent",
               "layer_decomposition": True, "reference_images": [str(src)]}
     saved = []
     paths = dispatch(alias="google", model=model, prompt="separate the flower", params=params, output_dir=tmp_path,
@@ -204,6 +204,33 @@ def test_nb3_layer_request_and_settlement(monkeypatch, tmp_path, resolution, map
     assert saved[-1]["actual_cost_cny"] == pytest.approx(rate * 7 * 3)
     assert saved[-1]["actual_n"] == len(paths) == 2
     assert saved[-1]["layer_decomposition_result"]["usage"]["generated_images"] == 3
+
+
+def test_nb3_layer_explicit_ratio_and_thinking_level_preserve_output_aspect(monkeypatch, tmp_path):
+    from PIL import Image
+    from io import BytesIO
+
+    model = "gemini-nano-banana-3"
+    configure("https://generativelanguage.googleapis.com", model)
+    src = tmp_path / "source.png"
+    Image.new("RGB", (160, 90)).save(src)
+    out_bg = BytesIO()
+    Image.new("RGB", (90, 160), "blue").save(out_bg, "PNG")
+    out_fg = BytesIO()
+    fg_img = Image.new("RGBA", (90, 160), (0, 0, 0, 0))
+    fg_img.paste((255, 0, 0, 255), (10, 20, 50, 80))
+    fg_img.save(out_fg, "PNG")
+    payload = response("image", out_bg.getvalue())
+    payload["steps"][0]["content"].append({"type": "image", "data": base64.b64encode(out_fg.getvalue()).decode()})
+    post = mock_interaction(monkeypatch, payload)
+    params = {"size": "4K", "ratio": "9:16", "thinking_level": "minimal",
+              "layer_decomposition": True, "reference_images": [str(src)]}
+    paths = dispatch(alias="google", model=model, prompt="", params=params, output_dir=tmp_path)
+    body = post.call_args.kwargs["json"]
+    assert body["response_format"]["aspect_ratio"] == "9:16"
+    assert body["response_format"]["image_size"] == "4K"
+    assert body["generation_config"] == {"thinking_level": "minimal"}
+    assert Image.open(paths[0]).size == (90, 160)
 
 
 @pytest.mark.parametrize("edge,target,accepted", [(1024, "2K", True), (1024, "8K", False), (2048, "8K", True)])
@@ -388,3 +415,88 @@ def test_nb3_layer_decomposition_via_custom_relay_uses_goog_key_and_404_message(
         )
     assert post.call_args.args[0] == "https://relay.example/v1beta/models/gemini-nano-banana-3:generateContent"
     assert post.call_args.kwargs["headers"] == {"x-goog-api-key": "relay-secret"}
+
+
+def test_tuzi_nb3_layer_decomposition_supports_4k_ratio_and_thinking_level(monkeypatch, tmp_path):
+    from PIL import Image
+    from io import BytesIO
+
+    keys.add_key(keys.KeySpec(
+        alias="Tuzi", provider="custom", base_url="https://api.tu-zi.com",
+        access_key="tuzi-secret", created_at="2026-12-10",
+        models=[keys.ModelSpec(name="Nano Banana 3", id="gemini-nano-banana-3", modality="image", protocol=None)],
+    ))
+    src = tmp_path / "source.png"
+    Image.new("RGB", (160, 90), "blue").save(src)
+    out_bg = BytesIO()
+    Image.new("RGB", (90, 160), "blue").save(out_bg, "PNG")
+    out_fg = BytesIO()
+    fg = Image.new("RGBA", (90, 160), (0, 0, 0, 0))
+    fg.paste((255, 0, 0, 255), (10, 10, 40, 60))
+    fg.save(out_fg, "PNG")
+    post = mock_interaction(monkeypatch, {
+        "candidates": [{"content": {"parts": [
+            {"inlineData": {"mimeType": "image/png", "data": base64.b64encode(out_bg.getvalue()).decode("ascii")}},
+            {"inlineData": {"mimeType": "image/png", "data": base64.b64encode(out_fg.getvalue()).decode("ascii")}},
+        ]}}],
+    })
+    params = {"size": "4K", "ratio": "9:16", "thinking_level": "medium",
+              "layer_decomposition": True, "reference_images": [str(src)]}
+    paths = dispatch(alias="Tuzi", model="gemini-nano-banana-3", prompt="", params=params, output_dir=tmp_path)
+    assert post.call_args.kwargs["json"]["generationConfig"] == {
+        "responseModalities": ["TEXT", "IMAGE"],
+        "imageConfig": {"aspectRatio": "9:16", "imageSize": "4K"},
+        "thinkingConfig": {"thinkingLevel": "MEDIUM"},
+    }
+    assert Image.open(paths[0]).size == (90, 160)
+
+
+def test_tuzi_nb3_regular_image_uses_native_generate_content(monkeypatch, tmp_path):
+    from PIL import Image
+
+    keys.add_key(keys.KeySpec(
+        alias="Tuzi", provider="custom", base_url="https://api.tu-zi.com",
+        access_key="tuzi-secret", created_at="2026-12-10",
+        models=[keys.ModelSpec(name="Nano Banana 3", id="nano-banana-3", modality="image", protocol=None)],
+    ))
+    ref = tmp_path / "ref.png"
+    Image.new("RGB", (64, 64), "red").save(ref)
+    b64 = base64.b64encode(png_bytes()).decode("ascii")
+    post = mock_interaction(monkeypatch, {
+        "candidates": [{"content": {"parts": [
+            {"thought": True, "inlineData": {"mimeType": "image/png", "data": b64}},
+            {"inlineData": {"mimeType": "image/png", "data": b64}},
+        ]}}],
+    })
+    params = {
+        "size_mode": "ratio", "ratio": "8:1", "resolution": "8K",
+        "background": "transparent", "thinking_level": "high",
+        "reference_images": [str(ref)],
+    }
+    paths = dispatch(alias="Tuzi", model="nano-banana-3", prompt="panoramic banner",
+                     params=params, n=2, output_dir=tmp_path / "out")
+    assert len(paths) == 2 and post.call_count == 2
+    assert post.call_args.args[0] == "https://api.tu-zi.com/v1beta/models/gemini-nano-banana-3:generateContent"
+    call = post.call_args.kwargs
+    assert call["headers"] == {"Authorization": "Bearer tuzi-secret"}
+    assert call["timeout"] == (gemini.net_env.DEFAULT_TIMEOUT[0], 600.0)
+    assert call["json"]["generationConfig"] == {
+        "responseModalities": ["TEXT", "IMAGE"],
+        "imageConfig": {"aspectRatio": "8:1", "imageSize": "8K", "background": "TRANSPARENT"},
+        "thinkingConfig": {"thinkingLevel": "HIGH"},
+    }
+    assert call["json"]["contents"][0]["parts"][0] == {"text": "panoramic banner"}
+    assert "inlineData" in call["json"]["contents"][0]["parts"][1]
+    assert params["actual_n"] == 2
+
+    # Defaults stay 1K without thinkingConfig or background; legacy quality still maps cleanly.
+    post.reset_mock()
+    dispatch(alias="Tuzi", model="nano-banana-3", prompt="default", params={}, n=1, output_dir=tmp_path / "def")
+    assert post.call_args.kwargs["json"]["generationConfig"] == {
+        "responseModalities": ["TEXT", "IMAGE"],
+        "imageConfig": {"aspectRatio": "1:1", "imageSize": "1K"},
+    }
+    post.reset_mock()
+    dispatch(alias="Tuzi", model="nano-banana-3", prompt="legacy", params={"quality": "high"}, n=1,
+             output_dir=tmp_path / "legacy")
+    assert post.call_args.kwargs["json"]["generationConfig"]["imageConfig"]["imageSize"] == "4K"

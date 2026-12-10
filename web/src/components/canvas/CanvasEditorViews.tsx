@@ -37,7 +37,7 @@ import {
   type OnResizeEnd,
 } from '@xyflow/react';
 import type { GroupRun } from '@/api/canvasGroupRuns';
-import { AddIcon, AddImageIcon, AiIcon, AudioFileIcon, BrushIcon, ChatIcon, CheckIcon, ChevronRightIcon, CloseIcon, CompareIcon, DeleteIcon, DownloadIcon, EditIcon, ExchangeIcon, ExpandIcon, ExportFileIcon, HelpIcon, HideIcon, ImageFileIcon, LayersIcon, LoadingIcon, LockIcon, MoreIcon, MuteIcon, OutpaintIcon, ParamsIcon, PauseIcon, PlayIcon, ReplaceFileIcon, SaveAssetIcon, ShareIcon, ShowIcon, StopIcon, TextIcon, ToolsIcon, UnlockIcon, VideoFileIcon, VolumeIcon } from '@/components/ui/icons';
+import { AddIcon, AddImageIcon, AiIcon, AudioFileIcon, AutoSizeIcon, BrushIcon, ChatIcon, CheckIcon, ChevronRightIcon, CloseIcon, CompareIcon, DeleteIcon, DownloadIcon, EditIcon, ExchangeIcon, ExpandIcon, ExportFileIcon, HelpIcon, HideIcon, ImageFileIcon, LayersIcon, LoadingIcon, LockIcon, MoreIcon, MuteIcon, OutpaintIcon, ParamsIcon, PauseIcon, PlayIcon, ReplaceFileIcon, SaveAssetIcon, ShareIcon, ShowIcon, StopIcon, TextIcon, ToolsIcon, UnlockIcon, VideoFileIcon, VolumeIcon } from '@/components/ui/icons';
 import { isToolMounted } from '@/tools/handoff';
 import {
   createContext, forwardRef, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo,
@@ -84,9 +84,17 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { CanvasImageToolbarPreferencesDialog } from '@/components/canvas/CanvasImageToolbarPreferencesDialog';
 import {
+  isNanoBananaLayerModel,
+  LAYER_DECOMPOSITION_DEFAULT_THINKING_LEVEL,
+  LAYER_DECOMPOSITION_NB3_RATIOS,
+  LAYER_DECOMPOSITION_THINKING_LEVELS,
   LAYER_MAX_IMAGES_DEFAULT, LAYER_MAX_IMAGES_OPTIONS, layerDecompositionMaxOutputs,
   layerDecompositionModelChoices, layerDecompositionResolutions, supportsLayerMaxImages,
+  type LayerDecompositionResolution,
 } from '@/components/canvas/canvasLayerDecomposition';
+import { RatioIcon } from '@/components/studio/RatioIcon';
+import { ToolbarPopover } from '@/components/studio/ToolbarPopover';
+import { THINKING_LEVEL_LABELS, type ThinkingLevel } from '@/lib/imageControlCaps';
 import {
   CanvasAudioSettings,
   CanvasMusicSettings,
@@ -328,7 +336,18 @@ export interface CanvasNodeContextValue {
   createLayerDecomposition: (node: Extract<CanvasContentNode, { type: 'image' }>) => void;
   submitLayerDecomposition: (nodeId: string) => Promise<void>;
   /** 已完成的拆分节点改提示词重拆：新建一个拆分节点并提交。 */
-  rerunLayerDecomposition?: (nodeId: string, settings: { alias: string; model: string; prompt: string; max_images?: number | null }) => Promise<void>;
+  rerunLayerDecomposition?: (
+    nodeId: string,
+    settings: {
+      alias: string;
+      model: string;
+      prompt: string;
+      resolution?: LayerDecompositionResolution;
+      ratio?: string | null;
+      thinking_level?: ThinkingLevel | null;
+      max_images?: number | null;
+    },
+  ) => Promise<void>;
   replaceLayerStackSource: (nodeId: string) => void;
   expandLayerStack: (nodeId: string) => void;
   recoverReversePromptConfig: (job: Job) => Promise<void>;
@@ -4015,7 +4034,9 @@ export function CanvasLayerStackSurface({
     sourceNodeId && context.mediaReplaceBusyNodeIds.has(sourceNodeId),
   );
 
-  function updateDraft(patch: Partial<Pick<CanvasLayerStackNode['data'], 'alias' | 'model' | 'prompt' | 'resolution' | 'max_images'>>) {
+  function updateDraft(
+    patch: Partial<Pick<CanvasLayerStackNode['data'], 'alias' | 'model' | 'prompt' | 'resolution' | 'ratio' | 'thinking_level' | 'max_images'>>,
+  ) {
     context.updateNode(node.id, candidate => candidate.type === 'layer_stack'
       ? { ...candidate, data: { ...candidate.data, ...patch, error: null } }
       : candidate);
@@ -4099,7 +4120,7 @@ export function CanvasLayerStackSurface({
                 role="tooltip"
                 className="pointer-events-none invisible absolute right-0 top-full z-20 mt-1 w-64 rounded-lg border border-border bg-popover px-3 py-2 text-xs leading-relaxed text-foreground peer-hover:visible peer-focus-visible:visible"
               >
-                比例跟随原图。留空会自动识别主要图层。也可以明确要求：对输入图进行精确图层分离，识别并独立拆分标题文字、辅助文案、主体与装饰元素；调整指定文字图层和元素位置，同时保持原始画面风格、光影、色调和质感不变。
+                默认比例跟随原图。留空会自动识别主要图层；Nano Banana 3 可选目标比例、4K 与思考等级。也可以明确要求：对输入图进行精确图层分离，识别并独立拆分标题文字、辅助文案、主体与装饰元素；调整指定文字图层和元素位置，同时保持原始画面风格、光影、色调和质感不变。
               </p>
             </div>
             <Label className="space-y-2 pr-7 text-xs text-muted-foreground">
@@ -4113,10 +4134,14 @@ export function CanvasLayerStackSurface({
                   onSelect={choice => {
                     context.recordHistory();
                     const nextResolutions = layerDecompositionResolutions(choice.model.id);
+                    const nextIsNb3 = isNanoBananaLayerModel(choice.model.id);
+                    const nextSupportsMaxImages = supportsLayerMaxImages(choice.model.id);
                     updateDraft({
                       alias: choice.key.alias,
                       model: choice.model.id,
                       ...(nextResolutions.includes(node.data.resolution) ? {} : { resolution: '2K' }),
+                      ...(nextIsNb3 ? {} : { ratio: null, thinking_level: null }),
+                      ...(nextSupportsMaxImages ? {} : { max_images: null }),
                     });
                   }}
                 />
@@ -4165,6 +4190,29 @@ export function CanvasLayerStackSurface({
                 );
               })()}
             </div>
+            {isNanoBananaLayerModel(node.data.model) && (
+              <>
+                <LayerRatioPicker
+                  value={node.data.ratio || 'auto'}
+                  disabled={busy}
+                  onSelect={ratio => {
+                    const next = ratio === 'auto' ? null : ratio;
+                    if ((node.data.ratio ?? null) === next) return;
+                    context.recordHistory();
+                    updateDraft({ ratio: next });
+                  }}
+                />
+                <LayerThinkingLevelPicker
+                  value={node.data.thinking_level ?? LAYER_DECOMPOSITION_DEFAULT_THINKING_LEVEL}
+                  disabled={busy}
+                  onSelect={thinkingLevel => {
+                    if ((node.data.thinking_level ?? LAYER_DECOMPOSITION_DEFAULT_THINKING_LEVEL) === thinkingLevel) return;
+                    context.recordHistory();
+                    updateDraft({ thinking_level: thinkingLevel });
+                  }}
+                />
+              </>
+            )}
             {supportsLayerMaxImages(node.data.model) && (
               <LayerMaxImagesPicker
                 value={node.data.max_images ?? LAYER_MAX_IMAGES_DEFAULT}
@@ -4232,6 +4280,114 @@ function LayerMaxImagesPicker({
   );
 }
 
+function LayerRatioGrid({
+  value,
+  disabled,
+  onSelect,
+}: {
+  value: string;
+  disabled?: boolean;
+  onSelect: (ratio: string) => void;
+}) {
+  return (
+    <Segmented aria-label="选择拆分比例" className="grid grid-cols-4 gap-y-1 rounded-lg bg-popover p-1">
+      {LAYER_DECOMPOSITION_NB3_RATIOS.map(option => (
+        <SegmentedItem
+          key={option}
+          value={option}
+          selected={value === option}
+          disabled={disabled}
+          onSelect={() => onSelect(option)}
+          className="nodrag flex h-11 min-w-0 flex-col items-center justify-center gap-0.5 rounded-md text-xs text-foreground transition-colors hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
+        >
+          {option === 'auto' ? <AutoSizeIcon aria-hidden="true" /> : <RatioIcon ratio={option} box={16} />}
+          {option === 'auto' ? '自动' : option}
+        </SegmentedItem>
+      ))}
+    </Segmented>
+  );
+}
+
+function LayerRatioPicker({
+  value,
+  disabled,
+  onSelect,
+}: {
+  value: string;
+  disabled?: boolean;
+  onSelect: (ratio: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const anchorRef = useRef<HTMLDivElement>(null);
+  return (
+    <div className="space-y-1.5 text-xs text-muted-foreground">
+      <span>比例</span>
+      <div ref={anchorRef} className="relative">
+        <Button
+          variant="outline"
+          size="sm"
+          type="button"
+          aria-label="选择拆分比例"
+          aria-expanded={open}
+          disabled={disabled}
+          onClick={() => setOpen(prev => !prev)}
+          className="nodrag h-8 w-full justify-start gap-2 px-2.5 text-xs font-medium"
+        >
+          {value === 'auto' ? <AutoSizeIcon size="sm" aria-hidden="true" /> : <RatioIcon ratio={value} box={14} />}
+          <span className="truncate">{value === 'auto' ? '自动' : value}</span>
+        </Button>
+        <ToolbarPopover
+          open={open}
+          onClose={() => setOpen(false)}
+          anchorRef={anchorRef}
+          autoFocus
+          direction="down"
+          className="w-72 rounded-xl border border-border bg-card p-3"
+        >
+          <LayerRatioGrid
+            value={value}
+            disabled={disabled}
+            onSelect={next => {
+              onSelect(next);
+              setOpen(false);
+            }}
+          />
+        </ToolbarPopover>
+      </div>
+    </div>
+  );
+}
+
+function LayerThinkingLevelPicker({
+  value,
+  disabled,
+  onSelect,
+}: {
+  value: ThinkingLevel;
+  disabled?: boolean;
+  onSelect: (level: ThinkingLevel) => void;
+}) {
+  return (
+    <div className="space-y-1.5 text-xs text-muted-foreground">
+      <span>思考</span>
+      <Segmented aria-label="选择拆分思考等级" className="grid grid-cols-3 rounded-lg bg-popover p-0.5">
+        {LAYER_DECOMPOSITION_THINKING_LEVELS.map(option => (
+          <SegmentedItem
+            key={option}
+            value={option}
+            selected={value === option}
+            disabled={disabled}
+            onSelect={() => onSelect(option)}
+            className="nodrag h-8 rounded-md px-1 text-center text-sm text-foreground transition-colors hover:bg-secondary/60 disabled:opacity-50"
+          >
+            {THINKING_LEVEL_LABELS[option]}
+          </SegmentedItem>
+        ))}
+      </Segmented>
+    </div>
+  );
+}
+
 function CanvasLayerStackComposer({
   node,
   context,
@@ -4244,12 +4400,28 @@ function CanvasLayerStackComposer({
   const choices = useMemo(() => layerDecompositionModelChoices(context.keys), [context.keys]);
   const [prompt, setPrompt] = useState(node.data.prompt);
   const [selection, setSelection] = useState({ alias: node.data.alias, model: node.data.model });
+  const [resolution, setResolution] = useState<LayerDecompositionResolution>(node.data.resolution);
+  const [ratio, setRatio] = useState<string>(node.data.ratio || 'auto');
+  const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>(
+    node.data.thinking_level ?? LAYER_DECOMPOSITION_DEFAULT_THINKING_LEVEL,
+  );
   const [maxImages, setMaxImages] = useState(node.data.max_images ?? LAYER_MAX_IMAGES_DEFAULT);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsRef = useRef<HTMLDivElement>(null);
   const [submitting, setSubmitting] = useState(false);
   const selectedChoice = choices.find(choice => (
     choice.key.alias === selection.alias && choice.model.id === selection.model
   )) ?? choices[0];
+  const resolutions = layerDecompositionResolutions(selectedChoice?.model.id);
+  const effectiveResolution = resolutions.includes(resolution) ? resolution : '2K';
+  const nb3 = isNanoBananaLayerModel(selectedChoice?.model.id);
   const maxImagesSupported = supportsLayerMaxImages(selectedChoice?.model.id);
+  const settingsSummary = [
+    effectiveResolution === 'auto' ? '智能' : effectiveResolution,
+    nb3 ? (ratio === 'auto' ? '自动' : ratio) : null,
+    nb3 ? `思考 ${THINKING_LEVEL_LABELS[thinkingLevel]}` : null,
+    maxImagesSupported ? `${maxImages} 层` : null,
+  ].filter(Boolean).join(' · ');
 
   async function submit() {
     if (!selectedChoice || !context.rerunLayerDecomposition) return;
@@ -4259,6 +4431,9 @@ function CanvasLayerStackComposer({
         alias: selectedChoice.key.alias,
         model: selectedChoice.model.id,
         prompt: prompt.slice(0, 4000),
+        resolution: effectiveResolution,
+        ratio: nb3 ? (ratio === 'auto' ? null : ratio) : null,
+        thinking_level: nb3 ? thinkingLevel : null,
         max_images: maxImagesSupported ? maxImages : null,
       });
     } finally {
@@ -4292,19 +4467,77 @@ function CanvasLayerStackComposer({
         placeholder={`上传单张图片，分离图中元素，最高支持${layerDecompositionMaxOutputs(selectedChoice?.model.id)}张输出`}
         onChange={setPrompt}
       />
-      {maxImagesSupported && (
-        <div className="mt-2">
-          <LayerMaxImagesPicker value={maxImages} disabled={submitting} onSelect={setMaxImages} />
-        </div>
-      )}
       <div className="mt-2 flex items-end gap-1.5 rounded-xl border border-border/70 bg-card/55 p-1.5">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
           <CanvasModelPicker
             choices={choices}
             alias={selectedChoice?.key.alias ?? null}
             model={selectedChoice?.model.id ?? ''}
-            onSelect={choice => setSelection({ alias: choice.key.alias, model: choice.model.id })}
+            onSelect={choice => {
+              setSelection({ alias: choice.key.alias, model: choice.model.id });
+              const nextResolutions = layerDecompositionResolutions(choice.model.id);
+              if (!nextResolutions.includes(resolution)) setResolution('2K');
+            }}
           />
+          <div ref={settingsRef} className="relative min-w-0">
+            <Button
+              variant="outline"
+              size="sm"
+              type="button"
+              aria-label="拆分参数设置"
+              aria-expanded={settingsOpen}
+              disabled={submitting}
+              onClick={() => setSettingsOpen(value => !value)}
+              className="h-9 max-w-full gap-1.5 px-3 text-xs font-medium"
+            >
+              <ParamsIcon size="sm" aria-hidden="true" />
+              <span className="truncate">{settingsSummary}</span>
+            </Button>
+            <ToolbarPopover
+              open={settingsOpen}
+              onClose={() => setSettingsOpen(false)}
+              anchorRef={settingsRef}
+              autoFocus
+              direction="up"
+              className="max-h-[70vh] w-80 overflow-y-auto rounded-xl border border-border bg-card p-3"
+            >
+              <div className="space-y-4">
+                <div className="space-y-1.5 text-xs text-muted-foreground">
+                  <span>分辨率</span>
+                  <Segmented aria-label="选择拆分分辨率" className="grid grid-cols-4 rounded-lg bg-popover p-0.5">
+                    {resolutions.map(item => (
+                      <SegmentedItem
+                        key={item}
+                        value={item}
+                        selected={effectiveResolution === item}
+                        disabled={submitting}
+                        onSelect={() => setResolution(item)}
+                        className="nodrag h-8 rounded-md px-1 text-center text-sm text-foreground transition-colors hover:bg-secondary/60 disabled:opacity-50"
+                      >
+                        {item === 'auto' ? '智能' : item}
+                      </SegmentedItem>
+                    ))}
+                  </Segmented>
+                </div>
+                {nb3 && (
+                  <>
+                    <div className="space-y-1.5 text-xs text-muted-foreground">
+                      <span>比例</span>
+                      <LayerRatioGrid value={ratio} disabled={submitting} onSelect={setRatio} />
+                    </div>
+                    <LayerThinkingLevelPicker
+                      value={thinkingLevel}
+                      disabled={submitting}
+                      onSelect={setThinkingLevel}
+                    />
+                  </>
+                )}
+                {maxImagesSupported && (
+                  <LayerMaxImagesPicker value={maxImages} disabled={submitting} onSelect={setMaxImages} />
+                )}
+              </div>
+            </ToolbarPopover>
+          </div>
         </div>
         {choices.length ? (
           <Button type="button" size="sm" className="shrink-0" disabled={submitting} onClick={() => void submit()}>

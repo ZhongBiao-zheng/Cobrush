@@ -423,6 +423,20 @@ def test_dispatch_openrouter_nb3_layer_decomposition_uses_chat_completions(openr
     assert saved[-1]["actual_n"] == 2
     assert saved[-1]["layer_decomposition_result"]["usage"]["generated_images"] == 2
 
+    # 4K + explicit ratio + minimal / medium thinking level
+    params_min = {"size": "4K", "ratio": "9:16", "thinking_level": "minimal",
+                  "layer_decomposition": True, "reference_images": [str(src)]}
+    dispatch(prompt="", model="google/gemini-nano-banana-3", alias="OpenRouter",
+             output_dir=tmp_path / "out_min", n=1, params=params_min)
+    assert calls["payload"]["image_config"] == {"aspect_ratio": "9:16", "image_size": "4K"}
+    assert calls["payload"]["reasoning"] == {"effort": "minimal"}
+
+    params_med = {"size": "2K", "thinking_level": "medium",
+                  "layer_decomposition": True, "reference_images": [str(src)]}
+    dispatch(prompt="", model="google/gemini-nano-banana-3", alias="OpenRouter",
+             output_dir=tmp_path / "out_med", n=1, params=params_med)
+    assert "reasoning" not in calls["payload"]
+
 
 def test_dispatch_openrouter_rejects_layer_decomposition_for_non_nb3(openrouter_key, tmp_path):
     from character_workflow.lib.callers.openai_image import OpenAIImageError

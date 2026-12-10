@@ -188,6 +188,8 @@ def test_gateway_ratio_translation_only_changes_outbound_request(
     ("evolink", "api.evolink.ai", "gemini-nano-banana-3", "evolink", True, True, "8K"),
     ("custom", "generativelanguage.googleapis.com", "gemini-nano-banana-3",
      "gemini-interactions", True, True, "8K"),
+    ("custom", "api.tu-zi.com", "gemini-nano-banana-3", None, True, True, "8K"),
+    ("custom", "api.tu-zi.com", "nano-banana-3", "openai", True, True, "8K"),
     ("custom", "generativelanguage.googleapis.com", "gemini-nano-banana-2.1",
      "gemini-interactions", False, True, "4K"),
     ("custom", "generativelanguage.googleapis.com", "gemini-2.5-flash-image",

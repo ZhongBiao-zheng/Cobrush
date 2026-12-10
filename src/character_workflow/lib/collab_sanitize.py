@@ -11,7 +11,7 @@ from character_workflow.lib.comfyui_schema import WorkflowInput
 
 _PUBLIC_FIELDS = frozenset("""
     size size_mode custom_size steps cfg_scale n seed ratio resolution quality background
-    complexity output_format frame_count frame_duration_ms duration mode frame_mode generate_audio
+    complexity thinking_level output_format frame_count frame_duration_ms duration mode frame_mode generate_audio
     watermark temperature max_tokens reasoning_effort voice speed response_format instructions audio_task
     loudness pitch subtitles dub_language dub_video output_roles audio_tracks billed_duration_ms
     lyrics instrumental angle_horizontal angle_pitch angle_distance angle_wide

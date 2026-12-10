@@ -1130,7 +1130,15 @@ class CanvasLayerStackData(BaseModel):
     alias: str | None = Field(default=None, min_length=1, max_length=120)
     model: str | None = Field(default=None, min_length=1, max_length=240)
     prompt: str = Field(default="", max_length=4000)
-    resolution: Literal["auto", "1K", "1.5K", "2K"] = "auto"
+    resolution: Literal["auto", "1K", "1.5K", "2K", "4K"] = "auto"
+    # 比例（Nano Banana 3 拆图可选，None = 自动跟随原图并对齐原图尺寸）。
+    ratio: str | None = Field(
+        default=None, max_length=24, exclude_if=lambda value: value is None,
+    )
+    # 思考等级（Nano Banana 3 拆图可选，None = 默认 high）。
+    thinking_level: Literal["minimal", "medium", "high"] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
     # 最多输出张数（含底图），只有 Seedream 5.5 支持；None = 厂商默认 30。
     max_images: int | None = Field(default=None, ge=2, le=LAYER_DECOMPOSITION_MAX_OUTPUTS)
     base_version_id: str | None = Field(default=None, max_length=160)

@@ -533,7 +533,7 @@ def _supports_canvas_image_generation(key: KeySpec, model: ModelSpec) -> bool:
         return False
     protocol = model.protocol or resolve_image_protocol(key.provider, key.base_url, model.id)
     from character_workflow.lib.callers.image_registry import IMAGE_ADAPTERS
-    return protocol in {None, "openai", "ark"} or protocol in IMAGE_ADAPTERS
+    return protocol in {None, "openai", "ark", "gemini-generate-content"} or protocol in IMAGE_ADAPTERS
 
 
 def _image_control_params(key: KeySpec, model: ModelSpec, params: dict[str, Any]) -> dict[str, Any]:
@@ -2159,7 +2159,30 @@ def submit_layer_decomposition_run(
             )
 
         key, model = _resolve_layer_decomposition_model(alias, model_id)
-        from character_workflow.lib.callers.openai_image import supports_layer_max_images
+        from character_workflow.lib.callers.openai_image import (
+            is_nb3_layer_model, supports_layer_max_images,
+        )
+
+        is_nb3 = is_nb3_layer_model(model.id)
+        if surface.data.resolution == "4K" and not is_nb3:
+            raise CanvasRunCommandError(
+                "canvas_layer_decomposition_settings_changed",
+                "当前拆分模型不支持 4K 分辨率，请切换到 1K / 1.5K / 2K 或智能。",
+            )
+        layer_ratio: str | None = None
+        layer_thinking: str | None = None
+        if is_nb3:
+            raw_ratio = (surface.data.ratio or "").strip()
+            if raw_ratio and raw_ratio != "auto":
+                from character_workflow.lib.image_size_catalog import gemini_image_options
+                if raw_ratio not in gemini_image_options("gemini-nano-banana-3")["ratios"]:
+                    raise CanvasRunCommandError(
+                        "canvas_layer_decomposition_settings_changed",
+                        "当前 Nano Banana 3 模型不支持所选拆分比例。",
+                    )
+                layer_ratio = raw_ratio
+            if surface.data.thinking_level in {"minimal", "medium", "high"}:
+                layer_thinking = surface.data.thinking_level
 
         max_images = surface.data.max_images if supports_layer_max_images(model.id) else None
         timestamp = _now()
@@ -2184,6 +2207,8 @@ def submit_layer_decomposition_run(
             "watermark": False,
             "n": 1,
             **({"layer_max_images": max_images} if max_images else {}),
+            **({"ratio": layer_ratio} if layer_ratio else {}),
+            **({"thinking_level": layer_thinking} if layer_thinking else {}),
         }
         snapshot_payload = {
             "snapshot_version": 1,
@@ -2216,6 +2241,8 @@ def submit_layer_decomposition_run(
         job_params = JobParams(
             n=1,
             size=surface.data.resolution,
+            ratio=layer_ratio,
+            thinking_level=layer_thinking,
             reference_images=paths["image"],
             layer_decomposition=True,
             layer_max_images=max_images,

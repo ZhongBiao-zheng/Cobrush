@@ -148,7 +148,9 @@ def test_saving_tuzi_models_or_billing_group_starts_backfill(monkeypatch, isolat
 
 def test_tuzi_nano_banana_3_prices_by_quality_tier(monkeypatch):
     expr = (
-        'v2: (upper(param("generationConfig.imageConfig.imageSize")) == "4K" || upper(param("quality")) == "4K")'
+        'v2: upper(param("generationConfig.imageConfig.imageSize")) == "8K"'
+        ' ? tier("8K", output_image_count * 0.328571428571)'
+        ' : (upper(param("generationConfig.imageConfig.imageSize")) == "4K" || upper(param("quality")) == "4K")'
         ' ? tier("4K", output_image_count * 0.3)'
         ' : (upper(param("generationConfig.imageConfig.imageSize")) == "2K" || upper(param("quality")) == "2K")'
         ' ? tier("2K", output_image_count * 0.228571428571)'
@@ -174,3 +176,8 @@ def test_tuzi_nano_banana_3_prices_by_quality_tier(monkeypatch):
         model_id="gemini-nano-banana-3", provider="custom", base_url="https://api.tu-zi.com",
         billing_group="default", protocol="openai", n=1, size="1:1", quality="high",
     ) == 0.21
+    for res, expected in [("1K", 0.12), ("2K", 0.16), ("4K", 0.21), ("8K", 0.23)]:
+        assert tuzi_estimate.estimate(
+            model_id="gemini-nano-banana-3", provider="custom", base_url="https://api.tu-zi.com",
+            billing_group="default", protocol=None, n=1, size="16:9", quality=None, resolution=res,
+        ) == expected

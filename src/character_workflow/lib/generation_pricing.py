@@ -325,7 +325,8 @@ def estimate_cost_cny(
 
             return estimate(model_id=model_id, provider=provider, base_url=base_url,
                             billing_group=billing_group, protocol=protocol, n=count,
-                            size=size, quality=quality, reference_image_count=reference_image_count,
+                            size=size, quality=quality, resolution=resolution,
+                            reference_image_count=reference_image_count,
                             layer_decomposition=layer_decomposition)
         if _domain(host, "openai-hk.com") and proto in ("", "openai"):
             from character_workflow.lib.openai_hk_prices import estimate

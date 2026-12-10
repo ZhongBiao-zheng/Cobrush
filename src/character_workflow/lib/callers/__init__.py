@@ -128,6 +128,13 @@ def dispatch(
             else:
                 from .gemini_interactions import render_generate_content_layers
                 fn_override = render_generate_content_layers
+    elif key.provider not in {"atelier", "evolink", "openrouter"}:
+        from .openai_image import _effective_image_protocol, is_tuzi_nb3_channel
+        if is_tuzi_nb3_channel(
+            key.provider, model, protocol=_effective_image_protocol(key, model), base_url=key.base_url,
+        ):
+            from .gemini_interactions import render_generate_content_image
+            fn_override = render_generate_content_image
     adapter = IMAGE_ADAPTERS.get(protocol) if protocol else None
     fn = fn_override or (adapter.render if adapter else _provider_render(key, model))
     if fn is None:

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  LAYER_DECOMPOSITION_DEFAULT_THINKING_LEVEL,
+  LAYER_DECOMPOSITION_NB3_RATIOS,
+  LAYER_DECOMPOSITION_THINKING_LEVELS,
   layerDecompositionMaxOutputs,
   layerDecompositionResolutions,
   supportsLayerDecomposition,
@@ -60,7 +63,7 @@ describe('supportsLayerDecomposition', () => {
 });
 
 describe('supportsLayerMaxImages', () => {
-  it('只给 Seedream 5.5 开「最多图层」，5.0 上限 17 张、Nano Banana 3 上限 6 张且无 1.5K', () => {
+  it('只给 Seedream 5.5 开「最多图层」，5.0 上限 17 张、Nano Banana 3 上限 6 张且支持 4K / 14 档比例 / 思考等级', () => {
     expect(supportsLayerMaxImages('doubao-seedream-5-5-261028')).toBe(true);
     expect(supportsLayerMaxImages('seedream-5.5')).toBe(true);
     expect(supportsLayerMaxImages('doubao-seedream-5-0-pro-260628')).toBe(false);
@@ -68,7 +71,12 @@ describe('supportsLayerMaxImages', () => {
     expect(layerDecompositionMaxOutputs('seedream-5.5')).toBe(100);
     expect(layerDecompositionMaxOutputs('seedream-5.0-pro')).toBe(17);
     expect(layerDecompositionMaxOutputs('gemini-nano-banana-3')).toBe(6);
-    expect(layerDecompositionResolutions('gemini-nano-banana-3')).toEqual(['auto', '1K', '2K']);
+    expect(layerDecompositionResolutions('gemini-nano-banana-3')).toEqual(['auto', '1K', '2K', '4K']);
     expect(layerDecompositionResolutions('seedream-5.5')).toEqual(['auto', '1K', '1.5K', '2K']);
+    expect(LAYER_DECOMPOSITION_NB3_RATIOS[0]).toBe('auto');
+    expect(LAYER_DECOMPOSITION_NB3_RATIOS).toContain('8:1');
+    expect(LAYER_DECOMPOSITION_NB3_RATIOS).toHaveLength(15);
+    expect(LAYER_DECOMPOSITION_THINKING_LEVELS).toEqual(['minimal', 'medium', 'high']);
+    expect(LAYER_DECOMPOSITION_DEFAULT_THINKING_LEVEL).toBe('high');
   });
 });

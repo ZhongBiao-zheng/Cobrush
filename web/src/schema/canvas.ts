@@ -259,7 +259,11 @@ export interface CanvasLayerStackNode extends CanvasNodeBase {
     alias: string | null;
     model: string | null;
     prompt: string;
-    resolution: 'auto' | '1K' | '1.5K' | '2K';
+    resolution: 'auto' | '1K' | '1.5K' | '2K' | '4K';
+    /** Nano Banana 3 可选目标比例；缺省或 'auto' 跟随原图。 */
+    ratio?: string | null;
+    /** Nano Banana 3 可选思考等级；缺省由后端按高（high）执行。 */
+    thinking_level?: 'minimal' | 'medium' | 'high' | null;
     /** 最多输出张数（含底图），只有 Seedream 5.5 支持；缺省由厂商默认 30。 */
     max_images?: number | null;
     base_version_id: string | null;
