@@ -26,9 +26,17 @@ from character_workflow.lib import net_env
 from character_workflow.lib.callers.openrouter_usage import cost_usd
 from character_workflow.lib.callers.image_output import write_image
 
+from .layer_stack_output import (
+    build_nb3_layer_decomposition_prompt,
+    map_nb3_layer_resolution,
+    write_registered_layer_decomposition_outputs,
+)
 from .openai_image import (
     OpenAIImageError,
+    _decode_b64_image,
+    _download_image_url,
     _post_json,
+    is_nb3_layer_model,
     normalize_image_pixel_size,
     single_image_per_request,
 )
@@ -77,6 +85,20 @@ def render(
         if on_cost_usd is not None:
             on_cost_usd(total_cost_usd)
 
+    params = kwargs.get("params") if isinstance(kwargs.get("params"), dict) else {}
+    if params.get("layer_decomposition"):
+        return _render_layer_decomposition(
+            key=key,
+            base=base,
+            prompt=prompt,
+            model=model,
+            output_dir=out_dir,
+            params=params,
+            kwargs=kwargs,
+            timeout=timeout,
+            record_cost=record_cost,
+        )
+
     first_batch = 1 if single_image_per_request(model) else requested
     data = _post_json(url, key.access_key, _payload(first_batch), timeout=timeout)
     record_cost(data)
@@ -87,6 +109,113 @@ def render(
         record_cost(data)
         paths.extend(_write_outputs(data, out_dir, start_index=len(paths) + 1))
     return paths[:requested]
+
+
+def _extract_chat_images(payload: dict[str, Any]) -> list[bytes]:
+    urls: list[str] = []
+    for choice in payload.get("choices") or []:
+        if not isinstance(choice, dict):
+            continue
+        message = choice.get("message")
+        if not isinstance(message, dict):
+            continue
+        choice_urls: list[str] = []
+        for item in message.get("images") or []:
+            url = None
+            if isinstance(item, str):
+                url = item
+            elif isinstance(item, dict):
+                image_url = item.get("image_url")
+                if isinstance(image_url, dict):
+                    url = image_url.get("url")
+                if not url:
+                    url = item.get("url")
+            if isinstance(url, str) and url.strip():
+                choice_urls.append(url.strip())
+        if not choice_urls and isinstance(message.get("content"), list):
+            for part in message["content"]:
+                if not isinstance(part, dict) or part.get("type") != "image_url":
+                    continue
+                image_url = part.get("image_url")
+                url = image_url.get("url") if isinstance(image_url, dict) else None
+                if isinstance(url, str) and url.strip():
+                    choice_urls.append(url.strip())
+        urls.extend(choice_urls)
+    images: list[bytes] = []
+    for url in urls:
+        if url.startswith("data:"):
+            try:
+                images.append(_decode_b64_image(url))
+            except (ValueError, TypeError) as exc:
+                raise OpenAIImageError("OpenRouter 返回的图层图片数据无效") from exc
+        elif url.startswith(("http://", "https://")):
+            images.append(_download_image_url(url))
+    return images
+
+
+def _render_layer_decomposition(
+    *,
+    key: _keys.KeySpec,
+    base: str,
+    prompt: str,
+    model: str,
+    output_dir: Path,
+    params: dict[str, Any],
+    kwargs: dict[str, Any],
+    timeout: float | tuple[float, float],
+    record_cost: Callable[[dict[str, Any]], None],
+) -> list[str]:
+    from PIL import Image
+    from character_workflow.lib.image_size_catalog import gemini_image_options
+    from character_workflow.lib.video_caps import nearest_ratio
+
+    if not is_nb3_layer_model(model):
+        raise OpenAIImageError("当前 OpenRouter 模型不支持图层拆分")
+    refs: list[str] = []
+    source = kwargs.get("source_image") or params.get("source_image")
+    if source:
+        refs.append(str(source))
+    for ref in (kwargs.get("reference_images") or params.get("reference_images") or []):
+        if str(ref) not in refs:
+            refs.append(str(ref))
+    if len(refs) != 1:
+        raise ValueError("图层拆分需要一张原图")
+    if refs[0].startswith(("http://", "https://", "data:")):
+        raise ValueError("请选择本地原图")
+    should_cancel = kwargs.get("should_cancel")
+    if callable(should_cancel) and should_cancel():
+        raise ValueError("生成已按请求停止")
+    with Image.open(refs[0]) as source_img:
+        source_size = source_img.size
+    resolution = map_nb3_layer_resolution(params.get("resolution") or params.get("size"))
+    aspect_ratio = nearest_ratio(
+        *source_size, tuple(gemini_image_options("gemini-nano-banana-3")["ratios"]),
+    )
+    payload: dict[str, Any] = {
+        "model": model,
+        "modalities": ["image", "text"],
+        "image_config": {"aspect_ratio": aspect_ratio, "image_size": resolution},
+        "reasoning": {"effort": "high"},
+        "messages": [{
+            "role": "user",
+            "content": [
+                {"type": "text", "text": build_nb3_layer_decomposition_prompt(prompt)},
+                {"type": "image_url", "image_url": {"url": _as_payload_url(refs[0])}},
+            ],
+        }],
+    }
+    if timeout == net_env.DEFAULT_TIMEOUT:
+        timeout = (net_env.DEFAULT_TIMEOUT[0], 600.0)
+    data = _post_json(f"{base}/chat/completions", key.access_key, payload, timeout=timeout)
+    record_cost(data)
+    raw_images = _extract_chat_images(data)
+    paths, result = write_registered_layer_decomposition_outputs(raw_images, output_dir, source_size)
+    params["layer_decomposition_result"] = result
+    params["actual_n"] = len(paths)
+    callback = kwargs.get("on_params_changed")
+    if callable(callback):
+        callback()
+    return paths
 
 
 # 2.5 Sunburst 的 2K/4K 走显式像素（实测 2048² 与 3840×2160 通过）；2.6 尺寸规则与 2.5 相同，同列。

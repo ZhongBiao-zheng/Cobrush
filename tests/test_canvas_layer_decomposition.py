@@ -498,39 +498,92 @@ def test_canvas_keeps_background_only_for_supported_models():
     assert _image_control_params(openrouter, model("google/gemini-nano-banana-3"), params) == {}
 
 
-@pytest.mark.parametrize("provider,host,protocol,allowed", [
-    ("custom", "generativelanguage.googleapis.com", None, True),
-    ("custom", "relay.example", "gemini-interactions", True),
-    ("custom", "relay.example", None, False),
-    ("evolink", "api.evolink.ai", None, True),
-    ("evolink", "api.evolink.ai", "evolink", True),
-    ("evolink", "api.evolink.ai", "ark", False),
-    ("openrouter", "generativelanguage.googleapis.com", "gemini-interactions", False),
+@pytest.mark.parametrize("provider,host,model,protocol,allowed", [
+    ("custom", "generativelanguage.googleapis.com", "gemini-nano-banana-3", None, True),
+    ("custom", "relay.example", "gemini-nano-banana-3", "gemini-interactions", True),
+    ("custom", "api.tu-zi.com", "gemini-nano-banana-3", None, True),
+    ("custom", "api.tu-zi.com", "nano-banana-3", None, True),
+    ("custom", "relay.example", "gemini-nano-banana-3", None, True),
+    ("custom", "relay.example", "gemini-nano-banana-3", "gemini-generate-content", True),
+    ("custom", "relay.example", "gemini-nano-banana-3", "ark", False),
+    ("custom", "", "gemini-nano-banana-3", None, False),
+    ("custom", "api-inference.modelscope.cn", "gemini-nano-banana-3", None, False),
+    ("evolink", "api.evolink.ai", "gemini-nano-banana-3", None, True),
+    ("evolink", "api.evolink.ai", "gemini-nano-banana-3", "evolink", True),
+    ("evolink", "api.evolink.ai", "gemini-nano-banana-3", "ark", False),
+    ("openrouter", "openrouter.ai/api/v1", "google/gemini-nano-banana-3", None, True),
+    ("openrouter", "openrouter.ai/api/v1", "google/gemini-nano-banana-3", "openrouter", True),
+    ("openrouter", "generativelanguage.googleapis.com", "gemini-nano-banana-3", "gemini-interactions", False),
+    ("openrouter", "openrouter.ai/api/v1", "bytedance-seed/seedream-5-5", None, False),
+    ("jimeng_cli", "", "gemini-nano-banana-3", None, False),
 ])
-def test_nb3_layer_model_channels(provider, host, protocol, allowed):
+def test_nb3_layer_model_channels(provider, host, model, protocol, allowed):
     from character_workflow.lib.callers.openai_image import supports_layer_decomposition, supports_layer_max_images
 
-    model = "gemini-nano-banana-3"
-    key = KeySpec(alias="test", provider=provider, base_url=f"https://{host}", created_at="today",
+    base_url = f"https://{host}" if host else None
+    key = KeySpec(alias="test", provider=provider, base_url=base_url, created_at="today",
                   models=[ModelSpec(id=model, name=model, modality="image", protocol=protocol)])
     assert supports_layer_decomposition(key, model) is allowed
-    assert not supports_layer_max_images(model)
+    if "nano-banana" in model:
+        assert not supports_layer_max_images(model)
 
 
-@pytest.mark.parametrize("provider,host", [("custom", "generativelanguage.googleapis.com"),
-                                          ("evolink", "api.evolink.ai")])
-def test_nb3_layer_canvas_run_registers_returned_layers(monkeypatch, provider, host):
+def test_nb3_layer_model_allowed_through_atelier_gateway_with_tuzi_and_openrouter():
+    from character_workflow.lib.callers.openai_image import supports_layer_decomposition
+    from character_workflow.lib.keys import ViaMember
+
+    hub = KeySpec(
+        alias="团队网关", provider="atelier", base_url="http://192.168.0.11:5180", created_at="today",
+        models=[ModelSpec(
+            id="route-nb3", name="Nano Banana 3", modality="image",
+            via=[
+                ViaMember(alias="Tuzi", provider="custom", base_url="https://api.tu-zi.com",
+                          model_id="gemini-nano-banana-3", name="Nano Banana 3"),
+                ViaMember(alias="OpenRouter", provider="openrouter", base_url="https://openrouter.ai/api/v1",
+                          model_id="google/gemini-nano-banana-3", name="Nano Banana 3"),
+            ],
+        )],
+    )
+    assert supports_layer_decomposition(hub, "route-nb3") is True
+
+
+@pytest.mark.parametrize("provider,host,model", [
+    ("custom", "generativelanguage.googleapis.com", "gemini-nano-banana-3"),
+    ("custom", "api.tu-zi.com", "gemini-nano-banana-3"),
+    ("evolink", "api.evolink.ai", "gemini-nano-banana-3"),
+    ("openrouter", "openrouter.ai/api/v1", "google/gemini-nano-banana-3"),
+])
+def test_nb3_layer_canvas_run_registers_returned_layers(monkeypatch, provider, host, model):
+    import base64
     from character_workflow.lib.canvas_runs import run_canvas_job
-    from character_workflow.lib.callers import gemini_interactions
+    from character_workflow.lib.callers import gemini_interactions, openrouter_image
     from tests.test_evolink import wire, Response, success
+    from tests.test_gemini_interactions import mock_interaction
 
-    model = "gemini-nano-banana-3"
     write_keys_db(KeysDB(keys=[KeySpec(
         alias="test", provider=provider, base_url=f"https://{host}", access_key="test", created_at="today",
         models=[ModelSpec(id=model, name=model, modality="image")],
     )]))
-    if provider == "custom":
+    if provider == "custom" and host == "generativelanguage.googleapis.com":
         monkeypatch.setattr(gemini_interactions, "_results", lambda *a, **kw: iter([PNG, PNG]))
+    elif provider == "custom":
+        b64 = base64.b64encode(PNG).decode("ascii")
+        mock_interaction(monkeypatch, {
+            "candidates": [{"content": {"parts": [
+                {"thoughtSignature": "abc"},
+                {"inlineData": {"mimeType": "image/png", "data": b64}},
+                {"inlineData": {"mimeType": "image/png", "data": b64}},
+            ]}}],
+        })
+    elif provider == "openrouter":
+        b64_url = "data:image/png;base64," + base64.b64encode(PNG).decode("ascii")
+        monkeypatch.setattr(openrouter_image, "_post_json", lambda *a, **kw: {
+            "choices": [{"message": {"images": [
+                {"type": "image_url", "image_url": {"url": b64_url}},
+                {"type": "image_url", "image_url": {"url": b64_url}},
+            ]}}],
+            "usage": {"cost": 0.12},
+        })
     else:
         wire(monkeypatch, polls=[Response(success(2))], downloads=[Response(content=PNG)] * 2)
     project, current, _ = _project_with_decomposition_node(alias="test", model=model, resolution="1.5K")

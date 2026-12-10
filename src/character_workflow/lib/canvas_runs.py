@@ -508,7 +508,7 @@ def _resolve_layer_decomposition_model(alias: str, model_id: str) -> tuple[KeySp
         return key, model
     raise CanvasRunCommandError(
         "canvas_layer_decomposition_model_invalid",
-        "请重新选择 Ark 协议的 Seedream 5.5、5.0 Pro、Flash，或 Nano Banana 3（Google 直连 / EvoLink）。",
+        "请重新选择 Ark 协议的 Seedream 5.5、5.0 Pro、Flash，或支持图层拆分的 Nano Banana 3 渠道。",
     )
 
 

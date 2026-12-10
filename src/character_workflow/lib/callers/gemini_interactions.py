@@ -14,8 +14,9 @@ from .image_registry import PartialImageBatch
 from .image_output import write_image
 from .image_edit import hard_mask_png
 from .openai_image import (
-    _image_data_url, normalized_model_id,
-    supports_thinking_level, supports_transparent_background,
+    _download_image_url, _image_data_url, _is_tuzi_gateway, is_nb3_layer_model,
+    normalized_model_id, supports_thinking_level, supports_transparent_background,
+    tuzi_outbound_image_model,
 )
 from .task_submission import SubmissionUnconfirmed, submit_task
 
@@ -90,14 +91,15 @@ def _render_nb3_canvas_task(prompt, model, alias, refs, directory, params, recor
     from character_workflow.lib.video_caps import nearest_ratio
 
     model_id = normalized_model_id(model)
-    if model_id != "gemini-nano-banana-3" or len(refs) != 1:
+    upscale = params.get("image_task") == "upscale"
+    valid_model = model_id == "gemini-nano-banana-3" if upscale else is_nb3_layer_model(model)
+    if not valid_model or len(refs) != 1:
         raise ValueError("图层拆分与原生超清需要 Nano Banana 3 模型和一张原图")
     if str(refs[0]).startswith(("http://", "https://", "data:")):
         raise ValueError("请选择本地原图")
     with Image.open(refs[0]) as source:
         source_size = source.size
     fmt = {"type": "image", "mime_type": "image/png"}
-    upscale = params.get("image_task") == "upscale"
     if upscale:
         resolution = params.get("resolution")
         if resolution not in NB3_UPSCALE_TARGETS:
@@ -108,7 +110,9 @@ def _render_nb3_canvas_task(prompt, model, alias, refs, directory, params, recor
         config = {"image_config": {"task": "upscale"}}
     else:
         resolution = map_nb3_layer_resolution(params.get("resolution") or params.get("size"))
-        fmt["aspect_ratio"] = nearest_ratio(*source_size, tuple(gemini_image_options(model_id)["ratios"]))
+        fmt["aspect_ratio"] = nearest_ratio(
+            *source_size, tuple(gemini_image_options("gemini-nano-banana-3")["ratios"]),
+        )
         blocks = _input(build_nb3_layer_decomposition_prompt(prompt), refs)
         config = {"thinking_level": "high"}
     fmt["image_size"] = resolution
@@ -121,8 +125,139 @@ def _render_nb3_canvas_task(prompt, model, alias, refs, directory, params, recor
         raw_images = list(results)
         paths, result = write_registered_layer_decomposition_outputs(raw_images, directory, source_size)
         params["layer_decomposition_result"] = result
-        params["actual_cost_cny"] = gemini_image_cost_cny(model_id, resolution, len(raw_images))
+        params["actual_cost_cny"] = gemini_image_cost_cny("gemini-nano-banana-3", resolution, len(raw_images))
     params["actual_n"] = len(paths)
+    return paths
+
+
+def _generate_content_reject_message(body: dict, status: int) -> str:
+    if status == 404:
+        return "该供应商未开放 Gemini 原生 generateContent 接口，无法执行 Nano Banana 3 图层拆分（HTTP 404）"
+    error = body.get("error") if isinstance(body, dict) else None
+    detail = error.get("message") if isinstance(error, dict) else error
+    suffix = f"：{detail.strip()}" if isinstance(detail, str) and detail.strip() else ""
+    return f"供应商拒绝图层拆分请求（HTTP {status}）{suffix}"
+
+
+def _extract_generate_content_images(payload: dict, receipt) -> list[bytes]:
+    images: list[bytes] = []
+    for candidate in payload.get("candidates") or []:
+        if not isinstance(candidate, dict):
+            continue
+        content = candidate.get("content")
+        parts = content.get("parts") if isinstance(content, dict) else None
+        for part in parts or []:
+            if not isinstance(part, dict) or part.get("thought") is True:
+                continue
+            inline = part.get("inlineData") or part.get("inline_data")
+            if isinstance(inline, dict) and inline.get("data"):
+                mime = str(inline.get("mimeType") or inline.get("mime_type") or "").lower()
+                if mime and not mime.startswith("image/"):
+                    continue
+                try:
+                    images.append(base64.b64decode(inline["data"], validate=True))
+                except (ValueError, TypeError) as exc:
+                    raise receipt.unconfirmed("供应商已响应，图层图片数据无效。") from exc
+                continue
+            file_data = part.get("fileData") or part.get("file_data")
+            if isinstance(file_data, dict):
+                uri = str(file_data.get("fileUri") or file_data.get("file_uri") or "").strip()
+                if uri.startswith(("http://", "https://")):
+                    try:
+                        images.append(_download_image_url(uri))
+                    except Exception as exc:
+                        raise receipt.unconfirmed("供应商已响应，但图层图片下载失败。") from exc
+    return images
+
+
+def render_generate_content_layers(
+    *, prompt, model, alias, output_dir, params=None, on_params_changed=None,
+    should_cancel=None, timeout=net_env.DEFAULT_TIMEOUT, **kwargs,
+):
+    """Nano Banana 3 via Gemini native :generateContent for relays (Tuzi, New API, etc.)."""
+    from PIL import Image
+    from character_workflow.lib.image_size_catalog import gemini_image_options
+    from character_workflow.lib.llm_protocols import gemini as gemini_protocol
+    from character_workflow.lib.video_caps import nearest_ratio
+
+    params = params if params is not None else {}
+    refs = list(params.get("reference_images") or kwargs.get("reference_images") or [])
+    source = params.get("source_image") or kwargs.get("source_image")
+    if source:
+        refs = list(dict.fromkeys([source, *refs]))
+    if not is_nb3_layer_model(model) or len(refs) != 1:
+        raise ValueError("图层拆分需要 Nano Banana 3 模型和一张原图")
+    if str(refs[0]).startswith(("http://", "https://", "data:")):
+        raise ValueError("请选择本地原图")
+    if should_cancel and should_cancel():
+        raise ValueError("生成已按请求停止")
+    key = keys.find_by_alias(alias)
+    if key is None or not key.base_url:
+        raise ValueError("供应商缺少 API 地址")
+    with Image.open(refs[0]) as source_img:
+        source_size = source_img.size
+    resolution = map_nb3_layer_resolution(params.get("resolution") or params.get("size"))
+    aspect_ratio = nearest_ratio(
+        *source_size, tuple(gemini_image_options("gemini-nano-banana-3")["ratios"]),
+    )
+    prefix, data = _image_data_url(str(refs[0])).split(",", 1)
+    mime_type = prefix[5:].split(";")[0]
+    if _is_tuzi_gateway(key.base_url):
+        outbound_model = tuzi_outbound_image_model(model)
+        headers = {"Authorization": f"Bearer {key.access_key}"}
+    else:
+        outbound_model = (
+            "gemini-nano-banana-3"
+            if normalized_model_id(model) == "nano-banana-3"
+            else model.removeprefix("models/")
+        )
+        headers = {"x-goog-api-key": key.access_key}
+    body = {
+        "contents": [{
+            "role": "user",
+            "parts": [
+                {"text": build_nb3_layer_decomposition_prompt(prompt)},
+                {"inlineData": {"mimeType": mime_type, "data": data}},
+            ],
+        }],
+        "generationConfig": {
+            "responseModalities": ["TEXT", "IMAGE"],
+            "imageConfig": {"aspectRatio": aspect_ratio, "imageSize": resolution},
+            "thinkingConfig": {"thinkingLevel": "HIGH"},
+        },
+    }
+    if timeout == net_env.DEFAULT_TIMEOUT:
+        timeout = (net_env.DEFAULT_TIMEOUT[0], 600.0)
+
+    def record(attempt):
+        history = params.get("video_submission_attempts") or []
+        params["video_submission_attempts"] = [r for r in history if r["attempt"] != attempt["attempt"]] + [attempt]
+        if on_params_changed:
+            on_params_changed()
+
+    receipt = submit_task(
+        url=gemini_protocol.generate_url(key.base_url, outbound_model, stream=False),
+        headers=headers,
+        body=body,
+        attempt=1,
+        on_submission=record,
+        rejected=ValueError,
+        unconfirmed=SubmissionUnconfirmed,
+        noun="图片",
+        reject_message=_generate_content_reject_message,
+        timeout=timeout,
+        allow_redirects=False,
+    )
+    raw_images = _extract_generate_content_images(receipt.payload, receipt)
+    if not raw_images:
+        raise receipt.unconfirmed("供应商已响应，缺少预期的图层图片。")
+    directory = Path(output_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    paths, result = write_registered_layer_decomposition_outputs(raw_images, directory, source_size)
+    params["layer_decomposition_result"] = result
+    params["actual_n"] = len(paths)
+    if on_params_changed:
+        on_params_changed()
     return paths
 
 

@@ -729,10 +729,10 @@ Input Connection。图片模型优先使用仍可路由的画布图片生成偏�
 初始尺寸；运行中及已完成节点冻结本次源 Version，历史产物不随上游变化。节点左侧展示源图，右侧保存用户选择的
 `alias + model` 与可选提示词。`POST
 /canvas/projects/{id}/runs/layer-decomposition` 只接受该节点的 `surface_node_id + expected_revision + alias + model`，
-服务端还会核对请求选择与节点已保存设置完全一致。只接受火山直连或明确使用 Ark 协议的 Seedream 5.5 / 5.0 Pro / Flash，以及 Google 直连（`gemini-interactions`）或 EvoLink（`evolink`）下的 `gemini-nano-banana-3`，
-绝不自动替换渠道或模型（OpenRouter 仅单图输出，不支持拆层）。Seedream 比例固定为“智能”并继承输入图、分辨率支持
+服务端还会核对请求选择与节点已保存设置完全一致。只接受火山直连或明确使用 Ark 协议的 Seedream 5.5 / 5.0 Pro / Flash，以及 Nano Banana 3（Google 直连 `gemini-interactions`、EvoLink `evolink`、OpenRouter `/chat/completions` 多图，以及支持 Gemini 原生 `:generateContent` 的中转渠道如 Tuzi），
+绝不自动替换渠道或模型。Seedream 比例固定为“智能”并继承输入图、分辨率支持
 `auto / 1K / 1.5K / 2K`，调用提交单张源图、`layer_decomposition=true`、`output_format=png`、`response_format=b64_json` 与
-`watermark=false`，Seedream 5.5 另可在节点保存 `max_images`（含底图的最多输出张数，2–100，界面给 10 / 30 / 60 / 100，缺省由厂商默认 30），提交时冻结进 `params.layer_max_images`，caller 只对 5.5 发 `layer_decomposition_options.max_images`（Ark 文档：5.0 Pro / Flash 不支持）。Nano Banana 3 界面提供 `auto / 1K / 2K`（`auto` 与 `1.5K` 均映射到 `2K`，最高 6 层，无 `max_images`），Google 直连按源图匹配最近比例、EvoLink 发 `size=auto`，两者均强制 `thinking_level=high`、不发 `background=transparent`（避免底图变透明），并把全画幅注册 PNG 的前景层按非透明 alpha 包围盒裁剪归一化后写入 `layer_decomposition_result`（底图缩放到源图尺寸，跳过全透明空层；Google 直连读超时 600s 且事后按实际返回张数结算 `actual_cost_cny`）。提交与完成事务都复用原 `layer_stack` 节点；完成后把背景图
+`watermark=false`，Seedream 5.5 另可在节点保存 `max_images`（含底图的最多输出张数，2–100，界面给 10 / 30 / 60 / 100，缺省由厂商默认 30），提交时冻结进 `params.layer_max_images`，caller 只对 5.5 发 `layer_decomposition_options.max_images`（Ark 文档：5.0 Pro / Flash 不支持）。Nano Banana 3 界面提供 `auto / 1K / 2K`（`auto` 与 `1.5K` 均映射到 `2K`，最高 6 层，无 `max_images`），Google 直连 / 中转 `:generateContent` / OpenRouter 按源图匹配最近比例、EvoLink 发 `size=auto`，各渠道均强制高思考等级、不发 `background=transparent`（避免底图变透明），并把全画幅注册 PNG 的前景层按非透明 alpha 包围盒裁剪归一化后写入 `layer_decomposition_result`（底图缩放到源图尺寸，跳过全透明空层；同步通道读超时 600s，Google 直连事后按实际返回张数结算 `actual_cost_cny`，OpenRouter 按响应 `usage.cost` 结算 USD）。提交与完成事务都复用原 `layer_stack` 节点；完成后把背景图
 和全部透明 PNG（5.0 Pro / Flash 最多 16 张、5.5 最多 99 张、NB3 最多 5 张）登记为不可变图片 Version，并保存 `z_index`、`name`、
 `description`、`bounding_box`。底图使用普通 `job_output` 血缘，透明层使用带 `job_id + output_index` 的
 `layer_decomposition` 血缘；媒体读取和项目包导入导出均校验该索引与 Job 输出一致。图层栈按绝对 bbox

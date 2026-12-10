@@ -311,3 +311,80 @@ def test_google_openai_models_preview_strips_models_prefix_and_sets_protocols(mo
     assert by_id["gemini-nano-banana-3"]["modality"] == "image"
     assert by_id["gemini-omni-1.2-flash"]["protocol"] == "gemini-omni"
     assert by_id["gemini-omni-1.2-flash"]["modality"] == "video"
+
+
+def test_nb3_layer_decomposition_via_tuzi_generate_content(monkeypatch, tmp_path):
+    from PIL import Image
+    from io import BytesIO
+
+    keys.add_key(keys.KeySpec(
+        alias="Tuzi", provider="custom", base_url="https://api.tu-zi.com",
+        access_key="tuzi-secret", created_at="2026-12-10",
+        models=[keys.ModelSpec(name="Nano Banana 3", id="nano-banana-3", modality="image", protocol=None)],
+    ))
+    src = tmp_path / "source.png"
+    Image.new("RGB", (159, 90), "blue").save(src)
+    fg = Image.new("RGBA", (159, 90), (0, 0, 0, 0))
+    fg.paste((255, 0, 0, 255), (20, 10, 60, 50))
+    fg_buf = BytesIO()
+    fg.save(fg_buf, "PNG")
+    thought_img = base64.b64encode(src.read_bytes()).decode("ascii")
+    bg_b64 = base64.b64encode(src.read_bytes()).decode("ascii")
+    fg_b64 = base64.b64encode(fg_buf.getvalue()).decode("ascii")
+    post = mock_interaction(monkeypatch, {
+        "candidates": [{
+            "content": {"parts": [
+                {"thoughtSignature": "sig-0"},
+                {"thought": True, "inlineData": {"mimeType": "image/png", "data": thought_img}},
+                {"inlineData": {"mimeType": "image/jpeg", "data": bg_b64}},
+                {"inlineData": {"mimeType": "image/png", "data": fg_b64}},
+            ]},
+            "finishReason": "STOP",
+        }],
+    })
+    params = {"size": "auto", "layer_decomposition": True, "reference_images": [str(src)]}
+    saved = []
+    paths = dispatch(
+        alias="Tuzi", model="nano-banana-3", prompt="split foreground", params=params,
+        output_dir=tmp_path, on_params_changed=lambda: saved.append(dict(params)),
+    )
+    post.assert_called_once()
+    assert post.call_args.args[0] == "https://api.tu-zi.com/v1beta/models/gemini-nano-banana-3:generateContent"
+    call = post.call_args.kwargs
+    assert call["headers"] == {"Authorization": "Bearer tuzi-secret"}
+    assert call["timeout"] == (gemini.net_env.DEFAULT_TIMEOUT[0], 600.0)
+    assert call["json"]["generationConfig"] == {
+        "responseModalities": ["TEXT", "IMAGE"],
+        "imageConfig": {"aspectRatio": "16:9", "imageSize": "2K"},
+        "thinkingConfig": {"thinkingLevel": "HIGH"},
+    }
+    assert call["json"]["contents"][0]["parts"][0]["text"].startswith("split foreground")
+    assert len(paths) == 2
+    assert saved[-1]["actual_n"] == 2
+    assert saved[-1]["layer_decomposition_result"]["usage"]["generated_images"] == 2
+    assert "actual_cost_cny" not in saved[-1]
+
+
+def test_nb3_layer_decomposition_via_custom_relay_uses_goog_key_and_404_message(monkeypatch, tmp_path):
+    from unittest.mock import Mock
+    from PIL import Image
+
+    keys.add_key(keys.KeySpec(
+        alias="MyRelay", provider="custom", base_url="https://relay.example/v1",
+        access_key="relay-secret", created_at="2026-12-10",
+        models=[keys.ModelSpec(name="Nano Banana 3", id="gemini-nano-banana-3", modality="image", protocol=None)],
+    ))
+    src = tmp_path / "source.png"
+    Image.new("RGB", (64, 64), "green").save(src)
+    reply = Mock(status_code=404, ok=False, headers={})
+    reply.json.return_value = {"error": {"message": "not found"}}
+    post = Mock(return_value=reply)
+    monkeypatch.setattr(requests, "post", post)
+    with pytest.raises(ValueError, match="generateContent.*404"):
+        dispatch(
+            alias="MyRelay", model="gemini-nano-banana-3", prompt="",
+            params={"size": "1K", "layer_decomposition": True, "reference_images": [str(src)]},
+            output_dir=tmp_path,
+        )
+    assert post.call_args.args[0] == "https://relay.example/v1beta/models/gemini-nano-banana-3:generateContent"
+    assert post.call_args.kwargs["headers"] == {"x-goog-api-key": "relay-secret"}

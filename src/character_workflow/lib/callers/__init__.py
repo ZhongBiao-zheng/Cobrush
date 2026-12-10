@@ -111,13 +111,25 @@ def dispatch(
         raise WrongProviderError("原 ModelScope 图片订单需要使用原协议续查")
     if resume.get("provider_task_protocol") == "pippit_cli" and (key.provider != "pippit_cli" or protocol != "pippit_cli"):
         raise WrongProviderError("请恢复原小云雀任务后续查")
-    if ((resume.get("layer_decomposition") or resume.get("image_task") == "upscale")
-            and key.provider not in {"atelier", "evolink", "openrouter"}):
-        from .openai_image import normalized_model_id, supports_layer_decomposition
-        if normalized_model_id(model) == "gemini-nano-banana-3" and supports_layer_decomposition(key, model):
+    fn_override = None
+    if resume.get("image_task") == "upscale" and key.provider not in {"atelier", "evolink", "openrouter"}:
+        from .openai_image import _effective_image_protocol, _google_image_channel, normalized_model_id
+        if normalized_model_id(model) == "gemini-nano-banana-3" and _google_image_channel(
+            _effective_image_protocol(key, model), key.base_url
+        ):
             protocol = "gemini-interactions"
+    elif resume.get("layer_decomposition") and key.provider not in {"atelier", "evolink", "openrouter"}:
+        from .openai_image import (
+            _effective_image_protocol, _google_image_channel, is_nb3_layer_model, supports_layer_decomposition,
+        )
+        if is_nb3_layer_model(model) and supports_layer_decomposition(key, model):
+            if _google_image_channel(_effective_image_protocol(key, model), key.base_url):
+                protocol = "gemini-interactions"
+            else:
+                from .gemini_interactions import render_generate_content_layers
+                fn_override = render_generate_content_layers
     adapter = IMAGE_ADAPTERS.get(protocol) if protocol else None
-    fn = adapter.render if adapter else _provider_render(key, model)
+    fn = fn_override or (adapter.render if adapter else _provider_render(key, model))
     if fn is None:
         raise WrongProviderError(f"unknown provider {key.provider!r}")
     params = kwargs.get("params")

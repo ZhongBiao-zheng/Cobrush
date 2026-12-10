@@ -368,3 +368,67 @@ def test_video_failure_timeout_and_download_carry_job_id(openrouter_key, tmp_pat
     monkeypatch.setattr(openrouter_video.requests, "get", fail_download)
     with pytest.raises(openrouter_video.OpenRouterVideoError, match="job-77"):
         _render_video(tmp_path)
+
+
+def test_dispatch_openrouter_nb3_layer_decomposition_uses_chat_completions(openrouter_key, tmp_path, monkeypatch):
+    from io import BytesIO
+    from PIL import Image
+
+    src = tmp_path / "source.png"
+    Image.new("RGB", (159, 90), "blue").save(src)
+    fg = Image.new("RGBA", (159, 90), (0, 0, 0, 0))
+    fg.paste((255, 0, 0, 255), (10, 10, 50, 50))
+    fg_buf = BytesIO()
+    fg.save(fg_buf, "PNG")
+    bg_url = "data:image/png;base64," + base64.b64encode(src.read_bytes()).decode("ascii")
+    fg_url = "data:image/png;base64," + base64.b64encode(fg_buf.getvalue()).decode("ascii")
+
+    calls = {}
+
+    def fake_post_json(url, api_key, payload, *, timeout):
+        calls["url"] = url
+        calls["payload"] = payload
+        calls["timeout"] = timeout
+        return {
+            "choices": [{
+                "message": {
+                    "role": "assistant",
+                    "images": [
+                        {"type": "image_url", "image_url": {"url": bg_url}},
+                        {"type": "image_url", "image_url": {"url": fg_url}},
+                    ],
+                },
+            }],
+            "usage": {"cost": 0.219},
+        }
+
+    monkeypatch.setattr(openrouter_image, "_post_json", fake_post_json)
+    costs = []
+    saved = []
+    params = {"size": "1K", "layer_decomposition": True, "reference_images": [str(src)]}
+    paths = dispatch(
+        prompt="split bird", model="google/gemini-nano-banana-3", alias="OpenRouter",
+        output_dir=tmp_path / "out", n=1, params=params,
+        on_cost_usd=costs.append, on_params_changed=lambda: saved.append(dict(params)),
+    )
+    assert calls["url"] == "https://openrouter.ai/api/v1/chat/completions"
+    assert calls["timeout"][1] == 600.0
+    assert calls["payload"]["model"] == "google/gemini-nano-banana-3"
+    assert calls["payload"]["modalities"] == ["image", "text"]
+    assert calls["payload"]["image_config"] == {"aspect_ratio": "16:9", "image_size": "1K"}
+    assert calls["payload"]["reasoning"] == {"effort": "high"}
+    assert calls["payload"]["messages"][0]["content"][0]["text"].startswith("split bird")
+    assert len(paths) == 2
+    assert costs == [0.219]
+    assert saved[-1]["actual_n"] == 2
+    assert saved[-1]["layer_decomposition_result"]["usage"]["generated_images"] == 2
+
+
+def test_dispatch_openrouter_rejects_layer_decomposition_for_non_nb3(openrouter_key, tmp_path):
+    from character_workflow.lib.callers.openai_image import OpenAIImageError
+
+    with pytest.raises(OpenAIImageError, match="不支持图层拆分"):
+        dispatch(
+            prompt="", model="openai/gpt-image-2", alias="OpenRouter",
+            output_dir=tmp_path / "out", params={"layer_decomposition": True},
+        )

@@ -491,6 +491,14 @@ LAYER_DECOMPOSITION_FAMILIES = ("seedream-5-0-pro", "seedream-5-0-flash", "seedr
 # 支持 layer_decomposition_options.max_images 的模型族（Ark 文档：只有 5.5，5.0 传了会报错）。
 # 前端 canvasLayerDecomposition.ts 的 supportsLayerMaxImages 必须同步。
 LAYER_MAX_IMAGES_FAMILIES = ("seedream-5-5",)
+# 支持提示词驱动多图层输出的 Nano Banana 3 模型 id（归一后尾段）；与前端 NB3_LAYER_MODELS 同步。
+NB3_LAYER_MODELS = ("gemini-nano-banana-3", "nano-banana-3")
+_NB3_RELAY_PROVIDERS = frozenset({"custom", "openai", "tokendance"})
+_NB3_RELAY_PROTOCOLS = frozenset({None, "openai", "gemini-generate-content"})
+
+
+def is_nb3_layer_model(model: str) -> bool:
+    return normalized_model_id(model) in NB3_LAYER_MODELS
 
 
 def supports_layer_max_images(model: str) -> bool:
@@ -499,13 +507,11 @@ def supports_layer_max_images(model: str) -> bool:
 
 
 def supports_layer_decomposition(key, model: str) -> bool:
-    """图层拆分支持 Ark Seedream 和 Google 直连 / EvoLink Nano Banana 3。
+    """图层拆分支持 Ark Seedream，以及 Nano Banana 3（Google 直连 / EvoLink / OpenRouter / Gemini 中转）。
 
     canvas_runs 的模型筛选与 render 的出站门禁都调这里，不各写一份。前端
     web/src/components/canvas/canvasLayerDecomposition.ts 是同一真值表的 TS 版。
     """
-    if key.provider == "openrouter":
-        return False
     if key.provider == "atelier":
         from types import SimpleNamespace
         spec = next((item for item in key.models if item.id == model), None)
@@ -513,12 +519,24 @@ def supports_layer_decomposition(key, model: str) -> bool:
             SimpleNamespace(provider=m.provider, base_url=m.base_url,
                             models=[SimpleNamespace(id=m.model_id, protocol=m.protocol)]), m.model_id,
         ) for m in spec.via)
-    normalized = normalized_model_id(model)
-    if normalized == "gemini-nano-banana-3":
+    if is_nb3_layer_model(model):
+        spec = next((m for m in key.models if m.id == model), None)
+        raw_protocol = spec.protocol if spec else None
         if key.provider == "evolink":
-            spec = next((m for m in key.models if m.id == model), None)
-            return spec is None or spec.protocol in {None, "evolink"}
-        return _google_image_channel(_effective_image_protocol(key, model), key.base_url)
+            return raw_protocol in {None, "evolink"}
+        if key.provider == "openrouter":
+            return raw_protocol in {None, "openrouter", "openai"}
+        protocol = _effective_image_protocol(key, model)
+        if _google_image_channel(protocol, key.base_url):
+            return True
+        return (
+            key.provider in _NB3_RELAY_PROVIDERS
+            and bool((key.base_url or "").strip())
+            and protocol in _NB3_RELAY_PROTOCOLS
+        )
+    if key.provider == "openrouter":
+        return False
+    normalized = normalized_model_id(model)
     if not any(family in normalized for family in LAYER_DECOMPOSITION_FAMILIES):
         return False
     return key.provider == "seedream" or _effective_image_protocol(key, model) == "ark"

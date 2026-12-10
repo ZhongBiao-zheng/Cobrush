@@ -20,11 +20,27 @@ function isGoogleGeminiHost(baseUrl: string | null | undefined): boolean {
   }
 }
 
+function isModelScopeHost(baseUrl: string | null | undefined): boolean {
+  if (!baseUrl) return false;
+  try {
+    const host = new URL(baseUrl.trim()).hostname.toLowerCase();
+    return host === 'modelscope.cn' || host.endsWith('.modelscope.cn')
+      || host === 'modelscope.ai' || host.endsWith('.modelscope.ai');
+  } catch {
+    return false;
+  }
+}
+
 /** 支持图层拆分的 Seedream 模型族（归一化 id 子串）；与后端 openai_image.LAYER_DECOMPOSITION_FAMILIES 同步。 */
 export const LAYER_DECOMPOSITION_FAMILIES = ['seedream-5-0-pro', 'seedream-5-0-flash', 'seedream-5-5'] as const;
 
 /** 能设「最多图层」（Ark layer_decomposition_options.max_images）的模型族；与后端 LAYER_MAX_IMAGES_FAMILIES 同步。 */
 const LAYER_MAX_IMAGES_FAMILIES = ['seedream-5-5'] as const;
+
+/** 支持提示词驱动多图层输出的 Nano Banana 3 模型 id（归一后尾段）；与后端 NB3_LAYER_MODELS 同步。 */
+const NB3_LAYER_MODELS = new Set(['gemini-nano-banana-3', 'nano-banana-3']);
+const NB3_RELAY_PROVIDERS = new Set(['custom', 'openai', 'tokendance']);
+const NB3_RELAY_PROTOCOLS = new Set<string | null | undefined>([null, undefined, 'openai', 'gemini-generate-content']);
 
 /** 「最多图层」的可选值（含底图的总张数）；不选即厂商默认 30。 */
 export const LAYER_MAX_IMAGES_OPTIONS = [10, 30, 60, 100] as const;
@@ -35,7 +51,7 @@ function normalizedLayerModelId(modelId: string | null | undefined): string {
 }
 
 export function isNanoBananaLayerModel(modelId: string | null | undefined): boolean {
-  return normalizedLayerModelId(modelId) === 'gemini-nano-banana-3';
+  return NB3_LAYER_MODELS.has(normalizedLayerModelId(modelId));
 }
 
 export function supportsLayerMaxImages(modelId: string | null | undefined): boolean {
@@ -60,8 +76,8 @@ export function layerDecompositionResolutions(
 /** 图层拆分模型判据的 TS 版；Python 版是 openai_image.supports_layer_decomposition，改一边必须改另一边。
  *
  * 1) Seedream 5.0 Pro / Flash / 5.5 且实际走 Ark 协议（火山直连、已登记 protocol=ark，或词元跳动网关）；
- * 2) Nano Banana 3 且走 Google 直连（gemini-interactions / generativelanguage.googleapis.com）或 EvoLink（evolink）；
- *    OpenRouter 仅单图输出，不支持图层拆分。 */
+ * 2) Nano Banana 3：Google 直连（gemini-interactions / generativelanguage.googleapis.com）、
+ *    EvoLink（evolink）、OpenRouter（chat/completions 多图）、以及支持 Gemini generateContent 的中转渠道（如 Tuzi）。 */
 export function supportsLayerDecomposition(
   key: Pick<KeyView, 'provider' | 'base_url'>,
   model: Pick<KeyView['models'][number], 'id' | 'protocol' | 'via'>,
@@ -73,10 +89,15 @@ export function supportsLayerDecomposition(
     ));
   }
   if (isNanoBananaLayerModel(model.id)) {
-    if (key.provider === 'openrouter') return false;
     if (key.provider === 'evolink') return !model.protocol || model.protocol === 'evolink';
-    return model.protocol === 'gemini-interactions' || isGoogleGeminiHost(key.base_url);
+    if (key.provider === 'openrouter') return !model.protocol || model.protocol === 'openrouter' || model.protocol === 'openai';
+    if (model.protocol === 'gemini-interactions' || isGoogleGeminiHost(key.base_url)) return true;
+    return NB3_RELAY_PROVIDERS.has(key.provider)
+      && Boolean(key.base_url?.trim())
+      && !isModelScopeHost(key.base_url)
+      && NB3_RELAY_PROTOCOLS.has(model.protocol);
   }
+  if (key.provider === 'openrouter') return false;
   const normalized = normalizedLayerModelId(model.id);
   if (!LAYER_DECOMPOSITION_FAMILIES.some(family => normalized.includes(family))) return false;
   if (key.provider === 'seedream') return true;
