@@ -33,12 +33,26 @@
 ### 3. 第三方 Canvas / WASM 工具（`runtime: 'embedded-web'`, `themeProtocol: 'cobrush-bridge'`）
 
 - **首屏零闪烁**：后端路由在工具 HTML 中注入同源 `cobrush-bridge.js`（位于 `<head>` 顶部）与 `cobrush-theme.css`（位于 `</head>` 前）。桥接脚本在 WASM 启动前同步读取宿主当前主题，写入 `--cobrush-*` CSS 变量与 `window.__cobrushInitialTheme`，覆盖工具默认深灰背景与英文加载提示。
-- **运行期实时跟随**：宿主经 `watchTheme()` 监听 `<html class / style>` 变化，向同源 iframe 发送 `{ type: 'cobrush:set-theme', dark, themeJson, cssVars }`。工具运行时实时更新内部主题（深/浅表面阶梯、发丝边框、动态 `--primary` 主色与 `--primary-foreground` 对比文字），无需重载页面。
-- **嵌入态净化**：通过 `?embed=cobrush` 隐藏第三方社区外链（网站、Discord、GitHub、外部教程）与自动更新提示；无传入文件时按产品偏好直达工作区，不展示第三方独立营销欢迎页。
+- **运行期实时跟随与圆角/交互态对齐**：宿主经 `watchTheme()` 监听 `<html class / style>` 变化，向同源 iframe 发送 `{ type: 'cobrush:set-theme', dark, themeJson, cssVars }`。主题 payload 必须显式下发完整 `shape.radius`（`control: 6`, `button: 6`, `panel: 8`, `surface: 12`, `window: 16`, `pill: 'full'`）与高对比画布叠层令牌（`overlay.marquee` / `overlay.halo`），确保菜单项、子弹窗、输入框与列表行全部呈现圆角倒角与中性悬浮态（`state.hover`），禁用高饱和主色铺满菜单行。
+- **嵌入态净化与单一主题入口**：通过 `?embed=cobrush` 隐藏第三方社区外链（网站、Discord、GitHub、外部教程）、自动更新提示，以及工具自身的内置主题切换入口（如「窗口 > 外观」「首选项 > 界面 > 外观」），统一由 Cobrush 左侧栏控制深浅色与主色，避免双套主题状态冲突。无传入文件时按产品偏好直达工作区。
+- **文档驱动的会话生命周期**：禁止用 `pointerdown` / `keydown` 猜测工具脏状态。工具运行时须向宿主广播真实会话状态 `{ type: 'photocraft:session-state', docCount, hasUnsaved }`：
+  - 离开空工作台（`docCount === 0`）时保持后台轻量实例实现 0ms 秒切，但目录页不显示「运行中」标记、不自动重定向且不触发未保存拦截；
+  - 仅在 `docCount > 0` 时展示「运行中」并保持文档状态；
+  - 仅在 `hasUnsaved === true` 时启用连接层防刷新保护（`markUnsavedChanges`）与重载/关闭二次确认；关闭全部文档后自动回落为空闲态。
 - **故障与缺失兜底**：宿主加载态、资源未就绪态、WASM 中止态均使用 `bg-card border-border rounded-xl` 卡片与 `components/ui/button` 控件，不暴露裸英文堆栈给普通用户。
 
-## 三、接入验收清单
+## 三、跨端快捷键分层治理规范
+
+所有接入 `/tools` 的交互密集型工具遵循三级快捷键分级策略（保持工具原生键位不篡改，按运行端明确权重与让渡规则）：
+
+| 层级 | 典型键位 | 运行端归属与策略 |
+| --- | --- | --- |
+| **Tier A（浏览器强保留）** | `⌘N / Ctrl+N`、`⌘W / Ctrl+W`、`⌘T / Ctrl+T`、`⌘⇧N`、`⌘⇧T`、`⌘L`、`⌘Q`、`⌘1–9` | 普通浏览器标签页下由浏览器内核优先捕获，网页无法拦截。保持工具原生键位不变，仅在 Web 端工具侧栏菜单提供「进入全屏模式」与「快捷键冲突说明」引导；Electron 桌面端无浏览器标签/地址栏拦截，工具直接拥有完整键位。 |
+| **Tier B（网页可拦截）** | `⌘S`、`⌘O`、`⌘Z / ⌘⇧Z`、`⌘D`、`⌘G`、`⌘J`、`⌘E`、`⌘R`、`⌘+ / ⌘- / ⌘0`、`⌘I / ⌘U / ⌘M`、`Tab`、单键工具 | 工具优先消费。桥接脚本在冒泡阶段对浏览器默认行为（保存网页、收藏夹、查找、下载页、刷新、网页缩放、打印）调用 `preventDefault()`，不阻断事件传播给工具，且不干扰原生 `copy/cut/paste` 剪贴板事件。 |
+| **Tier C（Cobrush 桌面壳快捷键）** | `CmdOrCtrl+,`（设置）、`CmdOrCtrl+R / F5`（重载）、`CmdOrCtrl+0`（重置缩放）、`CmdOrCtrl+W`（关闭窗口） | Cobrush Electron 主进程监听 `did-navigate` / `did-navigate-in-page`：进入 `/tools/:toolId` 时动态剥离冲突菜单 accelerator 并在 `before-input-event` 中放行给工具，离开 `/tools/:toolId` 时即时恢复 Cobrush 全局快捷键（`CmdOrCtrl+Q` 与 `F11` 始终保留给宿主）。 |
+
+## 四、接入验收清单
 
 1. `TOOL_REGISTRY` 已声明 `layout`、`themeProtocol` 与完整媒体类型。
-2. 跑通 `cd web && pnpm lint && pnpm test`（含 `embeddedToolsGuard.test.ts`、`designDrift.test.ts`、`nativeControlsGuard.test.ts`）与 `uv run pytest tests/test_builtin_tools.py`。
-3. 浏览器实测覆盖：深/浅双主题与自定义主色实时切换、顶栏模式进出无痕恢复、1440×900 与 1280×720 净高占比、画布/资产库双向互通与导出回传条。
+2. 跑通 `cd web && pnpm lint && pnpm test`（含 `embeddedToolsGuard.test.ts`、`designDrift.test.ts`、`nativeControlsGuard.test.ts`）、`node --test desktop/test/security.test.mjs` 与 `uv run pytest tests/test_builtin_tools.py`。
+3. 浏览器实测覆盖：深/浅双主题与自定义主色实时切换、菜单 hover 与子弹窗圆角倒角、空工作台与新建画布两态生命周期、顶栏模式进出无痕恢复、1440×900 与 1280×720 净高占比、画布/资产库双向互通与导出回传条。

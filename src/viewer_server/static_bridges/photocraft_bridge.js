@@ -170,14 +170,7 @@
 
   // 3. Inbound host commands: theme sync, export intercept, open/place file on canvas.
   var isReady = false;
-  var activityReported = false;
   var pendingFiles = [];
-
-  function reportActivity() {
-    if (activityReported) return;
-    activityReported = true;
-    postToHost({ type: 'photocraft:activity' });
-  }
 
   function dispatchFileToCanvas(msg) {
     var canvas = document.getElementById('photocraft_canvas');
@@ -263,7 +256,6 @@
     });
     canvas.dispatchEvent(drop);
 
-    reportActivity();
     postToHost({
       type: 'photocraft:ack',
       requestId: msg.requestId || null,
@@ -295,7 +287,9 @@
     }
   });
 
-  // 4. Lifecycle notifications: ready, stopped/crash, first edit activity.
+  // 4. Lifecycle notifications: ready & stopped/crash.
+  //    Document count & unsaved state are broadcast authoritatively by PhotoCraft WebShell
+  //    via `photocraft:session-state` (no heuristic pointerdown/keydown dirty guessing).
   function watchStopped() {
     var stopped = document.getElementById('photocraft_stopped');
     if (!stopped || typeof MutationObserver === 'undefined') return;
@@ -331,10 +325,43 @@
     }
   }, 150);
 
-  window.addEventListener('pointerdown', function () {
-    if (isReady) reportActivity();
-  }, { passive: true });
-  window.addEventListener('keydown', function () {
-    if (isReady) reportActivity();
-  }, { passive: true });
+  // 5. Tier B Web shortcut guard: prevent browser-default actions (Save Page, Open File,
+  //    Bookmark, Find Next, Downloads, Reload, Browser Zoom, Print) on editor chords without
+  //    blocking event propagation to PhotoCraft or interfering with native clipboard events.
+  var TIER_B_MOD_KEYS = {
+    s: true,
+    o: true,
+    d: true,
+    g: true,
+    j: true,
+    e: true,
+    r: true,
+    '0': true,
+    '=': true,
+    '+': true,
+    '-': true,
+    _: true,
+    i: true,
+    u: true,
+    m: true,
+    p: true,
+  };
+  window.addEventListener(
+    'keydown',
+    function (ev) {
+      if (!(ev.metaKey || ev.ctrlKey) || ev.altKey) return;
+      var target = ev.target;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return;
+      }
+      var key = (ev.key || '').toLowerCase();
+      if (TIER_B_MOD_KEYS[key]) {
+        ev.preventDefault();
+      }
+    },
+    false
+  );
 })();

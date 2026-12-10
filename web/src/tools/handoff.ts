@@ -1,11 +1,17 @@
 import { useSyncExternalStore } from 'react';
 import type { ToolHandoffOrigin, ToolHandoffPayload } from './registry';
 
+export interface ToolSessionState {
+  docCount: number;
+  hasUnsaved: boolean;
+}
+
 export interface ToolsWorkspaceState {
   activeToolId: string | null;
   mountedToolIds: readonly string[];
   pendingByTool: Readonly<Record<string, readonly ToolHandoffPayload[]>>;
   originByTool: Readonly<Record<string, ToolHandoffOrigin | null>>;
+  sessionByTool: Readonly<Record<string, ToolSessionState>>;
   lastCanvasProjectId: string | null;
 }
 
@@ -35,6 +41,7 @@ let state: ToolsWorkspaceState = {
   mountedToolIds: [],
   pendingByTool: {},
   originByTool: {},
+  sessionByTool: {},
   lastCanvasProjectId: readStoredCanvasProjectId(),
 };
 
@@ -87,12 +94,15 @@ export function unmountTool(toolId: string) {
     delete nextPending[toolId];
     const nextOrigins = { ...current.originByTool };
     delete nextOrigins[toolId];
+    const nextSessions = { ...current.sessionByTool };
+    delete nextSessions[toolId];
     return {
       ...current,
       activeToolId: current.activeToolId === toolId ? (remaining[0] ?? null) : current.activeToolId,
       mountedToolIds: remaining,
       pendingByTool: nextPending,
       originByTool: nextOrigins,
+      sessionByTool: nextSessions,
     };
   });
 }
@@ -102,6 +112,27 @@ export function setToolOrigin(toolId: string, origin: ToolHandoffOrigin | null) 
     ...current,
     originByTool: { ...current.originByTool, [toolId]: origin },
   }));
+}
+
+export function setToolSessionState(toolId: string, session: ToolSessionState) {
+  const normalized: ToolSessionState = {
+    docCount: Math.max(0, Math.floor(session.docCount)),
+    hasUnsaved: Boolean(session.hasUnsaved),
+  };
+  setState(current => {
+    const prev = current.sessionByTool[toolId];
+    if (prev && prev.docCount === normalized.docCount && prev.hasUnsaved === normalized.hasUnsaved) {
+      return current;
+    }
+    return {
+      ...current,
+      sessionByTool: { ...current.sessionByTool, [toolId]: normalized },
+    };
+  });
+}
+
+export function hasToolActiveDocument(toolId: string): boolean {
+  return (state.sessionByTool[toolId]?.docCount ?? 0) > 0;
 }
 
 export function enqueueToolHandoff(
@@ -164,6 +195,7 @@ export function resetToolsWorkspaceStateForTests() {
     mountedToolIds: [],
     pendingByTool: {},
     originByTool: {},
+    sessionByTool: {},
     lastCanvasProjectId: null,
   };
   emit();

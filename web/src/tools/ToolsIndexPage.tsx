@@ -14,7 +14,7 @@ const MEDIA_KIND_LABEL: Record<ToolMediaKind, string> = {
 
 export function ToolsIndexPage() {
   const [, setLocation] = useLocation();
-  const { mountedToolIds } = useToolsWorkspaceState();
+  const { mountedToolIds, sessionByTool } = useToolsWorkspaceState();
 
   function openTool(toolId: string) {
     mountTool(toolId);
@@ -32,7 +32,7 @@ export function ToolsIndexPage() {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {TOOL_REGISTRY.map(tool => {
             const Icon = tool.icon;
-            const running = mountedToolIds.includes(tool.id);
+            const running = mountedToolIds.includes(tool.id) && (sessionByTool[tool.id]?.docCount ?? 0) > 0;
             const mediaTags = Array.from(new Set([...tool.accepts, ...tool.produces])).slice(0, 3);
             return (
               <article

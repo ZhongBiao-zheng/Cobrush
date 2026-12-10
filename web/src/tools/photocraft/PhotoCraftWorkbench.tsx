@@ -7,18 +7,23 @@ import { Button } from '@/components/ui/button';
 import {
   BackIcon,
   CloseIcon,
+  CollapseIcon,
   DownloadIcon,
   ExportFileIcon,
+  FitScreenIcon,
+  HelpIcon,
   LayersIcon,
   LoadingIcon,
   RetryIcon,
   WarningIcon,
 } from '@/components/ui/icons';
+import { isDesktopShell } from '@/lib/desktopShell';
 import { errorText } from '@/lib/errorText';
 import { notify } from '@/lib/notify';
-import { useRegisterToolChrome, type ToolSidebarChrome } from '@/tools/ToolChromeContext';
+import { useRegisterToolChrome, type ToolSidebarChrome, type ToolSidebarMenuItem } from '@/tools/ToolChromeContext';
 import {
   setToolOrigin,
+  setToolSessionState,
   takeToolHandoffs,
   unmountTool,
   useToolsWorkspaceState,
@@ -33,6 +38,7 @@ import {
   PhotoCraftExportBar,
   type CapturedPhotoCraftExport,
 } from './PhotoCraftExportBar';
+import { PhotoCraftShortcutGuideDialog } from './PhotoCraftShortcutGuideDialog';
 
 const WEBGL_PREF_KEY = 'atelier:photocraft:webgl';
 const LARGE_FILE_WARN_BYTES = 30 * 1024 * 1024;
@@ -101,10 +107,16 @@ export function PhotoCraftWorkbench({
   const [webglFallback, setWebglFallback] = useState<boolean>(() => readWebglPref());
   const [interceptExports, setInterceptExports] = useState(true);
   const [iframeReady, setIframeReady] = useState(false);
-  const [dirty, setDirty] = useState(false);
+  const [docCount, setDocCount] = useState(0);
+  const [hasUnsaved, setHasUnsaved] = useState(false);
   const [stoppedDetail, setStoppedDetail] = useState<string | null>(null);
   const [captured, setCaptured] = useState<CapturedPhotoCraftExport | null>(null);
   const [confirmAction, setConfirmAction] = useState<'close' | 'reload' | null>(null);
+  const [shortcutGuideOpen, setShortcutGuideOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() => (
+    typeof document !== 'undefined' && Boolean(document.fullscreenElement)
+  ));
+  const desktopShell = isDesktopShell();
 
   // 同步预写入当前 Cobrush 主题到 sessionStorage 并向同源 iframe 暴露构建器，消除首次启动闪烁。
   const syncThemeToFrame = useCallback(() => {
@@ -157,11 +169,43 @@ export function PhotoCraftWorkbench({
     return () => controller.abort();
   }, [statusTick]);
 
-  // 防服务热重启自动刷新清空未保存的 PhotoCraft 文档。
+  // 仅当存在未保存画布改动时，通知连接层阻止热重启自动刷新；卸载或清空文档后立即解除。
   useEffect(() => {
-    markUnsavedChanges('tool:photocraft', dirty);
+    markUnsavedChanges('tool:photocraft', hasUnsaved);
     return () => markUnsavedChanges('tool:photocraft', false);
-  }, [dirty]);
+  }, [hasUnsaved]);
+
+  // 同步文档数与未保存态到工具工作区状态（仅 docCount > 0 时在目录页显示「运行中」）。
+  useEffect(() => {
+    setToolSessionState('photocraft', { docCount, hasUnsaved });
+  }, [docCount, hasUnsaved]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.().catch(() => {
+        notify.error('退出全屏失败');
+      });
+      return;
+    }
+    const target = document.documentElement;
+    if (typeof target.requestFullscreen !== 'function') {
+      notify.info('当前浏览器环境不支持全屏切换');
+      return;
+    }
+    void target.requestFullscreen().catch(() => {
+      notify.error('进入全屏失败，请检查浏览器权限');
+    });
+  }, []);
 
   // 切离工具页时主动释放 iframe 焦点，避免后台截取画布或创作台快捷键。
   useEffect(() => {
@@ -190,7 +234,6 @@ export function PhotoCraftWorkbench({
         window.location.origin,
         [bytes],
       );
-      setDirty(true);
     } catch (error) {
       notify.error(errorText(error, `发送到 PhotoCraft 失败：${item.filename}`));
     }
@@ -233,8 +276,13 @@ export function PhotoCraftWorkbench({
         );
         syncThemeToFrame();
         flushPending();
-      } else if (data.type === 'photocraft:activity') {
-        setDirty(true);
+      } else if (data.type === 'photocraft:session-state') {
+        const nextDocs = typeof data.docCount === 'number' && Number.isFinite(data.docCount)
+          ? Math.max(0, Math.floor(data.docCount))
+          : 0;
+        const nextUnsaved = Boolean(data.hasUnsaved);
+        setDocCount(nextDocs);
+        setHasUnsaved(nextUnsaved);
       } else if (data.type === 'photocraft:stopped') {
         setStoppedDetail(typeof data.detail === 'string' && data.detail.trim() ? data.detail : 'WebAssembly 模块意外中止');
       } else if (data.type === 'photocraft:export' && data.bytes instanceof ArrayBuffer) {
@@ -255,7 +303,9 @@ export function PhotoCraftWorkbench({
     readyRef.current = false;
     setIframeReady(false);
     setStoppedDetail(null);
-    setDirty(false);
+    setDocCount(0);
+    setHasUnsaved(false);
+    setToolSessionState('photocraft', { docCount: 0, hasUnsaved: false });
     setCaptured(null);
     if (typeof nextWebgl === 'boolean') {
       setWebglFallback(nextWebgl);
@@ -265,17 +315,18 @@ export function PhotoCraftWorkbench({
   }, []);
 
   const requestReload = useCallback(() => {
-    if (dirty) setConfirmAction('reload');
+    if (hasUnsaved) setConfirmAction('reload');
     else doReload();
-  }, [dirty, doReload]);
+  }, [hasUnsaved, doReload]);
 
   const requestClose = useCallback(() => {
-    if (dirty) setConfirmAction('close');
+    if (hasUnsaved) setConfirmAction('close');
     else {
+      markUnsavedChanges('tool:photocraft', false);
       unmountTool('photocraft');
       setLocation('/tools');
     }
-  }, [dirty, setLocation]);
+  }, [hasUnsaved, setLocation]);
 
   const handleConfirm = () => {
     const action = confirmAction;
@@ -291,61 +342,86 @@ export function PhotoCraftWorkbench({
 
   const originText = originLabel(origin);
 
-  const sidebarChrome = useMemo<ToolSidebarChrome>(() => ({
-    toolId: 'photocraft',
-    title: 'PhotoCraft',
-    version: status?.version ?? null,
-    originText,
-    onClearOrigin: originText ? () => setToolOrigin('photocraft', null) : undefined,
-    actions: [
-      {
-        id: 'back-catalog',
-        label: '全部工具',
-        hint: '返回全部工具（保持当前编辑在后台运行）',
-        icon: BackIcon,
-        onClick: onOpenCatalog,
-      },
-      {
-        id: 'export-mode',
-        label: interceptExports ? '导出到 Cobrush' : '直接下载',
-        hint: interceptExports
-          ? '导出时由 Cobrush 接管回传画布/资产'
-          : '导出时直接保存到本机下载目录',
-        icon: interceptExports ? ExportFileIcon : DownloadIcon,
-        active: interceptExports,
-        onClick: () => setInterceptExports(prev => !prev),
-      },
-    ],
-    menuLabel: 'PhotoCraft 更多选项',
-    menuItems: [
-      {
-        id: 'render-mode',
-        label: webglFallback ? '切回自动渲染（WebGPU 优先）' : '切换 WebGL2 兼容模式',
-        onSelect: () => doReload(!webglFallback),
-      },
-      {
-        id: 'reload',
-        label: '重新加载',
-        icon: RetryIcon,
-        onSelect: requestReload,
-      },
-      {
-        id: 'close',
-        label: '关闭并释放内存',
-        icon: CloseIcon,
-        destructive: true,
-        separatorBefore: true,
-        onSelect: requestClose,
-      },
-    ],
-  }), [
+  const sidebarChrome = useMemo<ToolSidebarChrome>(() => {
+    const webOnlyItems: ToolSidebarMenuItem[] = desktopShell
+      ? []
+      : [
+          {
+            id: 'fullscreen',
+            label: isFullscreen ? '退出全屏模式' : '进入全屏模式',
+            icon: isFullscreen ? CollapseIcon : FitScreenIcon,
+            onSelect: toggleFullscreen,
+          },
+          {
+            id: 'shortcut-guide',
+            label: '快捷键冲突说明',
+            icon: HelpIcon,
+            onSelect: () => setShortcutGuideOpen(true),
+          },
+        ];
+
+    return {
+      toolId: 'photocraft',
+      title: 'PhotoCraft',
+      version: status?.version ?? null,
+      originText,
+      onClearOrigin: originText ? () => setToolOrigin('photocraft', null) : undefined,
+      actions: [
+        {
+          id: 'back-catalog',
+          label: '全部工具',
+          hint: docCount > 0 ? '返回全部工具（当前画布会在后台保持状态）' : '返回全部工具',
+          icon: BackIcon,
+          onClick: onOpenCatalog,
+        },
+        {
+          id: 'export-mode',
+          label: interceptExports ? '导出到 Cobrush' : '直接下载',
+          hint: interceptExports
+            ? '导出时由 Cobrush 接管回传画布/资产'
+            : '导出时直接保存到本机下载目录',
+          icon: interceptExports ? ExportFileIcon : DownloadIcon,
+          active: interceptExports,
+          onClick: () => setInterceptExports(prev => !prev),
+        },
+      ],
+      menuLabel: 'PhotoCraft 更多选项',
+      menuItems: [
+        ...webOnlyItems,
+        {
+          id: 'render-mode',
+          label: webglFallback ? '切回自动渲染（WebGPU 优先）' : '切换 WebGL2 兼容模式',
+          separatorBefore: webOnlyItems.length > 0,
+          onSelect: () => doReload(!webglFallback),
+        },
+        {
+          id: 'reload',
+          label: '重新加载',
+          icon: RetryIcon,
+          onSelect: requestReload,
+        },
+        {
+          id: 'close',
+          label: '关闭并释放内存',
+          icon: CloseIcon,
+          destructive: true,
+          separatorBefore: true,
+          onSelect: requestClose,
+        },
+      ],
+    };
+  }, [
+    desktopShell,
+    docCount,
     doReload,
     interceptExports,
+    isFullscreen,
     onOpenCatalog,
     originText,
     requestClose,
     requestReload,
     status?.version,
+    toggleFullscreen,
     webglFallback,
   ]);
 
@@ -460,6 +536,15 @@ export function PhotoCraftWorkbench({
         onConfirm={handleConfirm}
         onCancel={() => setConfirmAction(null)}
       />
+
+      {!desktopShell && (
+        <PhotoCraftShortcutGuideDialog
+          open={shortcutGuideOpen}
+          onOpenChange={setShortcutGuideOpen}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={toggleFullscreen}
+        />
+      )}
     </div>
   );
 }

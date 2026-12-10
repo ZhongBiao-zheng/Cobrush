@@ -42,8 +42,13 @@ type ShellBridge = {
 } & Partial<ShellStorage>;
 
 function shell(): ShellBridge | null {
-  if (!document.documentElement.dataset.shell) return null;
+  if (typeof document === 'undefined' || !document.documentElement.dataset.shell) return null;
   return (window as unknown as { atelierShell?: ShellBridge }).atelierShell ?? null;
+}
+
+/** 当前是否运行在 Cobrush Electron 桌面壳内（浏览器标签页返回 false）。 */
+export function isDesktopShell(): boolean {
+  return typeof document !== 'undefined' && Boolean(document.documentElement.dataset.shell);
 }
 
 /** 外壳记下页面的深浅色，下次启动的窗口底色与加载页跟着走，浅色用户不再先闪一下暗色。 */

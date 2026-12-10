@@ -54,6 +54,11 @@ function ToolChromeProbe() {
       {chrome.actions.map(action => (
         <span key={action.id}>{action.label}</span>
       ))}
+      {(chrome.menuItems ?? []).map(item => (
+        <button key={item.id} type="button" onClick={item.onSelect}>
+          {item.label}
+        </button>
+      ))}
     </div>
   );
 }
@@ -168,6 +173,15 @@ describe('ToolsWorkspaceHost', () => {
         expect.any(Array),
       );
     });
+    // Authoritative session-state drives unsaved protection rather than heuristic click/open assumptions.
+    expect(markUnsavedChangesMock).not.toHaveBeenCalledWith('tool:photocraft', true);
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        origin: window.location.origin,
+        source: fakeFrameWindow,
+        data: { type: 'photocraft:session-state', docCount: 1, hasUnsaved: true },
+      }));
+    });
     expect(markUnsavedChangesMock).toHaveBeenCalledWith('tool:photocraft', true);
 
     // Simulate an intercepted PNG export back from PhotoCraft.
@@ -280,5 +294,75 @@ describe('ToolsWorkspaceHost', () => {
     rerenderPath('/canvas');
     expect(screen.queryByTestId('tool-chrome-probe')).toBeNull();
     document.documentElement.classList.remove('light');
+  });
+
+  it('keeps idle PhotoCraft mounted without running badge or unsaved guard until a document is opened', async () => {
+    const { rerenderPath } = renderHost('/tools/photocraft');
+    const iframe = (await screen.findByTitle('PhotoCraft')) as HTMLIFrameElement;
+    const fakeFrameWindow = { postMessage: vi.fn() } as unknown as Window;
+    Object.defineProperty(iframe, 'contentWindow', { value: fakeFrameWindow, configurable: true });
+
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        origin: window.location.origin,
+        source: fakeFrameWindow,
+        data: { type: 'photocraft:session-state', docCount: 0, hasUnsaved: false },
+      }));
+    });
+    expect(markUnsavedChangesMock).not.toHaveBeenCalledWith('tool:photocraft', true);
+
+    // Return to /tools catalog with 0 documents: iframe stays mounted for 0ms re-entry, no "运行中" badge, no auto-redirect.
+    rerenderPath('/tools');
+    expect(screen.getByTestId('tools-index-page')).toBeInTheDocument();
+    expect(screen.getByTitle('PhotoCraft')).toBe(iframe);
+    expect(screen.queryByText('运行中')).toBeNull();
+    expect(screen.getByRole('button', { name: '打开' })).toBeInTheDocument();
+
+    // Open a document and edit it: "运行中" appears and unsaved guard activates.
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        origin: window.location.origin,
+        source: fakeFrameWindow,
+        data: { type: 'photocraft:session-state', docCount: 1, hasUnsaved: true },
+      }));
+    });
+    expect(screen.getByText('运行中')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '继续编辑' })).toBeInTheDocument();
+    expect(markUnsavedChangesMock).toHaveBeenCalledWith('tool:photocraft', true);
+
+    // Closing all documents returns to idle immediately and clears unsaved protection.
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        origin: window.location.origin,
+        source: fakeFrameWindow,
+        data: { type: 'photocraft:session-state', docCount: 0, hasUnsaved: false },
+      }));
+    });
+    expect(screen.queryByText('运行中')).toBeNull();
+    expect(markUnsavedChangesMock).toHaveBeenLastCalledWith('tool:photocraft', false);
+  });
+
+  it('exposes Web shortcut guide & fullscreen action only outside desktop shell', async () => {
+    delete document.documentElement.dataset.shell;
+    const view = renderHost('/tools/photocraft');
+    await screen.findByTitle('PhotoCraft');
+
+    const guideTrigger = screen.getByRole('button', { name: '快捷键冲突说明' });
+    expect(screen.getByRole('button', { name: '进入全屏模式' })).toBeInTheDocument();
+    fireEvent.click(guideTrigger);
+    expect(await screen.findByTestId('photocraft-shortcut-guide')).toBeInTheDocument();
+    expect(screen.getByText('浏览器快捷键说明')).toBeInTheDocument();
+    view.unmount();
+
+    // Inside Electron desktop shell, browser shortcut guide is omitted.
+    document.documentElement.dataset.shell = 'electron';
+    try {
+      renderHost('/tools/photocraft');
+      await screen.findByTitle('PhotoCraft');
+      expect(screen.queryByRole('button', { name: '快捷键冲突说明' })).toBeNull();
+      expect(screen.queryByRole('button', { name: '进入全屏模式' })).toBeNull();
+    } finally {
+      delete document.documentElement.dataset.shell;
+    }
   });
 });

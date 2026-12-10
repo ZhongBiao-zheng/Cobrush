@@ -18,7 +18,8 @@ import {
   clearDownloadDir, downloadTarget, saveDownloadDir, usableFolder,
 } from './storage.mjs';
 import {
-  allowedNavigation, externalAllowed, isBuiltinToolUrl, isToolsWorkspaceUrl, trustedSender,
+  allowedNavigation, externalAllowed, isBuiltinToolUrl, isFocusedToolUrl,
+  isServerUrl, shouldYieldDesktopShortcut, trustedSender,
 } from './security.mjs';
 import { unpackRuntime } from './unpack.mjs';
 import { initialBounds, MIN_SIZE, saveBounds } from './window-state.mjs';
@@ -653,21 +654,38 @@ function currentServerOrigin() {
   return state.shown ? `http://127.0.0.1:${state.shown.port}` : null;
 }
 
-function inToolsWorkspace() {
-  return isToolsWorkspaceUrl(state.win?.webContents.getURL(), currentServerOrigin());
+function inFocusedTool(url = state.win?.webContents.getURL()) {
+  return isFocusedToolUrl(url, currentServerOrigin());
+}
+
+function syncMacMenuForUrl(url = state.win?.webContents.getURL()) {
+  if (!MAC) return;
+  const yieldToolShortcuts = inFocusedTool(url);
+  if (state.menuYieldingTools === yieldToolShortcuts) return;
+  state.menuYieldingTools = yieldToolShortcuts;
+  applyMacMenu(yieldToolShortcuts);
 }
 
 /** Windows has no menu bar: the menu's shortcuts are handled here. */
 function windowsShortcut(event, input) {
   if (input.type !== 'keyDown' || input.alt || input.meta) return;
   const key = input.key.toLowerCase();
-  if (input.control && key === ',') openSettings();
-  else if (key === 'f5' || (input.control && key === 'r')) {
-    // PhotoCraft uses Ctrl+R for rulers; avoid reloading away unsaved documents while in /tools.
-    if (inToolsWorkspace()) return;
+  const url = state.win?.webContents.getURL();
+  const origin = currentServerOrigin();
+  if (input.control && key === ',') {
+    if (shouldYieldDesktopShortcut(url, origin, 'settings')) return;
+    openSettings();
+  } else if (key === 'f5' || (input.control && key === 'r')) {
+    if (shouldYieldDesktopShortcut(url, origin, 'reload')) return;
     state.win?.webContents.reload();
-  } else if (key === 'f11') state.win?.setFullScreen(!state.win.isFullScreen());
-  else return;
+  } else if (input.control && key === '0') {
+    if (shouldYieldDesktopShortcut(url, origin, 'actualSize')) return;
+    state.win?.webContents.setZoomLevel(0);
+  } else if (key === 'f11') {
+    state.win?.setFullScreen(!state.win.isFullScreen());
+  } else {
+    return;
+  }
   event.preventDefault();
 }
 
@@ -707,10 +725,16 @@ function createWindow() {
   // Backstop: about:blank (and anything else the renderer commits without asking) never reaches
   // will-navigate. If the main frame lands somewhere unlisted, go back to the expected page.
   wc.on('did-navigate', (_event, url) => {
-    if (allowedNavigation(url, LOCAL_PAGE)) return;
+    if (allowedNavigation(url, LOCAL_PAGE)) {
+      syncMacMenuForUrl(url);
+      return;
+    }
     log(`left the allowed pages (${url.slice(0, 120)}); going back`);
     state.currentUrl = null;
     navigate(state.shown ? serverUrl(state.shown) : localUrl(), state.shown);
+  });
+  wc.on('did-navigate-in-page', (_event, url) => {
+    syncMacMenuForUrl(url);
   });
   wc.setWindowOpenHandler(({ url }) => {
     if (allowedNavigation(url, LOCAL_PAGE)) log(`blocked same-host new window ${url}`);
@@ -861,19 +885,25 @@ async function revealFolder(kind) {
   return !error;
 }
 
+function applyMacMenu(yieldToolShortcuts) {
+  Menu.setApplicationMenu(buildMenu(app.getName(), {
+    settings: () => { if (!inFocusedTool()) openSettings(); },
+    reload: () => { if (!inFocusedTool()) state.win?.webContents.reload(); },
+    actualSize: () => { if (!inFocusedTool()) state.win?.webContents.setZoomLevel(0); },
+    closeWindow: () => { if (!inFocusedTool()) state.win?.close(); },
+    openLog,
+    quit: () => { quit(); },
+  }, { yieldToolShortcuts }));
+}
+
 function setupMenu() {
   if (!MAC) {
     Menu.setApplicationMenu(null);
     return;
   }
   app.setAboutPanelOptions({ applicationName: app.getName(), applicationVersion: app.getVersion(), version: '' });
-  Menu.setApplicationMenu(buildMenu(app.getName(), {
-    settings: openSettings,
-    reload: () => { if (!inToolsWorkspace()) state.win?.webContents.reload(); },
-    actualSize: () => { if (!inToolsWorkspace()) state.win?.webContents.setZoomLevel(0); },
-    openLog,
-    quit: () => { quit(); },
-  }));
+  state.menuYieldingTools = false;
+  applyMacMenu(false);
 }
 
 function runSmoke() {

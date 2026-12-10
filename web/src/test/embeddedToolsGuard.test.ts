@@ -54,18 +54,21 @@ describe('嵌入式工具 UI 接入守卫（docs/design/embedded-tools.md）', (
     }
   });
 
-  it('PhotoCraft 专注工作台通过侧栏插槽注册副动作，不保留常驻 44px 顶部副栏', () => {
+  it('PhotoCraft 专注工作台通过侧栏插槽注册副动作，消费文档驱动会话状态，不保留常驻 44px 顶部副栏', () => {
     const workbench = TOOL_TSX_SOURCES['../tools/photocraft/PhotoCraftWorkbench.tsx'];
     expect(workbench).toBeDefined();
     expect(workbench).toContain('useRegisterToolChrome');
     expect(workbench).toContain('buildPhotoCraftThemePayload');
     expect(workbench).toContain('watchTheme');
     expect(workbench).toContain('cobrush:set-theme');
+    expect(workbench).toContain('photocraft:session-state');
+    expect(workbench).not.toContain('photocraft:activity');
+    expect(workbench).toContain('PhotoCraftShortcutGuideDialog');
     expect(workbench).toContain("embed: 'cobrush'");
     expect(workbench).not.toContain('flex h-11 shrink-0 items-center justify-between');
   });
 
-  it('cobrush-bridge 后端路由注入主题样式与桥接脚本，且静态 CSS 不依赖外部 CDN', () => {
+  it('cobrush-bridge 后端路由注入主题样式与桥接脚本，且不含启发式点击标脏逻辑与外部 CDN', () => {
     const routesPy = readFileSync(`${REPO_ROOT}/src/viewer_server/builtin_tool_routes.py`, 'utf-8');
     expect(routesPy).toContain('./cobrush-bridge.js');
     expect(routesPy).toContain('./cobrush-theme.css');
@@ -79,6 +82,8 @@ describe('嵌入式工具 UI 接入守卫（docs/design/embedded-tools.md）', (
     expect(bridgeJs).toContain('cobrush:set-theme');
     expect(bridgeJs).toContain('__cobrushInitialTheme');
     expect(bridgeJs).toContain('autoShowHomeScreen');
+    expect(bridgeJs).toContain('TIER_B_MOD_KEYS');
+    expect(bridgeJs).not.toContain('photocraft:activity');
   });
 
   it('buildPhotoCraftThemePayload 在深/浅主题与动态主色下输出合法 craft-design-theme v1 JSON', () => {
@@ -128,10 +133,21 @@ describe('嵌入式工具 UI 接入守卫（docs/design/embedded-tools.md）', (
       expect(bucket).toBeDefined();
       expect(bucket['accent.solid']).toBe(customPrimary);
       expect(bucket['accent.strong']).toBe(customPrimary);
+      expect(bucket['overlay.marquee']).toBe('#ffffff');
+      expect(bucket['overlay.halo']).toMatch(/^#[0-9a-f]{8}$/);
       for (const key of opaqueSurfaceKeys) {
         // craft-theme validate.rs 严格要求非透明表面为 6 位不透明 hex。
         expect(bucket[key], `${mode}.${key} 必须为 6 位不透明 hex`).toMatch(/^#[0-9a-f]{6}$/);
       }
+      const shape = parsed.shape as { radius?: Record<string, unknown> } | undefined;
+      expect(shape?.radius).toEqual({
+        control: 6,
+        surface: 12,
+        window: 16,
+        panel: 8,
+        button: 6,
+        pill: 'full',
+      });
       expect(payload.cssVars['--cobrush-primary']).toBe(customPrimary);
     }
   });

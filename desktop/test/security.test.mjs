@@ -3,8 +3,10 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import {
-  allowedNavigation, externalAllowed, isBuiltinToolUrl, isServerUrl, isToolsWorkspaceUrl, trustedSender,
+  allowedNavigation, externalAllowed, isBuiltinToolUrl, isFocusedToolUrl,
+  isServerUrl, isToolsWorkspaceUrl, shouldYieldDesktopShortcut, trustedSender,
 } from '../src/security.mjs';
+import { buildMenuTemplate } from '../src/menu-template.mjs';
 
 const LOCAL = path.resolve('/Applications/Cobrush.app/Contents/Resources/app.asar/ui/index.html');
 const localUrl = (query = '') => `${pathToFileURL(LOCAL)}${query}`;
@@ -67,4 +69,38 @@ test('only same-origin /builtin-tools/ frames match isBuiltinToolUrl and /tools 
   assert.ok(isToolsWorkspaceUrl(`${SERVER}/tools/photocraft`, SERVER));
   assert.ok(!isToolsWorkspaceUrl(`${SERVER}/settings/tools`, SERVER));
   assert.ok(!isToolsWorkspaceUrl(`${SERVER}/canvas/abc`, SERVER));
+
+  assert.ok(!isFocusedToolUrl(`${SERVER}/tools`, SERVER));
+  assert.ok(!isFocusedToolUrl(`${SERVER}/tools/`, SERVER));
+  assert.ok(isFocusedToolUrl(`${SERVER}/tools/photocraft`, SERVER));
+  assert.ok(!isFocusedToolUrl(`${SERVER}/canvas/abc`, SERVER));
+});
+
+test('desktop shell yields conflicting shortcuts only inside focused tool routes and restores them on leave', () => {
+  for (const action of ['settings', 'reload', 'actualSize', 'closeWindow']) {
+    assert.ok(shouldYieldDesktopShortcut(`${SERVER}/tools/photocraft`, SERVER, action), action);
+    assert.ok(!shouldYieldDesktopShortcut(`${SERVER}/tools`, SERVER, action), `${action} on catalog`);
+    assert.ok(!shouldYieldDesktopShortcut(`${SERVER}/canvas/abc`, SERVER, action), `${action} on canvas`);
+  }
+  assert.ok(!shouldYieldDesktopShortcut(`${SERVER}/tools/photocraft`, SERVER, 'quit'));
+
+  const noop = () => {};
+  const actions = { settings: noop, reload: noop, actualSize: noop, closeWindow: noop, openLog: noop, quit: noop };
+  const collectAccelerators = (template) => Object.fromEntries(
+    template.flatMap((group) => (group.submenu || []).filter((i) => i.label).map((i) => [i.label, i.accelerator ?? null])),
+  );
+
+  const normal = collectAccelerators(buildMenuTemplate('Cobrush', actions, { yieldToolShortcuts: false }));
+  assert.equal(normal['设置…'], 'CmdOrCtrl+,');
+  assert.equal(normal['重新载入'], 'CmdOrCtrl+R');
+  assert.equal(normal['实际大小'], 'CmdOrCtrl+0');
+  assert.equal(normal['关闭窗口'], 'CmdOrCtrl+W');
+  assert.equal(normal['退出 Cobrush'], 'CmdOrCtrl+Q');
+
+  const yielded = collectAccelerators(buildMenuTemplate('Cobrush', actions, { yieldToolShortcuts: true }));
+  assert.equal(yielded['设置…'], null);
+  assert.equal(yielded['重新载入'], null);
+  assert.equal(yielded['实际大小'], null);
+  assert.equal(yielded['关闭窗口'], null);
+  assert.equal(yielded['退出 Cobrush'], 'CmdOrCtrl+Q');
 });

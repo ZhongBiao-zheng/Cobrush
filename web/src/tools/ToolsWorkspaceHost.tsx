@@ -32,15 +32,21 @@ export function ToolsWorkspaceHost({ location }: { location: string }) {
   const routeTool = findTool(routeToolId);
   const onTools = onToolsRoot || routeTool !== undefined;
 
-  // 若从外部点击一级导航「工具」（/tools）且后台已有保活工具，直接回到该工具（除非主动点了「全部工具」）。
+  // 若从外部点击一级导航「工具」（/tools）且后台工具已打开文档，直接回到该工具（除非主动点了「全部工具」）。
   useEffect(() => {
     if (routeTool) {
       setShowCatalog(false);
       mountTool(routeTool.id);
-    } else if (onToolsRoot && !showCatalog && workspace.activeToolId && workspace.mountedToolIds.includes(workspace.activeToolId)) {
+    } else if (
+      onToolsRoot &&
+      !showCatalog &&
+      workspace.activeToolId &&
+      workspace.mountedToolIds.includes(workspace.activeToolId) &&
+      (workspace.sessionByTool[workspace.activeToolId]?.docCount ?? 0) > 0
+    ) {
       setLocation(`/tools/${encodeURIComponent(workspace.activeToolId)}`, { replace: true });
     }
-  }, [onToolsRoot, routeTool, setLocation, showCatalog, workspace.activeToolId, workspace.mountedToolIds]);
+  }, [onToolsRoot, routeTool, setLocation, showCatalog, workspace.activeToolId, workspace.mountedToolIds, workspace.sessionByTool]);
 
   const activeToolId = onTools && !showCatalog ? (routeTool?.id ?? null) : null;
   const registerBridge = assetPanel?.registerBridge;

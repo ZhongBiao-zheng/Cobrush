@@ -2,14 +2,14 @@
   "format": 1,
   "tools": {
     "photocraft": {
-      "version": "0.24.4-cobrush.1",
+      "version": "0.24.4-cobrush.2",
       "license": "MIT OR Apache-2.0",
       "archive": {
-        "filename": "photocraft-web-0.24.4-cobrush.1.zip",
+        "filename": "photocraft-web-0.24.4-cobrush.2.zip",
         "urls": [
-          "https://github.com/ZhongBiao-zheng/photocraft/releases/download/v0.24.4-cobrush.1/photocraft-web-0.24.4.zip"
+          "https://github.com/ZhongBiao-zheng/photocraft/releases/download/v0.24.4-cobrush.2/photocraft-web-0.24.4.zip"
         ],
-        "sha256": "34ef2130dd213bd6c2342da515239073f22a38068ef02ae6d673a52fc2b9351a",
+        "sha256": "96f3ca939bfb59f0895287d3918e435eb940a3f87907b93de70bd7deef3cd0bc",
         "strip_prefix": "photocraft-web-0.24.4",
         "mirror_snippets_to_app": true
       },

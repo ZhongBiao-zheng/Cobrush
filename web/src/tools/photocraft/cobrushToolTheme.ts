@@ -255,6 +255,8 @@ export function buildPhotoCraftThemePayload(theme: PluginTheme = readTheme()): P
     'line.control_edge': toOpaqueHex(lineControlEdge),
     'line.divider': toOpaqueHex(lineDivider),
     'line.focus': toOpaqueHex(ring),
+    'overlay.halo': '#000000cc',
+    'overlay.marquee': '#ffffff',
     'state.hover': toOpaqueHex(stateHover),
     'state.pressed': toOpaqueHex(statePressed),
     'state.selected': '{accent.soft}',
@@ -305,7 +307,14 @@ export function buildPhotoCraftThemePayload(theme: PluginTheme = readTheme()): P
       },
     },
     shape: {
-      button_radius: 8.0,
+      radius: {
+        control: 6.0,
+        surface: 12.0,
+        window: 16.0,
+        panel: 8.0,
+        button: 6.0,
+        pill: 'full',
+      },
     },
     [modeKey]: modeTokens,
   };

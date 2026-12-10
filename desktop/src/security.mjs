@@ -59,11 +59,29 @@ export function isBuiltinToolUrl(url, serverOrigin) {
   );
 }
 
-/** Main frame currently showing the /tools workspace (where Ctrl/Cmd+R belongs to PhotoCraft). */
+/** Main frame currently showing the /tools workspace. */
 export function isToolsWorkspaceUrl(url, serverOrigin) {
   const u = parse(url);
   return Boolean(
     serverOrigin && u && isServerUrl(url) && u.origin === serverOrigin
     && (u.pathname === '/tools' || u.pathname.startsWith('/tools/')),
   );
+}
+
+/** Main frame currently inside a focused tool route (e.g. /tools/photocraft, excluding /tools catalog). */
+export function isFocusedToolUrl(url, serverOrigin) {
+  const u = parse(url);
+  if (!serverOrigin || !u || !isServerUrl(url) || u.origin !== serverOrigin) return false;
+  if (!u.pathname.startsWith('/tools/')) return false;
+  return u.pathname.slice('/tools/'.length).replace(/\/+$/, '').length > 0;
+}
+
+const TOOL_YIELDED_DESKTOP_SHORTCUTS = new Set(['settings', 'reload', 'actualSize', 'closeWindow']);
+
+/**
+ * Whether Cobrush desktop shell should yield a conflicting global shortcut accelerator
+ * (Cmd/Ctrl+,, Cmd/Ctrl+R/F5, Cmd/Ctrl+0, Cmd/Ctrl+W) to the active embedded tool.
+ */
+export function shouldYieldDesktopShortcut(url, serverOrigin, action) {
+  return TOOL_YIELDED_DESKTOP_SHORTCUTS.has(action) && isFocusedToolUrl(url, serverOrigin);
 }
