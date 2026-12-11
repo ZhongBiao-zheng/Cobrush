@@ -33,6 +33,7 @@ from character_workflow.lib.canvas_projects import (
     canvas_project_dir,
     canvas_project_lock_path,
     canvas_projects_root,
+    invalidate_canvas_media_cache,
     read_canvas_project,
 )
 from character_workflow.lib.canvas_thumbnails import discard_canvas_thumbnails
@@ -1359,6 +1360,7 @@ def delete_canvas_project(
         collab_server.apply_saved()
     # 缩略图是派生缓存，还原后按需重建；资产关系与团队库挂载随删除清掉，还原时按条目记录接回。
     discard_canvas_thumbnails(project_id)
+    invalidate_canvas_media_cache(project_id)
     from character_workflow.lib.project_reference_assets import remove_canvas_project_asset_relations
     remove_canvas_project_asset_relations(project_id)
     from character_workflow.lib.team_library import remove_project_mounts
@@ -1429,6 +1431,7 @@ def discard_empty_canvas_project(project_id: str, expected_revision: int) -> boo
             return False
         shutil.rmtree(project_dir)
     discard_canvas_thumbnails(project_id)
+    invalidate_canvas_media_cache(project_id)
     return True
 
 

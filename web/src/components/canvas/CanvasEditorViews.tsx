@@ -3833,7 +3833,20 @@ function CandidateGrid({
             {version?.kind === 'text'
               ? <p className="line-clamp-4 min-h-20 whitespace-pre-wrap p-2 text-xs leading-relaxed text-foreground">{readablePromptVariables(version.text)}</p>
               : version
-                ? <MediaPreview kind={version.kind} src={context.mediaUrl ? context.mediaUrl(version.version_id, version.kind === 'image' ? 160 : undefined) : canvasMediaUrl(context.projectId, version.version_id, version.kind === 'image' ? 160 : undefined)} />
+                ? (
+                  <MediaPreview
+                    kind={version.kind}
+                    src={context.mediaUrl
+                      ? context.mediaUrl(version.version_id, version.kind === 'image' ? 160 : undefined)
+                      : canvasMediaUrl(context.projectId, version.version_id, version.kind === 'image' ? 160 : undefined)}
+                    posterSrc={version.kind === 'video'
+                      ? (context.mediaUrl
+                        ? context.mediaUrl(version.version_id, 256)
+                        : canvasMediaUrl(context.projectId, version.version_id, 256))
+                      : undefined}
+                    initialDuration={videoInitialDuration(version)}
+                  />
+                )
                 : (
                 <div className="grid min-h-20 place-items-center px-2 text-center text-xs text-muted-foreground">
                   {candidate.status === 'pending'
@@ -4710,21 +4723,61 @@ function CanvasCrossfadeImage({ src, alt, fitClassName, className, onReady }: {
   );
 }
 
+function videoInitialDuration(version: CanvasMediaVersion): number {
+  if (version.kind !== 'video') return 0;
+  if (typeof version.duration_ms === 'number' && Number.isFinite(version.duration_ms) && version.duration_ms > 0) {
+    return version.duration_ms / 1000;
+  }
+  const paramDuration = version.frozen_generation?.params?.duration;
+  if (typeof paramDuration === 'number' && Number.isFinite(paramDuration) && paramDuration > 0) {
+    return paramDuration;
+  }
+  return 0;
+}
+
 /** 缩略图跨档时只更新媒体，兄弟节点的生成表单无需重渲染。 */
 function CanvasNodeMediaPreview({ projectId, mediaUrl, version, cardWidth, ...props }:
-  Omit<Parameters<typeof MediaPreview>[0], 'kind' | 'src'> & {
+  Omit<Parameters<typeof MediaPreview>[0], 'kind' | 'src' | 'posterSrc' | 'initialDuration'> & {
     projectId: string; mediaUrl?: CanvasNodeContextValue['mediaUrl']; version: CanvasMediaVersion; cardWidth: number;
   }) {
   const bitmapWidth = useCanvasImageBitmapWidth(cardWidth);
   const src = mediaUrl ? mediaUrl(version.version_id, version.kind === 'image' ? bitmapWidth ?? undefined : undefined)
     : version.kind === 'image' ? canvasMediaUrlAtWidth(projectId, version.version_id, bitmapWidth)
     : canvasMediaUrl(projectId, version.version_id);
-  return <MediaPreview {...props} kind={version.kind} src={src} />;
+  const posterWidth = bitmapWidth ?? 1024;
+  const posterSrc = version.kind === 'video'
+    ? (mediaUrl ? mediaUrl(version.version_id, posterWidth) : canvasMediaUrl(projectId, version.version_id, posterWidth))
+    : undefined;
+  return (
+    <MediaPreview
+      {...props}
+      kind={version.kind}
+      src={src}
+      posterSrc={posterSrc}
+      initialDuration={videoInitialDuration(version)}
+    />
+  );
+}
+
+const VIDEO_RESUME_TIME_MAX = 64;
+const VIDEO_RESUME_TIME_BY_SRC = new Map<string, number>();
+
+function rememberVideoResumeTime(src: string, seconds: number) {
+  if (!src) return;
+  VIDEO_RESUME_TIME_BY_SRC.delete(src);
+  if (!Number.isFinite(seconds) || seconds <= 0) return;
+  if (VIDEO_RESUME_TIME_BY_SRC.size >= VIDEO_RESUME_TIME_MAX) {
+    const oldest = VIDEO_RESUME_TIME_BY_SRC.keys().next().value;
+    if (oldest !== undefined) VIDEO_RESUME_TIME_BY_SRC.delete(oldest);
+  }
+  VIDEO_RESUME_TIME_BY_SRC.set(src, seconds);
 }
 
 function MediaPreview({
   kind,
   src,
+  posterSrc,
+  initialDuration = 0,
   title = '',
   fit = 'contain',
   freeResize = false,
@@ -4733,6 +4786,9 @@ function MediaPreview({
 }: {
   kind: 'image' | 'video' | 'audio';
   src: string;
+  /** 视频静止态 WebP 封面缩略图：首屏不挂原生视频流，点播放/拖动/全屏后再挂载真视频。 */
+  posterSrc?: string;
+  initialDuration?: number;
   title?: string;
   fit?: 'contain' | 'cover';
   freeResize?: boolean;
@@ -4740,53 +4796,154 @@ function MediaPreview({
   /** 图片：这一版解码完成、已盖住旧版时回调。 */
   onReady?: () => void;
 }) {
-  const { mediaRef, resolvedSrc } = useLazyMedia(src);
+  const [posterFailed, setPosterFailed] = useState(false);
+  const usePosterMode = kind === 'video' && Boolean(posterSrc) && !posterFailed;
+  const { mediaRef, resolvedSrc } = useLazyMedia(src, kind === 'audio' || (kind === 'video' && !usePosterMode));
+  const videoContainerRef = useRef<HTMLDivElement | null>(null);
   const videoElement = useRef<HTMLVideoElement | null>(null);
+  const savedResume = kind === 'video' ? (VIDEO_RESUME_TIME_BY_SRC.get(src) ?? 0) : 0;
+  const [videoActivated, setVideoActivated] = useState(false);
   const [videoPlaying, setVideoPlaying] = useState(false);
-  const [videoCurrentTime, setVideoCurrentTime] = useState(0);
-  const [videoDuration, setVideoDuration] = useState(0);
+  const [videoCurrentTime, setVideoCurrentTime] = useState(savedResume);
+  const [videoDuration, setVideoDuration] = useState(initialDuration);
   const [videoMuted, setVideoMuted] = useState(false);
   const [videoVolume, setVideoVolume] = useState(1);
-  // 视频首帧解出来之前保持透明，避免先闪一块黑底；首帧到了 150ms 淡入（Q15）。
-  // Safari 在 preload=metadata 下可能不派发 loadeddata：拿到元数据 300ms 后仍没首帧也显示出来。
+  // 视频首帧解出来之前由封面图垫底、真视频保持透明，彻底消除起播黑闪；首帧就绪后 150ms 淡入。
   const [videoFrameSrc, setVideoFrameSrc] = useState<string | null>(null);
   const videoFrameTimer = useRef<number | null>(null);
+  const resumeTimeRef = useRef(savedResume);
+  const pendingSeekRef = useRef<number | null>(null);
+
+  // 仅在切换视频版本（src 变化）时重置播放与封面状态；画布缩放引发的 posterSrc 跨档不打断当前播放。
+  useEffect(() => {
+    const video = videoElement.current;
+    if (usePosterMode && video && video.getAttribute('src')) {
+      video.pause();
+      video.removeAttribute('src');
+      if (typeof video.load === 'function') video.load();
+    }
+    const nextSaved = kind === 'video' ? (VIDEO_RESUME_TIME_BY_SRC.get(src) ?? 0) : 0;
+    setPosterFailed(false);
+    setVideoActivated(false);
+    setVideoPlaying(false);
+    setVideoCurrentTime(nextSaved);
+    setVideoDuration(initialDuration);
+    setVideoFrameSrc(null);
+    resumeTimeRef.current = nextSaved;
+    pendingSeekRef.current = null;
+  }, [src]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (initialDuration > 0) {
+      setVideoDuration(current => (current > 0 ? current : initialDuration));
+    }
+  }, [initialDuration]);
+
   useEffect(() => () => {
     if (videoFrameTimer.current !== null) window.clearTimeout(videoFrameTimer.current);
+    const video = videoElement.current;
+    if (video && video.getAttribute('src')) {
+      video.pause();
+      video.removeAttribute('src');
+      if (typeof video.load === 'function') video.load();
+    }
   }, []);
+
+  // 暂停且滚出视口后自动释放 <video> 源与硬件解码器，保留当前播放时间以便再次点击续播。
+  useEffect(() => {
+    if (!usePosterMode || !videoActivated || videoPlaying) return;
+    const target = videoContainerRef.current;
+    if (!target || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) return;
+      const video = videoElement.current;
+      if (!video || !video.paused || document.fullscreenElement === video) return;
+      if (Number.isFinite(video.currentTime) && video.currentTime > 0) {
+        resumeTimeRef.current = video.currentTime;
+        rememberVideoResumeTime(src, video.currentTime);
+      }
+      if (video.getAttribute('src')) {
+        video.removeAttribute('src');
+        if (typeof video.load === 'function') video.load();
+      }
+      setVideoActivated(false);
+      setVideoFrameSrc(null);
+      observer.disconnect();
+    }, { rootMargin: '240px' });
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [src, usePosterMode, videoActivated, videoPlaying]);
+
   const stopCanvasInteraction = (event: React.SyntheticEvent) => event.stopPropagation();
   const videoRef = useCallback((element: HTMLVideoElement | null) => {
     videoElement.current = element;
-    mediaRef(element);
-  }, [mediaRef]);
+    if (!usePosterMode) mediaRef(element);
+  }, [mediaRef, usePosterMode]);
+
+  const activeVideoSrc = usePosterMode ? (videoActivated ? src : undefined) : (resolvedSrc || undefined);
+
+  /** 在用户点击手势内同步挂载视频源，保证 play() / requestFullscreen() 保留浏览器用户激活态。
+   *  poster 模式下由本函数直接维护 DOM `src` 属性，JSX 不再向 `<video>` 传 `src`，
+   *  避免 React 提交 `videoActivated=true` 时重设 `src` 属性触发二次加载算法并中断 `play()`。 */
+  const ensureVideoAttached = () => {
+    const video = videoElement.current;
+    if (!video) return null;
+    if (usePosterMode && !videoActivated) {
+      setVideoActivated(true);
+    }
+    if (src && video.getAttribute('src') !== src) {
+      video.setAttribute('src', src);
+      video.preload = 'auto';
+      video.volume = videoVolume;
+      video.muted = videoMuted;
+      if (resumeTimeRef.current > 0 && pendingSeekRef.current === null) {
+        pendingSeekRef.current = resumeTimeRef.current;
+      }
+    }
+    return video;
+  };
+
   const toggleVideoPlayback = () => {
     const video = videoElement.current;
     if (!video) return;
-    if (videoPlaying) video.pause();
-    else void video.play().catch(() => setVideoPlaying(false));
+    if (videoPlaying) {
+      video.pause();
+      return;
+    }
+    const attached = ensureVideoAttached();
+    if (!attached) return;
+    void attached.play().catch(() => setVideoPlaying(false));
   };
   const seekVideo = (seconds: number) => {
-    const video = videoElement.current;
-    if (!video) return;
-    video.currentTime = seconds;
+    resumeTimeRef.current = seconds;
+    rememberVideoResumeTime(src, seconds);
     setVideoCurrentTime(seconds);
+    const video = ensureVideoAttached();
+    if (!video) return;
+    if (video.readyState >= 1 || Number.isFinite(video.duration)) {
+      video.currentTime = seconds;
+      pendingSeekRef.current = null;
+    } else {
+      pendingSeekRef.current = seconds;
+    }
   };
   const setVolume = (volume: number) => {
     const video = videoElement.current;
-    if (!video) return;
-    video.volume = volume;
-    video.muted = volume === 0;
+    if (video) {
+      video.volume = volume;
+      video.muted = volume === 0;
+    }
     setVideoVolume(volume);
     setVideoMuted(volume === 0);
   };
   const toggleVideoMuted = () => {
     const video = videoElement.current;
-    if (!video) return;
-    video.muted = !video.muted;
-    setVideoMuted(video.muted);
+    const nextMuted = video ? !video.muted : !videoMuted;
+    if (video) video.muted = nextMuted;
+    setVideoMuted(nextMuted);
   };
   const showVideoFullscreen = () => {
-    const video = videoElement.current;
+    const video = ensureVideoAttached();
     if (!video?.requestFullscreen) return;
     void video.requestFullscreen().catch(() => undefined);
   };
@@ -4814,37 +4971,94 @@ function MediaPreview({
   );
   if (kind === 'video') {
     const mediaLabel = title || '视频';
+    const fitClass = freeResize ? 'object-fill' : fit === 'cover' ? 'object-cover' : 'object-contain';
+    const frameReady = Boolean(activeVideoSrc && videoFrameSrc === activeVideoSrc);
+    const showPoster = usePosterMode && !frameReady;
+    const showVideo = Boolean(activeVideoSrc) && (!motionAvailable() || frameReady);
     return (
-      <div data-canvas-media className={cn('relative size-full', compact && 'max-h-48')}>
+      <div ref={videoContainerRef} data-canvas-media className={cn('relative size-full', compact && 'max-h-48')}>
+        {usePosterMode && posterSrc && (
+          <img
+            src={posterSrc}
+            alt={mediaLabel}
+            loading="lazy"
+            decoding="async"
+            draggable={false}
+            data-canvas-video-poster="true"
+            onError={() => {
+              setPosterFailed(true);
+              setVideoActivated(true);
+            }}
+            className={cn(
+              'pointer-events-none absolute inset-0 size-full select-none transition-opacity duration-150',
+              fitClass,
+              compact && 'max-h-48 rounded-md',
+              showPoster ? 'opacity-100' : 'opacity-0',
+            )}
+          />
+        )}
         <video
           ref={videoRef}
-          src={resolvedSrc}
+          src={usePosterMode ? undefined : (resolvedSrc || undefined)}
           playsInline
-          preload={resolvedSrc ? 'metadata' : 'none'}
+          preload={activeVideoSrc ? (usePosterMode ? 'auto' : 'metadata') : 'none'}
           data-canvas-media-controls="video"
           className={cn(
-            'size-full transition-opacity duration-150',
-            freeResize ? 'object-fill' : fit === 'cover' ? 'object-cover' : 'object-contain',
+            'relative size-full transition-opacity duration-150',
+            fitClass,
             compact && 'max-h-48 rounded-md',
-            motionAvailable() && videoFrameSrc !== resolvedSrc && 'opacity-0',
+            !showVideo && 'opacity-0',
           )}
-          onLoadedData={() => setVideoFrameSrc(resolvedSrc)}
-          onError={() => setVideoFrameSrc(resolvedSrc)}
+          onLoadedData={event => {
+            const loadedSrc = event.currentTarget.getAttribute('src');
+            if (loadedSrc) setVideoFrameSrc(loadedSrc);
+          }}
+          onPlaying={event => {
+            const loadedSrc = event.currentTarget.getAttribute('src');
+            if (loadedSrc) setVideoFrameSrc(loadedSrc);
+          }}
+          onError={event => {
+            const loadedSrc = event.currentTarget.getAttribute('src');
+            if (loadedSrc) setVideoFrameSrc(loadedSrc);
+          }}
           onClick={event => event.preventDefault()}
           onDoubleClick={stopCanvasInteraction}
           onPlay={() => setVideoPlaying(true)}
-          onPause={() => setVideoPlaying(false)}
-          onEnded={() => setVideoPlaying(false)}
+          onPause={event => {
+            setVideoPlaying(false);
+            if (Number.isFinite(event.currentTarget.currentTime) && event.currentTarget.currentTime > 0) {
+              resumeTimeRef.current = event.currentTarget.currentTime;
+              rememberVideoResumeTime(src, event.currentTarget.currentTime);
+            }
+          }}
+          onEnded={() => {
+            setVideoPlaying(false);
+            resumeTimeRef.current = 0;
+            rememberVideoResumeTime(src, 0);
+          }}
           onLoadedMetadata={event => {
-            const loadedSrc = resolvedSrc;
+            const loadedSrc = event.currentTarget.getAttribute('src') ?? activeVideoSrc ?? src;
             if (videoFrameTimer.current !== null) window.clearTimeout(videoFrameTimer.current);
             videoFrameTimer.current = window.setTimeout(() => setVideoFrameSrc(loadedSrc), 300);
-            setVideoDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0);
-            setVideoCurrentTime(event.currentTarget.currentTime);
+            const dur = Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : initialDuration;
+            setVideoDuration(dur);
+            if (pendingSeekRef.current !== null) {
+              const targetTime = dur > 0 ? Math.min(pendingSeekRef.current, dur) : pendingSeekRef.current;
+              event.currentTarget.currentTime = targetTime;
+              resumeTimeRef.current = targetTime;
+              setVideoCurrentTime(targetTime);
+              pendingSeekRef.current = null;
+            } else {
+              setVideoCurrentTime(event.currentTarget.currentTime);
+            }
             setVideoMuted(event.currentTarget.muted);
             setVideoVolume(event.currentTarget.volume);
           }}
-          onTimeUpdate={event => setVideoCurrentTime(event.currentTarget.currentTime)}
+          onTimeUpdate={event => {
+            resumeTimeRef.current = event.currentTarget.currentTime;
+            rememberVideoResumeTime(src, event.currentTarget.currentTime);
+            setVideoCurrentTime(event.currentTarget.currentTime);
+          }}
           onVolumeChange={event => {
             setVideoMuted(event.currentTarget.muted);
             setVideoVolume(event.currentTarget.volume);
@@ -4947,7 +5161,7 @@ function formatMediaTime(seconds: number) {
   return `${minutes}:${String(safeSeconds % 60).padStart(2, '0')}`;
 }
 
-function useLazyMedia(src: string) {
+function useLazyMedia(src: string, enabled = true) {
   const mediaElement = useRef<HTMLElement | null>(null);
   const [resolvedSrc, setResolvedSrc] = useState('');
   const mediaRef = useCallback((element: HTMLElement | null) => {
@@ -4955,6 +5169,10 @@ function useLazyMedia(src: string) {
   }, []);
 
   useEffect(() => {
+    if (!enabled) {
+      setResolvedSrc('');
+      return;
+    }
     const element = mediaElement.current;
     if (!element) return;
     setResolvedSrc('');
@@ -4969,7 +5187,7 @@ function useLazyMedia(src: string) {
     }, { rootMargin: '240px' });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [src]);
+  }, [src, enabled]);
 
   return { mediaRef, resolvedSrc };
 }

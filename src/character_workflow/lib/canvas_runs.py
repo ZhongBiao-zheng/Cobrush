@@ -40,7 +40,7 @@ from character_workflow.lib.job_runner import (
     record_terminal_health,
     run_job,
 )
-from character_workflow.lib.media_probe import video_dimensions
+from character_workflow.lib.media_probe import video_dimensions, video_duration_ms
 from character_workflow.lib.jobs import (
     _load_job,
     has_resumable_comfyui_task, has_resumable_jimeng_task, has_resumable_pippit_task, has_resumable_runninghub_task,
@@ -3323,6 +3323,7 @@ def _output_version(
         raise ValueError("Canvas Job 返回了不支持的媒体格式")
     width: int | None = None
     height: int | None = None
+    duration_ms: int | None = None
     if job.kind == JobKind.IMAGE:
         dimensions = image_dimensions(target)
         if dimensions is None:
@@ -3333,6 +3334,7 @@ def _output_version(
         dimensions = video_dimensions(target) or _nominal_video_dimensions(job.params)
         if dimensions is not None:
             width, height = dimensions
+        duration_ms = video_duration_ms(target)
     if kind == JobKind.AUDIO and not is_valid_audio(target):
         raise ValueError("Canvas Job 返回了无效音频")
     return CanvasMediaVersion(
@@ -3348,6 +3350,7 @@ def _output_version(
         bytes=target.stat().st_size,
         width=width,
         height=height,
+        duration_ms=duration_ms,
     )
 
 

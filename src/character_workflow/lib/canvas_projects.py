@@ -17,8 +17,8 @@ from pydantic import ValidationError
 from character_workflow.lib import data_root
 from character_workflow.lib.atomic_io import atomic_write_bytes, atomic_write_json, read_text_with_retry
 from character_workflow.lib.file_lock import file_lock
-from character_workflow.lib.jobs import list_jobs, read_canvas_output_job
-from character_workflow.lib.media_probe import mp4_track_dimensions
+from character_workflow.lib.jobs import canvas_output_job_signature, list_jobs, read_canvas_output_job
+from character_workflow.lib.media_probe import mp4_duration_ms, mp4_track_dimensions
 from character_workflow.lib.schemas import (
     CanvasNode,
     CanvasAudioNode,
@@ -327,6 +327,7 @@ def _write_canvas_document_unlocked(
         project = read_canvas_project(project_id).model_copy(update={"updated_at": timestamp})
         atomic_write_json(_project_path(project_id), project.model_dump(mode="json"))
     atomic_write_json(_document_path(project_id), document.model_dump(mode="json"))
+    invalidate_canvas_media_cache(project_id)
     from character_workflow.lib import history_index
     history_index.mark_canvas_dirty(project_id)
 
@@ -760,6 +761,7 @@ def _new_upload_version(
         )
     width: int | None = None
     height: int | None = None
+    duration_ms: int | None = None
     if media_kind == "image":
         width, height = image_size or _display_image_dimensions(body)
     elif media_kind == "video" and detected_mime in {"video/mp4", "video/quicktime"}:
@@ -767,6 +769,7 @@ def _new_upload_version(
         dimensions = mp4_track_dimensions(body)
         if dimensions:
             width, height = dimensions
+        duration_ms = mp4_duration_ms(body)
     version = CanvasMediaVersion(
         version_id=f"version-{secrets.token_hex(12)}",
         created_at=timestamp,
@@ -778,6 +781,7 @@ def _new_upload_version(
         bytes=len(body),
         width=width,
         height=height,
+        duration_ms=duration_ms,
     )
     return version, target
 
@@ -908,14 +912,77 @@ def _resolve_canvas_media_version(
     return target, version
 
 
+_MEDIA_RESOLVE_LOCK = threading.Lock()
+# resolved project_dir -> (doc_mtime_ns, doc_size, doc_ino, {version_id: (path, version, job_sig)})
+_MEDIA_RESOLVE_CACHE: dict[
+    Path,
+    tuple[int, int, int, dict[str, tuple[Path, CanvasMediaVersion, tuple[Path, int, int] | None]]],
+] = {}
+_MEDIA_RESOLVE_CACHE_MAX = 128
+
+
+def invalidate_canvas_media_cache(project_id: str) -> None:
+    """文档写盘或项目删除时立即清除该项目的媒体快查缓存。"""
+    try:
+        key = _project_dir_unchecked(project_id).resolve()
+    except (ValueError, OSError):
+        return
+    with _MEDIA_RESOLVE_LOCK:
+        _MEDIA_RESOLVE_CACHE.pop(key, None)
+
+
+def _document_signature(path: Path) -> tuple[int, int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+
 def resolve_canvas_media(project_id: str, version_id: str) -> tuple[Path, CanvasMediaVersion]:
+    doc_path = _document_path(project_id)
+    project_dir = doc_path.parent
+    pre_sig = _document_signature(doc_path)
+    if pre_sig is not None and not _has_pending_canvas_transactions(project_dir):
+        with _MEDIA_RESOLVE_LOCK:
+            entry = _MEDIA_RESOLVE_CACHE.get(project_dir)
+            cached = entry[3].get(version_id) if entry is not None and entry[:3] == pre_sig else None
+        if cached is not None:
+            target, version, job_sig = cached
+            job_valid = True
+            if job_sig is not None:
+                job_path, job_mtime_ns, job_size = job_sig
+                try:
+                    jst = job_path.stat()
+                    job_valid = jst.st_mtime_ns == job_mtime_ns and jst.st_size == job_size
+                except OSError:
+                    job_valid = False
+            if job_valid and target.is_file():
+                return target, version
+
     document = read_canvas_document(project_id)
     version = document.content_versions.get(version_id)
     if version is None:
         if _version_belongs_to_other_canvas(project_id, version_id):
             raise PermissionError("canvas media version belongs to another project")
         raise FileNotFoundError(version_id)
-    return _resolve_canvas_media_version(project_id, version)
+    target, resolved_version = _resolve_canvas_media_version(project_id, version)
+
+    post_sig = _document_signature(doc_path)
+    if pre_sig is not None and post_sig == pre_sig:
+        job_sig: tuple[Path, int, int] | None = None
+        if resolved_version.origin.kind in {"job_output", "layer_decomposition"}:
+            job_sig = canvas_output_job_signature(resolved_version.origin.job_id)
+        if resolved_version.origin.kind not in {"job_output", "layer_decomposition"} or job_sig is not None:
+            with _MEDIA_RESOLVE_LOCK:
+                if len(_MEDIA_RESOLVE_CACHE) >= _MEDIA_RESOLVE_CACHE_MAX and project_dir not in _MEDIA_RESOLVE_CACHE:
+                    _MEDIA_RESOLVE_CACHE.clear()
+                existing = _MEDIA_RESOLVE_CACHE.get(project_dir)
+                if existing is None or existing[:3] != post_sig:
+                    _MEDIA_RESOLVE_CACHE[project_dir] = (*post_sig, {version_id: (target, resolved_version, job_sig)})
+                else:
+                    existing[3][version_id] = (target, resolved_version, job_sig)
+    return target, resolved_version
 
 
 def canvas_media_response_metadata(version: CanvasMediaVersion) -> tuple[str, str]:

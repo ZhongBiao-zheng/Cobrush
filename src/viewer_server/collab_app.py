@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from character_workflow.lib import collab_config as config
 from character_workflow.lib.canvas_projects import (
     _cover_for_project, _resolve_canvas_media_version, read_canvas_document, read_canvas_project,
+    resolve_canvas_media,
 )
 from character_workflow.lib.canvas_thumbnails import resolve_canvas_thumbnail
 from character_workflow.lib.collab_sanitize import public_text
@@ -150,10 +151,9 @@ def create_collab_app() -> FastAPI:
         from viewer_server.collab_proxy import media_attachment
         collab_access.require_guest(request, project_id)
         try:
-            owned = read_canvas_document(project_id).content_versions[version_id]
-            path, version = _resolve_canvas_media_version(project_id, owned)
+            path, version = resolve_canvas_media(project_id, version_id)
             preview = resolve_canvas_thumbnail(project_id, version, path, 1024) if thumb else None
-        except (KeyError, OSError, ValueError):
+        except (KeyError, OSError, PermissionError, ValueError):
             raise HTTPException(404, "找不到画布媒体") from None
         collab_access.require_guest(request, project_id)
         headers = {"Content-Disposition": media_attachment(version_id, version.mime_type)} if download and not thumb else {}

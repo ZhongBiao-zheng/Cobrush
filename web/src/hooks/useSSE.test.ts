@@ -63,4 +63,31 @@ describe('useSSE', () => {
     expect(onTeamLibraryChanged).toHaveBeenCalledTimes(2);
     expect(result.current).toBe(1);
   });
+  it('multiplexes multiple simultaneous subscribers onto one /events stream and aborts only when all unmount', async () => {
+    const source = events();
+    const onJobA = vi.fn();
+    const onDocB = vi.fn();
+    const onConnectA = vi.fn();
+    const onConnectB = vi.fn();
+    const first = renderHook(() => useSSE({ onJobChanged: onJobA, onConnect: onConnectA }));
+    await waitFor(() => expect(onConnectA).toHaveBeenCalledWith(false));
+
+    const second = renderHook(() => useSSE({ onCanvasDocumentChanged: onDocB, onConnect: onConnectB }));
+    await waitFor(() => expect(onConnectB).toHaveBeenCalledWith(false));
+    expect(transport).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      source.emit('event: job-changed\ndata: {"job_id":"j2","status":"done"}\n\n');
+      source.emit('event: canvas-document-changed\ndata: {"project_id":"p1","revision":5}\n\n');
+    });
+    expect(onJobA).toHaveBeenCalledWith({ job_id: 'j2', status: 'done' });
+    expect(onDocB).toHaveBeenCalledWith({ project_id: 'p1', revision: 5 });
+
+    const signal = transport.mock.calls[0][1].signal;
+    first.unmount();
+    expect(signal.aborted).toBe(false);
+    second.unmount();
+    expect(signal.aborted).toBe(true);
+    await waitFor(() => expect(source.cancelled).toHaveBeenCalled());
+  });
 });

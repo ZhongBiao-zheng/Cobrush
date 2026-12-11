@@ -115,7 +115,7 @@ def test_connected_video_reaches_the_server_module_as_a_video_input(client, root
     response = post(client, "inputs", project_id, inputs=[versions["video-1"]])
     assert response.status_code == 200, response.text
     assert response.json()["result"]["inputs"] == [
-        {"kind": "video", "size": [96, 64], "duration_ms": None, "exists": True}]
+        {"kind": "video", "size": [96, 64], "duration_ms": 1000, "exists": True}]
 
 
 @pytest.mark.parametrize(("narrowed", "allowed", "refused"), [

@@ -1518,3 +1518,102 @@ it('enables 1:4 wide images for Nano Banana 3 while disabling 即梦 engine insi
   expect(within(popover).getByRole('radio', { name: '即梦智能超清（当前比例不支持）' })).toBeDisabled();
   expect(within(popover).getByRole('radio', { name: 'Nano Banana 3（EvoLink）' })).toHaveAttribute('aria-checked', 'true');
 });
+
+it('renders a WebP poster with zero video network load while idle, plays synchronously on click, and releases offscreen when paused', () => {
+  const observers: { callback: IntersectionObserverCallback; disconnect: ReturnType<typeof vi.fn> }[] = [];
+  const OriginalIO = window.IntersectionObserver;
+  class StubIntersectionObserver {
+    callback: IntersectionObserverCallback;
+    disconnect = vi.fn();
+    observe = vi.fn();
+    unobserve = vi.fn();
+    takeRecords = () => [];
+    root = null;
+    rootMargin = '';
+    thresholds = [];
+    constructor(callback: IntersectionObserverCallback) {
+      this.callback = callback;
+      observers.push({ callback, disconnect: this.disconnect });
+    }
+  }
+  window.IntersectionObserver = StubIntersectionObserver as unknown as typeof IntersectionObserver;
+  try {
+    const videoNode = { ...nodes[2], data: { ...nodes[2].data, current_version_id: 'version-video-poster' } } as CanvasNode;
+    const context = nodeContext({
+      resolveVersion: versionResolver({
+        'version-video-poster': {
+          version_id: 'version-video-poster', kind: 'video', path: 'uploads/clip.mp4', mime_type: 'video/mp4',
+          bytes: 2_800_000, width: 720, height: 1280, duration_ms: 15_000, created_at: '2026-12-11T00:00:00Z',
+          sha256: 'a'.repeat(64), origin: { kind: 'upload', upload_id: 'clip' },
+        },
+      }),
+    });
+    const { container, unmount } = render(
+      <CanvasNodeContext.Provider value={context}>
+        <NodeCard data={{ domain: videoNode }} selected />
+      </CanvasNodeContext.Provider>,
+    );
+
+    const poster = container.querySelector<HTMLImageElement>('img[data-canvas-video-poster="true"]');
+    const video = container.querySelector<HTMLVideoElement>('video[data-canvas-media-controls="video"]');
+    expect(poster).toBeInTheDocument();
+    expect(poster).toHaveAttribute('src', '/api/canvas/projects/canvas-test/versions/version-video-poster/media?w=512');
+    expect(poster).toHaveClass('opacity-100');
+    expect(video).toBeInTheDocument();
+    expect(video).not.toHaveAttribute('src');
+    expect(video).toHaveAttribute('preload', 'none');
+    expect(screen.getByText('-0:15')).toBeInTheDocument();
+
+    const play = vi.spyOn(video!, 'play').mockResolvedValue();
+    const load = vi.spyOn(video!, 'load').mockImplementation(() => undefined);
+    const setAttr = vi.spyOn(video!, 'setAttribute');
+    fireEvent.click(screen.getByRole('button', { name: '播放 视频' }));
+    expect(video).toHaveAttribute('src', '/api/canvas/projects/canvas-test/versions/version-video-poster/media');
+    // React 提交 videoActivated=true 时绝不能再重写一次 src，否则真浏览器会触发二次 load 中断 play()。
+    expect(setAttr.mock.calls.filter(([name]) => name === 'src')).toHaveLength(1);
+    expect(play).toHaveBeenCalledOnce();
+    // 首帧未到前封面继续垫底（零黑闪）。
+    expect(poster).toHaveClass('opacity-100');
+
+    fireEvent.loadedData(video!);
+    expect(poster).toHaveClass('opacity-0');
+    fireEvent.play(video!);
+    Object.defineProperty(video!, 'currentTime', { configurable: true, writable: true, value: 6.4 });
+    fireEvent.timeUpdate(video!);
+    Object.defineProperty(video!, 'paused', { configurable: true, value: true });
+    fireEvent.pause(video!);
+
+    // 暂停后离开视口：自动卸载 <video> 源回到封面并记住上次进度。
+    expect(observers.length).toBeGreaterThan(0);
+    const activeObserver = observers[observers.length - 1];
+    act(() => {
+      activeObserver.callback([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver);
+    });
+    expect(video).not.toHaveAttribute('src');
+    expect(load).toHaveBeenCalled();
+
+    // 再次点击播放：重挂 src 并在 loadedmetadata 时恢复到 6.4s 续播。
+    fireEvent.click(screen.getByRole('button', { name: '播放 视频' }));
+    expect(video).toHaveAttribute('src', '/api/canvas/projects/canvas-test/versions/version-video-poster/media');
+    Object.defineProperty(video!, 'duration', { configurable: true, value: 15 });
+    fireEvent.loadedMetadata(video!);
+    expect(video!.currentTime).toBeCloseTo(6.4, 1);
+
+    // 即使虚拟化卸载后重新挂载，也保留 6.4s 续播点，播完 ended 后清零。
+    unmount();
+    const remounted = render(
+      <CanvasNodeContext.Provider value={context}>
+        <NodeCard data={{ domain: videoNode }} selected />
+      </CanvasNodeContext.Provider>,
+    );
+    const remountedVideo = remounted.container.querySelector<HTMLVideoElement>('video[data-canvas-media-controls="video"]');
+    vi.spyOn(remountedVideo!, 'play').mockResolvedValue();
+    fireEvent.click(screen.getByRole('button', { name: '播放 视频' }));
+    Object.defineProperty(remountedVideo!, 'duration', { configurable: true, value: 15 });
+    fireEvent.loadedMetadata(remountedVideo!);
+    expect(remountedVideo!.currentTime).toBeCloseTo(6.4, 1);
+    fireEvent.ended(remountedVideo!);
+  } finally {
+    window.IntersectionObserver = OriginalIO;
+  }
+});

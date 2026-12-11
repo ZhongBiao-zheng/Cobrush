@@ -455,6 +455,19 @@ def archive_for_usage(job: Job) -> None:
     atomic_write_text(_usage_archive_dir() / f"{job.job_id}.json", _path(job.job_id).read_text("utf-8"))
 
 
+def canvas_output_job_signature(job_id: str) -> tuple[Path, int, int] | None:
+    """返回画布产物归属 job 文件的 (路径, mtime_ns, size)，供媒体路径快查核验未被改动。"""
+    if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", job_id):
+        return None
+    for candidate in (_path(job_id), _usage_archive_dir() / f"{job_id}.json"):
+        try:
+            st = candidate.stat()
+        except OSError:
+            continue
+        return (candidate.resolve(), st.st_mtime_ns, st.st_size)
+    return None
+
+
 def read_canvas_output_job(project_id: str, job_id: str) -> Job:
     """Resolve the registered owner of immutable versions, including a trashed generation."""
     if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", job_id):

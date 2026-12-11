@@ -16,8 +16,10 @@ import shutil
 import struct
 import threading
 import warnings
+from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
+from typing import Iterator
 
 
 from character_workflow.lib import data_root
@@ -33,6 +35,32 @@ CANVAS_THUMBNAIL_WIDTHS = (256, 512, 1024, 2048)
 _MAX_PIXELS = 8192 * 8192
 _THUMBNAIL_QUALITY = 82
 _SAFE_ID = re.compile(r"[^a-zA-Z0-9._-]+")
+# 视频首帧极暗阈值与最大顺延探帧数：跳过 AI 视频黑场渐入，亮帧在第 0 帧即命中零额外开销。
+_VIDEO_DARK_FRAME_LUMA = 12.0
+_VIDEO_DARK_FRAME_MAX_PROBE = 12
+
+# per-key single-flight 锁：同一份缓存缩略图并发冷启动时只解码写盘一次，避免线程池雪崩。
+_INFLIGHT_GUARD = threading.Lock()
+_INFLIGHT_LOCKS: dict[Path, list] = {}  # Path -> [threading.Lock, ref_count]
+
+
+@contextmanager
+def _singleflight(key: Path) -> Iterator[None]:
+    with _INFLIGHT_GUARD:
+        entry = _INFLIGHT_LOCKS.get(key)
+        if entry is None:
+            entry = [threading.Lock(), 0]
+            _INFLIGHT_LOCKS[key] = entry
+        entry[1] += 1
+        lock: threading.Lock = entry[0]
+    try:
+        with lock:
+            yield
+    finally:
+        with _INFLIGHT_GUARD:
+            entry[1] -= 1
+            if entry[1] == 0 and _INFLIGHT_LOCKS.get(key) is entry:
+                del _INFLIGHT_LOCKS[key]
 
 
 def snap_thumbnail_width(width: int) -> int | None:
@@ -58,11 +86,16 @@ def resolve_canvas_thumbnail(
     source: Path,
     width: int,
 ) -> Path | None:
-    """返回缓存好的缩略图；返回 None 表示这一份就该发原图。
+    """返回缓存好的 WebP 缩略图/视频首帧封面；返回 None 表示退回源文件。
 
-    发原图的情形：不是图片、原图本来就不比缩略图大、动图（缩了会变成静止的一帧）、
-    以及任何解码失败。缩略图是纯优化，失败时退回原图而不是报错——画师看到的还是图。
+    - 图片：原图本来就不比缩略图大、超出最大档位、动图或解码失败时退回原图；
+    - 视频：请求了宽度即表示要静态封面图，始终向上取档（超上限封顶至 2048），按需抽首帧并缓存 WebP；
+      抽帧失败时返回 None。
     """
+    if version.kind == "video":
+        target_width = snap_thumbnail_width(width) or CANVAS_THUMBNAIL_WIDTHS[-1]
+        cached = canvas_thumbnails_dir(project_id) / f"{_SAFE_ID.sub('-', version.version_id)}-{target_width}.webp"
+        return cached_video_poster(cached, source, target_width)
     if version.kind != "image":
         return None
     target_width = snap_thumbnail_width(width)
@@ -107,20 +140,76 @@ def cached_image_thumbnail(cached: Path, source: Path, target_width: int) -> Pat
 
     if cached.is_file():
         return cached
+    with _singleflight(cached):
+        if cached.is_file():
+            return cached
+        try:
+            encoded = _render_thumbnail(source, target_width)
+        except (
+            OSError,
+            UnidentifiedImageError,
+            ValueError,
+            Image.DecompressionBombError,
+            Image.DecompressionBombWarning,
+        ):
+            return None
+        if encoded is None:
+            return None
+        atomic_write_bytes(cached, encoded)
+        return cached
+
+
+def _render_video_poster(source: Path, target_width: int) -> bytes | None:
+    """抽视频首帧（极暗黑场自动顺延最多 12 帧）并按目标宽度等比缩小编码为 WebP，不放大。"""
+    import cv2
+    import numpy as np
+    from PIL import Image
+
+    capture = cv2.VideoCapture(str(source))
     try:
-        encoded = _render_thumbnail(source, target_width)
-    except (
-        OSError,
-        UnidentifiedImageError,
-        ValueError,
-        Image.DecompressionBombError,
-        Image.DecompressionBombWarning,
-    ):
+        if not capture.isOpened():
+            return None
+        picked = None
+        for _ in range(_VIDEO_DARK_FRAME_MAX_PROBE):
+            ok, frame = capture.read()
+            if not ok or frame is None or frame.size == 0:
+                break
+            if picked is None:
+                picked = frame
+            if float(np.mean(frame)) >= _VIDEO_DARK_FRAME_LUMA:
+                picked = frame
+                break
+        if picked is None:
+            return None
+        height, width = picked.shape[:2]
+        if width <= 0 or height <= 0:
+            return None
+        eff_w = min(width, target_width)
+        if eff_w < width:
+            eff_h = max(1, round(height * eff_w / width))
+            picked = cv2.resize(picked, (eff_w, eff_h), interpolation=cv2.INTER_AREA)
+        rgb = cv2.cvtColor(picked, cv2.COLOR_BGR2RGB)
+        buffer = BytesIO()
+        Image.fromarray(rgb, "RGB").save(buffer, format="WEBP", quality=_THUMBNAIL_QUALITY, method=0)
+        return buffer.getvalue()
+    except (OSError, ValueError, cv2.error):
         return None
-    if encoded is None:
-        return None
-    atomic_write_bytes(cached, encoded)
-    return cached
+    finally:
+        capture.release()
+
+
+def cached_video_poster(cached: Path, source: Path, target_width: int) -> Path | None:
+    """Return the cached WebP video poster or atomically generate it under single-flight lock."""
+    if cached.is_file():
+        return cached
+    with _singleflight(cached):
+        if cached.is_file():
+            return cached
+        encoded = _render_video_poster(source, target_width)
+        if encoded is None:
+            return None
+        atomic_write_bytes(cached, encoded)
+        return cached
 
 
 _IMAGE_DIM_LOCK = threading.Lock()

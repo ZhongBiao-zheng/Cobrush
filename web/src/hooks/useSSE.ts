@@ -45,88 +45,186 @@ interface UseSSEOptions {
   onConnect?: (reconnected?: boolean) => void;
 }
 
+interface SSESubscriber {
+  optionsRef: { current: UseSSEOptions | undefined };
+  seenConnectRef: { current: boolean };
+  bump: () => void;
+  removed: boolean;
+}
+
+/**
+ * 模块级单连接 SSE 多路复用中心：
+ * 浏览器对本地 HTTP/1.1 同源只允许 6 条并发连接，首页/创作台保活、画布与 Agent 若各自建连，
+ * 单标签就会占掉 3–4 条并发槽（多标签还会触发服务端 4 条上限 429）。
+ * 这里把所有活跃的 useSSE 订阅者复用到唯一一条 `/events` 长连接上，最后一个订阅者卸载或连接代次变化时立即断开。
+ */
+const subscribers = new Set<SSESubscriber>();
+let activeGeneration: number | null = null;
+let activeController: AbortController | null = null;
+let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+let streamConnected = false;
+let streamToken = 0;
+
+function stopSharedStream() {
+  streamToken += 1;
+  streamConnected = false;
+  activeGeneration = null;
+  if (reconnectTimer !== undefined) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = undefined;
+  }
+  if (activeController) {
+    const controller = activeController;
+    activeController = null;
+    controller.abort();
+  }
+}
+
+function dispatchSharedEvent(event: string, data: string) {
+  const shouldBump = event === 'job-changed' || event === 'image-added';
+  let parsed: unknown = null;
+  let parseAttempted = false;
+  let parseOk = false;
+  const parsePayload = () => {
+    if (!parseAttempted) {
+      parseAttempted = true;
+      try {
+        parsed = JSON.parse(data);
+        parseOk = true;
+      } catch {
+        parseOk = false;
+      }
+    }
+    return parseOk ? parsed : undefined;
+  };
+
+  for (const sub of Array.from(subscribers)) {
+    if (sub.removed) continue;
+    const opts = sub.optionsRef.current;
+    if (shouldBump) sub.bump();
+    if (event === 'gateway_task' && opts?.onGatewayTask) {
+      const payload = parsePayload();
+      if (payload !== undefined) opts.onGatewayTask(payload as GatewayTask);
+    } else if (event === 'job-changed' && opts?.onJobChanged) {
+      const payload = parsePayload();
+      if (payload !== undefined) opts.onJobChanged(payload as JobChangedPayload);
+    } else if (event === 'canvas-group-run-changed' && opts?.onGroupRunChanged) {
+      const payload = parsePayload() as { project_id?: string } | undefined;
+      if (payload?.project_id !== undefined) opts.onGroupRunChanged(payload.project_id);
+    } else if (event === 'canvas-document-changed' && opts?.onCanvasDocumentChanged) {
+      const payload = parsePayload();
+      if (payload !== undefined) opts.onCanvasDocumentChanged(payload as CanvasDocumentChangedPayload);
+    } else if (event === 'canvas-locks-changed' && opts?.onCanvasLocksChanged) {
+      const payload = parsePayload();
+      if (payload !== undefined) opts.onCanvasLocksChanged(payload as { project_id?: string });
+    } else if (event === 'studio-agent' && opts?.onStudioAgent) {
+      const payload = parsePayload();
+      if (payload !== undefined) opts.onStudioAgent(payload as CanvasAgentEventPayload);
+    } else if (event === 'canvas-agent' && opts?.onCanvasAgent) {
+      const payload = parsePayload();
+      if (payload !== undefined) opts.onCanvasAgent(payload as CanvasAgentEventPayload);
+    } else if (event === 'team-library-changed' && opts?.onTeamLibraryChanged) {
+      const payload = parsePayload();
+      if (payload !== undefined) opts.onTeamLibraryChanged(payload as TeamLibraryChangeEvent);
+    }
+  }
+}
+
+function startSharedStream(generation: number) {
+  stopSharedStream();
+  activeGeneration = generation;
+  const token = streamToken;
+
+  async function connect() {
+    if (token !== streamToken || subscribers.size === 0) return;
+    const controller = new AbortController();
+    activeController = controller;
+    try {
+      const response = await connectionFetch('/events', {
+        headers: { Accept: 'text/event-stream' },
+        signal: controller.signal,
+      });
+      if (!response.ok || !response.body || !response.headers.get('Content-Type')?.startsWith('text/event-stream')) {
+        throw new Error('事件连接不可用。');
+      }
+      if (token !== streamToken || subscribers.size === 0) return;
+      streamConnected = true;
+      for (const sub of Array.from(subscribers)) {
+        if (sub.removed) continue;
+        const reconnected = sub.seenConnectRef.current;
+        sub.seenConnectRef.current = true;
+        sub.bump();
+        sub.optionsRef.current?.onConnect?.(reconnected);
+      }
+      await readServerEvents(response.body, ({ event, data }) => {
+        if (token !== streamToken) return;
+        dispatchSharedEvent(event, data);
+      }, controller.signal);
+    } catch {
+      /* Reconnect only while this shared stream token remains active. */
+    }
+    if (activeController === controller) activeController = null;
+    streamConnected = false;
+    if (token === streamToken && subscribers.size > 0) {
+      for (const sub of subscribers) {
+        sub.seenConnectRef.current = true;
+      }
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = undefined;
+        void connect();
+      }, 3000);
+    }
+  }
+
+  void connect();
+}
+
 export function useSSE(options?: UseSSEOptions): number {
   const connection = useConnectionState();
   const [signal, setSignal] = useState(0);
   const enabled = options?.enabled ?? true;
-  // 回调走 ref：每次 render 更新引用，effect 只建一次连接，不随回调变化重连。
-  const onJobChangedRef = useRef(options?.onJobChanged);
-  onJobChangedRef.current = options?.onJobChanged;
-  const onCanvasDocumentChangedRef = useRef(options?.onCanvasDocumentChanged);
-  onCanvasDocumentChangedRef.current = options?.onCanvasDocumentChanged;
-  const onCanvasLocksChangedRef = useRef(options?.onCanvasLocksChanged);
-  onCanvasLocksChangedRef.current = options?.onCanvasLocksChanged;
-  const onTeamLibraryChangedRef = useRef(options?.onTeamLibraryChanged);
-  onTeamLibraryChangedRef.current = options?.onTeamLibraryChanged;
-  const onStudioAgentRef = useRef(options?.onStudioAgent);
-  onStudioAgentRef.current = options?.onStudioAgent;
-  const onCanvasAgentRef = useRef(options?.onCanvasAgent);
-  onCanvasAgentRef.current = options?.onCanvasAgent;
-  const onGatewayTaskRef = useRef(options?.onGatewayTask);
-  onGatewayTaskRef.current = options?.onGatewayTask;
-  const groupChanged = useRef(options?.onGroupRunChanged);
-  groupChanged.current = options?.onGroupRunChanged;
-  const needsResync = useRef(false);
-  const onConnectRef = useRef(options?.onConnect);
-  onConnectRef.current = options?.onConnect;
+  // 回调与重连状态走 ref：每次 render 更新引用，共享连接不随回调变化重建，
+  // 且 connection.generation 递增重连时保留 seenConnectRef，确保 onConnect(true) 正常补刷。
+  const optionsRef = useRef<UseSSEOptions | undefined>(options);
+  optionsRef.current = options;
+  const seenConnectRef = useRef(false);
 
   useEffect(() => {
-    if (!enabled || connection.phase !== 'ready') return;
-    let closed = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const controller = new AbortController();
-
-    async function connect() {
-      if (closed) return;
-      const bump = () => setSignal(s => s + 1);
-      try {
-        const response = await connectionFetch('/events', {
-          headers: { Accept: 'text/event-stream' }, signal: controller.signal,
-        });
-        if (!response.ok || !response.body || !response.headers.get('Content-Type')?.startsWith('text/event-stream')) {
-          throw new Error('事件连接不可用。');
-        }
-        if (closed) return;
-        bump();
-        onConnectRef.current?.(needsResync.current);
-        needsResync.current = true;
-        await readServerEvents(response.body, ({ event, data }) => {
-          if (closed) return;
-          if (['job-changed', 'image-added'].includes(event)) bump();
-          if (event === 'gateway_task') {
-            try { onGatewayTaskRef.current?.(JSON.parse(data) as GatewayTask); } catch { /* Polling resyncs. */ }
-          }
-          if (event === 'job-changed') {
-            try { onJobChangedRef.current?.(JSON.parse(data) as JobChangedPayload); } catch { /* Index invalidation already ran. */ }
-          }
-          if (event === 'canvas-group-run-changed') {
-            try { groupChanged.current?.(JSON.parse(data).project_id); } catch { /* Resync on reconnect. */ }
-          }
-          if (event === 'canvas-document-changed') {
-            try { onCanvasDocumentChangedRef.current?.(JSON.parse(data) as CanvasDocumentChangedPayload); } catch { /* Malformed payload: the next save or reload resyncs. */ }
-          }
-          if (event === 'canvas-locks-changed') {
-            try { onCanvasLocksChangedRef.current?.(JSON.parse(data) as { project_id?: string }); } catch { /* Resync on reconnect. */ }
-          }
-          if (event === 'studio-agent') {
-            try { onStudioAgentRef.current?.(JSON.parse(data)); } catch { /* Polling resyncs. */ }
-          }
-          if (event === 'canvas-agent') {
-            try { onCanvasAgentRef.current?.(JSON.parse(data) as CanvasAgentEventPayload); } catch { /* Malformed payload: polling while running resyncs. */ }
-          }
-          if (event === 'team-library-changed') {
-            try { onTeamLibraryChangedRef.current?.(JSON.parse(data) as TeamLibraryChangeEvent); } catch { /* Malformed payload: a missed reminder is harmless. */ }
-          }
-        }, controller.signal);
-      } catch { /* Reconnect only while this connection generation remains mounted. */ }
-      if (!closed) {
-        needsResync.current = true;
-        timer = setTimeout(() => { void connect(); }, 3000);
+    if (!enabled || connection.phase !== 'ready') {
+      if (connection.phase !== 'ready' && subscribers.size === 0) {
+        stopSharedStream();
       }
+      return;
     }
 
-    void connect();
-    return () => { closed = true; clearTimeout(timer); controller.abort(); };
+    const sub: SSESubscriber = {
+      optionsRef,
+      seenConnectRef,
+      bump: () => setSignal(s => s + 1),
+      removed: false,
+    };
+    subscribers.add(sub);
+
+    if (activeGeneration !== connection.generation) {
+      startSharedStream(connection.generation);
+    } else if (streamConnected) {
+      // 后加入的订阅者复用已就绪长连接时，补发一次初始 onConnect。
+      queueMicrotask(() => {
+        if (sub.removed || !streamConnected) return;
+        const reconnected = sub.seenConnectRef.current;
+        sub.seenConnectRef.current = true;
+        sub.bump();
+        sub.optionsRef.current?.onConnect?.(reconnected);
+      });
+    }
+
+    return () => {
+      sub.removed = true;
+      subscribers.delete(sub);
+      if (subscribers.size === 0) {
+        stopSharedStream();
+      }
+    };
   }, [enabled, connection.phase, connection.generation]);
 
   return signal;
