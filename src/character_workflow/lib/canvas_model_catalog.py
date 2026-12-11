@@ -71,7 +71,9 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
                 supports_gif_output, supports_image_complexity, supports_image_quality,
                 supports_thinking_level, supports_transparent_background,
             )
-            from character_workflow.lib.video_caps import kling_spec, seedance_limits, vidu_spec
+            from character_workflow.lib.video_caps import (
+                happywan_spec, kling_spec, magi_spec, seedance_limits, vidu_spec,
+            )
             limits = {"image": max_reference_images(model.id), "video": 0, "audio": 0}
             duration = None
             audio = audio_caps(key, configured) if kind == "audio" else None
@@ -105,6 +107,28 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
                               "video": 0,
                               "audio": vidu.max_audios}
                     duration = {"min": vidu.min_duration, "max": vidu.max_duration}
+                magi = (magi_spec(model.id)
+                        if configured.protocol in ("magi", "zhenzhen-video", "evolink") else None)
+                if magi:
+                    evo = configured.protocol == "evolink"
+                    limits = {"image": magi.max_images,
+                              "video": 0 if evo else magi.max_videos,
+                              "audio": 0 if evo else magi.max_audios}
+                    duration = {"min": magi.min_duration, "max": magi.max_duration}
+                    ratios, resolutions = list(magi.ratios), list(magi.resolutions)
+                hw = (happywan_spec(model.id)
+                      if configured.protocol in ("happywan", "zhenzhen-video", "evolink", "openrouter") else None)
+                if hw:
+                    limits = {"image": max(hw.max_frames, hw.max_images),
+                              "video": hw.max_videos,
+                              "audio": hw.max_audios}
+                    duration = {"min": hw.min_duration, "max": hw.max_duration}
+                    ratios = [r for r in hw.ratios if not (configured.protocol == "openrouter" and r == "adaptive")]
+                    resolutions = (
+                        [r.lower() for r in hw.resolutions]
+                        if configured.protocol in ("openrouter", "evolink", "zhenzhen-video")
+                        else list(hw.resolutions)
+                    )
             count = {"min": 1, "max": 4} if kind == "image" else {"min": 1, "max": 1}
             if kind == "image" and image_family(model.id) == "midjourney":
                 count = {"min": 4, "max": 4}

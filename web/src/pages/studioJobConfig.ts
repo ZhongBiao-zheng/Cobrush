@@ -10,6 +10,7 @@ import { pathSegments } from '@/lib/pathName';
 export interface ReferenceCounts { images: number; videos: number; audios: number }
 
 const VIDEO_FRAME_MODES: readonly VideoFrameMode[] = ['auto', 'first', 'last', 'firstlast'];
+const VIDEO_TASKS: readonly NonNullable<JobParams['video_task']>[] = ['generate', 'edit', 'extend'];
 const IMAGE_SIZE_MODES: readonly NonNullable<JobParams['size_mode']>[] = ['auto', 'ratio', 'custom'];
 
 /** 带视频/音频参考、或参考图没有帧语义（无 frame_mode / auto）→ 全能参考，否则首尾帧。 */
@@ -124,6 +125,7 @@ export function configForJob(job: Job, keys: KeyView[] = []): RoundConfig {
           videoResolution: typeof p.resolution === 'string' ? p.resolution : undefined,
           videoQuality: (p.mode === 'std' || p.mode === 'pro') ? p.mode : undefined,
           frameMode: enumValue(p.frame_mode, VIDEO_FRAME_MODES),
+          videoTask: enumValue(p.video_task, VIDEO_TASKS),
           generateAudio: typeof p.generate_audio === 'boolean' ? p.generate_audio : undefined,
           referenceVideos: stringList(p.reference_videos),
           referenceAudios: stringList(p.reference_audios),

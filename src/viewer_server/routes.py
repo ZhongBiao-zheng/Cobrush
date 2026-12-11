@@ -1961,7 +1961,7 @@ class _ModelsPreviewPayload(BaseModel):
 # 「认不出就丢」会让某个网关的模型列表整片消失且用户看不出原因。
 _VIDEO_ID_HINTS = (
     "video", "seedance", "vidu", "viduq3", "viduq4", "kling", "veo", "sora",
-    "happyhorse", "pixverse", "runway", "hailuo", "magi", "heygen", "motion-transfer",
+    "happyhorse", "happywan", "pixverse", "runway", "hailuo", "magi", "heygen", "motion-transfer",
     # 任务缩写：文 / 图 / 参考 / 视频 / 音频生视频（wan-3.0-t2v、minimax-h3-ow-i2v）。
     "t2v", "i2v", "r2v", "v2v", "a2v",
 )
@@ -2000,7 +2000,7 @@ _PROTOCOL_IMAGE_HINTS = (
     "image2image", "t2i", "text2image",
 )
 _PROTOCOL_VIDEO_HINTS = (
-    "video", "seedance", "vidu", "happyhorse", "t2v", "i2v", "r2v",
+    "video", "seedance", "vidu", "happyhorse", "happywan", "sand:", "t2v", "i2v", "r2v",
     "text2video", "image2video",
 )
 _PROTOCOL_AUDIO_GENERATION_HINTS = (
@@ -2136,6 +2136,7 @@ def _text_protocol(item: dict) -> str | None:
 _VENDOR_SPEECH_PROTOCOLS = {
     "minimax:t2a_v2": "minimax-t2a", "ark:tts": "ark-tts", "kling:tts": "kling-tts",
     "yinchao:song": "yinchao-song",
+    "ark:audio-generations-v2": "ark-audio", "ark:audio-generations": "ark-audio",
 }
 _VENDOR_SPEECH_PREFIXES = ("minimax:", "ark:", "kling:", "yinchao:")
 
@@ -2150,7 +2151,13 @@ def _speech_protocol(protocol: str) -> str | None:
     return "openai-speech" if _protocol_is_openai_speech(protocol) else None
 
 
-def _audio_protocol(item: dict) -> str | None:
+def _audio_protocol(item: dict, *, provider: str = "", base_url: str | None = None) -> str | None:
+    mid = str(item.get("id") or "").lower()
+    host = (urlsplit(base_url or "").hostname or "").lower()
+    if (provider == "openrouter" or host == "openrouter.ai" or host.endswith(".openrouter.ai")) and (
+        "seed-audio-1-5" in mid or "seed-audio-1-0" in mid
+    ):
+        return "openrouter-seed-audio"
     protocols = [str(p).lower() for p in (item.get("supported_protocols") or [])]
     for protocol in protocols:
         if speech := _speech_protocol(protocol):
@@ -2162,13 +2169,20 @@ def _audio_protocol(item: dict) -> str | None:
 
 
 def _ark_audio_protocol(base_url: str | None, model_id: str) -> str | None:
-    """火山方舟 /models 不给协议标注：Seed Audio 走方舟音频生成接口（ark-audio）。
+    """无协议标注的 Seed Audio 渠道推断：火山方舟走 ark-audio，贞贞工坊走 zhenzhen-seed-audio。
 
-    只认方舟主机——中转站挂同名模型时请求体未必相同，不能套用。
+    TokenDance 在 /models 里会显式声明 supported_protocols=ark:audio-generations-v2（由 _VENDOR_SPEECH_PROTOCOLS 解析），
+    不在此处盲猜中转站同名模型。
     """
     host = (urlsplit(base_url or "").hostname or "").lower()
     on_ark = host == "volces.com" or host.endswith(".volces.com")
-    return "ark-audio" if on_ark and _id_hits(model_id, ("seed-audio",)) else None
+    if on_ark and _id_hits(model_id, ("seed-audio",)):
+        return "ark-audio"
+    if (host == "seedance.nz" or host.endswith(".seedance.nz")) and (
+        model_id.lower().startswith(("doubao-seed-audio-1.5", "dola-seed-audio-1.5"))
+    ):
+        return "zhenzhen-seed-audio"
+    return None
 
 
 def _declared_unknown_protocol(item: dict) -> str | None:
@@ -2326,10 +2340,14 @@ def _url_host(url: str) -> str:
 
 
 def _is_evolink_kling_entry(model_id: str) -> bool:
-    """EvoLink 把同一代可灵按任务拆成多个 id；只把文生入口列给画师，图生 / 参考由 caller 按输入换。"""
-    from character_workflow.lib.video_caps import kling_spec
+    """EvoLink 把同一代视频模型按任务拆成多个 id；只把文生入口列给画师，图生 / 参考由 caller 按输入换。"""
+    from character_workflow.lib.video_caps import happywan_spec, kling_spec, magi_spec
 
-    return model_id.endswith("-text-to-video") and kling_spec(model_id) is not None
+    return model_id.endswith("-text-to-video") and (
+        kling_spec(model_id) is not None
+        or magi_spec(model_id) is not None
+        or happywan_spec(model_id) is not None
+    )
 
 
 def _image_protocol(item: dict) -> str | None:
@@ -2514,8 +2532,10 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
         # EvoLink shares /models across many endpoint contracts. Only the implemented
         # base model belongs in the generator; derivative IDs are internal edit actions.
         evolink_video = evolink and _is_evolink_kling_entry(mid)
+        evolink_audio = evolink and mid == "seed-audio-1.5"
         if mid == NB3_UPSCALE_EVOLINK_MODEL_ID or (
-            evolink and mid != "mj-v8.2" and not evolink_image_spec(mid) and not evolink_video
+            evolink and mid != "mj-v8.2" and not evolink_image_spec(mid)
+            and not evolink_video and not evolink_audio
         ):
             excluded += 1
             continue
@@ -2540,7 +2560,9 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
                 native = "video"
             elif mid in {"agnes-3.0-flash", "agnes-3.0-pro", "agnes-2.5-pro"}:
                 native = "text"
-        category = ("video" if evolink_video else "image") if evolink else native or _classify_model(item)
+        category = (
+            "audio" if evolink_audio else ("video" if evolink_video else "image")
+        ) if evolink else native or _classify_model(item)
         ds_image = dashscope_image_spec(mid) if dashscope_direct else None
         ds_audio = dashscope_direct and mid in SPEECH_MODELS
         if ds_image or ds_audio:
@@ -2556,7 +2578,7 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
         # 视频：协议 guess（resolve 不中 → None，交后端 dispatch 时判定 / 诚实报错）。
         # 图片：直接读上游协议标注（决定走 Ark 原生端点还是 OpenAI 兼容入口）。
         if evolink:
-            protocol = "evolink"
+            protocol = "evolink-seed-audio" if evolink_audio else "evolink"
         elif modality == "video":
             protocol = resolve_protocol(preview_provider, base_url, mid)
         elif modality == "image":
@@ -2568,7 +2590,10 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
                         else detect.endpoint_protocol(item.get("supported_endpoint_types"))
                         or _text_protocol(item))
         elif modality == "audio":
-            protocol = _audio_protocol(item) or _ark_audio_protocol(base_url, mid)
+            protocol = (
+                _audio_protocol(item, provider=preview_provider, base_url=base_url)
+                or _ark_audio_protocol(base_url, mid)
+            )
         else:
             protocol = _declared_unknown_protocol(item)
         if native and host == "api.x.ai":
@@ -2595,7 +2620,8 @@ def keys_models_preview(payload: _ModelsPreviewPayload) -> dict:
             # unknown 与 excluded 都要能被前端区分：前者是「需要你确认」，不是「其他垃圾」。
             "category": category,
             "protocol": protocol,
-            "input_modalities": (["text", "image", "audio"] if agnes_direct and native == "video"
+            "input_modalities": (["text", "image", "audio", "video"] if evolink_audio
+                                 else ["text", "image", "audio"] if agnes_direct and native == "video"
                                  else ["text"] if native == "audio" or (agnes_direct and native == "text")
                                  else inputs),
         })

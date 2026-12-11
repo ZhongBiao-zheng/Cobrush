@@ -9,7 +9,7 @@ from character_workflow.lib.callers.video_registry import (
 
 def test_registry_has_supported_protocols_with_labels():
     assert set(VIDEO_ADAPTERS) == {"seedance", "kling", "klingai", "evolink", "dashscope",
-                                   "openrouter", "vidu", "jimeng_cli", "gemini-omni", "xai-video", "minimax-video", "agnes-video", "modelscope-video", "runninghub-workflow", "runninghub-app", "pippit_cli", "web_account"}
+                                   "openrouter", "vidu", "magi", "happywan", "zhenzhen-video", "jimeng_cli", "gemini-omni", "xai-video", "minimax-video", "agnes-video", "modelscope-video", "runninghub-workflow", "runninghub-app", "pippit_cli", "web_account"}
     for pid, adapter in VIDEO_ADAPTERS.items():
         assert adapter.protocol == pid
         assert adapter.label  # 非空友好名

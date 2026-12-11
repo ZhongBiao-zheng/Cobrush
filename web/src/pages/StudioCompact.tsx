@@ -24,7 +24,7 @@ import { gptImage26JobParams, imageSizeMode, normalizeImageSizeParams, prepareIm
 import { imageControlCaps, MJ_IMAGES_PER_TASK, type Quality } from '@/lib/imageControlCaps';
 import { hasSrefCode, MJ_DEFAULTS, mjParamsToJob, type MjParams } from '@/lib/mjParams';
 import { EMPTY_MJ_REFS, type MjRefSlots } from '@/components/studio/MjReferenceSlots';
-import { agnesInputError, nearestDuration, videoControlCaps, videoFrameDurationError, type VideoMode, type VideoQuality } from '@/lib/videoControlCaps';
+import { agnesInputError, nearestDuration, videoControlCaps, videoFrameDurationError, type VideoMode, type VideoQuality, type VideoTask } from '@/lib/videoControlCaps';
 import { audioCapsOf, normalizeMusicParams, normalizeSpeechParams } from '@/lib/audioCaps';
 import { estimateGenerationCostForSubmission } from '@/lib/generationCost';
 import { isAutoProvider, resolveChannel, sizeContext, withAutoProvider } from '@/lib/modelRoutes';
@@ -118,6 +118,7 @@ export function StudioCompact({ active = true }: { active?: boolean } = {}) {
   const [referenceImages, setReferenceImages] = useState<File[]>(draft?.referenceImages ?? []);
   const kind: JobKind = composer.mode === 'video' ? 'video' : composer.mode === 'audio' ? 'audio' : 'image';
   const [videoMode, setVideoMode] = useState<VideoMode>(draft?.videoMode ?? (saved.videoMode === 'omni' ? 'omni' : 'firstlast'));
+  const [videoTask, setVideoTask] = useState<VideoTask>('generate');
   const [duration, setDuration] = useState<number>(draft?.duration ?? saved.duration ?? 5);
   const [videoResolution, setVideoResolution] = useState<string>(draft?.videoResolution ?? saved.videoResolution ?? '720p');
   const [videoRatio, setVideoRatio] = useState<string>(draft?.videoRatio ?? saved.videoRatio ?? '16:9');
@@ -231,13 +232,14 @@ export function StudioCompact({ active = true }: { active?: boolean } = {}) {
     const selModel = selected.key?.models.find((m) => m.id === selected.modelId);
     const caps = videoControlCaps(selected.modelId, selModel?.protocol, selected.key?.cli_edition, selModel);
     if (!caps.modes.includes(videoMode)) setVideoMode(caps.modes[0]);
+    if (videoTask !== 'generate' && !caps.videoTasks?.includes(videoTask)) setVideoTask('generate');
     if (caps.ratios.length > 0 && !caps.ratios.includes(videoRatio)) setVideoRatio(caps.ratios[0]);
     if (caps.durations.length > 0 && !caps.durations.includes(duration)) setDuration(nearestDuration(caps.durations, duration));
     if (caps.resolutions.length > 0 && !caps.resolutions.includes(videoResolution)) {
       setVideoResolution(caps.resolutions[0]);
     }
     if (caps.qualities && !caps.qualities.includes(videoQuality)) setVideoQuality(caps.qualities[0]);
-  }, [kind, model, videoMode, videoRatio, duration, videoResolution, videoQuality, keys, providers, providerAlias]);
+  }, [kind, model, videoMode, videoTask, videoRatio, duration, videoResolution, videoQuality, keys, providers, providerAlias]);
 
   useEffect(() => {
     if (!providerAlias) return;
@@ -497,17 +499,24 @@ export function StudioCompact({ active = true }: { active?: boolean } = {}) {
           : undefined);
     const effectiveGenerateAudio = overrideConfig ? !!overrideConfig.generateAudio : generateAudio;
 
+    const rawVideoTask = overrideConfig ? (overrideConfig.videoTask ?? 'generate') : videoTask;
+    const effectiveVideoTask: VideoTask | undefined = effectiveCaps.videoTasks?.includes(rawVideoTask) && rawVideoTask !== 'generate'
+      ? rawVideoTask : undefined;
+    const isTaskEdit = effectiveVideoTask === 'edit';
+    const isTaskExtend = effectiveVideoTask === 'extend';
+
     const videoParams: JobParams = {
       ...(channel.key?.models.find(m => m.id === channel.modelId)?.protocol === "modelscope-video"
         ? { loras: overrideConfig ? overrideConfig.loras : loras } : {}),
       ...(selectedModel?.protocol === 'pippit_cli' ? { pippit_options: overrideConfig ? overrideConfig.pippitOptions : sizeParams.pippit_options } : {}),
       ...(selectedModel?.workflow_inputs != null ? { workflow_inputs: overrideConfig ? overrideConfig.workflowInputs : sizeParams.workflow_inputs } : {}),
-      ...(effectiveCaps.durations.length > 0 ? { duration: effectiveDuration } : {}),
+      ...(effectiveCaps.durations.length > 0 && !isTaskEdit ? { duration: effectiveDuration } : {}),
       ...(effectiveResolution ? { resolution: effectiveResolution } : {}),
-      ...(effectiveCaps.ratios.length > 0 ? { ratio: effectiveRatio } : {}),
+      ...(effectiveCaps.ratios.length > 0 && !isTaskEdit && !isTaskExtend ? { ratio: effectiveRatio } : {}),
       n: effectiveCount,
       ...(effectiveQuality ? { mode: effectiveQuality } : {}),
-      ...(effectiveFrameMode ? { frame_mode: effectiveFrameMode } : {}),
+      ...(effectiveFrameMode && !isTaskEdit && !isTaskExtend ? { frame_mode: effectiveFrameMode } : {}),
+      ...(effectiveVideoTask ? { video_task: effectiveVideoTask } : {}),
       ...(effectiveCaps.supportsAudio ? { generate_audio: effectiveGenerateAudio } : {}),
       ...(imgPaths.length ? { reference_images: imgPaths } : {}),
       ...(vidPaths.length ? { reference_videos: vidPaths } : {}),
@@ -789,6 +798,7 @@ export function StudioCompact({ active = true }: { active?: boolean } = {}) {
         referenceImages={referenceImages}
         onReferenceImagesChange={setReferenceImages}
         videoMode={videoMode}
+        videoTask={videoTask}
         videoCaps={videoCaps}
         duration={duration}
         videoResolution={videoResolution}
@@ -797,6 +807,12 @@ export function StudioCompact({ active = true }: { active?: boolean } = {}) {
         videoCount={videoCount}
         generateAudio={generateAudio}
         onVideoModeChange={setVideoMode}
+        onVideoTaskChange={(next) => {
+          setVideoTask(next);
+          if ((next === 'edit' || next === 'extend') && videoCaps.modes.includes('omni')) {
+            setVideoMode('omni');
+          }
+        }}
         onDurationChange={setDuration}
         onVideoResolutionChange={setVideoResolution}
         onVideoRatioChange={setVideoRatio}

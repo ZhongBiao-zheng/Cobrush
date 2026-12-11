@@ -35,12 +35,14 @@ from .layer_stack_output import (
 )
 from .openai_image import (
     OpenAIImageError,
+    _background_param,
     _decode_b64_image,
     _download_image_url,
     _post_json,
     is_nb3_layer_model,
     normalize_image_pixel_size,
     single_image_per_request,
+    supports_transparent_background,
 )
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
@@ -101,6 +103,8 @@ def render(
             record_cost=record_cost,
         )
 
+    if timeout == net_env.DEFAULT_TIMEOUT and str(params.get("resolution") or "").strip().upper() in {"4K", "8K"}:
+        timeout = (net_env.DEFAULT_TIMEOUT[0], 600.0)
     first_batch = 1 if single_image_per_request(model) else requested
     data = _post_json(url, key.access_key, _payload(first_batch), timeout=timeout)
     record_cost(data)
@@ -257,6 +261,10 @@ def _image_payload(*, prompt: str, model: str, n: int, kwargs: dict) -> dict:
     quality = kwargs.get("quality") or params.get("quality")
     if _is_gpt_image(model) and quality in ("low", "medium", "high", "auto"):
         payload["quality"] = quality
+
+    background = _background_param(kwargs)
+    if background in ("transparent", "opaque") and supports_transparent_background("openrouter", model):
+        payload["background"] = background
 
     refs = _reference_urls(kwargs, params, model)
     if refs:

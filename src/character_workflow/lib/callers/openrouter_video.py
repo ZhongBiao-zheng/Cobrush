@@ -19,8 +19,10 @@ from typing import Any
 import requests
 
 from character_workflow.lib import keys as _keys
+from character_workflow.lib import oss_upload
 from character_workflow.lib.callers import task_submission, video_poll
 from character_workflow.lib.callers.openrouter_usage import cost_usd
+from character_workflow.lib.video_caps import happywan_spec
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 
@@ -78,25 +80,77 @@ def _frame_images(images: list[str], frame_mode: str) -> list[dict[str, Any]]:
     return [entry(images[0], "first_frame")]
 
 
+def _https_media_url(path_or_url: str, label: str) -> str:
+    s = str(path_or_url).strip()
+    if s.startswith("https://"):
+        return s
+    if s.startswith(("http://", "data:")):
+        raise OpenRouterVideoError(f"OpenRouter {label}只支持公网 HTTPS 直链")
+    try:
+        return oss_upload.upload_for_url(s)
+    except oss_upload.OssNotConfiguredError as exc:
+        raise OpenRouterVideoError(f"OpenRouter 上传本机{label}需要先配置对象存储（OSS）") from exc
+
+
 def _build_body(prompt: str, model: str, params: dict[str, Any]) -> dict[str, Any]:
+    hw = happywan_spec(model)
+    video_task = str(params.get("video_task") or "").strip().lower()
+    if video_task and video_task not in {"generate", "edit", "extend"}:
+        raise OpenRouterVideoError(f"不支持的视频任务类型: {video_task}")
+
     body: dict[str, Any] = {"model": model, "prompt": prompt}
     images = [str(p) for p in (params.get("reference_images") or []) if p]
+    videos = [str(v) for v in (params.get("reference_videos") or []) if v]
+    audios = [str(a) for a in (params.get("reference_audios") or []) if a]
     frame_mode = str(params.get("frame_mode") or "auto").lower()
-    if images:
-        if frame_mode in ("first", "last", "firstlast"):
-            body["frame_images"] = _frame_images(images, frame_mode)
-        else:
-            body["input_references"] = [
+
+    if video_task in {"edit", "extend"}:
+        if not videos:
+            raise OpenRouterVideoError("视频编辑与延长至少需要 1 段源视频")
+        if video_task == "extend" and hw is not None and (images or audios):
+            raise OpenRouterVideoError("HappyWan 视频延长仅支持输入视频，不能同时传入图片或音频")
+        body["task"] = video_task
+        refs: list[dict[str, Any]] = [
+            {"type": "video_url", "video_url": {"url": _https_media_url(v, "参考视频")}}
+            for v in videos
+        ]
+        if video_task == "edit":
+            refs.extend(
                 {"type": "image_url", "image_url": {"url": _image_payload_url(u)}}
                 for u in images
-            ]
-    if params.get("duration") is not None:
+            )
+            refs.extend(
+                {"type": "audio_url", "audio_url": {"url": _https_media_url(a, "参考音频")}}
+                for a in audios
+            )
+        body["input_references"] = refs
+    else:
+        refs = []
+        if images:
+            if frame_mode in ("first", "last", "firstlast"):
+                body["frame_images"] = _frame_images(images, frame_mode)
+            else:
+                refs.extend(
+                    {"type": "image_url", "image_url": {"url": _image_payload_url(u)}}
+                    for u in images
+                )
+        for v in videos:
+            refs.append({"type": "video_url", "video_url": {"url": _https_media_url(v, "参考视频")}})
+        for a in audios:
+            refs.append({"type": "audio_url", "audio_url": {"url": _https_media_url(a, "参考音频")}})
+        if refs:
+            body["input_references"] = refs
+
+    if params.get("duration") is not None and video_task != "edit":
         body["duration"] = int(params["duration"])
     if params.get("resolution"):
-        body["resolution"] = str(params["resolution"])
+        res = str(params["resolution"])
+        body["resolution"] = res.lower() if hw is not None else res
     ratio = params.get("ratio") or params.get("aspect_ratio")
-    if ratio:
-        body["aspect_ratio"] = str(ratio)
+    if ratio and video_task not in {"edit", "extend"}:
+        ratio_str = str(ratio)
+        if not (hw is not None and ratio_str in {"adaptive", "auto"}):
+            body["aspect_ratio"] = ratio_str
     if params.get("generate_audio") is not None:
         body["generate_audio"] = bool(params["generate_audio"])
     if params.get("seed") is not None and int(params["seed"]) >= 0:

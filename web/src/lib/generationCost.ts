@@ -193,14 +193,15 @@ function estimateTokenDanceVideo(request: GenerationCostRequest): number | null 
   const resolution = (request.resolution ?? '').trim().toLowerCase();
   const video = request.hasReferenceVideo ? 'true' : 'false';
   const items = tokenDancePricing[request.model?.id ?? '']?.items ?? [];
-  // 可灵按「输入视频秒 + 输出秒」两段计费：带参考视频时拿不到输入时长，不估。
-  if (request.hasReferenceVideo && items.some(item => (item.id ?? '').endsWith(':video_input_seconds'))) {
+  // 可灵 / HappyWan 按「输入视频秒 + 输出秒」两段计费：带参考视频时拿不到输入时长，不估。
+  const isInputVideoItem = (id: string) => id.endsWith(':video_input_seconds') || id.endsWith(':input_video_seconds');
+  if (request.hasReferenceVideo && items.some(item => isInputVideoItem(item.id ?? ''))) {
     return null;
   }
   const feature = request.hasReferenceVideo ? 'video_reference' : request.generateAudio ? 'sound' : 'silent';
   const skus = items
     // 输入视频计费与动作控制是另外的计费项，不是这次生成的单价。
-    .filter(item => !(item.id ?? '').endsWith(':video_input_seconds') && !(item.id ?? '').includes('motion-control'))
+    .filter(item => !isInputVideoItem(item.id ?? '') && !(item.id ?? '').includes('motion-control'))
     .flatMap(item => item.skus ?? [])
     .filter(sku => {
       const skuResolution = (sku.specs?.resolution ?? '*').toLowerCase();

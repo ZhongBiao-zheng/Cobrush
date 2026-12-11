@@ -1,6 +1,10 @@
 {
   "protocol": [
     {"provider": "seedream", "model_id": "doubao-seed-audio-1-5-261128", "protocol": "ark-audio", "expected": "ark-audio"},
+    {"provider": "tokendance", "model_id": "seed-audio-1.5", "protocol": "ark-audio", "expected": "ark-audio"},
+    {"provider": "evolink", "model_id": "seed-audio-1.5", "protocol": "evolink-seed-audio", "expected": "evolink-seed-audio"},
+    {"provider": "custom", "model_id": "doubao-seed-audio-1.5", "protocol": "zhenzhen-seed-audio", "expected": "zhenzhen-seed-audio"},
+    {"provider": "openrouter", "model_id": "bytedance-seed/seed-audio-1-5", "protocol": "openrouter-seed-audio", "expected": "openrouter-seed-audio"},
     {
       "provider": "tokendance",
       "model_id": "minimax-speech-2.8-turbo",
@@ -73,6 +77,11 @@
     {"protocol": "ark-audio", "params": {"audio_task": "dub", "voice": "unused", "speed": 2, "pitch": 7, "dub_language": "missing", "subtitles": true, "dub_video": false}, "expected": {"audio_task": "dub", "response_format": "wav", "subtitles": true, "dub_video": false}},
     {"protocol": "ark-audio", "params": {"audio_task": "generate"}, "expected": {"voice": "", "response_format": "wav", "speed": 1}},
     {"protocol": "ark-audio", "params": {"audio_task": "separate", "speed": 2, "response_format": "MP3"}, "expected": {"response_format": "mp3", "audio_task": "separate"}},
+    {"protocol": "evolink-seed-audio", "params": {"voice": "Vivi", "audio_task": "dub", "dub_language": "en", "subtitles": true}, "expected": {"response_format": "wav", "audio_task": "dub", "dub_language": "en", "subtitles": true}},
+    {"protocol": "zhenzhen-seed-audio", "params": {"voice": "zh_female_vv_uranus_bigtts", "loudness": 20, "pitch": -3, "subtitles": true}, "expected": {"voice": "", "response_format": "wav", "speed": 1, "loudness": 20, "pitch": -3}},
+    {"protocol": "openrouter-seed-audio", "params": {"voice": "Vivi", "speed": 1.25, "response_format": "wav"}, "expected": {"voice": "Vivi", "response_format": "mp3", "speed": 1.25}},
+    {"protocol": "openrouter-seed-audio", "params": {"audio_task": "dub", "voice": "CustomSpeaker"}, "expected": {"voice": "CustomSpeaker", "response_format": "mp3", "speed": 1}},
+    {"protocol": "openrouter-seed-audio", "params": {"audio_task": "separate", "voice": "Vivi", "speed": 1.5}, "expected": {"response_format": "mp3", "audio_task": "separate"}},
     {
       "protocol": "minimax-t2a",
       "params": {},

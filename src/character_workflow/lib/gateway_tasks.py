@@ -58,7 +58,7 @@ ALLOWED_PARAMS_BY_KIND = {
     "image_edit": _IMAGE_PARAMS | {"image_edit"},
     "layer_split": _IMAGE_PARAMS | {"layer_decomposition"},
     "video": frozenset({"seed", "duration", "resolution", "ratio", "mode", "frame_mode",
-                        "generate_audio", "watermark"}),
+                        "video_task", "generate_audio", "watermark"}),
     "audio": frozenset({"voice", "speed", "response_format", "instructions", "lyrics", "instrumental",
                         "audio_task", "loudness", "pitch", "subtitles", "dub_language", "dub_video"}),
 }
@@ -79,6 +79,8 @@ def modality_for(kind: str) -> str:
 def group_limit(kind: str, group: str) -> int:
     if kind == "audio":
         return {"ref": 1, "video": 1, "audio": 6}.get(group, 0)
+    if kind == "video":
+        return {"ref": 50, "video": 10, "audio": 10}.get(group, 0)
     return FILE_GROUPS[group]
 
 
@@ -117,7 +119,7 @@ RESUMABLE_PROTOCOLS = frozenset({"tuzi_images", "evolink", "yinchao"})
 # 视频协议里有「凭已存订单只轮询」入口的（callers 收 resume_video、回报 on_resume_state）。
 # 续查状态存在 resume_params["video"]：{"protocol", "tasks": [{"id", ...}], "sent"?}，内容由各 caller 定。
 VIDEO_RESUMABLE_PROTOCOLS = frozenset({
-    "evolink", "openrouter", "seedance", "kling", "klingai", "dashscope", "vidu"})
+    "evolink", "openrouter", "seedance", "kling", "klingai", "dashscope", "vidu", "magi", "happywan", "zhenzhen-video"})
 
 
 def is_unpriced(record: Any) -> bool:

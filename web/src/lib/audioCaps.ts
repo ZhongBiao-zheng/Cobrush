@@ -135,6 +135,9 @@ export function audioCapsOf(
   if (resolved === 'dashscope-tts' && modelId.startsWith('cosyvoice-v3.5-')) {
     return { ...AUDIO_CAPS[resolved], voices: [], defaultVoice: '', customVoice: true };
   }
+  if (resolved === 'openrouter-seed-audio' && modelId.toLowerCase().includes('seed-audio-1-0')) {
+    return { ...AUDIO_CAPS[resolved], tasks: ['generate'], maxReferenceVideos: 0 };
+  }
   return resolved ? AUDIO_CAPS[resolved] : null;
 }
 

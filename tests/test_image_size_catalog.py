@@ -190,11 +190,12 @@ def test_gateway_ratio_translation_only_changes_outbound_request(
      "gemini-interactions", True, True, "8K"),
     ("custom", "api.tu-zi.com", "gemini-nano-banana-3", None, True, True, "8K"),
     ("custom", "api.tu-zi.com", "nano-banana-3", "openai", True, True, "8K"),
+    ("custom", "api.openai-hk.com", "gemini-nano-banana-3", None, True, True, "8K"),
     ("custom", "generativelanguage.googleapis.com", "gemini-nano-banana-2.1",
      "gemini-interactions", False, True, "4K"),
     ("custom", "generativelanguage.googleapis.com", "gemini-2.5-flash-image",
      "gemini-interactions", False, False, "1K"),
-    ("openrouter", "openrouter.ai", "google/gemini-nano-banana-3", "openrouter", False, False, "4K"),
+    ("openrouter", "openrouter.ai", "google/gemini-nano-banana-3", "openrouter", True, False, "8K"),
 ])
 def test_nb3_preferences_follow_selected_channel(provider, host, model, protocol,
                                                  background, thinking, max_resolution):
@@ -230,10 +231,11 @@ def test_nb3_openrouter_studio_submission_and_actual_cost(monkeypatch):
         return {"data": [{"b64_json": base64.b64encode(png_bytes()).decode()}], "usage": {"cost": 0.12}}
     monkeypatch.setattr(openrouter_image, "_post_json", post)
     job = _create_user_job(_StudioJobCreate(alias=key.alias, model=model, prompt="bird",
-                           params=JobParams(size_mode="ratio", ratio="8:1", resolution="4K",
+                           params=JobParams(size_mode="ratio", ratio="8:1", resolution="8K",
                                             background="transparent", thinking_level="high")), namespace="studio")
     done = job_runner.run_job(job.job_id)
     assert sent == [("https://openrouter.ai/api/v1/images", {
-        "model": model, "prompt": "bird", "n": 1, "aspect_ratio": "8:1", "resolution": "4K"})]
+        "model": model, "prompt": "bird", "n": 1, "aspect_ratio": "8:1", "resolution": "8K",
+        "background": "transparent"})]
     assert done.status == JobStatus.DONE and len(done.output_paths) == 1
     assert done.params.estimated_cost_cny is None and done.params.actual_cost_cny == pytest.approx(0.84)

@@ -112,6 +112,7 @@ export interface RoundConfig {
   videoResolution?: string;
   videoQuality?: 'std' | 'pro';
   frameMode?: VideoFrameMode;
+  videoTask?: JobParams['video_task'];
   generateAudio?: boolean;
   videoSeed?: number;
   referenceVideos?: string[];

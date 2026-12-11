@@ -988,10 +988,11 @@ def _google_image_channel(protocol: str | None, base_url: str | None) -> bool:
 
 def is_tuzi_nb3_channel(provider: str, model: str, *, protocol: str | None = None,
                         base_url: str | None = None) -> bool:
+    """Nano Banana 3 via Gemini native :generateContent on verified relays (Tuzi / OpenAI-HK)."""
     return (
         provider in {"custom", "openai"}
         and is_nb3_layer_model(model)
-        and _is_tuzi_gateway(base_url or "")
+        and (_is_tuzi_gateway(base_url or "") or _is_openai_hk(base_url or ""))
         and protocol in {None, "openai", "gemini-generate-content"}
     )
 
@@ -1000,7 +1001,7 @@ def supports_transparent_background(provider: str, model: str, *, protocol: str 
                                     base_url: str | None = None) -> bool:
     normalized = normalized_model_id(model)
     if provider == "openrouter":
-        return False
+        return normalized == "gemini-nano-banana-3"
     if is_tuzi_nb3_channel(provider, model, protocol=protocol, base_url=base_url):
         return True
     if normalized == "gemini-nano-banana-3":

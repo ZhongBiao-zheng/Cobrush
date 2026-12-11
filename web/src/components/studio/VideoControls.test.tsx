@@ -148,6 +148,44 @@ describe('VideoControls（五合一汇总按钮）', () => {
     fireEvent.click(screen.getByLabelText('视频设置'));
     expect(screen.queryByLabelText('生成音频开关')).not.toBeInTheDocument();
   });
+
+  it('HappyWan shows 任务 selector and hides ratio/duration when locked by edit or extend', () => {
+    const onVideoTaskChange = vi.fn();
+    const hwCaps = videoControlCaps('happywan-prime', 'happywan');
+    const { rerender } = render(
+      <VideoControls
+        {...setupProps({ caps: hwCaps, mode: 'omni' as const, resolution: '720P', ratio: 'adaptive', duration: 5 })}
+        videoTask="generate"
+        onVideoTaskChange={onVideoTaskChange}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText('视频设置'));
+    expect(screen.getByLabelText('选择视频任务')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: '编辑视频' }));
+    expect(onVideoTaskChange).toHaveBeenCalledWith('edit');
+
+    rerender(
+      <VideoControls
+        {...setupProps({ caps: hwCaps, mode: 'omni' as const, resolution: '720P', ratio: 'adaptive', duration: 5 })}
+        videoTask="edit"
+        onVideoTaskChange={onVideoTaskChange}
+      />,
+    );
+    expect(screen.getByLabelText('视频设置')).toHaveTextContent('编辑视频 · 720P');
+    expect(screen.queryByLabelText('选择比例')).not.toBeInTheDocument();
+    expect(screen.queryByRole('slider', { name: '生成时长' })).not.toBeInTheDocument();
+
+    rerender(
+      <VideoControls
+        {...setupProps({ caps: hwCaps, mode: 'omni' as const, resolution: '720P', ratio: 'adaptive', duration: 15 })}
+        videoTask="extend"
+        onVideoTaskChange={onVideoTaskChange}
+      />,
+    );
+    expect(screen.getByLabelText('视频设置')).toHaveTextContent('延长视频 · 720P · 15s');
+    expect(screen.queryByLabelText('选择比例')).not.toBeInTheDocument();
+    expect(screen.getByRole('slider', { name: '生成时长' })).toBeInTheDocument();
+  });
 });
 
 it('明确标示未声明种子支持的视频接口，并允许清除复刻带来的固定种子', () => {

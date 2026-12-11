@@ -50,7 +50,7 @@ import { imageControlCaps, MJ_IMAGES_PER_TASK, type Quality } from '@/lib/imageC
 import { imageFamily, isEvolinkMidjourney } from '@/lib/modelFamily';
 import { promptToAssetSegments } from '@/lib/promptVariables';
 import { evolinkMjParams, hasSrefCode, MJ_DEFAULTS, mjParamsToJob, type MjParams } from '@/lib/mjParams';
-import { agnesInputError, nearestDuration, videoControlCaps, videoFrameDurationError, type VideoMode, type VideoQuality } from '@/lib/videoControlCaps';
+import { agnesInputError, nearestDuration, videoControlCaps, videoFrameDurationError, type VideoMode, type VideoQuality, type VideoTask } from '@/lib/videoControlCaps';
 import { deriveGenMode, filterRounds, hasHistoryFilters, mixedTimeline, type TimelineRound, DEFAULT_HISTORY_FILTERS, type HistoryFilters } from '@/lib/historyFilters';
 import { audioCapsOf, normalizeMusicParams, normalizeSpeechParams } from '@/lib/audioCaps';
 import { audioUnitPriceLabel, estimateGenerationCostForSubmission } from '@/lib/generationCost';
@@ -420,6 +420,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
   const setKind = composer.switchMode;
   // 旧版本 videoMode 存过 t2v/i2v/ref/v2v —— 仅 'omni' 原样保留，其余一律回落首尾帧。
   const [videoMode, setVideoMode] = useState<VideoMode>(draft?.videoMode ?? (saved.videoMode === 'omni' ? 'omni' : 'firstlast'));
+  const [videoTask, setVideoTask] = useState<VideoTask>('generate');
   const [duration, setDuration] = useState<number>(draft?.duration ?? saved.duration ?? 5);
   const [videoResolution, setVideoResolution] = useState<string>(draft?.videoResolution ?? saved.videoResolution ?? '720p');
   const [videoRatio, setVideoRatio] = useState<string>(draft?.videoRatio ?? saved.videoRatio ?? '16:9');
@@ -623,13 +624,14 @@ function StudioFull({ active = true }: { active?: boolean }) {
     const selModel = selected.key?.models.find((m) => m.id === selected.modelId);
     const caps = videoControlCaps(selected.modelId, selModel?.protocol, selected.key?.cli_edition, selModel);
     if (!caps.modes.includes(videoMode)) setVideoMode(caps.modes[0]);
+    if (videoTask !== 'generate' && !caps.videoTasks?.includes(videoTask)) setVideoTask('generate');
     if (caps.ratios.length > 0 && !caps.ratios.includes(videoRatio)) setVideoRatio(caps.ratios[0]);
     if (caps.durations.length > 0 && !caps.durations.includes(duration)) setDuration(nearestDuration(caps.durations, duration));
     if (caps.resolutions.length > 0 && !caps.resolutions.includes(videoResolution)) {
       setVideoResolution(caps.resolutions[0]);
     }
     if (caps.qualities && !caps.qualities.includes(videoQuality)) setVideoQuality(caps.qualities[0]);
-  }, [kind, keys, providers, providerAlias, model, videoMode, videoRatio, duration, videoResolution, videoQuality]);
+  }, [kind, keys, providers, providerAlias, model, videoMode, videoTask, videoRatio, duration, videoResolution, videoQuality]);
   const handleSizeParamsChange = useCallback((patch: JobParams) => {
     setSizeParams(previous => {
       const size = sizeContext(providers, providers.find(key => key.alias === providerAlias), model);
@@ -1392,6 +1394,12 @@ function StudioFull({ active = true }: { active?: boolean }) {
           : undefined);
     const effectiveGenerateAudio = overrideConfig ? !!overrideConfig.generateAudio : generateAudio;
 
+    const rawVideoTask = overrideConfig ? (overrideConfig.videoTask ?? 'generate') : videoTask;
+    const effectiveVideoTask: VideoTask | undefined = effectiveCaps.videoTasks?.includes(rawVideoTask) && rawVideoTask !== 'generate'
+      ? rawVideoTask : undefined;
+    const isTaskEdit = effectiveVideoTask === 'edit';
+    const isTaskExtend = effectiveVideoTask === 'extend';
+
     // duration / ratio 仅在该族确有此参数时写入（happyhorse video-edit 随输入、i2v 比例随首帧）。
     const videoParams: JobParams = {
       ...(channel.key?.models.find(m => m.id === channel.modelId)?.protocol === "modelscope-video"
@@ -1399,12 +1407,13 @@ function StudioFull({ active = true }: { active?: boolean }) {
       ...(selectedModel?.protocol === 'pippit_cli' ? { pippit_options: overrideConfig ? overrideConfig.pippitOptions : sizeParams.pippit_options } : {}),
       ...(selectedModel?.workflow_inputs != null ? { workflow_inputs: overrideConfig ? overrideConfig.workflowInputs : sizeParams.workflow_inputs } : {}),
       ...(baseConfig.videoSeed != null ? { seed: baseConfig.videoSeed } : {}),
-      ...(effectiveCaps.durations.length > 0 ? { duration: effectiveDuration } : {}),
+      ...(effectiveCaps.durations.length > 0 && !isTaskEdit ? { duration: effectiveDuration } : {}),
       ...(effectiveResolution ? { resolution: effectiveResolution } : {}),
-      ...(effectiveCaps.ratios.length > 0 ? { ratio: effectiveRatio } : {}),
+      ...(effectiveCaps.ratios.length > 0 && !isTaskEdit && !isTaskExtend ? { ratio: effectiveRatio } : {}),
       n: effectiveCount,
       ...(effectiveQuality ? { mode: effectiveQuality } : {}),
-      ...(effectiveFrameMode ? { frame_mode: effectiveFrameMode } : {}),
+      ...(effectiveFrameMode && !isTaskEdit && !isTaskExtend ? { frame_mode: effectiveFrameMode } : {}),
+      ...(effectiveVideoTask ? { video_task: effectiveVideoTask } : {}),
       // 上游 generate_audio 默认 true（2.0 系），关闭也必须显式发 false，省略字段≠关闭。
       ...(effectiveCaps.supportsAudio ? { generate_audio: effectiveGenerateAudio } : {}),
       ...(imgPaths.length ? { reference_images: imgPaths } : {}),
@@ -1436,6 +1445,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
       videoResolution: effectiveResolution,
       videoQuality: effectiveQuality,
       frameMode: effectiveFrameMode,
+      ...(effectiveVideoTask ? { videoTask: effectiveVideoTask } : {}),
       generateAudio: effectiveGenerateAudio,
       videoSeed: baseConfig.videoSeed,
       referenceImages: imgPaths,
@@ -1991,6 +2001,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
           referenceImages={referenceImages}
           onReferenceImagesChange={setReferenceImages}
           videoMode={videoMode}
+          videoTask={videoTask}
           videoCaps={videoCaps}
           duration={duration}
           videoResolution={videoResolution}
@@ -2001,6 +2012,12 @@ function StudioFull({ active = true }: { active?: boolean }) {
           onClearVideoSeed={() => setVideoSeed(undefined)}
           generateAudio={generateAudio}
           onVideoModeChange={setVideoMode}
+          onVideoTaskChange={(next) => {
+            setVideoTask(next);
+            if ((next === 'edit' || next === 'extend') && videoCaps.modes.includes('omni')) {
+              setVideoMode('omni');
+            }
+          }}
           onDurationChange={setDuration}
           onVideoResolutionChange={setVideoResolution}
           onVideoRatioChange={setVideoRatio}
@@ -2327,6 +2344,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
       if (config.videoQuality) setVideoQuality(config.videoQuality);
       if (config.n) setVideoCount(clampImageCount(config.n));
       setVideoMode(omni ? 'omni' : 'firstlast');
+      setVideoTask(config.videoTask ?? 'generate');
       setGenerateAudio(!!config.generateAudio);
     } else if (targetKind === 'audio') {
       setAudioParams(config.audioParams ?? {});

@@ -3,11 +3,13 @@ import { HelpIcon, MuteIcon, VideoIcon, VolumeIcon } from '@/components/ui/icons
 import {
   VIDEO_MODE_LABELS,
   VIDEO_QUALITY_LABELS,
+  VIDEO_TASK_LABELS,
   durationRangeOf,
   ratioLabel,
   type VideoControlCaps,
   type VideoMode,
   type VideoQuality,
+  type VideoTask,
 } from '@/lib/videoControlCaps';
 import { RatioIcon } from './RatioIcon';
 import { ToolbarPopover, type ToolbarPopoverMenuProps } from './ToolbarPopover';
@@ -24,6 +26,7 @@ interface Props extends ToolbarPopoverMenuProps {
   extraControls?: ReactNode;
   caps: VideoControlCaps;
   mode: VideoMode;
+  videoTask?: VideoTask;
   duration: number;
   resolution: string;
   ratio: string;
@@ -33,6 +36,7 @@ interface Props extends ToolbarPopoverMenuProps {
   seed?: number | null;
   onClearSeed?: () => void;
   onModeChange: (mode: VideoMode) => void;
+  onVideoTaskChange?: (task: VideoTask) => void;
   onDurationChange: (duration: number) => void;
   onResolutionChange: (resolution: string) => void;
   onRatioChange: (ratio: string) => void;
@@ -51,6 +55,7 @@ interface Props extends ToolbarPopoverMenuProps {
 export function VideoControls({
   extraControls, caps,
   mode,
+  videoTask,
   duration,
   resolution,
   ratio,
@@ -60,6 +65,7 @@ export function VideoControls({
   seed,
   onClearSeed,
   onModeChange,
+  onVideoTaskChange,
   onDurationChange,
   onResolutionChange,
   onRatioChange,
@@ -79,15 +85,25 @@ export function VideoControls({
     ? firstUnlocked(isVip, caps.resolutions, caps.vipResolutions) : undefined;
   useEffect(() => { if (fallbackResolution) onResolutionChange(fallbackResolution); }, [fallbackResolution, onResolutionChange]);
   const effectiveQuality = quality ?? caps.qualities?.[0];
+  const effectiveTask: VideoTask = (videoTask && caps.videoTasks?.includes(videoTask))
+    ? videoTask
+    : (caps.videoTasks?.[0] ?? 'generate');
+  const isVideoEdit = effectiveTask === 'edit';
+  const isVideoExtend = effectiveTask === 'extend';
+  const showRatios = caps.ratios.length > 0 && !isVideoEdit && !isVideoExtend;
+  const showDurations = caps.durations.length > 0 && !isVideoEdit;
   const durationRange = durationRangeOf(caps.durations);
   const fixedSeed = seed != null && seed >= 0;
-  const canRestoreSeed = ['seedance', 'happyhorse', 'openrouter'].includes(caps.family);
+  const canRestoreSeed = caps.supportsSeed ?? ['seedance', 'happyhorse', 'openrouter', 'vidu'].includes(caps.family);
+  const leadLabel = isVideoEdit || isVideoExtend
+    ? VIDEO_TASK_LABELS[effectiveTask]
+    : VIDEO_MODE_LABELS[mode];
   const summary = [
     fixedSeed && !canRestoreSeed ? '种子支持未确认' : null,
-    caps.ratios.length > 0 ? ratioLabel(ratio) : null,
+    showRatios ? ratioLabel(ratio) : null,
     caps.resolutions.length > 0 ? resolution : null,
     caps.qualities && effectiveQuality ? VIDEO_QUALITY_LABELS[effectiveQuality] : null,
-    caps.durations.length > 0 ? `${duration}s` : null,
+    showDurations ? `${duration}s` : null,
   ].filter(Boolean).join(' · ');
 
   return (
@@ -102,7 +118,7 @@ export function VideoControls({
         }`}
       >
         <VideoIcon size="sm" className="shrink-0" aria-hidden />
-        <span className="shrink-0">{VIDEO_MODE_LABELS[mode]}</span>
+        <span className="shrink-0">{leadLabel}</span>
         {referenceLimitLabel && (
           <Hint label={referenceLimitLabel(mode)}><span className="shrink-0">
             <HelpIcon size="sm" className="text-muted-foreground" aria-hidden="true" />
@@ -132,7 +148,19 @@ export function VideoControls({
         )}
       >
         <div className="space-y-4">
-            {caps.modes.length > 1 && (
+            {caps.videoTasks && caps.videoTasks.length > 1 && onVideoTaskChange && (
+              <Section title="任务">
+                <Segmented aria-label="选择视频任务" className="grid h-9 auto-cols-fr grid-flow-col rounded-lg bg-popover p-0.5">
+                  {caps.videoTasks.map((t) => (
+                    <SegmentedItem key={t} value={t} selected={effectiveTask === t} onSelect={() => onVideoTaskChange(t)}>
+                      {VIDEO_TASK_LABELS[t]}
+                    </SegmentedItem>
+                  ))}
+                </Segmented>
+              </Section>
+            )}
+
+            {caps.modes.length > 1 && !isVideoEdit && !isVideoExtend && (
               <Section title="生成方式">
                 <Segmented aria-label="选择生成方式" className="grid h-9 grid-cols-2 rounded-lg bg-popover p-0.5">
                   {caps.modes.map((m) => (
@@ -144,7 +172,7 @@ export function VideoControls({
               </Section>
             )}
 
-            {caps.ratios.length > 0 && (
+            {showRatios && (
               <Section title="比例">
                 <Segmented aria-label="选择比例" className={`grid ${caps.ratios.length > 5 ? 'grid-cols-4' : 'grid-cols-5'} gap-y-1 rounded-lg bg-popover p-1`}>
                   {caps.ratios.map((item) => (
@@ -187,7 +215,7 @@ export function VideoControls({
               </Section>
             )}
 
-            {caps.durations.length > 0 && (
+            {showDurations && (
               <Section title="生成时长">
                 {durationRange ? (
                   <div className="flex items-start gap-3 px-1">

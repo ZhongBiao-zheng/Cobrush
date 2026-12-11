@@ -188,6 +188,52 @@ describe('videoControlCaps', () => {
     expect(videoControlCaps('viduq3-mix', 'vidu').supportsAudio).toBe(false);
     expect(videoControlCaps('viduq3-turbo').family).toBe('vidu');
   });
+
+  it('MAGI-2 caps follow 4-30s 1080p multi-modal contract and EvoLink drops video/audio refs', () => {
+    const td = videoControlCaps('magi-2', 'magi');
+    expect(td.family).toBe('magi');
+    expect(td.modes).toEqual(['firstlast', 'omni']);
+    expect([td.durations[0], td.durations.at(-1)]).toEqual([4, 30]);
+    expect(td.resolutions).toEqual(['1080p']);
+    expect(td.supportsAudio).toBe(true);
+    expect(td.supportsReferenceVideo).toBe(true);
+    expect(td.supportsReferenceAudio).toBe(true);
+    expect([td.maxRefImages, td.maxRefVideos, td.maxRefAudios]).toEqual([10, 5, 5]);
+
+    const evo = videoControlCaps('magi-2-text-to-video', 'evolink');
+    expect(evo.family).toBe('magi');
+    expect(evo.supportsReferenceVideo).toBe(false);
+    expect(evo.supportsReferenceAudio).toBe(false);
+  });
+
+  it('HappyWan caps expose 2-45s, 480P/720P/1080P, edit/extend tasks and standalone last frame across channels', () => {
+    const td = videoControlCaps('happywan-prime', 'happywan');
+    expect(td.family).toBe('happywan');
+    expect(td.modes).toEqual(['firstlast', 'omni']);
+    expect(td.videoTasks).toEqual(['generate', 'edit', 'extend']);
+    expect([td.durations[0], td.durations.at(-1)]).toEqual([2, 45]);
+    expect(td.resolutions).toEqual(['480P', '720P', '1080P']);
+    expect(td.ratios).toContain('adaptive');
+    expect(td.supportsWatermark).toBe(true);
+    expect(td.blockLastFrameOnly).toBe(false);
+
+    const or = videoControlCaps('alibaba/happywan', 'openrouter');
+    expect(or.family).toBe('happywan');
+    expect(or.videoTasks).toEqual(['generate', 'edit', 'extend']);
+    expect(or.resolutions).toEqual(['480p', '720p', '1080p']);
+    expect(or.ratios).not.toContain('adaptive');
+    expect(or.supportsWatermark).toBe(false);
+
+    const zzT2v = videoControlCaps('happywan-prime-t2v', 'zhenzhen-video');
+    expect(zzT2v.modes).toEqual(['firstlast']);
+    expect(zzT2v.maxFrames).toBe(0);
+    expect(zzT2v.videoTasks).toBeUndefined();
+
+    const zzR2v = videoControlCaps('happywan-global-prime-r2v', 'zhenzhen-video');
+    expect(zzR2v.modes).toEqual(['omni']);
+    expect(zzR2v.videoTasks).toEqual(['generate', 'edit', 'extend']);
+    expect(zzR2v.resolutions).toEqual(['480p', '720p', '1080p']);
+  });
 });
 
 describe('duration helpers', () => {

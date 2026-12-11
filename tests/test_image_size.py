@@ -170,9 +170,13 @@ def test_evolink_nb3_validates_resolution_independently_of_ratio(mode):
 
 
 @pytest.mark.parametrize("size_mode", [None, "ratio"])
-def test_openrouter_nb3_cannot_submit_native_8k(size_mode):
+def test_openrouter_nb3_accepts_8k_and_rejects_unknown_tier(size_mode):
     key = _key("openrouter", "https://openrouter.ai/api/v1")
+    kept = normalize_image_size_params(key, "google/gemini-nano-banana-3", {
+        "size_mode": size_mode, "ratio": "1:1", "resolution": "8K",
+    })
+    assert kept["resolution"] == "8K"
     with pytest.raises(ValueError, match="分辨率"):
         normalize_image_size_params(key, "google/gemini-nano-banana-3", {
-            "size_mode": size_mode, "ratio": "1:1", "resolution": "8K",
+            "size_mode": size_mode, "ratio": "1:1", "resolution": "16K",
         })

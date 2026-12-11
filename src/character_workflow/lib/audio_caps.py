@@ -135,6 +135,8 @@ def audio_caps(key: Any, model: Any) -> AudioCaps | None:
     caps = AUDIO_CAPS.get(protocol) if protocol else None
     if caps and protocol == "dashscope-tts" and model.id.startswith("cosyvoice-v3.5-"):
         return replace(caps, voices=(), default_voice="", custom_voice=True)
+    if caps and protocol == "openrouter-seed-audio" and "seed-audio-1-0" in model.id.lower():
+        return replace(caps, tasks=("generate",), max_reference_videos=0)
     return caps
 
 
@@ -210,8 +212,10 @@ def validate_audio_inputs(caps: AudioCaps | None, *, task: str | None, voice: st
             raise ValueError("请选择翻配语言")
     if video > caps.max_reference_videos:
         raise ValueError("最多参考 1 段视频")
+    if caps.protocol == "openrouter-seed-audio" and has_voice and (audio or image or video):
+        raise ValueError("OpenRouter 渠道指定音色时不能同时连入参考素材")
     if audio + has_voice > caps.max_reference_audios:
-        raise ValueError("最多参考 6 段音频（含音色）")
+        raise ValueError(f"最多参考 {caps.max_reference_audios} 段音频（含音色）")
     if image > caps.max_reference_images:
         raise ValueError(f"最多参考 {caps.max_reference_images} 张图片")
     if (audio or video or has_voice) and image:

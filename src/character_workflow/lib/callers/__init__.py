@@ -210,7 +210,10 @@ def dispatch_video(
     if adapter is None:
         raise WrongProviderError(f"未知视频协议 {protocol!r}（模型 {model!r}）")
     seed = (params or {}).get("seed")
-    if seed is not None and int(seed) >= 0 and protocol not in {"seedance", "dashscope", "openrouter", "vidu", "agnes-video", "modelscope-video"}:
+    if seed is not None and int(seed) >= 0 and protocol not in {
+        "seedance", "dashscope", "openrouter", "vidu", "magi", "zhenzhen-video",
+        "agnes-video", "modelscope-video",
+    }:
         raise ValueError("当前视频接口不支持固定种子，请清除种子或更换模型")
     return adapter.render(
         prompt=prompt, model=model, alias=alias,
@@ -270,6 +273,12 @@ def dispatch_audio(
             from .ark_speech import render
         elif protocol == "ark-audio":
             from .ark_audio import render
+        elif protocol == "evolink-seed-audio":
+            from .evolink_audio import render
+        elif protocol == "zhenzhen-seed-audio":
+            from .zhenzhen_audio import render
+        elif protocol == "openrouter-seed-audio":
+            from .openrouter_audio import render
         else:
             raise ValueError(f"音频模型 {model} 没有可用的生成协议")
 

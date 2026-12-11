@@ -31,12 +31,15 @@ import type {
   CanvasSize,
 } from '@/schema/canvas';
 import {
+  isHappyWanVideoModel,
+  isMagiVideoModel,
   isViduVideoModel,
   klingGeneration,
   nearestDuration,
   videoControlCaps,
   type VideoControlCaps,
   type VideoQuality,
+  type VideoTask,
 } from '@/lib/videoControlCaps';
 
 /** 把轮询回来的 job 列表并进本地列表。
@@ -1330,6 +1333,24 @@ function isTuziBaseUrl(baseUrl: string | null | undefined) {
   }
 }
 
+function isZhenzhenBaseUrl(baseUrl: string | null | undefined) {
+  try {
+    const host = new URL(baseUrl ?? '').hostname.toLowerCase();
+    return host === 'seedance.nz' || host.endsWith('.seedance.nz');
+  } catch {
+    return false;
+  }
+}
+
+function isAlibabaDirectBaseUrl(baseUrl: string | null | undefined) {
+  try {
+    const host = new URL(baseUrl ?? '').hostname.toLowerCase();
+    return host === 'dashscope.aliyuncs.com' || host === 'dashscope-intl.aliyuncs.com' || host.endsWith('.maas.aliyuncs.com');
+  } catch {
+    return false;
+  }
+}
+
 function canvasImageModelIsRoutable(key: KeyView, model: KeyView['models'][number]) {
   if (key.provider === 'comfyui') return model.workflow_inputs != null;
   if (key.provider === 'jimeng_cli' || key.provider === 'pippit_cli' || key.provider === 'web_account') return model.protocol === key.provider;
@@ -1354,15 +1375,21 @@ function canvasVideoModelIsRoutable(key: KeyView, model: KeyView['models'][numbe
     if (key.provider === 'tokendance') {
       if (id.includes('seedance')) return 'seedance';
       if (id.includes('happyhorse')) return 'dashscope';
+      if (isHappyWanVideoModel(id)) return 'happywan';
+      if (isMagiVideoModel(id)) return 'magi';
       if (klingGeneration(id)) return 'klingai';
     }
-    if (key.provider === 'evolink') return klingGeneration(id) ? 'evolink' : null;
+    if (key.provider === 'evolink') return (klingGeneration(id) || isMagiVideoModel(id) || isHappyWanVideoModel(id)) ? 'evolink' : null;
     if (id.startsWith('kling') && isOpenAiHkBaseUrl(key.base_url)) return 'kling';
+    if (isHappyWanVideoModel(id) && isAlibabaDirectBaseUrl(key.base_url)) return 'happywan';
     if (klingGeneration(id) && isTuziBaseUrl(key.base_url)) return 'klingai';
     if (isViduVideoModel(id) && isTuziBaseUrl(key.base_url)) return 'vidu';
+    if (isMagiVideoModel(id) && isTuziBaseUrl(key.base_url)) return 'magi';
+    if (isHappyWanVideoModel(id) && isTuziBaseUrl(key.base_url)) return 'happywan';
+    if ((isMagiVideoModel(id) || isHappyWanVideoModel(id)) && isZhenzhenBaseUrl(key.base_url)) return 'zhenzhen-video';
     return null;
   })();
-  if (!['seedance', 'kling', 'klingai', 'evolink', 'dashscope', 'openrouter', 'vidu', 'xai-video', 'minimax-video', 'agnes-video', 'modelscope-video', 'gemini-omni', 'runninghub-workflow', 'runninghub-app'].includes(String(protocol))) return false;
+  if (!['seedance', 'kling', 'klingai', 'evolink', 'dashscope', 'openrouter', 'vidu', 'magi', 'happywan', 'zhenzhen-video', 'xai-video', 'minimax-video', 'agnes-video', 'modelscope-video', 'gemini-omni', 'runninghub-workflow', 'runninghub-app'].includes(String(protocol))) return false;
   // Canvas Runner 明确拒绝 HappyHorse video-edit：它只收公网 URL，画布内容是本地版本。
   return protocol !== 'dashscope' || !model.id.toLowerCase().includes('video-edit');
 }
@@ -1819,6 +1846,7 @@ export function normalizeCanvasVideoParams(
     ratio: currentRatio,
     mode: currentQuality,
     frame_mode: currentFrameMode,
+    video_task: currentVideoTask,
     generate_audio: currentGenerateAudio,
     watermark: currentWatermark,
     reference_images: _referenceImages,
@@ -1878,6 +1906,12 @@ export function normalizeCanvasVideoParams(
   }
   if (caps.supportsWatermark) {
     params.watermark = typeof currentWatermark === 'boolean' ? currentWatermark : false;
+  }
+  if (caps.videoTasks?.length) {
+    const desired: VideoTask = editingExistingVideo && (!currentVideoTask || currentVideoTask === 'generate')
+      ? (caps.videoTasks.includes('edit') ? 'edit' : caps.videoTasks[0])
+      : (caps.videoTasks.includes(currentVideoTask as VideoTask) ? currentVideoTask as VideoTask : caps.videoTasks[0]);
+    if (desired !== 'generate') params.video_task = desired;
   }
   const supportsFrameSlots = caps.modes.includes('firstlast');
   const supportsOmni = caps.modes.includes('omni');

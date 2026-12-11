@@ -1231,6 +1231,172 @@ def _validate_input_capabilities(
         if counts["image"] == 0 and "textGenerate" not in spec.actions:
             raise ValueError(f"{spec.label} 不支持纯文生视频，请至少提供 1 张首帧图或参考图")
         return
+    if protocol == "magi":
+        from character_workflow.lib.video_caps import magi_spec
+
+        spec = magi_spec(model.id)
+        if spec is None:
+            raise ValueError("当前 MAGI 模型没有可用的生成协议")
+        if params.frame_mode == "last":
+            raise ValueError(f"{spec.label} 不支持只设置尾帧，请先设置首帧")
+        frames = {"first": 1, "firstlast": 2}.get(params.frame_mode or "", 0)
+        refs_count = max(0, counts["image"] - frames)
+        if frames and (refs_count or counts["video"] or counts["audio"]):
+            raise ValueError(f"{spec.label} 首尾帧不能与全能参考素材混用")
+        if (
+            refs_count > spec.max_images
+            or counts["video"] > spec.max_videos
+            or counts["audio"] > spec.max_audios
+        ):
+            raise ValueError(
+                f"{spec.label} 最多参考 {spec.max_images} 张图、"
+                f"{spec.max_videos} 个视频、{spec.max_audios} 段音频"
+            )
+        return
+    from character_workflow.lib.video_caps import happywan_spec as _happywan_spec
+
+    if protocol == "happywan" or (protocol == "openrouter" and _happywan_spec(model.id) is not None):
+        spec = _happywan_spec(model.id)
+        if spec is None:
+            raise ValueError("当前 HappyWan 模型没有可用的生成协议")
+        video_task = (params.video_task or "generate").lower()
+        if video_task not in spec.tasks:
+            raise ValueError(f"{spec.label} 不支持该任务模式（{video_task}）")
+        frames = {"first": 1, "last": 1, "firstlast": 2}.get(params.frame_mode or "", 0)
+        refs_count = max(0, counts["image"] - frames)
+        if video_task == "edit":
+            if frames:
+                raise ValueError("视频编辑不能使用首尾帧，请通过参考视频传入源视频")
+            if counts["video"] == 0:
+                raise ValueError("视频编辑至少需要 1 段参考视频")
+        elif video_task == "extend":
+            if frames or refs_count or counts["audio"]:
+                raise ValueError("视频延长仅支持输入视频，不能同时传入图片或音频")
+            if counts["video"] == 0:
+                raise ValueError("视频延长至少需要 1 段源视频")
+        elif frames and (refs_count or counts["video"] or counts["audio"]):
+            raise ValueError(f"{spec.label} 首尾帧不能与全模态参考素材混用")
+        if (
+            refs_count > spec.max_images
+            or counts["video"] > spec.max_videos
+            or counts["audio"] > spec.max_audios
+        ):
+            raise ValueError(
+                f"{spec.label} 最多参考 {spec.max_images} 张图、"
+                f"{spec.max_videos} 个视频、{spec.max_audios} 段音频"
+            )
+        return
+    if protocol == "zhenzhen-video":
+        from character_workflow.lib.video_caps import happywan_spec, magi_spec
+
+        if (mspec := magi_spec(model.id)) is not None:
+            if params.frame_mode == "last":
+                raise ValueError(f"{mspec.label} 不支持只设置尾帧，请先设置首帧")
+            frames = {"first": 1, "firstlast": 2}.get(params.frame_mode or "", 0)
+            refs_count = max(0, counts["image"] - frames)
+            if frames and (refs_count or counts["video"] or counts["audio"]):
+                raise ValueError(f"{mspec.label} 首尾帧不能与全能参考素材混用")
+            if (
+                refs_count > mspec.max_images
+                or counts["video"] > mspec.max_videos
+                or counts["audio"] > mspec.max_audios
+            ):
+                raise ValueError(
+                    f"{mspec.label} 最多参考 {mspec.max_images} 张图、"
+                    f"{mspec.max_videos} 个视频、{mspec.max_audios} 段音频"
+                )
+            return
+        if (hspec := happywan_spec(model.id)) is not None:
+            video_task = (params.video_task or "generate").lower()
+            if video_task not in hspec.tasks:
+                raise ValueError(f"{model.id} 不支持该任务模式（{video_task}）")
+            sku = hspec.sku_mode
+            frames = {"first": 1, "last": 1, "firstlast": 2}.get(params.frame_mode or "", 0)
+            refs_count = max(0, counts["image"] - frames)
+            if sku == "t2v" and (counts["image"] or counts["video"] or counts["audio"]):
+                raise ValueError(f"{model.id} 仅支持文生视频，请改用 i2v 或 r2v 型号")
+            if sku == "i2v":
+                if refs_count or counts["video"] or counts["audio"]:
+                    raise ValueError(f"{model.id} 仅支持首尾帧图生视频，全模态参考请改用 r2v 型号")
+                if params.frame_mode == "last":
+                    raise ValueError(f"{model.id} 需要至少 1 张首帧图片")
+                if counts["image"] == 0:
+                    raise ValueError(f"{model.id} 需要至少 1 张首帧图片")
+            if sku == "r2v":
+                if frames:
+                    raise ValueError(f"{model.id} 为参考生视频型号，首尾帧请改用 i2v 型号")
+                if video_task == "edit" and counts["video"] == 0:
+                    raise ValueError("视频编辑至少需要 1 段参考视频")
+                if video_task == "extend":
+                    if counts["video"] == 0:
+                        raise ValueError("视频延长至少需要 1 段源视频")
+                    if refs_count or counts["audio"]:
+                        raise ValueError("视频延长仅支持输入视频，不能同时传入图片或音频")
+                if not (refs_count or counts["video"] or counts["audio"]):
+                    raise ValueError(f"{model.id} 至少需要一种参考素材（图片、视频或音频）")
+                if (
+                    refs_count > hspec.max_images
+                    or counts["video"] > hspec.max_videos
+                    or counts["audio"] > hspec.max_audios
+                ):
+                    raise ValueError(
+                        f"{hspec.label} 最多参考 {hspec.max_images} 张图、"
+                        f"{hspec.max_videos} 个视频、{hspec.max_audios} 段音频"
+                    )
+            return
+        raise ValueError("当前贞贞工坊视频模型没有可用的生成协议")
+    if protocol == "evolink":
+        from character_workflow.lib.video_caps import happywan_spec, kling_spec, magi_spec
+
+        if (hspec := happywan_spec(model.id)) is not None:
+            video_task = (params.video_task or "generate").lower()
+            if video_task not in hspec.tasks:
+                raise ValueError(f"{hspec.label} 不支持该任务模式（{video_task}）")
+            frames = {"first": 1, "last": 1, "firstlast": 2}.get(params.frame_mode or "", 0)
+            refs_count = max(0, counts["image"] - frames)
+            if video_task == "edit" and counts["video"] == 0:
+                raise ValueError("视频编辑至少需要 1 段参考视频")
+            if video_task == "extend":
+                if counts["video"] == 0:
+                    raise ValueError("视频延长至少需要 1 段源视频")
+                if frames or refs_count or counts["audio"]:
+                    raise ValueError("视频延长仅支持输入视频，不能同时传入图片或音频")
+            if frames and (refs_count or counts["video"] or counts["audio"]):
+                raise ValueError(f"{hspec.label} 首尾帧不能与全模态参考素材混用")
+            if (
+                refs_count > hspec.max_images
+                or counts["video"] > hspec.max_videos
+                or counts["audio"] > hspec.max_audios
+            ):
+                raise ValueError(
+                    f"{hspec.label} 最多参考 {hspec.max_images} 张图、"
+                    f"{hspec.max_videos} 个视频、{hspec.max_audios} 段音频"
+                )
+            return
+        if (mspec := magi_spec(model.id)) is not None:
+            if counts["video"] or counts["audio"]:
+                raise ValueError("EvoLink MAGI-2 当前仅支持图片与文本参考")
+            if params.frame_mode == "last":
+                raise ValueError(f"{mspec.label} 不支持只设置尾帧，请先设置首帧")
+            frames = {"first": 1, "firstlast": 2}.get(params.frame_mode or "", 0)
+            refs_count = max(0, counts["image"] - frames)
+            if frames and refs_count:
+                raise ValueError(f"{mspec.label} 首尾帧不能与全能参考素材混用")
+            if refs_count > mspec.max_images:
+                raise ValueError(f"{mspec.label} 最多参考 {mspec.max_images} 张图")
+            return
+        if (kspec := kling_spec(model.id)) is not None:
+            if counts["video"] or counts["audio"]:
+                raise ValueError("EvoLink 可灵当前仅支持图片参考")
+            if params.frame_mode == "last":
+                raise ValueError(f"{kspec.label} 不支持只设置尾帧，请先设置首帧")
+            if params.frame_mode == "firstlast" and kspec.max_frames < 2:
+                raise ValueError(f"{kspec.label} 图生视频只支持首帧")
+            frames = {"first": 1, "firstlast": 2}.get(params.frame_mode or "", 0)
+            if counts["image"] - frames > kspec.max_images:
+                raise ValueError(f"{kspec.label} 最多参考 {kspec.max_images} 张图")
+            return
+        raise ValueError("当前 EvoLink 视频模型没有可用的生成协议")
     if counts["video"] or counts["audio"]:
         raise ValueError("当前视频模型只支持文本与图片输入")
     if protocol == "kling":
@@ -1367,7 +1533,7 @@ def _normalized_params(
         normalized.pop("n", None)
         if (
             draft.mode == "video"
-            and model.protocol in {"seedance", "dashscope"}
+            and model.protocol in {"seedance", "dashscope", "happywan"}
             and draft.params.watermark is not None
         ):
             normalized["watermark"] = draft.params.watermark
@@ -1393,7 +1559,7 @@ def _nominal_video_dimensions(params: JobParams) -> tuple[int, int] | None:
     aspect_w, aspect_h = int(match.group(1)), int(match.group(2))
     if aspect_w <= 0 or aspect_h <= 0:
         return None
-    short_side = {"480p": 480, "720p": 720, "1080p": 1080}.get(str(params.resolution or ""), 720)
+    short_side = {"480p": 480, "720p": 720, "1080p": 1080}.get(str(params.resolution or "").lower(), 720)
     if aspect_w >= aspect_h:
         return round(short_side * aspect_w / aspect_h), short_side
     return short_side, round(short_side * aspect_h / aspect_w)
@@ -1538,9 +1704,10 @@ def _commit_frozen_run(
     current_version = current.content_versions.get(_current_version_id(surface))
     reuse_audio_result = False
     if mode == "audio" and current_version and current_version.origin.kind == "job_output":
-        from character_workflow.lib.audio_caps import audio_protocol
+        from character_workflow.lib.audio_caps import audio_caps as _audio_caps
+        _caps = _audio_caps(key, model)
         reuse_audio_result = ("-output-" not in current_version.origin.candidate_id
-                              and audio_protocol(key, model) == "ark-audio")
+                              and _caps is not None and len(_caps.tasks) > 1)
     # 改写的结果写回被改写的节点本身，不论它已有多少正文。
     use_surface = group_run_id is not None or text_revision is not None or (
         surface.type == "layer_stack" and job_params.layer_decomposition) or edits_layer or (

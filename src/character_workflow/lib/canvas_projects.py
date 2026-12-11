@@ -347,9 +347,11 @@ def _draft_sanitized_nodes(nodes: list[CanvasNode]) -> list[CanvasNode]:
             fields = canvas_allowed_draft_params(draft.mode, draft.params)
             if draft.mode == "audio":
                 from character_workflow.lib.audio_caps import AUDIO_CAPS
-                if fields.get("audio_task") not in AUDIO_CAPS["ark-audio"].tasks:
+                valid_tasks = {t for caps in AUDIO_CAPS.values() for t in caps.tasks}
+                valid_langs = {lang for caps in AUDIO_CAPS.values() for lang in caps.dub_languages}
+                if fields.get("audio_task") not in valid_tasks:
                     fields.pop("audio_task", None)
-                if fields.get("dub_language") not in AUDIO_CAPS["ark-audio"].dub_languages:
+                if fields.get("dub_language") not in valid_langs:
                     fields.pop("dub_language", None)
             allowed = JobParams(**fields)
             data = data.model_copy(update={field: draft.model_copy(update={"params": allowed})})

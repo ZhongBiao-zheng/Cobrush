@@ -499,7 +499,9 @@ def test_canvas_keeps_background_only_for_supported_models():
     assert _image_control_params(evolink, model("gemini-nano-banana-3", "evolink"), params) == {
         "background": "transparent", "thinking_level": "high",
     }
-    assert _image_control_params(openrouter, model("google/gemini-nano-banana-3"), params) == {}
+    assert _image_control_params(openrouter, model("google/gemini-nano-banana-3"), params) == {
+        "background": "transparent",
+    }
 
 
 @pytest.mark.parametrize("provider,host,model,protocol,allowed", [

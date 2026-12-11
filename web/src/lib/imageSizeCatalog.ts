@@ -53,7 +53,8 @@ export function imageSizeOptions(model?: string | null, provider?: string | null
     if (native) return native;
   }
   const normalized = normalizedModelId(model).replace(/\./g, '-');
-  if ((host === 'tu-zi.com' || host.endsWith('.tu-zi.com'))
+  if ((host === 'tu-zi.com' || host.endsWith('.tu-zi.com')
+    || host === 'openai-hk.com' || host.endsWith('.openai-hk.com'))
     && (normalized === 'gemini-nano-banana-3' || normalized === 'nano-banana-3')) {
     return (catalog.gemini_native as Record<string, ImageSizeOptions>)['gemini-nano-banana-3'];
   }

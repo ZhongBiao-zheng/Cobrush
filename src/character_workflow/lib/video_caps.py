@@ -219,6 +219,130 @@ def vidu_spec(model: str) -> ViduSpec | None:
     return _VIDU_SPECS.get((model or "").strip().lower())
 
 
+@dataclass(frozen=True)
+class MagiSpec:
+    """Sand.ai MAGI-2 能力（TokenDance / 兔子 / 贞贞工坊 / EvoLink 共享基础规格）。"""
+    label: str
+    min_duration: int
+    max_duration: int
+    default_duration: int
+    resolutions: tuple[str, ...]
+    ratios: tuple[str, ...]
+    max_frames: int
+    max_images: int
+    max_videos: int
+    max_audios: int
+    audio_toggle: bool
+
+
+_MAGI_RATIOS = ("21:9", "16:9", "4:3", "1:1", "3:4", "9:16")
+_MAGI_2_SPEC = MagiSpec(
+    label="MAGI-2",
+    min_duration=4,
+    max_duration=30,
+    default_duration=5,
+    resolutions=("1080p",),
+    ratios=_MAGI_RATIOS,
+    max_frames=2,
+    max_images=10,
+    max_videos=5,
+    max_audios=5,
+    audio_toggle=True,
+)
+_MAGI_2_RE = re.compile(
+    r"^magi-2(?:-global|-(?:text-to-video|image-to-video|reference-to-video))?$"
+)
+
+
+def magi_spec(model: str) -> MagiSpec | None:
+    """按模型 ID 识别 MAGI-2 系列（兼容 TokenDance / Tuzi / 贞贞 / EvoLink 写法）。"""
+    bare = (model or "").strip().lower().rsplit("/", 1)[-1].replace("_", "-")
+    return _MAGI_2_SPEC if _MAGI_2_RE.match(bare) else None
+
+
+@dataclass(frozen=True)
+class HappyWanSpec:
+    """阿里 HappyWan / HappyWan-Prime 能力（TokenDance / 阿里百炼 / 兔子 / OpenRouter / EvoLink / 贞贞工坊）。"""
+    label: str
+    prime: bool
+    min_duration: int
+    max_duration: int
+    default_duration: int
+    resolutions: tuple[str, ...]
+    ratios: tuple[str, ...]
+    max_frames: int
+    max_images: int
+    max_videos: int
+    max_audios: int
+    supports_last_frame_only: bool
+    sku_mode: str | None  # None = 全能合一；"t2v" | "i2v" | "r2v" = 贞贞按 SKU 拆分
+    tasks: tuple[str, ...]
+
+
+_HAPPYWAN_RATIOS = ("adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16")
+_HAPPYWAN_RESOLUTIONS = ("480P", "720P", "1080P")
+_HAPPYWAN_UNIFIED_RE = re.compile(r"^happywan(?:-prime)?$")
+_HAPPYWAN_EVOLINK_RE = re.compile(
+    r"^happywan-1\.0(?:-prime)?-(?:text-to-video|image-to-video|reference-video|video-edit|video-extend)$"
+)
+_HAPPYWAN_ZZ_RE = re.compile(
+    r"^happywan-(?:global-)?(standard|prime)-(t2v|i2v|r2v)$"
+)
+
+
+def happywan_spec(model: str) -> HappyWanSpec | None:
+    """按模型 ID 识别 HappyWan / HappyWan-Prime 全渠道型号。"""
+    bare = (model or "").strip().lower().rsplit("/", 1)[-1].replace("_", "-")
+    if _HAPPYWAN_UNIFIED_RE.match(bare) or _HAPPYWAN_EVOLINK_RE.match(bare):
+        prime = "-prime" in bare
+        return HappyWanSpec(
+            label="HappyWan Prime" if prime else "HappyWan",
+            prime=prime,
+            min_duration=2,
+            max_duration=45,
+            default_duration=5,
+            resolutions=_HAPPYWAN_RESOLUTIONS,
+            ratios=_HAPPYWAN_RATIOS,
+            max_frames=2,
+            max_images=50,
+            max_videos=10,
+            max_audios=10,
+            supports_last_frame_only=True,
+            sku_mode=None,
+            tasks=("generate", "edit", "extend"),
+        )
+    zz_match = _HAPPYWAN_ZZ_RE.match(bare)
+    if zz_match:
+        tier, sku_mode = zz_match.group(1), zz_match.group(2)
+        prime = tier == "prime"
+        if sku_mode == "t2v":
+            tasks: tuple[str, ...] = ("generate",)
+            max_frames, max_images, max_videos, max_audios = 0, 0, 0, 0
+        elif sku_mode == "i2v":
+            tasks = ("generate",)
+            max_frames, max_images, max_videos, max_audios = 2, 0, 0, 0
+        else:
+            tasks = ("generate", "edit", "extend") if prime else ("generate", "edit")
+            max_frames, max_images, max_videos, max_audios = 0, 50, 10, 10
+        return HappyWanSpec(
+            label="HappyWan Prime" if prime else "HappyWan",
+            prime=prime,
+            min_duration=2,
+            max_duration=45,
+            default_duration=5,
+            resolutions=_HAPPYWAN_RESOLUTIONS,
+            ratios=_HAPPYWAN_RATIOS,
+            max_frames=max_frames,
+            max_images=max_images,
+            max_videos=max_videos,
+            max_audios=max_audios,
+            supports_last_frame_only=False,
+            sku_mode=sku_mode,
+            tasks=tasks,
+        )
+    return None
+
+
 # ── 首尾帧补间的默认参数（序列帧插件的生成草稿用）────────────────────────────────────
 # 只覆盖前后端对「能做首尾帧」判断一致的协议，取值与 web/src/lib/videoControlCaps.ts 同一张表：
 # 不在这里的模型，插件不替用户选（前端遇到 maxFrames < 2 的模型会断开首尾帧连线）。
@@ -249,10 +373,35 @@ def first_last_video_defaults(protocol: str | None, model: str, width: int, heig
         return {"duration": 5, "ratio": nearest_ratio(width, height, ratios)}
     if protocol in ("klingai", "evolink"):
         spec = kling_spec(model)
-        if spec is None or spec.max_frames < 2:
-            return None
-        return {"duration": spec.min_duration, "resolution": spec.resolutions[0],
-                "ratio": nearest_ratio(width, height, spec.ratios)}
+        if spec is not None and spec.max_frames >= 2:
+            return {"duration": spec.min_duration, "resolution": spec.resolutions[0],
+                    "ratio": nearest_ratio(width, height, spec.ratios)}
+        magi = magi_spec(model) if protocol == "evolink" else None
+        if magi is not None:
+            return {"duration": magi.min_duration, "resolution": magi.resolutions[0],
+                    "ratio": nearest_ratio(width, height, magi.ratios)}
+        hw = happywan_spec(model) if protocol == "evolink" else None
+        if hw is not None and hw.max_frames >= 2:
+            return {"duration": hw.min_duration, "resolution": "480p", "ratio": "adaptive"}
+        return None
+    if protocol == "happywan":
+        hw = happywan_spec(model)
+        if hw is not None and hw.max_frames >= 2:
+            return {"duration": hw.min_duration, "resolution": "480P", "ratio": "adaptive", "watermark": False}
+    if protocol == "openrouter":
+        hw = happywan_spec(model)
+        if hw is not None and hw.max_frames >= 2:
+            fixed_ratios = tuple(r for r in hw.ratios if r != "adaptive")
+            return {"duration": hw.min_duration, "resolution": "480p",
+                    "ratio": nearest_ratio(width, height, fixed_ratios)}
+    if protocol in ("magi", "zhenzhen-video"):
+        magi = magi_spec(model)
+        if magi is not None:
+            return {"duration": magi.min_duration, "resolution": magi.resolutions[0],
+                    "ratio": nearest_ratio(width, height, magi.ratios)}
+        hw = happywan_spec(model) if protocol == "zhenzhen-video" else None
+        if hw is not None and hw.max_frames >= 2:
+            return {"duration": hw.min_duration, "resolution": "480p", "ratio": "adaptive"}
     if protocol == "vidu":
         spec = vidu_spec(model)
         if spec is None or "firstTailGenerate" not in spec.actions:

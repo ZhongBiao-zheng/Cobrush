@@ -23,12 +23,19 @@ describe('Google 官方生成控件', () => {
     expect(caps('gemini-3.1-flash-lite-image').resolutions).toEqual(['1K']);
     expect(caps('other').ratios).not.toContain('8:1');
   });
-  it('Nano Banana 3 在 OpenRouter 与 EvoLink 上按各自协议暴露能力，换到旧模型清掉专属字段', () => {
+  it('Nano Banana 3 在 OpenRouter、EvoLink 与 OpenAI-HK 上按各自协议暴露能力，换到旧模型清掉专属字段', () => {
     const orCaps = imageControlCaps('google/gemini-nano-banana-3', 'openrouter', 'https://openrouter.ai/api/v1');
     expect(orCaps).toMatchObject({
-      resolutions: ['1K', '2K', '4K'],
-      transparentBackground: false,
+      resolutions: ['1K', '2K', '4K', '8K'],
+      transparentBackground: true,
       thinkingLevels: null,
+    });
+    const hkCaps = imageControlCaps('gemini-nano-banana-3', 'custom', 'https://api.openai-hk.com/v1');
+    expect(hkCaps).toMatchObject({
+      resolutions: ['1K', '2K', '4K', '8K'],
+      transparentBackground: true,
+      thinkingLevels: ['minimal', 'medium', 'high'],
+      qualities: null,
     });
     const evoCaps = imageControlCaps('gemini-nano-banana-3', 'evolink', 'https://api.evolink.ai/v1');
     expect(evoCaps).toMatchObject({

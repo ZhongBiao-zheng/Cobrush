@@ -49,20 +49,22 @@ function hostOf(baseUrl?: string | null): string {
 function isTuziNb3(modelId?: string | null, provider?: string | null, baseUrl?: string | null): boolean {
   if (provider === 'openrouter') return false;
   const host = hostOf(baseUrl);
-  if (host !== 'tu-zi.com' && !host.endsWith('.tu-zi.com')) return false;
+  const relay = host === 'tu-zi.com' || host.endsWith('.tu-zi.com')
+    || host === 'openai-hk.com' || host.endsWith('.openai-hk.com');
+  if (!relay) return false;
   const nid = normalizedModelId(modelId).replace(/\./g, '-');
   return nid === 'gemini-nano-banana-3' || nid === 'nano-banana-3';
 }
 
-/** 能强制透明背景的模型（Seedream 5.5、Google 直连 / EvoLink / Tuzi 的 Nano Banana 3）；与后端同判据。 */
+/** 能强制透明背景的模型（Seedream 5.5、Google 直连 / EvoLink / Tuzi / OpenAI-HK / OpenRouter 的 Nano Banana 3）；与后端同判据。 */
 export function supportsTransparentBackground(
   modelId?: string | null,
   provider?: string | null,
   baseUrl?: string | null,
 ): boolean {
-  if (provider === 'openrouter') return false;
-  if (isTuziNb3(modelId, provider, baseUrl)) return true;
   const nid = normalizedModelId(modelId).replace(/\./g, '-');
+  if (provider === 'openrouter') return nid === 'gemini-nano-banana-3';
+  if (isTuziNb3(modelId, provider, baseUrl)) return true;
   if (nid.includes('seedream-5-5')) return true;
   if (nid === 'gemini-nano-banana-3') {
     return provider === 'evolink' || hostOf(baseUrl) === 'generativelanguage.googleapis.com';
@@ -298,7 +300,7 @@ export function imageControlCaps(
       // OpenRouter 的图片协议不收 complexity / GIF（/images/models 描述符里没有这两项）。
       complexities: null,
       gifOutput: false,
-      transparentBackground: false,
+      transparentBackground: supportsTransparentBackground(modelId, provider, baseUrl),
       thinkingLevels: null,
       sizeKind: sizeOptions.ratios.length ? 'ratio' : 'none',
     };

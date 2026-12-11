@@ -16,6 +16,7 @@ const families: ModelFamily[] = [
   { key: 'kling', name: 'Kling', brand: 'kling' },
   { key: 'vidu-q4', name: 'Vidu Q4', brand: 'vidu' },
   { key: 'vidu-q3', name: 'Vidu Q3', brand: 'vidu' },
+  { key: 'happywan', name: 'HappyWan', brand: 'alibaba' },
   { key: 'happyhorse', name: 'HappyHorse', brand: 'alibaba' },
   { key: 'minimax-speech', name: 'MiniMax Speech', brand: 'minimax' },
   { key: 'openai-tts', name: 'OpenAI TTS', brand: 'openai' },
@@ -87,11 +88,14 @@ const catalog: CatalogEntry[] = [
   { key: 'viduq3-ad', family: 'vidu-q3', name: 'Vidu Q3 Ad', description: '参考生视频，针对短广告的节奏调过。', match: /^viduq3-ad$/ },
   { key: 'viduq3-mix', family: 'vidu-q3', name: 'Vidu Q3 Mix', description: '均衡的通用 Vidu Q3 参考生视频。', match: /^viduq3-mix$/ },
   { key: 'viduq3', family: 'vidu-q3', name: 'Vidu Q3', description: '多镜头一致的参考生视频，原生音频。', match: /^viduq3$/ },
+  { key: 'happywan-prime', family: 'happywan', name: 'HappyWan Prime', brand: 'alibaba', description: '阿里 HappyWan 旗舰优速版，2–45 秒，支持首尾帧、全模态参考、视频编辑与延长。', match: /^happywan(?:-(?:1\.0|global))?-prime(?:-(?:text-to-video|image-to-video|reference-video|video-edit|video-extend|t2v|i2v|r2v))?$/ },
+  { key: 'happywan', family: 'happywan', name: 'HappyWan', brand: 'alibaba', description: '阿里全能视频模型，2–45 秒，支持独立尾帧、50 图多模态参考、视频编辑与延长。', match: /^happywan(?:-(?:1\.0|standard|global-standard))?(?:-(?:text-to-video|image-to-video|reference-video|video-edit|video-extend|t2v|i2v|r2v))?$/ },
   { key: 'happyhorse-1.1', family: 'happyhorse', name: 'HappyHorse 1.1', brand: 'alibaba', description: '阿里的视频模型，支持文生、图生和参考生。', match: /^happyhorse-1\.1(-.*)?$/ },
+  { key: 'magi-2', name: 'MAGI-2', description: 'Sand.ai 1080p 视频模型，4–30 秒，原生音频与全模态参考。', match: /^magi-2(?:-global|-(?:text|image|reference)-to-video)?$/ },
   { key: 'seedance-2.0-mini', family: 'seedance', name: 'Seedance 2.0 Mini', brand: 'bytedance', description: '轻量 Seedance，适合快速出草稿。', match: /^(doubao-)?seedance-2[.-]0-mini(-\d+)?$/ },
   { key: 'happyhorse-1.0', family: 'happyhorse', name: 'HappyHorse 1.0', brand: 'alibaba', description: '较早的 HappyHorse 版本。', match: /^happyhorse-1\.0(-.*)?$/ },
   // Speech. `-hd` is stripped as a size variant before matching, so the HD id lands on the base pattern.
-  { key: 'seed-audio-1.5', name: 'Seed Audio 1.5', brand: 'bytedance', description: '对白、音效、配乐一次生成，最长 6 分钟，可拆分音轨。', match: /^(doubao-|dola-)?seed-audio-1[.-]5(-\d+)?$/ },
+  { key: 'seed-audio-1.5', name: 'Seed Audio 1.5', brand: 'bytedance', description: '对白、音效、配乐一次生成，最长 6 分钟，可拆分音轨。', match: /^(doubao-|dola-)?seed-audio-1[.-]5(?:-\d+|-(?:video-voice-over|video-dubbing|separation))?$/ },
   { key: 'minimax-speech-2.8-turbo', family: 'minimax-speech', name: 'MiniMax Speech 2.8 Turbo', brand: 'minimax', description: '快速、低价的语音，中文音色多。', match: /^(?:minimax-)?speech-2[.-]8-turbo$/ },
   { key: 'minimax-speech-2.8-hd', family: 'minimax-speech', name: 'MiniMax Speech 2.8 HD', brand: 'minimax', description: '表现力最强的 MiniMax 语音，支持停顿和叹气标记。', match: /^(?:minimax-speech-2[.-]8|speech-2[.-]8-hd)$/ },
   { key: 'seed-tts-2.0', name: 'Seed TTS 2.0', brand: 'bytedance', description: '豆包语音，中文音色和方言表现力强。', match: /^(doubao-)?seed-tts-2[.-]0$/ },
@@ -101,7 +105,7 @@ const catalog: CatalogEntry[] = [
 
 function identity(id: string) {
   // Video automatic route ids can carry a protocol prefix; :save is a suffix.
-  return normalizedModelId(id).replace(/^[^:]+:(?=.+:|(?:seedance|veo|sora|kling|happyhorse|minimax|doubao)-)/, '');
+  return normalizedModelId(id).replace(/^[^:]+:(?=.+:|(?:seedance|veo|sora|kling|happyhorse|happywan|magi|minimax|doubao)-)/, '');
 }
 // 尺寸 / 档位后缀与 modelVariants 的 SUFFIXES 一致：-1k、-2k、-4k、-hd、-vip、:save。
 function baseId(id: string) { return identity(id).replace(/(?:(?:-(?:1k|2k|4k|hd|vip))|:save)+$/g, ''); }
@@ -118,7 +122,7 @@ const brandRules: [RegExp, ModelBrand][] = [
   [/^(gemini|gemma|nano-banana)/, 'gemini'],
   [/^(veo|imagen)/, 'google'],
   [/^deepseek/, 'deepseek'],
-  [/^(qwen|qwq|wan(x|-?\d)|happyhorse|tongyi)/, 'alibaba'],
+  [/^(qwen|qwq|wan(x|-?\d)|happyhorse|happywan|tongyi)/, 'alibaba'],
   [/^(kimi|moonshot)/, 'moonshot'],
   [/^(glm|chatglm|cogview|cogvideo)/, 'zhipu'],
   [/^(minimax|minmax|hailuo|abab)/, 'minimax'],

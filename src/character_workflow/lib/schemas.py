@@ -308,6 +308,7 @@ class JobParams(BaseModel):
     smart_upscale_detail: int | None = None  # 智能超清细节程度 0–100（只在画布请求边界校验）
     mode: str | None = None                # kling 生成档位 std | pro（≠ frame_mode）
     frame_mode: str | None = None          # auto | first | last | firstlast
+    video_task: Literal["generate", "edit", "extend"] | None = None
     generate_audio: bool | None = None
     watermark: bool | None = None
     reference_videos: list[str] | None = None
@@ -884,7 +885,7 @@ CANVAS_DRAFT_PARAM_FIELDS: dict[str, frozenset[str]] = {
         "mj_seed", "mj_no", "mj_tile", "mj_style_raw", "mj_hd", "mj_iw", "mj_sw", "mj_cw", "mj_ow",
     }),
     "video": frozenset({
-        "duration", "resolution", "ratio", "mode", "frame_mode", "seed", "size",
+        "duration", "resolution", "ratio", "mode", "frame_mode", "video_task", "seed", "size",
         "pippit_options", "loras", "negative_prompt", "steps", "guidance", "workflow_inputs",
         "generate_audio", "watermark", "creation_asset_source_title",
     }),

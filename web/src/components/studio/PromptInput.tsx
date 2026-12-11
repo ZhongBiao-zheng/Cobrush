@@ -52,7 +52,7 @@ import {
 } from './VideoReferenceAssets';
 import { Lightbox } from '../Lightbox';
 import { ToolbarPopover } from './ToolbarPopover';
-import type { VideoControlCaps, VideoMode, VideoQuality } from '@/lib/videoControlCaps';
+import type { VideoControlCaps, VideoMode, VideoQuality, VideoTask } from '@/lib/videoControlCaps';
 import type { StudioInputMode } from '@/pages/studioDraft';
 import type { JobParams } from '@/schema/jobs';
 import {
@@ -120,6 +120,7 @@ interface Props {
   onStop?: () => void;
   onKindChange?: (kind: StudioInputMode) => void;
   videoMode?: VideoMode;
+  videoTask?: VideoTask;
   videoCaps?: VideoControlCaps;
   duration?: number;
   videoResolution?: string;
@@ -128,6 +129,7 @@ interface Props {
   videoCount?: number;
   generateAudio?: boolean;
   onVideoModeChange?: (mode: VideoMode) => void;
+  onVideoTaskChange?: (task: VideoTask) => void;
   onDurationChange?: (duration: number) => void;
   onVideoResolutionChange?: (resolution: string) => void;
   onVideoRatioChange?: (ratio: string) => void;
@@ -310,6 +312,7 @@ export function PromptInput({
   kind = 'image',
   onKindChange, inputRef, agentControls, onStop,
   videoMode = 'firstlast',
+  videoTask = 'generate',
   videoCaps,
   duration = 5,
   videoResolution = '720p',
@@ -318,6 +321,7 @@ export function PromptInput({
   videoCount = 1,
   generateAudio = false,
   onVideoModeChange,
+  onVideoTaskChange,
   onDurationChange,
   onVideoResolutionChange,
   onVideoRatioChange,
@@ -793,10 +797,12 @@ export function PromptInput({
     : referenceImages.length < maxRef;
   // Seedance（火山 Ark）与可灵 3.0 / 4.0 都不支持只给尾帧：last_frame 必须配 first_frame。只填尾帧槽时在客户端
   // 拦下并禁用生成，不浪费一轮注定被上游拒的 API 往返（其余族 / 模式 / 再次生成路径不受影响）。
+  const blockLastFrameOnly = videoCaps?.blockLastFrameOnly
+    ?? (videoCaps?.family === 'seedance' || videoCaps?.family === 'klingai' || videoCaps?.family === 'vidu' || videoCaps?.family === 'magi');
   const lastFrameOnlyBlocked =
     isVideo &&
     videoMode === 'firstlast' &&
-    (videoCaps?.family === 'seedance' || videoCaps?.family === 'klingai' || videoCaps?.family === 'vidu') &&
+    blockLastFrameOnly &&
     (videoCaps?.maxFrames ?? 0) >= 2 &&
     !videoFrames?.first &&
     Boolean(videoFrames?.last);
@@ -1887,12 +1893,14 @@ export function PromptInput({
                 onClearSeed={onClearVideoSeed}
                 caps={videoCaps}
                 mode={videoMode}
+                videoTask={videoTask}
                 duration={duration}
                 resolution={videoResolution}
                 ratio={videoRatio}
                 quality={videoQuality}
                 generateAudio={generateAudio}
                 onModeChange={(m) => onVideoModeChange?.(m)}
+                onVideoTaskChange={(t) => onVideoTaskChange?.(t)}
                 onDurationChange={(d) => onDurationChange?.(d)}
                 onResolutionChange={(r) => onVideoResolutionChange?.(r)}
                 onRatioChange={(r) => onVideoRatioChange?.(r)}

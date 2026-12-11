@@ -168,6 +168,7 @@ export interface JobParams {
   smart_upscale_detail?: number;
   mode?: string; // kling 生成档位 std|pro（≠ frame_mode）
   frame_mode?: 'auto' | 'first' | 'last' | 'firstlast';
+  video_task?: 'generate' | 'edit' | 'extend';
   generate_audio?: boolean;
   watermark?: boolean;
   reference_videos?: string[];

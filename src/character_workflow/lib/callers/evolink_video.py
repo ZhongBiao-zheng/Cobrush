@@ -20,12 +20,16 @@ from urllib.parse import quote
 import requests
 
 from character_workflow.lib import keys as _keys
+from character_workflow.lib import oss_upload
 from character_workflow.lib.callers import evolink as _evo
 from character_workflow.lib.callers import task_submission, video_poll
 from character_workflow.lib.callers.klingai_video import split_references
-from character_workflow.lib.video_caps import KlingSpec, kling_spec
+from character_workflow.lib.video_caps import HappyWanSpec, KlingSpec, MagiSpec, happywan_spec, kling_spec, magi_spec
 
-_TASK_SUFFIX = re.compile(r"-(?:text-to-video|image-to-video|reference-to-video|video-edit)$")
+_TASK_SUFFIX = re.compile(
+    r"-(?:text-to-video|image-to-video|reference-to-video|reference-video|video-edit|video-extend)$"
+)
+_EVOLINK_MAGI_I2V_RATIOS = frozenset({"auto", "16:9", "9:16", "1:1", "4:3", "3:4"})
 
 
 class EvoLinkVideoError(RuntimeError):
@@ -41,10 +45,176 @@ def family(model: str) -> str:
     return _TASK_SUFFIX.sub("", (model or "").strip().lower())
 
 
-def build_request(prompt: str, model: str, params: dict[str, Any], key) -> tuple[KlingSpec, dict[str, Any]]:
+def _build_magi_request(
+    prompt: str, model: str, params: dict[str, Any], key, spec: MagiSpec,
+) -> tuple[MagiSpec, dict[str, Any]]:
+    text = (prompt or "").strip()
+    if not text:
+        raise EvoLinkVideoError("MAGI-2 需要非空提示词")
+    first, last, refs = split_references(params)
+    videos = [str(v) for v in (params.get("reference_videos") or []) if v]
+    audios = [str(a) for a in (params.get("reference_audios") or []) if a]
+    if last and not first:
+        raise EvoLinkVideoError("MAGI-2 不支持只设置尾帧，请先设置首帧")
+    if (first or last) and (refs or videos or audios):
+        raise EvoLinkVideoError("EvoLink MAGI-2 首尾帧不能与参考素材同时使用")
+    if len(refs) > spec.max_images or len(videos) > spec.max_videos or len(audios) > spec.max_audios:
+        raise EvoLinkVideoError(
+            f"MAGI-2 最多参考 {spec.max_images} 张图、{spec.max_videos} 个视频、{spec.max_audios} 段音频"
+        )
+    for item, label in ((videos, "参考视频"), (audios, "参考音频")):
+        for src in item:
+            if not src.startswith(("http://", "https://")):
+                raise EvoLinkVideoError(f"EvoLink {label}需要公网直链，本地文件请改用其他供应商")
+
+    if refs or videos or audios:
+        task = "reference-to-video"
+    elif first:
+        task = "image-to-video"
+    else:
+        task = "text-to-video"
+
+    body: dict[str, Any] = {
+        "model": f"magi-2-{task}",
+        "prompt": text,
+        "quality": "1080p",
+    }
+    resolution = str(params.get("resolution") or "").strip().lower()
+    if resolution and resolution != "1080p":
+        raise EvoLinkVideoError(f"MAGI-2 仅支持 1080p，不支持 {resolution}")
+    if params.get("duration") is not None:
+        duration = int(params["duration"])
+        if not spec.min_duration <= duration <= spec.max_duration:
+            raise EvoLinkVideoError(f"MAGI-2 时长必须在 {spec.min_duration}–{spec.max_duration} 秒之间")
+        body["duration"] = duration
+    ratio = str(params.get("ratio") or params.get("aspect_ratio") or "").strip()
+    if ratio and ratio != "adaptive":
+        if task == "image-to-video":
+            body["aspect_ratio"] = ratio if ratio in _EVOLINK_MAGI_I2V_RATIOS else "auto"
+        else:
+            if ratio not in spec.ratios:
+                raise EvoLinkVideoError(f"MAGI-2 不支持画幅 {ratio}")
+            body["aspect_ratio"] = ratio
+    if params.get("generate_audio") is not None:
+        body["generate_audio"] = bool(params["generate_audio"])
+    if first:
+        body["image_urls"] = [_upload_image(first, key), *([_upload_image(last, key)] if last else [])]
+    elif refs:
+        body["image_urls"] = [_upload_image(ref, key) for ref in refs]
+    if videos:
+        body["video_urls"] = [_public_url(v) for v in videos]
+    if audios:
+        body["audio_urls"] = [_public_url(a) for a in audios]
+    return spec, body
+
+
+def _evolink_media_url(source: str, label: str) -> str:
+    raw = str(source).strip()
+    if raw.startswith(("http://", "https://")):
+        return _public_url(raw)
+    try:
+        return _public_url(oss_upload.upload_for_url(raw))
+    except oss_upload.OssNotConfiguredError as exc:
+        raise EvoLinkVideoError(f"EvoLink {label}需要公网直链或配置对象存储（OSS）") from exc
+
+
+def _build_happywan_request(
+    prompt: str, model: str, params: dict[str, Any], key, spec: HappyWanSpec,
+) -> tuple[HappyWanSpec, dict[str, Any]]:
+    text = (prompt or "").strip()
+    video_task = str(params.get("video_task") or "generate").strip().lower()
+    if video_task not in {"generate", "edit", "extend"}:
+        raise EvoLinkVideoError(f"不支持的视频任务类型: {video_task}")
+    first, last, refs = split_references(params)
+    videos = [str(v) for v in (params.get("reference_videos") or []) if v]
+    audios = [str(a) for a in (params.get("reference_audios") or []) if a]
+    if len(refs) > spec.max_images or len(videos) > spec.max_videos or len(audios) > spec.max_audios:
+        raise EvoLinkVideoError(
+            f"{spec.label} 最多参考 {spec.max_images} 张图、{spec.max_videos} 个视频、{spec.max_audios} 段音频"
+        )
+
+    base = "happywan-1.0-prime" if spec.prime else "happywan-1.0"
+    if video_task == "edit":
+        if not videos:
+            raise EvoLinkVideoError(f"{spec.label} 视频编辑至少需要 1 段源视频")
+        if not text:
+            raise EvoLinkVideoError(f"{spec.label} 视频编辑需要非空提示词")
+        if first or last:
+            raise EvoLinkVideoError(f"{spec.label} 视频编辑不能使用首尾帧")
+        task_suffix = "video-edit"
+    elif video_task == "extend":
+        if not videos:
+            raise EvoLinkVideoError(f"{spec.label} 视频延长至少需要 1 段源视频")
+        if first or last or refs or audios:
+            raise EvoLinkVideoError(f"{spec.label} 视频延长仅支持输入视频，不能同时传入图片或音频")
+        task_suffix = "video-extend"
+    elif refs or videos or audios:
+        if first or last:
+            raise EvoLinkVideoError(f"{spec.label} 首尾帧不能与全模态参考素材同时使用")
+        task_suffix = "reference-video"
+    elif first or last:
+        task_suffix = "image-to-video"
+    else:
+        if not text:
+            raise EvoLinkVideoError(f"{spec.label} 文生视频需要非空提示词")
+        task_suffix = "text-to-video"
+
+    body: dict[str, Any] = {"model": f"{base}-{task_suffix}"}
+    if text:
+        body["prompt"] = text
+
+    resolution = str(params.get("resolution") or "").strip().lower()
+    if resolution:
+        if resolution not in {"480p", "720p", "1080p"}:
+            raise EvoLinkVideoError(f"{spec.label} 不支持分辨率 {resolution}")
+        body["quality"] = resolution
+
+    if task_suffix != "video-edit" and params.get("duration") is not None:
+        duration = int(params["duration"])
+        if duration != -1 and not spec.min_duration <= duration <= spec.max_duration:
+            raise EvoLinkVideoError(
+                f"{spec.label} 时长必须在 {spec.min_duration}–{spec.max_duration} 秒之间"
+            )
+        body["duration"] = duration
+
+    ratio = str(params.get("ratio") or params.get("aspect_ratio") or "").strip()
+    if ratio and task_suffix not in {"video-edit", "video-extend"}:
+        if ratio == "auto":
+            ratio = "adaptive"
+        if ratio not in spec.ratios:
+            raise EvoLinkVideoError(f"{spec.label} 不支持画幅 {ratio}")
+        body["aspect_ratio"] = ratio
+
+    if params.get("generate_audio") is not None:
+        body["generate_audio"] = bool(params["generate_audio"])
+
+    if task_suffix == "image-to-video":
+        if first:
+            body["image_start"] = _upload_image(first, key)
+        if last:
+            body["image_end"] = _upload_image(last, key)
+    else:
+        if refs:
+            body["image_urls"] = [_upload_image(ref, key) for ref in refs]
+        if videos:
+            body["video_urls"] = [_evolink_media_url(v, "参考视频") for v in videos]
+        if audios:
+            body["audio_urls"] = [_evolink_media_url(a, "参考音频") for a in audios]
+    return spec, body
+
+
+def build_request(
+    prompt: str, model: str, params: dict[str, Any], key,
+) -> tuple[KlingSpec | MagiSpec | HappyWanSpec, dict[str, Any]]:
+    hw = happywan_spec(model)
+    if hw is not None:
+        return _build_happywan_request(prompt, model, params, key, hw)
+    magi = magi_spec(model)
+    if magi is not None:
+        return _build_magi_request(prompt, model, params, key, magi)
     spec = kling_spec(model)
     if spec is None:
-        raise EvoLinkVideoError(f"不是可灵 3.0 / 4.0 系模型: {model!r}")
+        raise EvoLinkVideoError(f"不是已支持的 EvoLink 视频模型: {model!r}")
     base = family(model)
     is_v4 = base.startswith("kling-v4")
     is_o3 = base.startswith("kling-o3")
@@ -136,7 +306,7 @@ def _video_results(payload: dict[str, Any], sent: set[str]) -> list[str]:
 
 def _sent(body: dict[str, Any]) -> set[str]:
     urls = [body.get("image_start"), body.get("image_end"),
-            *(body.get("image_urls") or []), *(body.get("video_urls") or [])]
+            *(body.get("image_urls") or []), *(body.get("video_urls") or []), *(body.get("audio_urls") or [])]
     return video_poll.sent_url_set([u for u in urls if isinstance(u, str)])
 
 

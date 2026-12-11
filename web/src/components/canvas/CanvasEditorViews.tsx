@@ -3138,6 +3138,7 @@ export function CanvasGenerationComposer({
             fit="fill"
             caps={videoCaps}
             mode={videoMode}
+            videoTask={draft.params.video_task ?? 'generate'}
             duration={Number(draft.params.duration ?? videoCaps.durations[0] ?? 5)}
             resolution={String(draft.params.resolution ?? videoCaps.resolutions[0] ?? '720p')}
             ratio={String(draft.params.ratio ?? videoCaps.ratios[0] ?? '16:9')}
@@ -3152,6 +3153,19 @@ export function CanvasGenerationComposer({
               updateDraftWithHistory(current => ({
                 ...current,
                 params: { ...current.params, frame_mode: mode === 'omni' ? 'auto' : 'firstlast' },
+              }));
+            }}
+            onVideoTaskChange={task => {
+              if (task === 'edit' || task === 'extend') {
+                context.convertVideoFrameConnections?.(node.id, false, videoCaps?.maxFrames ?? 2);
+              }
+              updateDraftWithHistory(current => ({
+                ...current,
+                params: {
+                  ...current.params,
+                  video_task: task === 'generate' ? undefined : task,
+                  ...(task === 'edit' || task === 'extend' ? { frame_mode: 'auto' } : {}),
+                },
               }));
             }}
             onDurationChange={duration => updateDraftWithHistory(current => ({

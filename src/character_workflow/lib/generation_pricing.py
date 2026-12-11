@@ -52,12 +52,41 @@ def _priced(amount: float) -> float:
     return math.floor(amount * 1_000_000 + 0.5) / 1_000_000
 
 
+_TOKENDANCE_AUDIO_MODE = {
+    "generate": "generation",
+    "generate_video": "reference_video",
+    "dub": "dubbing_video",
+    "separate": "separate_audio",
+}
+
+
 def ark_audio_cost_cny(*, provider: str | None, base_url: str | None, model_id: str,
                        task: str, duration_ms: int) -> float | None:
+    if duration_ms < 0:
+        return None
+    if _normalize(provider) == "tokendance" or "tokendance" in _hostname(base_url):
+        mode = _TOKENDANCE_AUDIO_MODE.get(task)
+        if not mode:
+            return None
+        from character_workflow.lib.tokendance_prices import model_pricing
+
+        items = [item for item in (model_pricing(model_id) or {}).get("items") or []
+                 if isinstance(item, dict)]
+        for item in items:
+            if not str(item.get("id", "")).endswith(":reported_seconds"):
+                continue
+            for sku in item.get("skus") or []:
+                if not isinstance(sku, dict) or sku.get("unit") != "seconds":
+                    continue
+                specs = sku.get("specs") or {}
+                if specs.get("mode") == mode:
+                    rate = _rate(sku.get("rate"))
+                    return None if rate is None else _priced(rate * duration_ms / 1000)
+        return None
     official = (_hostname(base_url) == "ark.cn-beijing.volces.com" if (base_url or "").strip()
                 else provider == "seedream")
     rates = _PRICES["ARK_SEED_AUDIO_YUAN_PER_MINUTE"].get(re.sub(r"-\d{6}$", "", model_id), {})
-    if not official or task not in rates or duration_ms < 0:
+    if not official or task not in rates:
         return None
     return _priced(rates[task] * duration_ms / 60000)
 
@@ -159,9 +188,11 @@ def _tokendance(*, kind, model_id, n, size, duration, resolution, ratio, has_ref
         return None
     res = (resolution or "").strip().lower()
     video = "true" if has_reference_video else "false"
-    # 可灵按「输入视频秒 + 输出秒」两段计费：带参考视频时拿不到输入时长，不估。
-    if has_reference_video and any(str(item.get("id", "")).endswith(":video_input_seconds")
-                                   for item in items):
+    # 可灵 / HappyWan 按「输入视频秒 + 输出秒」两段计费：带参考视频时拿不到输入时长，不估。
+    if has_reference_video and any(
+        str(item.get("id", "")).endswith((":video_input_seconds", ":input_video_seconds"))
+        for item in items
+    ):
         return None
     feature = "video_reference" if has_reference_video else (
         "sound" if generate_audio else "silent")
@@ -169,7 +200,7 @@ def _tokendance(*, kind, model_id, n, size, duration, resolution, ratio, has_ref
     for item in items:
         item_id = str(item.get("id", ""))
         # 输入视频计费与动作控制是另外的计费项，不是这次生成的单价。
-        if item_id.endswith(":video_input_seconds") or "motion-control" in item_id:
+        if item_id.endswith((":video_input_seconds", ":input_video_seconds")) or "motion-control" in item_id:
             continue
         for sku in item.get("skus") or []:
             specs = sku.get("specs") or {} if isinstance(sku, dict) else {}

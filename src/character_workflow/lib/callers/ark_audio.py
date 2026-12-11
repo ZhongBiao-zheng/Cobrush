@@ -117,6 +117,22 @@ def _download(url: str, trusted: outbound_guard.Origin, headers: dict | None = N
     raise AssertionError("unreachable")
 
 
+def _generations_url(key: Any) -> tuple[str, str]:
+    """Return (generations_url, trusted_base_url).
+
+    TokenDance mounts Ark audio generations at `{gateway}/ark/v3/contents/generations`
+    while keys store the OpenAI-compatible base `{gateway}/v1`.
+    """
+    base = ((key.base_url or "").strip() or _BASE).rstrip("/")
+    host = (urlsplit(base).hostname or "").lower()
+    if key.provider == "tokendance" or "tokendance" in host:
+        root = base[:-3] if base.endswith("/v1") else base
+        if root.endswith("/ark/v3"):
+            return f"{root}/contents/generations", root
+        return f"{root}/ark/v3/contents/generations", root
+    return f"{base}/contents/generations", base
+
+
 def render(*, prompt: str, model: str, alias: str, output_dir: Path | str,
            params: dict[str, Any] | None = None, timeout=(15, 900),
            on_params_changed: Callable[[], None] | None = None, **_kwargs: Any) -> list[str]:
@@ -167,8 +183,8 @@ def render(*, prompt: str, model: str, alias: str, output_dir: Path | str,
     if task == "generate" and "video_url" not in include:
         audio_config["speech_rate"] = round((settings["speed"] - 1) * 100)
     fmt = settings["response_format"]
-    base = ((key.base_url or "").strip() or _BASE).rstrip("/")
-    body = _submit(f"{base}/contents/generations", key.access_key, {
+    endpoint_url, trusted_base = _generations_url(key)
+    body = _submit(endpoint_url, key.access_key, {
         "model": model, "content": content, "output_format": fmt,
         "audio_config": audio_config, "watermark": False,
         **({"include": include} if include else {}),
@@ -192,7 +208,7 @@ def render(*, prompt: str, model: str, alias: str, output_dir: Path | str,
     target_dir = Path(output_dir)
     target_dir.mkdir(parents=True, exist_ok=True)
     paths, tracks = [], []
-    trusted = outbound_guard.origin(urlsplit(base))
+    trusted = outbound_guard.origin(urlsplit(trusted_base))
     for index, item in enumerate(items, 1):
         if not isinstance(item, dict) or not isinstance(item.get("url"), str) or not item["url"]:
             raise ArkAudioResponseError("audio api 没有返回音频下载地址")

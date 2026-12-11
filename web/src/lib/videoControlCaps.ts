@@ -14,6 +14,15 @@ import { jimengCaps } from './jimengModelCaps';
 
 export type VideoMode = 'firstlast' | 'omni';
 
+/** 视频任务模式（HappyWan 支持生成 / 编辑视频 / 延长视频）；省略视为 'generate'。 */
+export type VideoTask = 'generate' | 'edit' | 'extend';
+
+export const VIDEO_TASK_LABELS: Record<VideoTask, string> = {
+  generate: '生成',
+  edit: '编辑视频',
+  extend: '延长视频',
+};
+
 /** 帧模式（wire 值）—— 必须与 jobs.ts::JobParams.frame_mode 和 volcengine_video._frame_role 对齐。
  * 不再是用户选项：提交时按首尾槽推导（双帧→firstlast、仅首→first、仅尾→last、全空→省略=文生视频）。
  */
@@ -28,9 +37,13 @@ export interface VideoControlCaps {
   cliEdition?: 'cn' | 'intl';
   vipResolutions?: readonly string[];
   maxCount?: number;
-  family: 'seedance' | 'happyhorse' | 'kling' | 'klingai' | 'vidu' | 'openrouter' | 'standard';
+  family: 'seedance' | 'happyhorse' | 'happywan' | 'kling' | 'klingai' | 'vidu' | 'magi' | 'openrouter' | 'standard';
   /** 可用生成方式；只有一种时 VideoControls 隐藏该分区。 */
   modes: VideoMode[];
+  /** 可用视频任务（如 HappyWan 的生成 / 编辑 / 延长）；undefined 或仅 1 项时隐藏任务切换。 */
+  videoTasks?: readonly VideoTask[];
+  /** 是否禁止只传尾帧（缺省按族判：seedance / klingai / vidu / magi 禁，HappyWan 原生支持单尾帧）。 */
+  blockLastFrameOnly?: boolean;
   /** 可选时长（秒）；空数组 = 该模式无时长参数（如 happyhorse video-edit 随输入），隐藏分区。 */
   durations: number[];
   /** 可选分辨率（传给后端 params.resolution 的字符串）；空数组 = 该族无分辨率参数，隐藏分区。 */
@@ -43,6 +56,8 @@ export interface VideoControlCaps {
   supportsAudio: boolean;
   /** 是否支持显式控制成片水印。 */
   supportsWatermark: boolean;
+  /** 是否支持固定种子（不设时按 family 兼容判断）。 */
+  supportsSeed?: boolean;
   /** 是否支持参考视频（params.reference_videos）。 */
   supportsReferenceVideo: boolean;
   /** 是否支持参考音频（params.reference_audios）。 */
@@ -425,6 +440,118 @@ export function isViduVideoModel(id: string): boolean {
   return id.trim().toLowerCase() in VIDU_CAPS_MAP;
 }
 
+const MAGI_2_RE = /^magi-2(?:-global|-(?:text-to-video|image-to-video|reference-to-video))?$/;
+const MAGI_2_RATIOS = ['21:9', '16:9', '4:3', '1:1', '3:4', '9:16'];
+
+export function isMagiVideoModel(id: string): boolean {
+  const bare = id.trim().toLowerCase().split('/').pop()!.replace(/_/g, '-');
+  return MAGI_2_RE.test(bare);
+}
+
+const HAPPYWAN_UNIFIED_RE = /^happywan(?:-prime)?$/;
+const HAPPYWAN_EVOLINK_RE = /^happywan-1\.0(?:-prime)?-(?:text-to-video|image-to-video|reference-video|video-edit|video-extend)$/;
+const HAPPYWAN_ZZ_RE = /^happywan-(?:global-)?(standard|prime)-(t2v|i2v|r2v)$/;
+const HAPPYWAN_RATIOS = ['adaptive', '16:9', '9:16', '1:1', '4:3', '3:4', '21:9'];
+const HAPPYWAN_FIXED_RATIOS = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'];
+
+export function isHappyWanVideoModel(id: string): boolean {
+  const bare = id.trim().toLowerCase().split('/').pop()!.replace(/_/g, '-');
+  return HAPPYWAN_UNIFIED_RE.test(bare) || HAPPYWAN_EVOLINK_RE.test(bare) || HAPPYWAN_ZZ_RE.test(bare);
+}
+
+function happywanCaps(id: string, protocol: string): VideoControlCaps | null {
+  const bare = id.trim().toLowerCase().split('/').pop()!.replace(/_/g, '-');
+  const openrouter = protocol === 'openrouter';
+  const evolink = protocol === 'evolink';
+  const zzMatch = HAPPYWAN_ZZ_RE.exec(bare);
+  if (zzMatch) {
+    const prime = zzMatch[1] === 'prime';
+    const skuMode = zzMatch[2];
+    const base = {
+      known: true,
+      family: 'happywan' as const,
+      durations: durationRange(2, 45),
+      resolutions: ['480p', '720p', '1080p'],
+      ratios: HAPPYWAN_RATIOS,
+      supportsAudio: true,
+      supportsWatermark: false,
+      supportsSeed: false,
+    };
+    if (skuMode === 't2v') {
+      return {
+        ...base,
+        modes: ['firstlast'],
+        supportsReferenceVideo: false,
+        supportsReferenceAudio: false,
+        maxFrames: 0,
+      };
+    }
+    if (skuMode === 'i2v') {
+      return {
+        ...base,
+        modes: ['firstlast'],
+        supportsReferenceVideo: false,
+        supportsReferenceAudio: false,
+        maxFrames: 2,
+        blockLastFrameOnly: true,
+      };
+    }
+    return {
+      ...base,
+      modes: ['omni'],
+      videoTasks: prime ? ['generate', 'edit', 'extend'] : ['generate', 'edit'],
+      supportsReferenceVideo: true,
+      supportsReferenceAudio: true,
+      maxFrames: 0,
+      maxRefImages: 50,
+      maxRefVideos: 10,
+      maxRefAudios: 10,
+    };
+  }
+  if (!HAPPYWAN_UNIFIED_RE.test(bare) && !HAPPYWAN_EVOLINK_RE.test(bare)) return null;
+  return {
+    known: true,
+    family: 'happywan',
+    modes: ['firstlast', 'omni'],
+    videoTasks: ['generate', 'edit', 'extend'],
+    blockLastFrameOnly: false,
+    durations: durationRange(2, 45),
+    resolutions: openrouter || evolink ? ['480p', '720p', '1080p'] : ['480P', '720P', '1080P'],
+    ratios: openrouter ? HAPPYWAN_FIXED_RATIOS : HAPPYWAN_RATIOS,
+    supportsAudio: true,
+    supportsWatermark: !openrouter && !evolink,
+    supportsSeed: openrouter,
+    supportsReferenceVideo: true,
+    supportsReferenceAudio: true,
+    maxFrames: 2,
+    maxRefImages: 50,
+    maxRefVideos: 10,
+    maxRefAudios: 10,
+  };
+}
+
+function magiCaps(id: string, protocol: string): VideoControlCaps | null {
+  if (!isMagiVideoModel(id)) return null;
+  const evolink = protocol === 'evolink';
+  return {
+    known: true,
+    family: 'magi',
+    modes: ['firstlast', 'omni'],
+    durations: durationRange(4, 30),
+    resolutions: ['1080p'],
+    ratios: MAGI_2_RATIOS,
+    supportsAudio: true,
+    supportsWatermark: false,
+    supportsSeed: !evolink,
+    supportsReferenceVideo: !evolink,
+    supportsReferenceAudio: !evolink,
+    maxFrames: 2,
+    maxRefImages: 10,
+    maxRefVideos: evolink ? 0 : 5,
+    maxRefAudios: evolink ? 0 : 5,
+  };
+}
+
 function viduCaps(id: string): VideoControlCaps | null {
   return VIDU_CAPS_MAP[id.trim().toLowerCase()] ?? null;
 }
@@ -477,12 +604,16 @@ export function videoControlCaps(
   if (p === 'seedance') return seedanceCaps(id);
   if (p === 'dashscope') return happyhorseCaps(id);
   if (p === 'kling') return klingCaps(id);
-  if (p === 'klingai' || p === 'evolink') return klingaiCaps(id, p) ?? STANDARD_CAPS;
+  if (p === 'happywan') return happywanCaps(id, p) ?? STANDARD_CAPS;
+  if (p === 'magi' || p === 'zhenzhen-video') return happywanCaps(id, p) ?? magiCaps(id, p) ?? STANDARD_CAPS;
+  if (p === 'klingai' || p === 'evolink') return happywanCaps(id, p) ?? magiCaps(id, p) ?? klingaiCaps(id, p) ?? STANDARD_CAPS;
   if (p === 'vidu') return viduCaps(id) ?? STANDARD_CAPS;
-  if (p === 'openrouter') return OPENROUTER_VIDEO_CAPS;
+  if (p === 'openrouter') return happywanCaps(id, p) ?? OPENROUTER_VIDEO_CAPS;
   // 无协议 → 退回按 modelId 子串识别（命名 provider 历史调用兼容）。
   if (id.includes('seedance')) return seedanceCaps(id);
   if (id.includes('happyhorse')) return happyhorseCaps(id);
+  if (isHappyWanVideoModel(id)) return happywanCaps(id, p) ?? STANDARD_CAPS;
+  if (isMagiVideoModel(id)) return magiCaps(id, p) ?? STANDARD_CAPS;
   if (id.startsWith('kling')) return klingCaps(id);
   if (id in VIDU_CAPS_MAP) return VIDU_CAPS_MAP[id];
   return STANDARD_CAPS;
