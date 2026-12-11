@@ -248,6 +248,12 @@ export interface CanvasLayerStackLayer {
   description: string;
   bounding_box: CanvasLayerBoundingBox;
   visible: boolean;
+  locked?: boolean;
+  offset_x?: number;
+  offset_y?: number;
+  rotation?: number;
+  flip_x?: boolean;
+  flip_y?: boolean;
   material_node_id?: string | null;
 }
 
@@ -268,6 +274,12 @@ export interface CanvasLayerStackNode extends CanvasNodeBase {
     max_images?: number | null;
     base_version_id: string | null;
     base_visible: boolean;
+    base_locked?: boolean;
+    base_offset_x?: number;
+    base_offset_y?: number;
+    base_rotation?: number;
+    base_flip_x?: boolean;
+    base_flip_y?: boolean;
     base_z_index?: number;
     base_material_node_id?: string | null;
     layout_size?: CanvasSize | null;

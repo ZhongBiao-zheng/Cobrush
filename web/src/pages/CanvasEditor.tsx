@@ -4592,7 +4592,10 @@ function CanvasEditorInner({
           title: node.title,
           hasSourcePsd: Boolean(node.data.source_psd_path),
         },
-        loadBytes: async () => (await fetchCanvasNodeSourcePsd(projectId, node.id)).bytes,
+        loadBytes: async () => {
+          await savePendingEdits();
+          return (await fetchCanvasNodeSourcePsd(projectId, node.id)).bytes;
+        },
       });
       setLocation('/tools/photocraft');
       return;
@@ -4616,7 +4619,7 @@ function CanvasEditorInner({
       });
       setLocation('/tools/photocraft');
     }
-  }, [projectId, setLocation]);
+  }, [projectId, savePendingEdits, setLocation]);
 
   /** 撤销 / 重做之后点出变化在哪（Q7）：视口里的受影响节点闪一圈描边；一处都看不到时边缘给胶囊。 */
   const announceHistoryChange = useCallback((action: '撤销' | '重做', before: CanvasDocument, after: CanvasDocument) => {
@@ -6567,6 +6570,11 @@ function CanvasEditorInner({
     const position = defaultPosition();
     void loadHostPlugin(plugin.id).then(module => module?.canvasActions?.[action.id]?.(hostPluginApi, position));
   };
+  const psBridgeOpenPsd = hostPlugins.get('ps-bridge')?.layerStackActions?.open_psd;
+  const openInPhotoshop = useMemo(
+    () => (psBridgeOpenPsd ? (targetNode: CanvasLayerStackNode) => psBridgeOpenPsd(targetNode, hostPluginApi) : undefined),
+    [hostPluginApi, psBridgeOpenPsd],
+  );
 
   const dismissNodeFailure = useCallback((jobId: string, nodeId?: string) => {
     setDismissedFailureJobIds(current => {
@@ -6786,6 +6794,7 @@ function CanvasEditorInner({
     replaceLayerStackSource,
     expandLayerStack,
     openInPhotoCraft,
+    openInPhotoshop,
     toggleFreeResize,
     openMediaOperation,
     splitImage,
@@ -6830,6 +6839,7 @@ function CanvasEditorInner({
     locateNode,
     createLayerDecomposition,
     openInPhotoCraft,
+    openInPhotoshop,
     deleteNode,
     unlockNode,
     dismissedGenerationPanelNodeId,
@@ -8048,7 +8058,19 @@ function CanvasEditorInner({
 
         <Dialog open={layerPreviewNode?.type === 'layer_stack'} onOpenChange={open => { if (!open) setLayerPreviewId(null); }}>
           {shownLayerPreviewNode?.type === 'layer_stack' && <CanvasLayerStackPreview key={shownLayerPreviewNode.id}
-            node={shownLayerPreviewNode} projectId={projectId} resolveVersion={resolveVersion}
+            node={shownLayerPreviewNode}
+            projectId={projectId}
+            resolveVersion={resolveVersion}
+            onRecordHistory={recordHistorySnapshot}
+            onUpdateNode={updater => updateNode(shownLayerPreviewNode.id, current => (
+              current.type === 'layer_stack' ? updater(current) : current
+            ))}
+            onSavePendingEdits={savePendingEdits}
+            onOpenInPhotoCraft={targetNode => openInPhotoCraft(targetNode, 'open')}
+            onOpenInPhotoshop={openInPhotoshop}
+            canOpenInPhotoshop={Boolean(openInPhotoshop)}
+            onReportError={setError}
+            onClose={() => setLayerPreviewId(null)}
             onCloseAutoFocus={event => { event.preventDefault(); restoreCanvasNodeFocus(shownLayerPreviewNode.id); }} />}
         </Dialog>
         <Dialog open={Boolean(compareViewId) && compareViewNode?.type === 'compare'} onOpenChange={open => { if (!open) setCompareViewId(null); }}>

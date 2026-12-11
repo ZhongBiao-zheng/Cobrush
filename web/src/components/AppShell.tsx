@@ -13,7 +13,6 @@ import { notify } from '@/lib/notify';
 import { useNavMode } from '@/lib/navMode';
 import { cn } from '@/lib/utils';
 
-import { useChangelogUnread } from '@/components/useChangelogUnread';
 import { AtelierMark } from '@/components/AtelierMark';
 import { TeamShareReminder, type TeamShareReminderHandle } from '@/components/team/TeamShareReminder';
 import { DesktopDownloadNotice } from '@/components/DesktopDownloadNotice';
@@ -284,7 +283,6 @@ function AppShellContent() {
     };
   }, []);
   const onSettings = loc.startsWith('/settings');
-  const changelogUnread = useChangelogUnread();
   const immersiveCanvas = /^\/canvas\/(?:shared\/[^/]+\/)?[^/]+$/.test(loc);
   // 首页、创作台、画布列表与工具均在各自保活容器内滚动；外层仅控制台需要独立滚动槽。
   const pageOwnsScroll = onHome || onStudio || onCanvasIndex || onTools;
@@ -427,17 +425,15 @@ function AppShellContent() {
                 </Hint>
               )}
               <ThemeToggle />
-              <Hint label={changelogUnread ? '设置 · 有新的更新日志' : '设置'}><Link
-                href={changelogUnread ? '/settings/preferences#updates' : '/settings/providers'}
-                aria-label={changelogUnread ? '设置（有未读更新日志）' : '设置'}
+              <Hint label="设置"><Link
+                href="/settings/providers"
+                aria-label="设置"
                 className={[
                   'relative inline-flex h-10 w-10 items-center justify-center rounded-full bg-glass backdrop-blur-glass transition-[color,background-color,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
                   onSettings ? 'text-foreground ring-1 ring-border' : 'text-muted-foreground hover:bg-secondary/60 hover:text-foreground',
                 ].join(' ')}
               >
                 <SettingsIcon size="lg" aria-hidden />
-                {/* 升级后有没读过的更新日志：齿轮亮点，日志在「通用 → 关于」 */}
-                {changelogUnread && <span aria-hidden data-testid="changelog-unread-dot" className="absolute right-1.5 top-1.5 size-1.5 rounded-full bg-primary ring-2 ring-background" />}
               </Link></Hint>
             </motion.div>
           </div>
@@ -496,7 +492,6 @@ function AppShellContent() {
             items={NAV_TABS}
             activeIndex={activeIndex}
             onSettings={onSettings}
-            changelogUnread={changelogUnread}
             hasDesktopTitlebar={sidebarDesktopTitlebar}
             insetFrame={useInsetFrame}
             initialLocked={switchedByUserRef.current}

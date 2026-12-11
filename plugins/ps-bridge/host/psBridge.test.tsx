@@ -120,7 +120,7 @@ it('status area says when Photoshop is missing or the system is unsupported', as
   const base = { unsupported_reason: null, installed: false, running: false, responsible_app: null, version: null, active_document: null };
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ result: { ...base, supported: true } }))));
   const { unmount } = render(<PsBridgeSettings />);
-  expect(await screen.findByText('未检测到 Photoshop')).toBeInTheDocument();
+  expect(await screen.findByText('Photoshop 未启动')).toBeInTheDocument();
   unmount();
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ result: { ...base, supported: false } }))));
   render(<PsBridgeSettings />);

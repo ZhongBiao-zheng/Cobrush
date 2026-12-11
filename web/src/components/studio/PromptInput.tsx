@@ -43,6 +43,7 @@ import { MjControls } from './MjControls';
 import { EMPTY_MJ_REFS, MjReferenceSlots, type MjRefSlots } from './MjReferenceSlots';
 import { captureVideoFrame } from '@/lib/videoFrame';
 import { VideoControls } from './VideoControls';
+import { TypewriterPlaceholder, resolveStudioPlaceholder } from './TypewriterPlaceholder';
 import {
   FirstLastFrames,
   MAX_REF_AUDIOS,
@@ -1485,27 +1486,26 @@ export function PromptInput({
         <div className={`grid min-w-0 flex-1 rounded-md outline-2 outline-offset-2 transition-[grid-template-rows,translate,outline-color] duration-300 ease-in-out ${collapsed ? 'grid-rows-[0fr] translate-y-3.5' : 'grid-rows-[1fr]'} ${flashArea === 'prompt' ? 'outline-primary' : 'outline-transparent'}`}>
         <div className="relative min-h-8 overflow-hidden">
         {/* 占位文字按状态层显示：不靠 :empty（换行删空后浏览器会留下空块），拼音组合期间先藏起来。 */}
-        {!composing && (noWorkflowPrompt || !text) && (
-          <span aria-hidden className={`pointer-events-none absolute inset-x-0 top-0 select-none py-1 pl-2 text-sm leading-6 text-muted-foreground ${collapsed || onSavePromptAsset ? 'pr-10' : 'pr-2'}`}>
-            {isAgent
-              ? '输入想法或上传参考，和 Agent 一起创作'
-              : noWorkflowPrompt
-                ? '此工作流无需提示词'
-                : isAudio
-                  ? audioCaps?.family === 'music'
-                    ? '描述风格、情绪、乐器...'
-                    : isAudioDubbing
-                      ? '翻配不需要提示词'
-                      : audioParams?.audio_task === 'separate'
-                        ? '描述怎么分轨，例如人声一轨、背景音乐一轨'
-                        : audioCaps?.tasks.includes('separate')
-                          ? '写清台词、说话人、音效与配乐...'
-                          : '输入需要朗读的文本...'
-                  : isVideo
-                    ? (mentionsEnabled && stackItems.length > 0 ? '描述画面主体、运镜与氛围，输入 @ 引用参考素材...' : '描述画面主体、运镜与氛围...')
-                    : (mentionsEnabled && stackItems.length > 0 ? '描述你想生成的画面，输入 @ 引用参考素材...' : '描述你想生成的画面...')}
-          </span>
-        )}
+        {!composing && (noWorkflowPrompt || !text) && (() => {
+          const spec = resolveStudioPlaceholder({
+            isAgent,
+            noWorkflowPrompt,
+            isAudio,
+            isAudioDubbing,
+            audioFamily: audioCaps?.family,
+            audioTask: audioParams?.audio_task,
+            audioSupportsSeparate: audioCaps?.tasks.includes('separate'),
+            isVideo,
+            hasMentionableRefs: mentionsEnabled && stackItems.length > 0,
+          });
+          return (
+            <TypewriterPlaceholder
+              phrases={spec.phrases}
+              animated={spec.animated && !collapsed}
+              className={`pointer-events-none absolute inset-x-0 top-0 select-none py-1 pl-2 text-sm leading-6 text-muted-foreground ${collapsed || onSavePromptAsset ? 'pr-10' : 'pr-2'}`}
+            />
+          );
+        })()}
         <div
           ref={editorRef}
           contentEditable={!noWorkflowPrompt}

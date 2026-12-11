@@ -5,9 +5,9 @@
  * 同一时刻只处理一个请求：处理期间入口置灰，服务端也只放行一个。
  */
 import type { HostPluginApi, HostPluginBusy, HostPluginModule } from '@/plugin-host/hostPlugins';
-import type { CanvasContentNode } from '@/schema/canvas';
+import type { CanvasContentNode, CanvasLayerStackNode } from '@/schema/canvas';
 
-import { importFromPhotoshop, placeInPhotoshop, type PsImportScope } from './api';
+import { importFromPhotoshop, openLayerStackInPhotoshop, placeInPhotoshop, type PsImportScope } from './api';
 import { PsBridgeSettingsArea } from './PsBridgeSettings';
 
 let busy = false;
@@ -57,9 +57,18 @@ export function placeImage(api: HostPluginApi, node: CanvasContentNode) {
   });
 }
 
+export function openLayerStackPsd(api: HostPluginApi, node: CanvasLayerStackNode) {
+  return exclusive(api, async () => {
+    await api.savePendingEdits();
+    const result = await openLayerStackInPhotoshop(api.projectId, node.id);
+    api.announce(`已在 Photoshop 打开：${result.document}`);
+  });
+}
+
 export const plugin: HostPluginModule = {
   nodeTypes: {},
   imageActions: { place: (node, api) => { void placeImage(api, node); } },
+  layerStackActions: { open_psd: (node, api) => { void openLayerStackPsd(api, node); } },
   canvasActions: {
     import_merged: (api, position) => { void importImage(api, position, 'merged'); },
     import_layer: (api, position) => { void importImage(api, position, 'layer'); },

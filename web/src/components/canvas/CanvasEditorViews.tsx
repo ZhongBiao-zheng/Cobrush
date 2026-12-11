@@ -37,7 +37,7 @@ import {
   type OnResizeEnd,
 } from '@xyflow/react';
 import type { GroupRun } from '@/api/canvasGroupRuns';
-import { AddIcon, AddImageIcon, AiIcon, AudioFileIcon, AutoSizeIcon, BrushIcon, ChatIcon, CheckIcon, ChevronRightIcon, CloseIcon, CompareIcon, DeleteIcon, DownloadIcon, EditIcon, ExchangeIcon, ExpandIcon, ExportFileIcon, HelpIcon, HideIcon, ImageFileIcon, LayersIcon, LoadingIcon, LockIcon, MoreIcon, MuteIcon, OutpaintIcon, ParamsIcon, PauseIcon, PlayIcon, ReplaceFileIcon, SaveAssetIcon, ShareIcon, ShowIcon, StopIcon, TextIcon, ToolsIcon, UnlockIcon, VideoFileIcon, VolumeIcon } from '@/components/ui/icons';
+import { AddIcon, AddImageIcon, AiIcon, AudioFileIcon, AutoSizeIcon, BrushIcon, ChatIcon, CheckIcon, ChevronRightIcon, CloseIcon, CompareIcon, DeleteIcon, DownloadIcon, EditIcon, ExchangeIcon, ExpandIcon, ExportFileIcon, ExternalLinkIcon, HelpIcon, HideIcon, ImageFileIcon, LayersIcon, LoadingIcon, LockIcon, MoreIcon, MuteIcon, OutpaintIcon, ParamsIcon, PauseIcon, PlayIcon, ReplaceFileIcon, SaveAssetIcon, ShareIcon, ShowIcon, StopIcon, TextIcon, ToolsIcon, UnlockIcon, VideoFileIcon, VolumeIcon } from '@/components/ui/icons';
 import { isToolMounted } from '@/tools/handoff';
 import {
   createContext, forwardRef, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo,
@@ -401,6 +401,8 @@ export interface CanvasNodeContextValue {
   canExportLayers?: boolean;
   /** 将画布图片节点或图层拆分节点发送到内置 PhotoCraft 工具。 */
   openInPhotoCraft?: (node: CanvasNode, mode?: 'open' | 'place') => void;
+  /** 将图层拆分节点烘焙为 PSD 并用本机 Adobe Photoshop（ps-bridge 插件）打开。 */
+  openInPhotoshop?: (node: CanvasLayerStackNode) => void;
   /** 共享画布访客自定义插件节点体（如 SharedPluginNodeBody）。 */
   renderPluginNode?: (node: CanvasPluginNode) => React.ReactNode;
   /** false：不显示节点工具条。 */
@@ -1985,7 +1987,11 @@ function CanvasNodeToolbar({
                 disabled={!layersReady || downloadingLayers !== null}
                 onClick={() => {
                   setDownloadingLayers(format);
-                  void downloadCanvasLayers(context.projectId, node.id, format)
+                  const run = () => downloadCanvasLayers(context.projectId, node.id, format);
+                  const promise = context.savePendingEdits
+                    ? context.savePendingEdits().then(run)
+                    : run();
+                  void promise
                     .catch(error => context.reportError?.((error as Error).message))
                     .finally(() => setDownloadingLayers(null));
                 }}
@@ -2009,6 +2015,14 @@ function CanvasNodeToolbar({
             onClick={() => context.openInPhotoCraft?.(node, 'open')}
           >
             <ToolsIcon />
+          </MediaToolButton>}
+          {context.openInPhotoshop && <MediaToolButton
+            label="在 Photoshop 中打开 PSD"
+            text="Photoshop"
+            disabled={!layersReady}
+            onClick={() => context.openInPhotoshop?.(node)}
+          >
+            <ExternalLinkIcon />
           </MediaToolButton>}
         </>
       )}
@@ -4085,11 +4099,40 @@ export function CanvasLayerStackSurface({
 
   return (
     <div className="flex h-full min-h-0">
-      <div className="relative flex min-w-0 flex-1 items-center justify-center p-3"
-        onClick={baseImage ? onOpenComposer : undefined}>
+      <div
+        className="group/preview relative flex min-w-0 flex-1 items-center justify-center bg-background/50 p-3"
+        onClick={baseImage ? onOpenComposer : undefined}
+        onDoubleClick={baseImage ? event => {
+          event.stopPropagation();
+          context.previewLayerStack(node.id);
+        } : undefined}
+      >
         {baseImage && layoutWidth && layoutHeight ? (
-          <CanvasLayerStackComposite node={node} projectId={context.projectId} mediaUrl={context.mediaUrl}
-            resolveVersion={context.resolveVersion} hoveredLayerId={hoveredLayerId} />
+          <>
+            <CanvasLayerStackComposite
+              node={node}
+              projectId={context.projectId}
+              mediaUrl={context.mediaUrl}
+              resolveVersion={context.resolveVersion}
+              displayWidth={1024}
+              hoveredLayerId={hoveredLayerId}
+            />
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              aria-label="打开图层编辑窗口"
+              onPointerDown={event => event.stopPropagation()}
+              onClick={event => {
+                event.stopPropagation();
+                context.previewLayerStack(node.id);
+              }}
+              className="nodrag absolute bottom-3 right-3 h-7 gap-1 rounded-full border border-border bg-popover/90 px-2.5 text-xs text-foreground opacity-0 backdrop-blur-glass transition-opacity group-hover/preview:opacity-100 focus-visible:opacity-100"
+            >
+              <EditIcon size="sm" aria-hidden="true" />
+              <span>编辑图层</span>
+            </Button>
+          </>
         ) : sourceImage ? (
           <img
             src={context.mediaUrl ? context.mediaUrl(sourceImage.version_id, 1024) : canvasMediaUrl(context.projectId, sourceImage.version_id, 1024)}
@@ -4121,8 +4164,14 @@ export function CanvasLayerStackSurface({
       </div>
       <div className="w-72 shrink-0 border-l border-border">
         {baseImage ? (
-          <CanvasLayerStackList node={node} context={context} disabled={busy}
-            onVisibility={updateVisibility} onHover={setHoveredLayerId} />
+          <CanvasLayerStackList
+            node={node}
+            context={context}
+            disabled={busy}
+            onVisibility={updateVisibility}
+            onHover={setHoveredLayerId}
+            onOpenEditor={() => context.previewLayerStack(node.id)}
+          />
         ) : (
           <div className="relative flex h-full flex-col gap-3 overflow-y-auto p-4" aria-label="图层拆分设置">
             <div className="absolute right-2 top-2 z-10">

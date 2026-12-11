@@ -25,7 +25,6 @@ function renderSidebar(overrides: Partial<AppSidebarProps> = {}) {
     items: ITEMS,
     activeIndex: 0,
     onSettings: false,
-    changelogUnread: false,
     hasDesktopTitlebar: false,
     insetFrame: true,
     onToggleMode: vi.fn(),
@@ -153,11 +152,11 @@ describe('AppSidebar', () => {
 
   it('hides rail top toggle when desktop titlebar owns it, and wires utility actions', () => {
     const onToggleAssetPanel = vi.fn();
-    renderSidebar({ hasDesktopTitlebar: true, onSettings: true, changelogUnread: true, onToggleAssetPanel });
+    renderSidebar({ hasDesktopTitlebar: true, onSettings: true, onToggleAssetPanel });
 
     expect(screen.queryByTestId('nav-mode-toggle')).toBeNull();
-    expect(screen.getByTestId('changelog-unread-dot')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '设置（有未读更新日志）' }).className).toContain('bg-popover');
+    expect(screen.queryByTestId('changelog-unread-dot')).toBeNull();
+    expect(screen.getByRole('link', { name: '设置' }).className).toContain('bg-popover');
 
     fireEvent.click(screen.getByRole('button', { name: '打开创作资产' }));
     expect(onToggleAssetPanel).toHaveBeenCalledOnce();

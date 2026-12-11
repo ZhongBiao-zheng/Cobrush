@@ -738,7 +738,7 @@ it('rebuilds a decomposed image from layers and hides a selected part', () => {
   expect(container.querySelector('[data-layer-stack-part="base"]')).toBeInTheDocument();
   expect(container.querySelector('[data-layer-stack-part="layer-subject"]')).toBeInTheDocument();
   const listOrder = () => within(screen.getByRole('list', { name: '图层列表' })).getAllByRole('listitem').map(row => row.getAttribute('aria-label'));
-  const paintOrder = () => Array.from(container.querySelectorAll('image[data-layer-stack-part]')).map(image => image.getAttribute('data-layer-stack-part'));
+  const paintOrder = () => Array.from(container.querySelectorAll('[data-layer-stack-part]')).map(image => image.getAttribute('data-layer-stack-part'));
   expect(listOrder()).toEqual(['主体', '背景']);
   expect(paintOrder()).toEqual(['base', 'layer-subject']);
   fireEvent.drop(screen.getByRole('listitem', { name: '主体' }));

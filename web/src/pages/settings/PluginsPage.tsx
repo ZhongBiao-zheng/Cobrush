@@ -37,7 +37,7 @@ function PluginRow({ plugin, busy, onToggle, Settings }: {
           : <p className="truncate text-xs text-muted-foreground">{manifest?.description}</p>}
       {plugin.enabled && usable && Settings && <Settings />}
     </div>
-    <Switch checked={plugin.enabled} aria-label={`启用${name}`} disabled={!usable || busy} onCheckedChange={onToggle} />
+    <Switch checked={plugin.enabled && usable} aria-label={`启用${name}`} disabled={!usable || busy} onCheckedChange={onToggle} />
   </li>;
 }
 

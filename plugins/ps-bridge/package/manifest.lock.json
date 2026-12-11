@@ -64,6 +64,11 @@
         },
         {
           "method": "POST",
+          "path": "/open-psd",
+          "access": "read"
+        },
+        {
+          "method": "POST",
           "path": "/settings",
           "access": "edit"
         },
@@ -189,5 +194,5 @@
   },
   "files": [],
   "source": "bundled",
-  "digest": "sha256:4cec6fc89441ed15f884da4505a4f4e1636cdf9b266d2e6a7b63e2e68960d701"
+  "digest": "sha256:f0df25b7c05d93972d83061a644d864493903acd90e074b016c0531151ebc19e"
 }

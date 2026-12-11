@@ -73,6 +73,10 @@ class FakePhotoshop:
             with Image.open(png) as image:
                 self.placed = {**config, "format": image.format, "size": image.size}
             return {"ok": True, "target": {"name": (config["target"] or {}).get("name") or "未命名-1"}}
+        if config["action"] == "open_psd":
+            psd_path = Path(config["psd"])
+            assert psd_path.is_file() and psd_path.read_bytes()[:4] == b"8BPS"
+            return {"ok": True, "document": {"id": 9, "name": psd_path.name, "path": str(psd_path), "width": 1, "height": 1}}
         raise AssertionError(config["action"])
 
 
@@ -380,3 +384,14 @@ def test_status_works_without_a_project_for_the_settings_page(ps):
     assert response.json()["result"]["running"] is True
     import_response = client.post(f"/api/plugins/{PLUGIN_ID}/routes/import", json={"params": {"scope": "merged"}})
     assert import_response.status_code == 422 and import_response.json()["detail"]["code"] == "PROJECT_REQUIRED"
+
+
+def test_open_psd_exports_layer_stack_and_opens_in_photoshop(ps):
+    from tests.test_canvas_layer_exports import _completed_stack
+
+    project, _, _ = _completed_stack()
+    result = call(project.project_id, "/open-psd", {"node_id": "layer-stack"})
+    assert result["filename"].endswith(".psd")
+    assert result["document"].endswith(".psd")
+    assert ps.calls[-1]["action"] == "open_psd"
+    assert Path(ps.calls[-1]["psd"]).is_file()

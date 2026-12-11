@@ -8,7 +8,7 @@ import { useEffect, useMemo, useSyncExternalStore, type ComponentType } from 're
 
 import type { KeyView } from '@/api/keys';
 import type {
-  CanvasContentNode, CanvasContentVersion, CanvasDocument, CanvasGenerationDefault, CanvasGenerationSlot, CanvasNode,
+  CanvasContentNode, CanvasContentVersion, CanvasDocument, CanvasGenerationDefault, CanvasGenerationSlot, CanvasLayerStackNode, CanvasNode,
   CanvasPluginNode, JsonValue,
 } from '@/schema/canvas';
 
@@ -95,6 +95,8 @@ export interface HostPluginModule {
   nodeTypes: Readonly<Record<string, HostPluginNodeType>>;
   /** 清单 image_actions 里 host_call 动作的处理函数，按动作 id 登记。 */
   imageActions?: Readonly<Record<string, (node: CanvasContentNode, api: HostPluginApi) => void>>;
+  /** 图层拆分节点的宿主动作（例如把烘焙好的 PSD 发到本机 Photoshop 打开）。 */
+  layerStackActions?: Readonly<Record<string, (node: CanvasLayerStackNode, api: HostPluginApi) => void>>;
   /** 清单 canvas_actions 的处理函数；position 是画布坐标里的建议落点。 */
   canvasActions?: Readonly<Record<string, (api: HostPluginApi, position: { x: number; y: number }) => void>>;
   busy?: HostPluginBusy;

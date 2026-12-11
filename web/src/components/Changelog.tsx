@@ -14,31 +14,21 @@ import { OPEN_ANNOUNCEMENT_EVENT, pinnedAnnouncements, useAnnouncements } from '
 import { ChangelogAnnouncements } from '@/components/ChangelogAnnouncements';
 import { Button } from '@/components/ui/button';
 import { useScrollFade } from '@/components/ui/scroll-fade';
-import { saveSeenVersion, useChangelogUnread } from '@/components/useChangelogUnread';
-
-export { useChangelogUnread };
 
 
 function VersionBlock({
   entry,
   isFirst,
-  isNew,
 }: {
   entry: ChangelogEntry;
   isFirst: boolean;
-  isNew: boolean;
 }) {
   return (
     <section className={isFirst ? '' : 'border-t border-border pt-6'}>
       {/* 版本号与日期紧邻左对齐：它们是一个语义单元（哪一版、什么时候）。
           日期右对齐会把这对信息拆成两栏，视线要横跨整个面板才配得上。 */}
       <div className="flex items-baseline gap-2">
-        {/* 未读时版本号转黄铜色：不额外加「新」标签，省一个元素也省一次阅读 */}
-        <span
-          className={['tabular-nums text-xs', isNew ? 'text-primary' : 'text-muted-foreground'].join(
-            ' ',
-          )}
-        >
+        <span className="tabular-nums text-xs text-muted-foreground">
           v{entry.version}
         </span>
         <span aria-hidden className="text-xs text-muted-foreground/40">
@@ -82,29 +72,17 @@ function VersionBlock({
   );
 }
 
-/** 设置 → 通用 → 关于 里的「更新日志」一行，点「打开」弹出全部版本。 */
+/** 设置 → 通用 → 关于 里的「更新日志」一行，静默查阅全部版本（不再亮未读红点）。 */
 export function ChangelogRow() {
   const [open, setOpen] = useState(false);
-  const unread = useChangelogUnread();
   /** 正文上下边缘渐隐，明示上下还有版本；宽度随滚动连续收放，到头不跳。 */
   const fadeRef = useScrollFade<HTMLDivElement>();
   const pinned = pinnedAnnouncements(useAnnouncements());
 
-  function openLog() {
-    saveSeenVersion(CURRENT_VERSION);
-    setOpen(true);
-  }
-
   return (
     <div className="flex items-center justify-between gap-3 px-4.5 py-3.5">
-      <span className="relative text-sm">
-        更新日志
-        {unread && (
-          <span aria-label="有未读更新" data-testid="changelog-unread-dot"
-            className="absolute -right-2.5 top-0.5 size-1.5 rounded-full bg-primary" />
-        )}
-      </span>
-      <Button variant="ghost" size="sm" type="button" data-testid="changelog-trigger" onClick={openLog}>打开</Button>
+      <span className="text-sm">更新日志</span>
+      <Button variant="ghost" size="sm" type="button" data-testid="changelog-trigger" onClick={() => setOpen(true)}>打开</Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent aria-describedby={undefined} data-testid="changelog-panel"
           // 密集文本不用玻璃：透底会让正文难读（DESIGN.md 组件配方同「选项弹窗」一条）
@@ -133,7 +111,6 @@ export function ChangelogRow() {
                 key={entry.version}
                 entry={entry}
                 isFirst={index === 0 && pinned.length === 0}
-                isNew={unread && index === 0}
               />
             ))}
           </div>

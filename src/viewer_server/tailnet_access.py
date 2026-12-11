@@ -87,11 +87,13 @@ class TailnetListener:
     def running(self) -> bool:
         return self.task is not None and not self.task.done()
 
-    def status(self) -> dict:
+    def status(self, *, detected: bool | None = None) -> dict:
+        is_detected = (tailnet_address() is not None) if detected is None else detected
         return {
-            "enabled": enabled(),
-            "url": f"http://{self.address}:{self.port}" if self.running else None,
-            "error": self.error,
+            "detected": is_detected,
+            "enabled": enabled() and is_detected,
+            "url": f"http://{self.address}:{self.port}" if self.running and is_detected else None,
+            "error": self.error if is_detected else None,
         }
 
     async def apply(self) -> None:
@@ -105,7 +107,7 @@ class TailnetListener:
                 return
             await self._stop()
             if address is None:
-                self.error = "未检测到 Tailscale"
+                self.error = "Tailscale 未启动"
                 return
             if port is None:
                 self.error = "未找到主服务端口"
@@ -178,16 +180,27 @@ router = APIRouter(prefix="/api/remote-access")
 
 @router.get("")
 async def get_remote_access(request: Request) -> dict:
-    return request.app.state.tailnet.status()
+    listener: TailnetListener = request.app.state.tailnet
+    detected = tailnet_address() is not None
+    if not detected and enabled():
+        # 未检测到 Tailscale 时自动关闭启用，避免设置页停在「已开启 + 报错」的矛盾态。
+        await asyncio.to_thread(set_enabled, False)
+        await listener.apply()
+    return listener.status(detected=detected)
 
 
 @router.put("")
 async def put_remote_access(payload: RemoteAccessPayload, request: Request) -> dict:
-    await asyncio.to_thread(set_enabled, payload.enabled)
     listener: TailnetListener = request.app.state.tailnet
+    detected = tailnet_address() is not None
+    if payload.enabled and not detected:
+        await asyncio.to_thread(set_enabled, False)
+        await listener.apply()
+        return listener.status(detected=False) | {"error": "Tailscale 未启动"}
+    await asyncio.to_thread(set_enabled, payload.enabled)
     if payload.enabled:
         await listener.apply()
     else:
         # 从手机上关掉时，这个请求本身就走在要停的监听器上：停止放到后台，uvicorn 会先写完这个响应。
         listener.pending = asyncio.create_task(listener.apply())
-    return listener.status() | {"enabled": payload.enabled}
+    return listener.status(detected=detected) | {"enabled": payload.enabled and detected}

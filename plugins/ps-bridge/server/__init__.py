@@ -12,6 +12,8 @@ Agent 工具（第 2 批，ADR-0043）：上面的 import / place，加 `/inspec
 from __future__ import annotations
 
 import io
+import secrets
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -155,6 +157,35 @@ def _place(ctx, node_id: str) -> dict:
             "returned_to_origin": origin is not None}
 
 
+def _open_psd(ctx, node_id: str) -> dict:
+    from character_workflow.lib import data_root
+    from character_workflow.lib.canvas_psd_import import resolve_canvas_node_source_psd
+
+    try:
+        source_path, filename, should_unlink = resolve_canvas_node_source_psd(ctx.project_id, node_id)
+    except KeyError:
+        raise PluginError("PS_NODE_NOT_FOUND", "找不到这个拆分图层节点", status=404) from None
+    except FileNotFoundError:
+        raise PluginError("PS_PSD_MISSING", "找不到 PSD 或图层文件", status=404) from None
+    except PermissionError:
+        raise PluginError("PS_FORBIDDEN", "文件不属于这个画布项目", status=403) from None
+    except ValueError as error:
+        raise PluginError("PS_INVALID_NODE", str(error), status=422) from None
+
+    opened_dir = data_root.runtime_dir() / "ps-bridge-opened"
+    opened_dir.mkdir(parents=True, exist_ok=True)
+    stem = Path(filename).stem[:64] or "layers"
+    durable_path = opened_dir / f"{stem}-{secrets.token_hex(4)}.psd"
+    try:
+        shutil.copy2(source_path, durable_path)
+    finally:
+        if should_unlink:
+            source_path.unlink(missing_ok=True)
+    receipt, request = bridge.run("open_psd", {"psd": str(durable_path)})
+    bridge.finish(request)
+    return {"document": (receipt.get("document") or {}).get("name") or durable_path.name, "filename": filename}
+
+
 def _guarded(work):
     try:
         return work()
@@ -215,5 +246,13 @@ def register(api) -> None:
         body = _Place.model_validate(params)
         try:
             return _place(ctx, body.node_id)
+        except bridge.PsError as error:
+            raise _plugin_error(error) from None
+
+    @api.route("POST", "/open-psd")
+    def open_psd(ctx, params: dict) -> dict:
+        body = _Place.model_validate(params)
+        try:
+            return _open_psd(ctx, body.node_id)
         except bridge.PsError as error:
             raise _plugin_error(error) from None

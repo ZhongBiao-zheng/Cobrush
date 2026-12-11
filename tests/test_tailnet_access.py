@@ -50,11 +50,20 @@ def test_settings_api_requires_a_local_session(tmp_path):
 def test_settings_api_toggles_and_reports_missing_tailscale(tmp_path, monkeypatch):
     monkeypatch.setattr(tailnet_access, "tailnet_address", lambda: None)
     client = _local_client(tmp_path)
-    assert client.get("/api/remote-access").json() == {"enabled": False, "url": None, "error": None}
+    assert client.get("/api/remote-access").json() == {
+        "detected": False, "enabled": False, "url": None, "error": None,
+    }
     assert client.put("/api/remote-access", json={"enabled": "yes"}).status_code == 422
+    # 未检测到 Tailscale 时拒绝开启，并保持开关关闭。
     turned_on = client.put("/api/remote-access", json={"enabled": True}).json()
-    assert turned_on == {"enabled": True, "url": None, "error": "未检测到 Tailscale"}
-    assert tailnet_access.enabled() is True
+    assert turned_on == {"detected": False, "enabled": False, "url": None, "error": "Tailscale 未启动"}
+    assert tailnet_access.enabled() is False
+    # 若磁盘上残留旧的 enabled=True，读取状态时也会自动关闭。
+    tailnet_access.set_enabled(True)
+    assert client.get("/api/remote-access").json() == {
+        "detected": False, "enabled": False, "url": None, "error": None,
+    }
+    assert tailnet_access.enabled() is False
     assert client.put("/api/remote-access", json={"enabled": False}).json()["enabled"] is False
     assert tailnet_access.enabled() is False
 
@@ -100,7 +109,9 @@ async def test_listener_moves_when_the_tailscale_address_changes(tmp_path, monke
     tailnet_access.set_enabled(True)
     listener = tailnet_access.TailnetListener(build_app(dist_dir=tmp_path))
     await listener.apply()
-    assert listener.status()["error"] == "未检测到 Tailscale"
+    assert listener.error == "Tailscale 未启动"
+    assert listener.status()["detected"] is False
+    assert listener.status()["enabled"] is False
 
     address["value"] = "127.0.0.1"
     await listener.apply()

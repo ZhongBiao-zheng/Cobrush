@@ -169,3 +169,76 @@ def test_download_rejects_unknown_format():
         f"/api/canvas/projects/{project.project_id}/nodes/layer-stack/layers/download?format=tiff",
     )
     assert response.status_code == 422
+
+
+def test_download_psd_bakes_layer_transforms_and_lock_and_supports_subset_zip_and_png():
+    from PIL import Image
+    from psd_tools import PSDImage
+    from psd_tools.constants import Tag
+
+    # 20x10 asymmetrical layer so flip & 90° rotation produce verifiable pixel geometry.
+    buf = BytesIO()
+    img = Image.new("RGBA", (20, 10), (0, 0, 0, 0))
+    img.putpixel((0, 0), (255, 0, 0, 255))
+    img.save(buf, format="PNG")
+    asym_png = buf.getvalue()
+
+    project, document, version = _project_with_decomposition_node()
+    base_buf = BytesIO()
+    Image.new("RGBA", (100, 100), (20, 30, 40, 255)).save(base_buf, format="PNG")
+    base_ver, document, _ = save_canvas_upload(
+        project.project_id, "base.png", ".png", base_buf.getvalue(), "image", document.revision,
+    )
+    fg_ver, document, _ = save_canvas_upload(
+        project.project_id, "fg.png", ".png", asym_png, "image", document.revision,
+    )
+    stack = document.nodes[1]
+    fg_layer = CanvasLayerStackLayer(
+        id="fg-1", version_id=fg_ver.version_id, z_index=1, name="角色",
+        description="", visible=True, locked=True,
+        offset_x=15.0, offset_y=-5.0, rotation=90.0, flip_x=True, flip_y=False,
+        bounding_box=LayerDecompositionBoundingBox(
+            absolute=(20, 30, 40, 40), normalized=(200, 300, 400, 400),
+        ),
+    )
+    stack = stack.model_copy(update={"data": stack.data.model_copy(update={
+        "base_version_id": base_ver.version_id,
+        "base_visible": True,
+        "base_locked": False,
+        "layers": [fg_layer],
+    })})
+    save_canvas_document(project.project_id, document.model_copy(update={
+        "nodes": [document.nodes[0], stack],
+    }), document.revision)
+
+    client = LocalTestClient(build_app(), base_url="http://127.0.0.1")
+
+    # 1. PSD bakes offset + flip + 90° clockwise rotation + lock flag.
+    psd_resp = client.get(f"/api/canvas/projects/{project.project_id}/nodes/layer-stack/layers/download?format=psd")
+    assert psd_resp.status_code == 200
+    psd = PSDImage.open(BytesIO(psd_resp.content))
+    assert psd.size == (100, 100)
+    assert len(psd) == 2
+    fg_psd = psd[1]
+    assert fg_psd.name == "角色"
+    assert fg_psd.size == (10, 20)
+    # Original center (30, 35) + offset (15, -5) = (45, 30) -> 10x20 box placed at (40, 20).
+    assert (fg_psd.left, fg_psd.top) == (40, 20)
+    assert bool(fg_psd.tagged_blocks.get_data(Tag.PROTECTED_SETTING)) is True
+
+    # 2. Single-layer PNG export applies flip & rotation.
+    png_resp = client.get(
+        f"/api/canvas/projects/{project.project_id}/nodes/layer-stack/layers/download?format=png&keys=layer:fg-1",
+    )
+    assert png_resp.status_code == 200
+    assert png_resp.headers["content-type"].startswith("image/png")
+    with Image.open(BytesIO(png_resp.content)) as exported_png:
+        assert exported_png.size == (10, 20)
+
+    # 3. Subset ZIP export includes only the requested layer keys.
+    zip_resp = client.get(
+        f"/api/canvas/projects/{project.project_id}/nodes/layer-stack/layers/download?format=zip&keys=layer:fg-1",
+    )
+    assert zip_resp.status_code == 200
+    with ZipFile(BytesIO(zip_resp.content)) as archive:
+        assert archive.namelist() == ["001-角色.png"]

@@ -159,7 +159,7 @@ export function LanSharingSection({ gatewayAlias }: { gatewayAlias?: string }) {
             setEditingPort(true);
           }}>改端口</Button>
         ))}
-        <Switch size="sm" aria-label="开启团队网关" checked={Boolean(state?.enabled)} disabled={!state || busy || Boolean(state.config_error)}
+        <Switch size="sm" aria-label="开启团队网关" checked={Boolean(state?.enabled) && !state?.config_error} disabled={!state || busy || Boolean(state.config_error)}
           onCheckedChange={enabled => void run(() => updateGateway({ enabled }), 'settings').then(saved => {
             if (saved) setEditingPort(false);
           })} />

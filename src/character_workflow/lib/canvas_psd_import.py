@@ -32,8 +32,18 @@ PSD_MAX_DIMENSION = 16384
 class _RasterLayer:
     name: str
     visible: bool
+    locked: bool
     bounds: LayerDecompositionBoundingBox
     png: bytes
+
+
+def _is_layer_locked(layer: Layer) -> bool:
+    from psd_tools.constants import Tag
+    try:
+        protected = layer.tagged_blocks.get_data(Tag.PROTECTED_SETTING)
+        return bool(protected)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _png(image: Image.Image) -> bytes:
@@ -53,7 +63,7 @@ def _leaf_pixels(layer: Layer, bounds: tuple[int, int, int, int]) -> Image.Image
     return pixels.convert("RGBA")
 
 
-def _rasterize(psd: PSDImage) -> tuple[bytes, bytes | None, bool, list[_RasterLayer]]:
+def _rasterize(psd: PSDImage) -> tuple[bytes, bytes | None, bool, bool, list[_RasterLayer]]:
     width, height = psd.size
     source = _png(psd.composite().convert("RGBA"))
     leaves = []
@@ -65,13 +75,14 @@ def _rasterize(psd: PSDImage) -> tuple[bytes, bytes | None, bool, list[_RasterLa
         if left < right and top < bottom:
             leaves.append((layer, (left, top, right, bottom)))
     if not leaves:
-        return source, None, True, []
+        return source, None, True, False, []
 
     full_bounds = (0, 0, width, height)
     base_count = max(0, len(leaves) - (LAYER_DECOMPOSITION_MAX_OUTPUTS - 1))
     if base_count == 0 and leaves[0][1] == full_bounds:
         base_count = 1
     base_visible = True
+    base_locked = False
     if base_count > 1:
         # Let Photoshop blend modes, masks and group opacity participate in the merged base.
         included = set()
@@ -85,6 +96,7 @@ def _rasterize(psd: PSDImage) -> tuple[bytes, bytes | None, bool, list[_RasterLa
     elif base_count == 1:
         leaf, bounds = leaves[0]
         base_visible = leaf.is_visible()
+        base_locked = _is_layer_locked(leaf)
         base = _leaf_pixels(leaf, bounds)
         if bounds != full_bounds:
             padded = Image.new("RGBA", psd.size)
@@ -103,10 +115,10 @@ def _rasterize(psd: PSDImage) -> tuple[bytes, bytes | None, bool, list[_RasterLa
             ceil(right * 1000 / width), ceil(bottom * 1000 / height),
         ))
         foreground.append(_RasterLayer(
-            (layer.name or f"图层 {index}")[:200], layer.is_visible(), box,
+            (layer.name or f"图层 {index}")[:200], layer.is_visible(), _is_layer_locked(layer), box,
             _png(_leaf_pixels(layer, bounds)),
         ))
-    return source, base_png, base_visible, foreground
+    return source, base_png, base_visible, base_locked, foreground
 
 
 def import_canvas_psd(
@@ -125,7 +137,7 @@ def import_canvas_psd(
     if not all(1 <= value <= PSD_MAX_DIMENSION for value in psd.size):
         raise ValueError(f"PSD 宽高必须在 1 到 {PSD_MAX_DIMENSION} 像素之间")
     try:
-        source, base, base_visible, foreground = _rasterize(psd)
+        source, base, base_visible, base_locked, foreground = _rasterize(psd)
     except Exception as error:
         raise ValueError("无法合成 PSD 图像或解码图层") from error
 
@@ -148,12 +160,12 @@ def import_canvas_psd(
         left, top, right, bottom = layer.bounds.absolute
         layers.append(CanvasLayerStackLayer(
             id=f"layer_{secrets.token_hex(8)}", z_index=z, name=layer.name,
-            visible=layer.visible, bounding_box=layer.bounds,
+            visible=layer.visible, locked=layer.locked, bounding_box=layer.bounds,
             version_id=register(layer.png, (right - left, bottom - top)),
         ))
     data = CanvasLayerStackData(
         source_version_id=source_id, source_psd_path=psd_path, base_version_id=base_id,
-        base_visible=base_visible, layers=layers,
+        base_visible=base_visible, base_locked=base_locked, layers=layers,
     )
 
     with file_lock(lock):
@@ -207,7 +219,7 @@ def import_canvas_psd(
 def resolve_canvas_node_source_psd(project_id: str, node_id: str) -> tuple[Path, str, bool]:
     with file_lock(canvas_project_lock_path(project_id)):
         _, node = canvas_layer_exports._read_layer_stack(project_id, node_id)
-        if node.data.source_psd_path:
+        if node.data.source_psd_path and not canvas_layer_exports.has_local_layer_transforms(node):
             project_dir = canvas_project_dir(project_id)
             uploads_dir = (project_dir / "uploads").resolve()
             target = (project_dir / node.data.source_psd_path).resolve()
@@ -216,6 +228,6 @@ def resolve_canvas_node_source_psd(project_id: str, node_id: str) -> tuple[Path,
             if not target.is_file():
                 raise FileNotFoundError(target)
             return target, f"{canvas_layer_exports._filename_stem(node.title)}.psd", False
-    # The exporter acquires the project lock itself.
+    # The exporter acquires the project lock itself and bakes all transforms/order/visibility/locks.
     target, filename = canvas_layer_exports.export_canvas_layers_psd(project_id, node_id)
     return target, filename, True

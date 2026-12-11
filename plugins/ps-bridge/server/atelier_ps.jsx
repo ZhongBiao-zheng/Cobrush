@@ -272,6 +272,14 @@ var ATELIER_ARGS = (typeof ATELIER_CONFIG_PATH === 'string') ? [ATELIER_CONFIG_P
         }
     }
 
+    function openPsd(cfg, result) {
+        var file = new File(cfg.psd);
+        if (!file.exists) throw new Error('PSD_NOT_FOUND');
+        var doc = app.open(file);
+        app.activeDocument = doc;
+        result.document = describe(doc);
+    }
+
     var result = { ok: false, timings: {} }, cfg = null;
     var started = now();
     var previous = { dialogs: app.displayDialogs, ruler: app.preferences.rulerUnits };
@@ -289,6 +297,7 @@ var ATELIER_ARGS = (typeof ATELIER_CONFIG_PATH === 'string') ? [ATELIER_CONFIG_P
         } else if (cfg.action === 'inspect') inspect(result);
         else if (cfg.action === 'import') exportImage(cfg, result);
         else if (cfg.action === 'place') placeImage(cfg, result);
+        else if (cfg.action === 'open_psd') openPsd(cfg, result);
         else if (cfg.action === 'preview') previewDocument(cfg, result);
         else if (cfg.action === 'execute') {
             try { runScript(cfg, result); } finally { inspect(result); }

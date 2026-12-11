@@ -44,6 +44,11 @@ export function placeInPhotoshop(projectId: string, nodeId: string) {
     projectId, '/place', '发到 Photoshop', { node_id: nodeId });
 }
 
+export function openLayerStackInPhotoshop(projectId: string, nodeId: string) {
+  return route<{ document: string; filename: string }>(
+    projectId, '/open-psd', '在 Photoshop 中打开 PSD', { node_id: nodeId });
+}
+
 export interface PsExecuteLogEntry {
   at: string;
   caller: string;

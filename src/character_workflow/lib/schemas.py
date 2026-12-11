@@ -1118,6 +1118,12 @@ class CanvasLayerStackLayer(BaseModel):
     description: str = Field(default="", max_length=2000)
     bounding_box: LayerDecompositionBoundingBox
     visible: bool = True
+    locked: bool = False
+    offset_x: float = Field(default=0.0, ge=-16384, le=16384, allow_inf_nan=False)
+    offset_y: float = Field(default=0.0, ge=-16384, le=16384, allow_inf_nan=False)
+    rotation: float = Field(default=0.0, ge=-360, le=360, allow_inf_nan=False)
+    flip_x: bool = False
+    flip_y: bool = False
     material_node_id: str | None = None
 
 
@@ -1145,6 +1151,12 @@ class CanvasLayerStackData(BaseModel):
     base_version_id: str | None = Field(default=None, max_length=160)
     base_z_index: int = Field(default=0, ge=0, le=LAYER_DECOMPOSITION_MAX_OUTPUTS - 1)
     base_visible: bool = True
+    base_locked: bool = False
+    base_offset_x: float = Field(default=0.0, ge=-16384, le=16384, allow_inf_nan=False)
+    base_offset_y: float = Field(default=0.0, ge=-16384, le=16384, allow_inf_nan=False)
+    base_rotation: float = Field(default=0.0, ge=-360, le=360, allow_inf_nan=False)
+    base_flip_x: bool = False
+    base_flip_y: bool = False
     base_material_node_id: str | None = None
     layout_size: CanvasGroupSize | None = None
     layers: list[CanvasLayerStackLayer] = Field(

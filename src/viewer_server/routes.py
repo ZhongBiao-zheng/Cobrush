@@ -4351,17 +4351,34 @@ def get_canvas_node_source_psd(project_id: str, node_id: str) -> FileResponse:
 def get_canvas_layers_download(
     project_id: str,
     node_id: str,
-    format: Literal["zip", "psd"] = Query("zip"),
+    format: Literal["zip", "psd", "png"] = Query("zip"),
+    keys: str | None = Query(None),
 ) -> FileResponse:
     from character_workflow.lib import canvas_layer_exports
 
-    export = (
-        canvas_layer_exports.export_canvas_layers_psd
-        if format == "psd"
-        else canvas_layer_exports.export_canvas_layers
-    )
+    selected_keys = [item.strip() for item in keys.split(",") if item.strip()] if keys else None
     try:
-        target, filename = export(project_id, node_id)
+        if format == "png":
+            if not selected_keys or len(selected_keys) != 1:
+                raise ValueError("导出单张 PNG 需指定单个图层")
+            target, filename = canvas_layer_exports.export_canvas_single_layer(
+                project_id, node_id, selected_keys[0],
+            )
+            media_type = "image/png"
+        elif format == "psd":
+            target, filename = (
+                canvas_layer_exports.export_canvas_layers_psd(project_id, node_id, selected_keys=selected_keys)
+                if selected_keys
+                else canvas_layer_exports.export_canvas_layers_psd(project_id, node_id)
+            )
+            media_type = "image/vnd.adobe.photoshop"
+        else:
+            target, filename = (
+                canvas_layer_exports.export_canvas_layers(project_id, node_id, selected_keys=selected_keys)
+                if selected_keys
+                else canvas_layer_exports.export_canvas_layers(project_id, node_id)
+            )
+            media_type = "application/zip"
     except KeyError:
         raise HTTPException(404, detail="找不到这个拆分图层节点") from None
     except FileNotFoundError:
@@ -4372,7 +4389,7 @@ def get_canvas_layers_download(
         raise HTTPException(422, detail=str(error)) from error
     return _LayerArchiveResponse(
         target,
-        media_type="image/vnd.adobe.photoshop" if format == "psd" else "application/zip",
+        media_type=media_type,
         filename=filename,
         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
     )

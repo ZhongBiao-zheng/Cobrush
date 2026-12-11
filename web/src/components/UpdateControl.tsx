@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { createPortal } from 'react-dom';
 import { Link } from 'wouter';
 import { AnimatePresence, motion } from 'motion/react';
-import { CloseIcon, LoadingIcon, RetryIcon } from '@/components/ui/icons';
+import { ArrowUpIcon, CloseIcon, LoadingIcon } from '@/components/ui/icons';
 import { applyUpdate, cancelUpdate, checkUpdate, fetchUpdateNotes, fetchUpdateResult, fetchUpdateState, probeUpdateInstance, readPendingUpdate, savePendingUpdate, updateRecoveryExpired, updateNavigation, type PendingUpdate, type UpdateNoteEntry, type UpdateNotes, type UpdateState } from '@/api/update';
 import { ApiError } from '@/api/http';
 import { Button } from '@/components/ui/button';
@@ -16,17 +16,7 @@ import { ChangelogRow, GitHubRow } from '@/components/Changelog';
 import { MOTION_DURATION, MOTION_EASE, motionAvailable } from '@/lib/motion';
 
 const reason = (error: unknown) => error instanceof ApiError ? error.reason ?? error.message : error instanceof Error ? error.message : '更新失败，请重试';
-const SEMVER_RE = /^(\d+)\.(\d+)\.(\d+)$/;
 const STALE_RATE_SECONDS = 3.5;
-
-/** 仅补丁号递增（x.y.Z）：点「立即重启」直接切版，不弹多余确认框；跨功能版先展示更新内容。 */
-export function isPatchUpdate(current?: string | null, target?: string | null): boolean {
-  if (!current || !target) return false;
-  const from = SEMVER_RE.exec(current);
-  const to = SEMVER_RE.exec(target);
-  if (!from || !to) return false;
-  return from[1] === to[1] && from[2] === to[2] && Number(to[3]) > Number(from[3]);
-}
 
 export function formatDownloadRate(bytesPerSecond: number): string {
   if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return '0 KB/s';
@@ -189,12 +179,7 @@ export function UpdateProvider({ children, runtimeMode, latestRelease }: {
   }
   function requestApply() {
     if (submitting || !state?.ready) return;
-    // 补丁版（仅修复/小优化）由用户主动点「立即重启」时直接切版，不再多弹一层确认框；
-    // 功能版 / 跨功能版先展示更新日志，确认后再切版。
-    if (isPatchUpdate(state.current, state.ready)) {
-      void apply();
-      return;
-    }
+    // 所有版本点击「更新」后一律先弹出更新内容确认框，用户确认「重启以更新」后再切版。
     setConfirm(true);
   }
   async function cancel() {
@@ -337,23 +322,21 @@ export function UpdateButton({ mobile = false, variant = 'header', expanded = fa
       : 'pointer-events-none w-0 overflow-hidden opacity-0 transition-opacity duration-150';
     if (mode === 'bundle') {
       if (state?.ready) {
-        const patch = isPatchUpdate(state.current, state.ready);
-        const hint = patch ? `立即重启更新到 ${state.ready}` : `查看 ${state.ready} 更新内容并重启`;
+        const hint = `查看 v${state.ready} 更新内容并更新`;
         return (
           <Hint label={expanded ? '' : hint} side="right">
             <Button
               variant="ghost"
               type="button"
               disabled={submitting}
-              aria-label="立即重启"
+              aria-label="更新"
               onClick={update.requestApply}
               className="content-swap-in relative flex h-10 w-full items-center justify-start gap-0 rounded-md border-0 p-0 text-xs font-medium text-primary hover:border-transparent hover:bg-primary/15 hover:text-primary hover:backdrop-blur-none disabled:opacity-50"
             >
               <span className="relative flex size-10 shrink-0 items-center justify-center">
-                <RetryIcon size="md" aria-hidden />
-                <span aria-hidden className="absolute right-2 top-2 size-1.5 rounded-full bg-primary" />
+                <ArrowUpIcon size="md" aria-hidden />
               </span>
-              <span className={labelClass}>立即重启</span>
+              <span className={labelClass}>更新</span>
             </Button>
           </Hint>
         );
@@ -416,8 +399,7 @@ export function UpdateButton({ mobile = false, variant = 'header', expanded = fa
           className="relative flex h-10 w-full items-center rounded-md text-xs text-primary hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           <span className="relative flex size-10 shrink-0 items-center justify-center">
-            <RetryIcon size="md" aria-hidden />
-            <span aria-hidden className="absolute right-2 top-2 size-1.5 rounded-full bg-primary" />
+            <ArrowUpIcon size="md" aria-hidden />
           </span>
           <span className={labelClass}>{text}</span>
         </a>
@@ -427,11 +409,10 @@ export function UpdateButton({ mobile = false, variant = 'header', expanded = fa
   if (mode === 'bundle') {
     if (mobile) return null;
     if (state?.ready) {
-      const patch = isPatchUpdate(state.current, state.ready);
-      const hint = patch ? `立即重启更新到 ${state.ready}` : `查看 ${state.ready} 更新内容并重启`;
+      const hint = `查看 v${state.ready} 更新内容并更新`;
       return <Hint label={hint}><Button variant="bare" type="button" disabled={submitting} onClick={update.requestApply}
         className="content-swap-in inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-primary/45 bg-primary/15 px-3 text-xs font-medium text-primary hover:bg-primary/25 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
-        <RetryIcon size="sm" aria-hidden />立即重启</Button></Hint>;
+        <ArrowUpIcon size="sm" aria-hidden />更新</Button></Hint>;
     }
     const activity = updateActivity(state);
     if (!activity) return null;
@@ -499,7 +480,7 @@ export function AboutSection() {
         <div className="flex items-center gap-3">
           <span className="font-mono text-sm tabular-nums text-muted-foreground">{state?.current ?? CURRENT_VERSION}</span>
           {bundle && (ready
-            ? <Button size="sm" disabled={state?.maintenance || bundle.submitting} onClick={bundle.requestApply}>立即重启</Button>
+            ? <Button size="sm" disabled={state?.maintenance || bundle.submitting} onClick={bundle.requestApply}>更新</Button>
             : <Button variant="outline" size="sm" disabled={checking || busy || state?.maintenance} onClick={() => void bundle.check()}>检查</Button>)}
         </div>
       </div>

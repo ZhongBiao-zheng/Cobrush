@@ -83,7 +83,6 @@ export interface AppSidebarProps {
   items: readonly SidebarNavItem[];
   activeIndex: number;
   onSettings: boolean;
-  changelogUnread: boolean;
   /** 桌面壳 overlay 模式下，切换钮与品牌名位于顶部 40px 极窄标题条，侧栏不再重复渲染顶部切换行。 */
   hasDesktopTitlebar: boolean;
   /** 内容区是否使用圆角内嵌画框（首页 / 创作台 / 画布为 true；控制台自带内层圆角面板为 false）。 */
@@ -104,7 +103,6 @@ export function AppSidebar({
   items,
   activeIndex,
   onSettings,
-  changelogUnread,
   hasDesktopTitlebar,
   insetFrame,
   initialLocked = false,
@@ -118,8 +116,8 @@ export function AppSidebar({
   const theme = useTheme();
   const nextTheme: Theme = theme === 'dark' ? 'light' : 'dark';
   const themeLabel = nextTheme === 'light' ? '切换到浅色主题' : '切换到深色主题';
-  const settingsHref = changelogUnread ? '/settings/preferences#updates' : '/settings/providers';
-  const settingsLabel = changelogUnread ? '设置（有未读更新日志）' : '设置';
+  const settingsHref = '/settings/providers';
+  const settingsLabel = '设置';
 
   const [expanded, setExpanded] = useState(false);
   const [toolMenuOpen, setToolMenuOpen] = useState(false);
@@ -572,13 +570,6 @@ export function AppSidebar({
           >
             <span className="relative flex size-10 shrink-0 items-center justify-center">
               <SettingsIcon size="md" aria-hidden />
-              {changelogUnread && (
-                <span
-                  aria-hidden
-                  data-testid="changelog-unread-dot"
-                  className="absolute right-2 top-2 size-1.5 rounded-full bg-primary ring-2 ring-background"
-                />
-              )}
             </span>
             <motion.span style={labelStyle} className={labelBaseClass}>设置</motion.span>
           </Link>

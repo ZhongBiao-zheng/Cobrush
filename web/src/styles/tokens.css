@@ -734,6 +734,31 @@
   .canvas-mobile-rail::-webkit-scrollbar {
     display: none;
   }
+
+  /* 输入框动态打字机占位光标：低对比细竖线，减弱动效时隐藏。 */
+  @keyframes typewriter-caret-blink {
+    0%, 49% { opacity: 0.72; }
+    50%, 100% { opacity: 0; }
+  }
+  .typewriter-caret {
+    display: inline-block;
+    width: 1.5px;
+    height: 1em;
+    margin-left: 2px;
+    vertical-align: -0.14em;
+    border-radius: 1px;
+    background-color: currentColor;
+    animation: typewriter-caret-blink 1.05s steps(1, end) infinite;
+  }
+  .typewriter-caret[data-active='true'] {
+    animation: none;
+    opacity: 0.72;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .typewriter-caret {
+      display: none;
+    }
+  }
   .canvas-library-panel {
     right: max(0.75rem, env(safe-area-inset-right));
     left: auto;

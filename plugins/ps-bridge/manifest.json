@@ -64,6 +64,11 @@
         },
         {
           "method": "POST",
+          "path": "/open-psd",
+          "access": "read"
+        },
+        {
+          "method": "POST",
           "path": "/settings",
           "access": "edit"
         },

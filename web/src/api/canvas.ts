@@ -258,16 +258,29 @@ export async function exportCanvasProjects(projectIds: string[]): Promise<void> 
   await downloadResponse(response, '画布项目.game-atelier-canvas.zip');
 }
 
-export type CanvasLayerExportFormat = 'zip' | 'psd';
+export type CanvasLayerExportFormat = 'zip' | 'psd' | 'png';
 
 export async function downloadCanvasLayers(
-  projectId: string, nodeId: string, format: CanvasLayerExportFormat = 'zip',
+  projectId: string,
+  nodeId: string,
+  format: CanvasLayerExportFormat = 'zip',
+  keys?: readonly string[],
 ): Promise<void> {
+  const params = new URLSearchParams({ format });
+  if (keys && keys.length > 0) params.set('keys', keys.join(','));
+  const action = format === 'psd'
+    ? '导出 PSD'
+    : format === 'png'
+      ? '导出图层'
+      : keys && keys.length > 0
+        ? '导出已选图层'
+        : '下载全部图层';
+  const fallbackName = format === 'psd' ? '图层.psd' : format === 'png' ? '图层.png' : '全部图层.zip';
   const response = await request(
-    `/api/canvas/projects/${encodeURIComponent(projectId)}/nodes/${encodeURIComponent(nodeId)}/layers/download?format=${format}`,
-    format === 'psd' ? '导出 PSD' : '下载全部图层',
+    `/api/canvas/projects/${encodeURIComponent(projectId)}/nodes/${encodeURIComponent(nodeId)}/layers/download?${params.toString()}`,
+    action,
   );
-  await downloadResponse(response, format === 'psd' ? '图层.psd' : '全部图层.zip');
+  await downloadResponse(response, fallbackName);
 }
 
 

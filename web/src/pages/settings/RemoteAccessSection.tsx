@@ -9,12 +9,25 @@ import { useCopyFeedback } from '@/lib/useCopyFeedback';
 
 export function RemoteAccessRow() {
   const [state, setState] = useState<RemoteAccess | null>(null);
+  const [checking, setChecking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copyState, copy] = useCopyFeedback();
 
+  async function refresh() {
+    setChecking(true);
+    setError(null);
+    try {
+      setState(await fetchRemoteAccess());
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setChecking(false);
+    }
+  }
+
   useEffect(() => {
-    fetchRemoteAccess().then(setState).catch((e) => setError(errorText(e)));
+    void refresh();
   }, []);
 
   async function toggle(next: boolean) {
@@ -29,18 +42,25 @@ export function RemoteAccessRow() {
     }
   }
 
-  const failed = error ?? state?.error;
-  const detail = failed ?? state?.url ?? '同一 Tailscale 网络里的设备可打开工坊';
+  const detected = state ? state.detected !== false : null;
+  const unavailable = detected === false;
+  const failed = error ?? (unavailable ? null : state?.error);
+  const detail = failed
+    ?? (unavailable ? 'Tailscale 未启动' : state?.url ?? '同一 Tailscale 网络里的设备可打开工坊');
+  const checked = Boolean(state?.enabled && !unavailable);
   return <div className="flex items-center justify-between gap-3 px-4.5 py-3.5">
     <div className="min-w-0 space-y-1">
       <p className="text-sm">Tailscale</p>
       <p className={`truncate text-xs ${failed ? 'text-destructive' : 'text-muted-foreground'}`}>{detail}</p>
     </div>
     <div className="flex shrink-0 items-center gap-2">
-      {state?.url && <Button variant="ghost" size="sm" type="button" onClick={() => copy(state.url!)}>
+      {state?.url && !unavailable && <Button variant="ghost" size="sm" type="button" onClick={() => copy(state.url!)}>
         <SwapLabel active={copyState === 'copied'} on="已复制" off="复制" />
       </Button>}
-      <Switch checked={state?.enabled ?? false} aria-label="Tailscale 远程访问" disabled={!state || saving}
+      {unavailable && <Button variant="ghost" size="sm" type="button" disabled={checking} onClick={() => void refresh()}>
+        <SwapLabel active={checking} on="检测中…" off="重新检测" />
+      </Button>}
+      <Switch checked={checked} aria-label="Tailscale 远程访问" disabled={!state || unavailable || saving || checking}
         onCheckedChange={(next) => void toggle(next)} />
     </div>
   </div>;

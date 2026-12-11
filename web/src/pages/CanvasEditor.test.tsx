@@ -615,14 +615,14 @@ it('opens layer-stack details and inspects hidden layers without changing the ca
   fireEvent.click(screen.getByRole('button', { name: /查看 拆分图层/ }));
   const dialog = await screen.findByRole('dialog', { name: '拆分图层' });
   expect(within(dialog).getByLabelText('拆分提示词')).toHaveTextContent('拆出头饰，保持原始色彩。');
-  expect(within(dialog).getByRole('img', { name: '拆分图层 合成预览' })).toBeTruthy();
-  fireEvent.click(within(dialog).getByRole('radio', { name: '查看图层 金色头饰的完整名称' }));
-  expect(within(dialog).getByRole('img', { name: '金色头饰的完整名称' })).toHaveAttribute('src', '/media');
-  expect(within(dialog).getByText('80 × 40')).toBeTruthy();
+  const stage = within(dialog).getByRole('img', { name: '拆分图层 合成预览' });
+  expect(stage.querySelector('[data-layer-stack-part="hidden-layer"]')).toBeNull();
   expect(within(dialog).getByText('头饰细节说明')).toBeTruthy();
-  expect(within(dialog).getByRole('link', { name: '下载原图' })).toHaveAttribute('href', '/download');
-  fireEvent.click(within(dialog).getByRole('radio', { name: '合成预览' }));
-  expect(within(dialog).getByRole('img', { name: '拆分图层 合成预览' }).querySelector('[data-layer-stack-part="hidden-layer"]')).toBeNull();
+  // 通过独显（S）在不修改画布可见性的前提下单独检视隐藏图层。
+  fireEvent.click(within(dialog).getByRole('button', { name: '独显金色头饰的完整名称' }));
+  expect(stage.querySelector('[data-layer-stack-part="hidden-layer"]')).not.toBeNull();
+  fireEvent.click(within(dialog).getByRole('button', { name: '退出独显' }));
+  expect(stage.querySelector('[data-layer-stack-part="hidden-layer"]')).toBeNull();
   fireEvent.click(within(dialog).getByRole('button', { name: '关闭' }));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(saveCanvasDocument).not.toHaveBeenCalled();
