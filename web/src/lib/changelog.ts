@@ -34,6 +34,18 @@ export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = {
 
 /** 新版在前，最新日志必须覆盖插件当前版本。 */
 export const CHANGELOG: ChangelogEntry[] = [
+  { version: '5.157.0', date: '2026-12-11', headline: '内置 PhotoCraft 与工具工作区，上线 HappyWan / MAGI-2 / Seed Audio 1.5，重构图层拆分编辑窗并全面提速画布视频与冷启动', changes: [
+    { kind: 'feat', text: '新增一级「工具」工作区并深度内置 PhotoCraft 图像编辑器：进入后自动切入专注侧边全屏布局，配备 40px 原生统一顶栏、实时深/浅与主题色同步、圆角界面、跨端快捷键与轻量化空画布入口，支持画布、资产库与创作台无损 PSD / PNG 双向互传。' },
+    { kind: 'feat', text: '接入 HappyWan / HappyWan Prime（最长 45 秒、音画同出、最多 50 张参考图、支持编辑视频与延长视频及单独尾帧；覆盖词元跳动、阿里百炼、兔子、OpenRouter、EvoLink、贞贞工坊）、MAGI-2（1080p 音画同出、4–30 秒与全模态参考；覆盖词元、兔子、贞贞、EvoLink）及 Seed Audio 1.5 全渠道（新增词元、EvoLink、贞贞工坊、OpenRouter，支持生成、配音与音轨拆分）。' },
+    { kind: 'feat', text: '补齐 Nano Banana 3 多渠道能力：OpenRouter 开放 8K 与原生透明背景输出，OpenAI-HK 接入 Gemini 原生通道支持 14 比例、1K–8K、思考等级与画布图层拆分，画布拆图同步开放 4K / 比例 / 思考等级与兔子原生参数。' },
+    { kind: 'feat', text: '重构画布「拆分图层」节点与编辑窗：在节点预览窗内可直接拖拽位移、微调坐标、旋转、水平/垂直镜像、拖拽调序、显隐/独显/锁定，支持单层 PNG、多选 ZIP / PSD、整包 PSD 导出与原图分屏对比，并打通 PhotoCraft 双向编辑与本机 Adobe Photoshop 一键打开。' },
+    { kind: 'feat', text: '支持顶部导航栏与悬停展开窄轨侧边栏双向切换（含动态内凹圆角与流畅弹簧过渡）；浅色主题主页背景升级为交互式点阵字符波纹，并展示已接入的 16 款旗舰创作模型热榜。' },
+    { kind: 'feat', text: '画布视频节点全面提速：静止态改用 WebP 封面并立即显示真实时长，点击播放、拖动进度条或全屏时无黑闪按需起播，暂停移出视口自动释放解码器并保留续播位置；同步合并为单条 SSE 连接并增加后端媒体快查缓存，消除重画布与多标签下的视频卡顿与黑框。' },
+    { kind: 'feat', text: '冷启动、切页与生成历史加载全面提速：生成历史落地 SQLite 派生索引与前端虚拟滚动，前端按路由与重模块拆包，桌面端消除冗余启动等待并启用低风险性能优化参数。' },
+    { kind: 'feat', text: '首页与创作台四模式输入框上线动态打字机示例提示；收敛更新提醒流程，去掉设置图标绿点与启动自动公告，统一点击「更新」先查看更新内容再确认重启；Tailscale、局域网共享与 Photoshop 桥接未检测到运行时自动关闭并显示未启动状态。' },
+    { kind: 'fix', text: '修复 PhotoCraft 智能选择工具框选无虚线框的问题，以及图层拆分节点悬停右侧列表时无法双指平移缩放画布的问题。' },
+    { kind: 'fix', text: '修复画布失败节点点击「修改」后未退回原配置及「重试」链路异常的问题，并移除失败态「让 Agent 排查」入口。' },
+  ] },
   { version: '5.156.6', date: '2026-12-10', headline: '画布拆分图层支持 Tuzi 等中转与 OpenRouter 的 Nano Banana 3', changes: [
     { kind: 'fix', text: '修复画布「拆分图层」节点无法选择 Tuzi、OpenRouter 及其他中转渠道的 Nano Banana 3（含通过团队网关共享的线路）的问题，并补齐多图层原生接口适配。' },
   ] },

@@ -1,11 +1,87 @@
 {
   "announcements": [
     {
+      "id": "2026-12-happywan",
+      "date": "2026-12-11",
+      "version": "5.157.0",
+      "title": "HappyWan 全系上线",
+      "summary": "阿里全能视频模型：最长 45 秒、音画同出与视频编辑/延长，最多 50 图参考。词元、兔子、OpenRouter 等可用。",
+      "imageUrl": "https://img.alicdn.com/imgextra/i3/O1CN01sGg8KJmlJ0E3thAe_!!6000000007172-49-tps-1920-1080.webp",
+      "models": [
+        {
+          "name": "HappyWan",
+          "ids": [
+            "happywan",
+            "alibaba/happywan",
+            "happywan-1.0-text-to-video",
+            "happywan-standard-t2v",
+            "happywan-standard-i2v",
+            "happywan-standard-r2v",
+            "happywan-global-standard-t2v",
+            "happywan-global-standard-i2v",
+            "happywan-global-standard-r2v"
+          ]
+        },
+        {
+          "name": "HappyWan Prime",
+          "ids": [
+            "happywan-prime",
+            "alibaba/happywan-prime",
+            "happywan-1.0-prime-text-to-video",
+            "happywan-prime-t2v",
+            "happywan-prime-i2v",
+            "happywan-prime-r2v",
+            "happywan-global-prime-t2v",
+            "happywan-global-prime-i2v",
+            "happywan-global-prime-r2v"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-12-magi-2",
+      "date": "2026-12-11",
+      "version": "5.157.0",
+      "title": "MAGI-2 上线",
+      "summary": "Sand.ai 1080p 音画同出视频模型：4–30 秒，支持首尾帧与全模态参考。词元、兔子、贞贞、EvoLink 可用。",
+      "imageUrl": "https://static.magi.world/media/website/6c8334773b98eca3de5b02c0460740cef8802c111e173bd32de5a1f1f4d3d884.webp",
+      "models": [
+        {
+          "name": "MAGI-2",
+          "ids": [
+            "magi-2",
+            "magi-2-global",
+            "magi-2-text-to-video"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2026-12-seed-audio-1-5",
+      "date": "2026-12-11",
+      "version": "5.157.0",
+      "title": "Seed Audio 1.5 全渠道上线",
+      "summary": "字节多模态音频模型：文生音频、视频配音与音轨拆分合一。方舟、词元、贞贞、EvoLink、OpenRouter 可用。",
+      "imageUrl": "https://mintcdn.com/beebleai/3pKNpuWuxpEgrjA9/images/changelog/dec4-seed-audio-1-5.webp",
+      "models": [
+        {
+          "name": "Seed Audio 1.5",
+          "ids": [
+            "doubao-seed-audio-1-5-261128",
+            "seed-audio-1.5",
+            "doubao-seed-audio-1.5",
+            "dola-seed-audio-1.5",
+            "bytedance-seed/seed-audio-1-5"
+          ]
+        }
+      ]
+    },
+    {
       "id": "2026-12-nano-banana-3",
       "date": "2026-12-09",
       "version": "5.156.1",
       "title": "Nano Banana 3 上线",
-      "summary": "Google 新一代图像模型：支持透明 PNG、8K、图层拆分与精确蒙版编辑。直连、兔子、EvoLink、OpenRouter 可用。",
+      "summary": "Google 新一代图像模型：透明 PNG、8K 与图层拆分。直连、兔子、OpenAI-HK、EvoLink、OpenRouter 可用。",
       "imageUrl": "https://storage.googleapis.com/gweb-uniblog-publish-prod/images/nano-banana__blog-header__light__16-9.width-1300.png",
       "models": [
         {
