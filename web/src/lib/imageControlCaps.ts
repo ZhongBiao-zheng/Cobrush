@@ -35,8 +35,7 @@ const TUZI_GPT_IMAGE_RESOLUTIONS: Resolution[] = ['1K', '2K'];
 // Tuzi 上的 GPT Image 2.5 / 2.6 系：五档质量、比例自选、不给 K 分辨率档（与 image_size_catalog.py 同判据）。
 const TUZI_GPT_TIERED = /^gpt-image-2\.[56](?:-|$)/;
 
-/** GPT Image 2.6 才有的两项能力：complexity 规划强度与 GIF 输出。按模型 id 判，不按 provider；
- *  与后端 `supports_image_complexity` / `supports_gif_output` 同判据。 */
+/** GPT Image 2.6 的规划强度按型号判断，GIF 还需要渠道支持。 */
 export function supportsGptImage26(modelId?: string | null): boolean {
   // 后端 normalized_model_id 还会把 `.` 归一成 `-`，前端的 normalizedModelId 不做这步，这里补上。
   return normalizedModelId(modelId).replace(/\./g, '-').startsWith('gpt-image-2-6');
@@ -115,6 +114,8 @@ export interface ImageControlCaps {
   complexities: Complexity[] | null;
   /** 能否出 GIF 动图（GPT Image 2.6，仅文生图）。 */
   gifOutput: boolean;
+  /** 动图走聊天接口时只认提示词、帧数、间隔。 */
+  gifViaPrompt?: boolean;
   /** 能否强制透明背景（Seedream 5.5、Nano Banana 3 直连/EvoLink；OpenRouter 协议不收 background）。 */
   transparentBackground: boolean;
   /** 思考等级选项（Nano Banana 3 / 2.1 直连与 EvoLink）；null 表示不暴露。 */
@@ -260,6 +261,8 @@ export function imageControlCaps(
   };
   const isHk = host === 'openai-hk.com' || host.endsWith('.openai-hk.com');
   const isTuzi = host === 'tu-zi.com' || host.endsWith('.tu-zi.com');
+  // Tuzi 的 GIF 走 Chat Completions，Flare 和 Sunburst 在此端点拒绝请求。
+  const gifOutput = gpt26 && !(isTuzi && /^gpt-image-2[.-]6-(flare|sunburst)$/.test(normalized));
   // 2026-09-17 实测：Tuzi / OpenAI-HK 的 gpt-image-2.5 系也接受 size=auto 并正常出图，
   // 与 gpt-image-2 一样进白名单。名单只收实打实发过 auto 请求验证过的型号。
   // 2.6 两款 2026-11-05 登记时两家网关都还没配价，按 2.5 同系推定放行；上架后用真请求复验（同 image_size.py）。
@@ -309,7 +312,8 @@ export function imageControlCaps(
     family,
     ...base,
     complexities,
-    gifOutput: gpt26,
+    gifOutput,
+    ...(gifOutput && isTuzi ? { gifViaPrompt: true } : {}),
     transparentBackground: supportsTransparentBackground(modelId, provider, baseUrl),
     thinkingLevels: supportsThinkingLevel(modelId, provider, baseUrl) ? THINKING_LEVELS : null,
     ...(isNanoImageSizeModel(modelId) ? { showResolution: false, showCustomSize: false, sizeKind: 'ratio' as const } : {}),

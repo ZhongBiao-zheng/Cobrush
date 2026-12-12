@@ -14,10 +14,13 @@ def _common_options(options):
     return [value for value in first or [] if all(value in (other or []) for other in rest)] or None
 
 
-def _image_dimensions(key, model):
-    channels = [(key.provider, key.base_url, model.id)]
+def _image_channels(key, model):
     if key.provider == "atelier" and model.via:
-        channels = [(m.provider, m.base_url, m.model_id) for m in model.via]
+        return [(m.provider, m.base_url, m.model_id) for m in model.via]
+    return [(key.provider, key.base_url, model.id)]
+
+
+def _image_dimensions(channels):
     sizes = [image_size_options(*channel) for channel in channels]
     return (_common_options(s["ratios"] for s in sizes),
             _common_options(s["resolutions"] for s in sizes))
@@ -136,12 +139,17 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
                        if kind == "image" and supports_image_quality(model.id) else None)
             if kind == "image" and is_tuzi_gpt25(key.base_url, model.id):
                 quality = ["low", "medium", "high", "xhigh", "max"]
-            complexity = (["low", "medium", "high"]
-                          if kind == "image" and supports_image_complexity(model.id) else None)
+            complexity = None
+            gif = False
             price = None if audio and audio.price_unit == "minute" else _default_cost(key, model, kind)
             ratios = resolutions = None
             if kind == "image":
-                ratios, resolutions = _image_dimensions(key, model)
+                channels = _image_channels(key, model)
+                ratios, resolutions = _image_dimensions(channels)
+                if all(provider != "openrouter" and supports_image_complexity(mid)
+                       for provider, _, mid in channels):
+                    complexity = ["low", "medium", "high"]
+                    gif = all(supports_gif_output(mid, base_url=url) for _, url, mid in channels)
             if configured.protocol == "xai-image":
                 limits.update(image=1)
                 count = {"min": 1, "max": 1}
@@ -224,8 +232,7 @@ def model_rows(kind: str, *, external: bool = False) -> list[dict]:
                          "capabilities": {**({"tasks": list(audio.tasks)} if audio else {}),
                                           "count": count, "quality": quality,
                                           "complexity": complexity,
-                                          "gif": (kind == "image"
-                                                  and supports_gif_output(model.id)),
+                                          "gif": complexity is not None and gif,
                                           "transparent_background": (
                                               kind == "image" and supports_transparent_background(
                                                   key.provider, model.id, protocol=configured.protocol,

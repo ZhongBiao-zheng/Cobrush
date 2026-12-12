@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 
 import { PluginRpcError, type PluginClient } from '../../../sdk';
 import { createBoxReader, drawCell, token } from './draw';
@@ -7,7 +7,7 @@ import { FrameStrip } from './FrameStrip';
 import { Button, Checkbox, NumberField, SelectField } from './kit/controls';
 import { anchorPoint, layoutFrames } from './layout';
 import {
-  DEFAULT_GRID, DEFAULT_STATE, MAX_OFFSET, frameAnchor, framesMatchSources, gridFrames, groupFrames, moveFrame, nudgeFrame,
+  DEFAULT_GRID, DEFAULT_STATE, MAX_FRAMES, MAX_OFFSET, frameAnchor, framesMatchSources, gridFrames, groupFrames, moveFrame, nudgeFrame,
   parseState, setFrameAnchor,
   type Align, type Grid, type SheetState,
 } from './sheetState';
@@ -15,7 +15,6 @@ import {
 const ALIGN_OPTIONS: ReadonlyArray<{ value: Align; label: string }> = [
   { value: 'bottom-center', label: '底部居中' }, { value: 'center', label: '居中' }, { value: 'top-left', label: '左上' },
 ];
-const NUDGE_SAVE_DELAY = 250;
 const message = (error: unknown) => (error instanceof PluginRpcError && error.code === 'SERVER_ERROR' ? error.message : '处理失败，请重试');
 const typing = (target: EventTarget | null) => target instanceof HTMLElement && /^(INPUT|SELECT|TEXTAREA)$/.test(target.tagName);
 
@@ -33,7 +32,7 @@ export function Panel({ client }: { client: PluginClient }) {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const latest = useRef(state);
-  const pending = useRef<number | null>(null);
+  const pendingNudge = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -59,31 +58,39 @@ export function Panel({ client }: { client: PluginClient }) {
     return () => { active = false; held.forEach(bitmap => bitmap.close()); };
   }, [client]);
 
-  const write = (next: SheetState) => {
+  const write = useCallback((next: SheetState) => {
     void client.node.writeSelf(next).catch(() => setError('保存失败，请重试'));
-  };
-  const flush = () => {
-    if (pending.current === null) return;
-    window.clearTimeout(pending.current);
-    pending.current = null;
+  }, [client]);
+  const flush = useCallback(() => {
+    if (!pendingNudge.current) return;
+    pendingNudge.current = false;
     write(latest.current);
-  };
-  /** 改设置即保存到节点。连续微调合成一次保存：撤销一步回到微调之前。 */
-  const save = (patch: Partial<SheetState>, debounce = false) => {
+  }, [write]);
+  // 按住方向键连移只记一次撤销。松键就保存，不能等计时器，用户可能马上关闭面板。
+  useEffect(() => {
+    const release = (event: KeyboardEvent) => { if (event.key.startsWith('Arrow')) flush(); };
+    window.addEventListener('keyup', release, true);
+    window.addEventListener('blur', flush);
+    return () => {
+      window.removeEventListener('keyup', release, true);
+      window.removeEventListener('blur', flush);
+    };
+  }, [flush]);
+  const save = (patch: Partial<SheetState>, nudge = false) => {
     const next = { ...latest.current, ...patch };
     latest.current = next;
     setState(next);
     setDone(null);
-    if (pending.current !== null) window.clearTimeout(pending.current);
-    pending.current = null;
-    if (debounce) pending.current = window.setTimeout(() => { pending.current = null; write(latest.current); }, NUDGE_SAVE_DELAY);
-    else write(next);
+    pendingNudge.current = nudge;
+    if (!nudge) write(next);
   };
 
   const frames = state.frames;
   const current = Math.min(selected, Math.max(0, frames.length - 1));
   const reader = useMemo(() => (source ? createBoxReader(source.bitmaps) : null), [source]);
   const fromGroup = (source?.bitmaps.length ?? 0) > 1;
+  const gridPreview = useMemo(() => source && !fromGroup
+    ? gridFrames(source.bitmaps[0].width, source.bitmaps[0].height, grid) : [], [source, fromGroup, grid]);
   const layout = useMemo(() => (reader ? layoutFrames(frames, reader, { align: state.align, trim: state.trim }) : null),
     [reader, frames, state.align, state.trim]);
 
@@ -102,7 +109,7 @@ export function Panel({ client }: { client: PluginClient }) {
     const delta = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[event.key];
     if (delta) {
       event.preventDefault();
-      save({ frames: nudgeFrame(frames, current, delta[0], delta[1]) }, true);
+      save({ frames: nudgeFrame(latest.current.frames, current, delta[0], delta[1]) }, true);
     } else if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault();
       removeCurrent();
@@ -164,11 +171,14 @@ export function Panel({ client }: { client: PluginClient }) {
   };
   const detect = () => run(async () => {
     const found = await client.server.call<{ frames: SheetState['frames']; columns: number }>('/detect', {}, source!.handles.slice(0, 1));
+    if (!found.frames.length) { setError('未识别到帧'); return; }
     save({ frames: found.frames, grid: null, columns: Math.max(1, Math.min(64, found.columns || state.columns)) });
     setSelected(0);
   });
   const applyGrid = () => {
-    save({ frames: gridFrames(source!.bitmaps[0].width, source!.bitmaps[0].height, grid), grid, columns: grid.columns });
+    if (!gridPreview.length) return;
+    setError(null);
+    save({ frames: gridPreview, grid, columns: grid.columns });
     setSelected(0);
   };
   const place = () => run(async () => {
@@ -222,7 +232,10 @@ export function Panel({ client }: { client: PluginClient }) {
           <NumberField label="边距" value={grid.margin} min={0} max={512} onChange={margin => setGrid({ ...grid, margin })} />
           <NumberField label="间距" value={grid.spacing} min={0} max={512} onChange={spacing => setGrid({ ...grid, spacing })} />
         </div>
-        <Button disabled={busy} onClick={applyGrid}>按网格切</Button>
+        {!gridPreview.length && <p role="alert" className="error">
+          {grid.columns * grid.rows > MAX_FRAMES ? `最多切 ${MAX_FRAMES} 帧` : '网格超出图片尺寸'}
+        </p>}
+        <Button disabled={busy || !gridPreview.length} onClick={applyGrid}>按网格切</Button>
         <p className="count">{frames.length} 帧</p>
       </section>}
       {frame && layout && <section className="group">
@@ -263,10 +276,11 @@ export function Panel({ client }: { client: PluginClient }) {
         <Checkbox label="裁掉透明边" checked={state.trim} onChange={trim => save({ trim })} />
         <Checkbox label="同时输出帧数据" checked={frameData} onChange={setFrameData} />
       </section>
-      <div className="spacer" />
+    </aside>
+    <footer className="actions">
       {error && <p role="alert" className="error">{error}</p>}
       {done && <p role="status" className="done">{done}</p>}
       <Button primary disabled={busy || frames.length === 0} onClick={() => void place()}>放到画布</Button>
-    </aside>
+    </footer>
   </div>;
 }

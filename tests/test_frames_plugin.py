@@ -115,6 +115,23 @@ def test_extract_can_also_compose_a_sheet_and_frame_data(client, project):
     assert plugin_right < nodes[result["sheet_node_id"]].position.x < nodes[result["node_id"]].position.x
 
 
+def test_second_extract_stays_near_plugin_and_clears_the_expanded_first_strip(client, project):
+    from character_workflow.lib.canvas_agent_layout import node_rect
+
+    params = {"mode": "count", "count": 23, "sheet": True, "columns": 8, "frame_data": True}
+    first, second = [post(client, project, "extract", params).json()["result"] for _ in range(2)]
+    document = read_canvas_document(project)
+    boxes = {node.id: node_rect(node, document) for node in document.nodes}
+    first_cover = boxes[first["node_id"]]
+    second_sheet = boxes[second["sheet_node_id"]]
+    assert second_sheet.x <= first_cover.x
+    assert second_sheet.y > first_cover.y
+    for key in ("node_id", "sheet_node_id", "frame_data_node_id"):
+        assert not boxes[first[key]].overlaps(boxes[second[key]])
+    for new_id in [second["sheet_node_id"], second["frame_data_node_id"], second["node_id"], *second["member_node_ids"]]:
+        assert all(not boxes[new_id].overlaps(boxes[old_id]) for old_id in [first["node_id"], *first["member_node_ids"]])
+
+
 def test_invalid_plans_come_back_as_readable_reasons(client, project):
     response = post(client, project, "extract", {"start": 0, "end": None, "mode": "count", "count": 66})
     assert response.status_code == 422

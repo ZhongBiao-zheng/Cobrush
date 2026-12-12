@@ -60,8 +60,13 @@ def _read_job_path_cached(path: Path, *, resolved_key: Path | None = None, st: o
     job = _load_job(json.loads(read_text_with_retry(path)))
     try:
         st_after = path.stat()
-        mtime_ns, size = st_after.st_mtime_ns, st_after.st_size
     except OSError:
+        return job
+    # 读取时写方可能已原子替换文件并清过缓存，不能把旧内容登记到新文件名下。
+    # Windows 的 DirEntry.stat() 可能没有 inode。
+    if (mtime_ns, size) != (st_after.st_mtime_ns, st_after.st_size) or (
+        st.st_ino and st.st_ino != st_after.st_ino
+    ):
         return job
     with _JOB_CACHE_LOCK:
         if len(_JOB_CACHE) >= _JOB_CACHE_MAX:

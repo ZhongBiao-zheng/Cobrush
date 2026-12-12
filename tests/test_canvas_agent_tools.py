@@ -450,6 +450,24 @@ def test_team_instructions_survive_disconnect_and_follow_updates_and_unmount(can
     assert "紫色" not in ws.instructions(None)
 
 
+def test_catalog_scopes_gif_capability_to_each_channel(canvas):
+    from character_workflow.lib.canvas_model_catalog import model_rows
+
+    db = keys.read_keys_db()
+    key = db.keys[0]
+    key.provider = "custom"
+    key.base_url = "https://api.tu-zi.com/v1"
+    key.models = [keys.ModelSpec(id=f"gpt-image-2.6{suffix}", name=f"2.6{suffix}", protocol="openai")
+                  for suffix in ("", "-1k", "-flare", "-sunburst")]
+    keys.write_keys_db(db)
+    caps = {row["model"]: row["capabilities"] for row in model_rows("image")}
+    assert {model for model, flags in caps.items() if flags["gif"]} == {"gpt-image-2.6", "gpt-image-2.6-1k"}
+    assert caps["gpt-image-2.6-flare"]["complexity"] == ["low", "medium", "high"]
+    key.base_url = "https://api.openai-hk.com/v1"
+    keys.write_keys_db(db)
+    assert all(row["capabilities"]["gif"] for row in model_rows("image"))
+
+
 def test_catalog_prices_default_generation_without_submitting(canvas, monkeypatch):
     from character_workflow.lib import canvas_model_catalog as catalog
     db = keys.read_keys_db()

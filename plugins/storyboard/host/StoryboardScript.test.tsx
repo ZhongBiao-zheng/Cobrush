@@ -9,6 +9,7 @@ import type { CanvasContentVersion, CanvasNode } from '@/schema/canvas';
 
 import type { StoryboardHost } from './StoryboardNodeBody';
 import { StoryboardScript } from './StoryboardScript';
+import { StoryboardEditor } from './StoryboardEditor';
 
 vi.mock('./api', () => ({
   listStoryboardParseModels: vi.fn(),
@@ -67,6 +68,38 @@ const enabledRunButton = async () => {
   await waitFor(() => expect(button).toBeEnabled());
   return button;
 };
+
+it('分镜解析期间和预览时切页签能继续，关闭会确认，一次调用可直接写入', async () => {
+  const host: StoryboardHost = {
+    projectId: 'canvas-test', findNode: id => nodes.find(node => node.id === id), listNodes: () => nodes,
+    resolveVersion: id => id ? { version_id: id, kind: 'text', text: texts[id] } as CanvasContentVersion : undefined,
+    updateNode: vi.fn(), recordHistory: vi.fn(), selectNode: vi.fn(), reportError: vi.fn(),
+  };
+  let finish!: (value: Awaited<ReturnType<typeof parseStoryboardSegment>>) => void;
+  parse.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  const close = vi.fn();
+  const write = vi.fn(() => true);
+  render(<StoryboardEditor open onOpenChange={close} initialTab="script" title="分镜" nodeId="story" host={host}
+    payload={normalizeStoryboardPayload({ script_node_ids: ['text-1'] })} write={write} />);
+  const tab = (name: string) => fireEvent.mouseDown(screen.getByRole('tab', { name }), { button: 0 });
+  fireEvent.click(await enabledRunButton());
+  await waitFor(() => expect(parse).toHaveBeenCalledTimes(1));
+  tab('镜头');
+  expect(screen.getByRole('tab', { name: '镜头' })).toHaveAttribute('aria-selected', 'true');
+  finish(result(0, 1, '雨停，邮差投下红信封'));
+  tab('剧本');
+  expect(await screen.findByText(/邮差投下红信封/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '移除 第一集' })).toBeDisabled();
+  tab('角色与场景');
+  fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+  fireEvent.click(await screen.findByRole('button', { name: '继续编辑' }));
+  expect(close).not.toHaveBeenCalled();
+  tab('剧本');
+  fireEvent.click(await screen.findByRole('button', { name: '写入' }));
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(parse).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('tab', { name: '镜头' })).toHaveAttribute('aria-selected', 'true');
+});
 
 it('列出剧本来源与对话模型，没有价格时写未计价', async () => {
   render(<Harness initial={{ script_node_ids: ['text-1', 'text-empty', 'ghost'] }} />);

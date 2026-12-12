@@ -255,10 +255,10 @@
   "files": [
     {
       "path": "ui/index.html",
-      "sha256": "6a8df6482ece6f1c4cc217189ea8ee4db81991112bcc89f471cd82e9b15edc20",
-      "bytes": 162733
+      "sha256": "49b1c8eed2a131c83d052ee93add52846bd120c76deeb7cfe1986f26996b33ae",
+      "bytes": 163238
     }
   ],
   "source": "bundled",
-  "digest": "sha256:9b103ec9e8cc6864345d4c3ad38bcc98bb099905a9917d2567a0e15b9a2d5070"
+  "digest": "sha256:967034361cf77b3830d8577f50f3857444862cad2254851033ac2cb7cbfb68a9"
 }

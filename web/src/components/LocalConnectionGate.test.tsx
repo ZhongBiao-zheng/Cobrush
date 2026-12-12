@@ -177,6 +177,44 @@ describe('local connection gate', () => {
     expect(screen.getByLabelText('编辑草稿')).toHaveValue(''); expect(onMount).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('只读')).not.toBeInTheDocument();
   });
+  it('blocks native canvas gestures until takeover and leaves browser scrolling and selection intact', async () => {
+    server({ occupied: true });
+    render(<LocalConnectionGate><div>画布节点</div></LocalConnectionGate>);
+    await screen.findByText('只读');
+    const node = screen.getByText('画布节点');
+    const gesture = vi.fn();
+    const events = ['pointerdown', 'mousedown', 'touchstart', 'wheel', 'dblclick', 'contextmenu', 'dragstart'];
+    for (const type of events) node.addEventListener(type, gesture);
+    const dispatch = (type: string) => fireEvent(node, new Event(type, { bubbles: true, cancelable: true }));
+    for (const type of events) expect(dispatch(type)).toBe(true);
+    expect(gesture).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '接管编辑' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '接管编辑' }));
+    await waitFor(() => expect(localConnection.getSnapshot()).toMatchObject({ phase: 'ready', editing: true }));
+    events.forEach(dispatch);
+    expect(gesture).toHaveBeenCalledTimes(events.length);
+  });
+  it('stops an already held drag when editing is lost but lets the canvas release it', async () => {
+    server();
+    render(<LocalConnectionGate><div>画布节点</div></LocalConnectionGate>);
+    const node = await screen.findByText('画布节点');
+    fireEvent.mouseDown(node, { buttons: 1 });
+    const move = vi.fn(); const release = vi.fn();
+    window.addEventListener('mousemove', move, true);
+    window.addEventListener('mouseup', release, true);
+    try {
+      fireEvent.mouseMove(node, { buttons: 1 });
+      expect(move).toHaveBeenCalledTimes(1);
+      act(() => localConnection.pause('测试断连'));
+      fireEvent.mouseMove(document.body, { buttons: 1 });
+      fireEvent.mouseUp(node);
+      expect(move).toHaveBeenCalledTimes(1);
+      expect(release).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('mousemove', move, true);
+      window.removeEventListener('mouseup', release, true);
+    }
+  });
   it('resumes editing by itself once the other page lets go, without a takeover', async () => {
     const options = { occupied: true }; const network = server(options); const onMount = vi.fn();
     render(<LocalConnectionGate><Draft onMount={onMount} /></LocalConnectionGate>);

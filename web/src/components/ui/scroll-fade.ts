@@ -12,9 +12,12 @@ export function useScrollFade<T extends HTMLElement>() {
     cleanup.current = null;
     if (!element) return;
     const measure = () => {
-      const below = element.scrollHeight - element.scrollTop - element.clientHeight;
-      element.style.setProperty('--scroll-fade-top', `${clampFade(element.scrollTop)}px`);
-      element.style.setProperty('--scroll-fade-bottom', `${clampFade(below)}px`);
+      const overflow = element.scrollHeight - element.clientHeight;
+      element.toggleAttribute('data-scroll-fade', overflow > 0);
+      if (overflow <= 0) return;
+      const top = element.scrollTop;
+      element.style.setProperty('--scroll-fade-top', `${clampFade(top)}px`);
+      element.style.setProperty('--scroll-fade-bottom', `${clampFade(overflow - top)}px`);
     };
     measure();
     element.addEventListener('scroll', measure, { passive: true });

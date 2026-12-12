@@ -65,7 +65,7 @@ function HistoryItemMenu({
   busy: boolean;
   onAction: (action: HistoryAction) => void;
   canvasMenu?: React.ReactNode;
-  extraMenu?: React.ReactNode;
+  extraMenu?: HistoryCardProps['extraMenu'];
   overlay?: boolean;
 }) {
   return (
@@ -84,11 +84,11 @@ function HistoryItemMenu({
           <MoreIcon size="sm" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
+      <DropdownMenuContent align="end" onCloseAutoFocus={extraMenu?.onCloseAutoFocus}>
         {canvasMenu}
         {historyActions.map(({ key, label, Icon }) => (
           <Fragment key={key}>
-            {key === 'folder' && extraMenu}
+            {key === 'folder' && extraMenu?.items}
             {key === 'delete' && <DropdownMenuSeparator />}
             <DropdownMenuItem destructive={key === 'delete'} disabled={busy} onSelect={() => onAction(key)}>
               <Icon />{label}
@@ -101,7 +101,7 @@ function HistoryItemMenu({
 }
 
 export interface HistoryCardProps {
-  extraMenu?: React.ReactNode;
+  extraMenu?: { items: React.ReactNode; onCloseAutoFocus: (event: Event) => void };
   canvasMenu?: React.ReactNode;
   showTitle?: boolean;
   aspectRatio?: number;

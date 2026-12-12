@@ -31,17 +31,19 @@ function TrashRow({ entry, busy, leaving, onRestore, onPurge }: {
   return <li aria-hidden={leaving || undefined} className={cn('group/row grid transition-[grid-template-rows,opacity] duration-300 ease-in-out',
     leaving ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr]')}>
     <div className="min-h-0 overflow-hidden">
-    <div className="flex items-center gap-4 py-3 group-first/row:pt-0 group-last/row:pb-0">
+    <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 py-3 group-first/row:pt-0 group-last/row:pb-0 sm:flex sm:gap-4">
     <Badge variant="secondary" className="shrink-0">{trashKindLabel(entry)}</Badge>
     <div className="min-w-0 flex-1 space-y-1">
-      <p className="truncate text-sm font-medium">{entry.label}</p>
+      <p className="break-words text-sm font-medium sm:truncate">{entry.label}</p>
       <p className="text-xs tabular-nums text-muted-foreground">
         {formatBeijingTime(entry.deleted_at)} · {entry.days_left > 0 ? `剩 ${entry.days_left} 天` : '即将清理'}
       </p>
     </div>
-    <Button variant="outline" size="sm" type="button" disabled={busy} onClick={onRestore}>还原</Button>
-    <Button variant="ghost" size="sm" type="button" disabled={busy} onClick={onPurge}
-      className="text-destructive hover:text-destructive">彻底删除</Button>
+    <div className="col-span-2 flex shrink-0 justify-end gap-3 sm:gap-4">
+      <Button variant="outline" size="sm" type="button" disabled={busy} onClick={onRestore}>还原</Button>
+      <Button variant="ghost" size="sm" type="button" disabled={busy} onClick={onPurge}
+        className="text-destructive hover:text-destructive">彻底删除</Button>
+    </div>
     </div>
     </div>
   </li>;

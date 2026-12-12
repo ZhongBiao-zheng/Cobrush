@@ -813,7 +813,7 @@ export function CanvasAgentPanel({
         {/* 用量常驻占位：第一次请求后数字出现时标题不被挤得一跳。 */}
         {usageLabel ? (
           <Hint label={<span className="whitespace-pre-line">{usageLabel.detail}</span>}>
-            <span aria-label={`本轮用量：${usageLabel.text}`} className="min-w-24 shrink-0 px-1 text-right text-xs tabular-nums text-muted-foreground">{usageLabel.text}</span>
+            <span aria-label={`${usageLabel.scope}用量：${usageLabel.text}`} className="min-w-24 shrink-0 px-1 text-right text-xs tabular-nums text-muted-foreground">{usageLabel.text}</span>
           </Hint>
         ) : session && <span aria-hidden="true" className="min-w-24 shrink-0" />}
         {/* 运行中也能开新对话：旧对话留在后台继续跑，列表里有运行中圆点。 */}
@@ -1151,10 +1151,10 @@ export function CanvasAgentPanel({
             </Hint>
           )}
           {/* 发送与停止是同一个按钮壳，图标与底色换态，不整颗换掉。 */}
-          <Hint label={stopMode ? '停止' : queueMode ? (queue.editing ? '保存排队修改' : '加入排队') : awaiting ? AWAITING_HINT : '发送'}><Button variant="bare"
+          <Hint label={stopMode ? '停止当前回复' : queueMode ? (queue.editing ? '保存排队修改' : '加入排队') : awaiting ? AWAITING_HINT : '发送'}><Button variant="bare"
             ref={sendRef}
             type="button"
-            aria-label={stopMode ? '停止' : queueMode ? '加入排队' : '发送'}
+            aria-label={stopMode ? '停止当前回复' : queueMode ? '加入排队' : '发送'}
             disabled={!stopMode && !(queueMode ? canSubmitOrQueue : canSend)}
             onClick={() => void (stopMode ? agent.stop() : submit())}
             className={cn(

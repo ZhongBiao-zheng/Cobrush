@@ -317,6 +317,7 @@ def _create_text_node(project_id: str, text: str, title: str, beside_node_id: st
     from types import SimpleNamespace
 
     from character_workflow.lib import canvas_agent_tools as tools
+    from character_workflow.lib.canvas_agent_layout import TEXT_SIZE
     from character_workflow.lib.canvas_agent_schema import ApplyChangesInput
     from character_workflow.lib.canvas_projects import read_canvas_document
     from character_workflow.lib.canvas_tool_common import CanvasToolError
@@ -324,16 +325,12 @@ def _create_text_node(project_id: str, text: str, title: str, beside_node_id: st
     principal = SimpleNamespace(kind="local", session_id="plugin", grant_id=None)
     for attempt in range(3):
         document = read_canvas_document(project_id)
-        anchor = next((node for node in document.nodes if node.id == beside_node_id), None)
-        position = {"x": 0.0, "y": 0.0}
-        if anchor is not None:
-            height = anchor.size.height if anchor.size else 240
-            position = {"x": anchor.position.x, "y": anchor.position.y + height + 60}
+        rect = _free_spot(document, beside_node_id, *TEXT_SIZE, prefer_below=True)
         try:
             tools.apply_changes(principal, ApplyChangesInput(
                 project_id=project_id, expected_revision=document.revision,
                 changes=[{"op": "add_text", "title": title[:120] or "文本", "text": text,
-                          "position": position, "node_id": node_id}]))
+                          "position": {"x": rect.x, "y": rect.y}, "node_id": node_id}]))
             return node_id
         except CanvasToolError as error:
             if error.code != "DOCUMENT_CONFLICT" or attempt == 2:
@@ -355,12 +352,32 @@ def _media(project_id: str, node: Any, version_id: str) -> PluginMedia:
                        version.duration_ms)
 
 
-def _free_spot(document: Any, beside_node_id: str | None, width: float, height: float):
-    """新节点的落点：从 beside 节点右侧开始，跳过所有会压到的节点（与 Agent 新建节点同一套规则）。"""
-    from character_workflow.lib.canvas_agent_layout import node_rect, place
+def _free_spot(document: Any, beside_node_id: str | None, width: float, height: float,
+               *, prefer_below: bool = False):
+    """帧数据优先放在精灵表下方，放不下时和其他产物一样向右找空位。"""
+    from character_workflow.lib.canvas_agent_layout import GAP, Rect, node_rect, place
     anchor = next((node for node in document.nodes if node.id == beside_node_id), None)
     obstacles = [node_rect(node, document) for node in document.nodes if node.id != beside_node_id]
-    return place(obstacles, node_rect(anchor, document) if anchor is not None else None, width, height)
+    box = node_rect(anchor, document) if anchor is not None else None
+    if prefer_below and box is not None:
+        below = Rect(box.x, box.y + box.height + GAP, width, height)
+        if not any(below.overlaps(other) for other in obstacles):
+            return below
+    right = place(obstacles, box, width, height)
+    if box is None or right.x == box.right + GAP:
+        return right
+    # 一组帧展开后可长达几万像素。不能占用组员的位置，也不要把下一次的产物推到长条末端。
+    crossed = Rect(box.right + GAP, box.y, right.x - box.right - GAP, height)
+    if not any(node.type == "image" and node.data.result_stack and node.id != beside_node_id
+               and crossed.overlaps(node_rect(node, document)) for node in document.nodes):
+        return right
+    below = Rect(crossed.x, crossed.y, width, height)
+    while below.y - box.y < right.x - crossed.x:
+        blocking = [rect for rect in obstacles if below.overlaps(rect)]
+        if not blocking:
+            return below
+        below = Rect(below.x, max(rect.y + rect.height for rect in blocking) + GAP, width, height)
+    return right
 
 
 def _create_image_group(plugin_id: str, project_id: str, pngs: list[bytes], title: str,

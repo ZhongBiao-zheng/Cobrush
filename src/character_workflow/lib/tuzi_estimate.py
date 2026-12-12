@@ -83,7 +83,7 @@ def is_approximate(*, model_id, billing_group, protocol=None) -> bool:
 
 
 def estimate(*, model_id, provider, base_url, billing_group, protocol, n, size, quality,
-             resolution=None, reference_image_count=0, layer_decomposition=False):
+             resolution=None, reference_image_count=0, layer_decomposition=False, output_format=None):
     group = (billing_group or "").strip()
     allowed = _MIDJOURNEY_PROTOCOLS if image_family(model_id) == "midjourney" else _ALLOWED_PROTOCOLS
     if not group or protocol not in allowed or layer_decomposition:
@@ -93,6 +93,12 @@ def estimate(*, model_id, provider, base_url, billing_group, protocol, n, size, 
         rate = snapshot.get("usd_exchange_rate")
         if isinstance(rate, bool) or not isinstance(rate, (int, float)) or rate <= 0:
             return None
+        # GIF 每份独立发一次 chat 请求。按单份求价再乘请求数，避免固定价漏乘、
+        # 也避免 output_image_count 表达式重复计数。静图保留原来的批量计价。
+        requests = 1
+        if output_format == "gif":
+            requests, n = max(1, int(n or 1)), 1
+            size = quality = resolution = None
         params = request_fields(
             model_id=model_id, provider=provider, base_url=base_url, billing_group=group,
             n=n, size=size, quality=quality, resolution=resolution,
@@ -116,7 +122,7 @@ def estimate(*, model_id, provider, base_url, billing_group, protocol, n, size, 
             amount = _fixed_price_amount(snapshot, group, model, pricing)
             if amount is None:
                 return None
-        result = amount * rate
+        result = amount * rate * requests
         return math.floor(result * 1_000_000 + 0.5) / 1_000_000 if math.isfinite(result) else None
     except (UnsupportedBillingExpr, ValueError, TypeError, AttributeError, OverflowError):
         return None

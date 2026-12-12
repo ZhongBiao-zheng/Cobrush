@@ -28,8 +28,7 @@ export function ToolsWorkspaceHost({ location }: { location: string }) {
 
   const onToolsRoot = location === '/tools';
   const toolIdMatch = /^\/tools\/([^/?#]+)$/.exec(location);
-  const routeToolId = toolIdMatch ? decodeURIComponent(toolIdMatch[1]) : null;
-  const routeTool = findTool(routeToolId);
+  const routeTool = findTool(toolIdMatch?.[1]);
   const onTools = onToolsRoot || routeTool !== undefined;
 
   // 若从外部点击一级导航「工具」（/tools）且后台工具已打开文档，直接回到该工具（除非主动点了「全部工具」）。

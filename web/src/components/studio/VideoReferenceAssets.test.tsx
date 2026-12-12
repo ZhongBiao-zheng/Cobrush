@@ -9,10 +9,10 @@ beforeAll(() => {
   }
 });
 
-/** label[aria-label] → 通过 htmlFor 找到对应的 file input。 */
+/** 通过上传按钮的 aria-controls 找到对应的文件输入框。 */
 function inputFor(labelText: string): HTMLInputElement | null {
-  const label = screen.getByLabelText(labelText);
-  const id = label.getAttribute('for');
+  const label = screen.getByRole('button', { name: labelText });
+  const id = label.getAttribute('aria-controls');
   return id ? document.getElementById(id) as HTMLInputElement | null : null;
 }
 

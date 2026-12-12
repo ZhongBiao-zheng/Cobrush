@@ -11,6 +11,7 @@ import {
   predictSplitGridPlaceholders,
   sizeLockedToCanvasVersion,
   canvasNodeRenderZIndex,
+  canvasNodeRenderedSize,
   canvasGenerationPreferenceForModel,
   canvasPendingInputNodes,
   clampCanvasNodeSize,
@@ -269,6 +270,17 @@ it('sizes a layer stack from the source image aspect ratio while preserving room
   } as const;
 
   expect(layerStackSizeForCanvasVersion(version)).toEqual({ width: 648, height: 640 });
+  const imported = {
+    id: 'psd', title: '图层', type: 'layer_stack', position: { x: 0, y: 0 }, z_index: 0,
+    data: {
+      source_version_id: version.version_id, base_version_id: 'base', layers: [], base_visible: true,
+      alias: null, model: null, prompt: '', resolution: 'auto', active_run_id: null, error: null,
+    },
+  } satisfies CanvasNode;
+  expect(canvasNodeRenderedSize(imported, { portrait: version })).toEqual({ width: 648, height: 640 });
+  expect(canvasNodeRenderedSize(imported, {})).toEqual({ width: 760, height: 480 });
+  const custom = { width: 830, height: 560 };
+  expect(canvasNodeRenderedSize({ ...imported, size: custom }, { portrait: version })).toEqual(custom);
   expect(layerStackSizeForCanvasVersion({ ...version, width: 1600, height: 900 })).toEqual({
     width: 768,
     height: 400,

@@ -197,10 +197,10 @@
   "files": [
     {
       "path": "ui/index.html",
-      "sha256": "db461e81dd739a403f66f3885292993496f96ea74a1faead621debc7f95954b1",
-      "bytes": 166347
+      "sha256": "c960f339c5899ff5e5309ab492b1be139d28223fe0a2c354b90453f727a351ab",
+      "bytes": 167244
     }
   ],
   "source": "bundled",
-  "digest": "sha256:43f45a2f877e30b43cad4acde9a39922831619098c34d1e9e12a74301af9974d"
+  "digest": "sha256:4c8cbf6b87e6b3c6f4c81d75332a3e28a7f7aec04e0f74764e91329ae28b3f49"
 }

@@ -83,7 +83,7 @@ const TEXT_INPUT_MODALITIES = [
 // 仅前端的行级标记：编辑态「打开表单时已存在的模型」分类锁死为只读，新增行不带此标记。
 // _locked 随 spread 在每次 setModels 中传递，增删行都不会错乱（不依赖 id 值或行下标）。
 // _rowId：行的稳定身份，作 React key；删掉中间一行时后面的行不重挂，输入框不串值、不丢焦点。
-type EditableModel = KeyModel & { _locked?: boolean; _price?: string; _priceIn?: string; _priceOut?: string; _rowId?: number };
+type EditableModel = KeyModel & { _locked?: boolean; _price?: string; _perSecond?: string; _priceIn?: string; _priceOut?: string; _rowId?: number };
 let nextRowId = 0;
 /** 给还没有身份的行补 _rowId；已有的沿用（随 spread 传下去）。 */
 const withRowIds = (rows: EditableModel[]) => rows.some(row => row._rowId == null)
@@ -95,7 +95,8 @@ export const PRICE_HELP = '无精确同步价时生效（可覆盖 ≈ 参考价
 // 视频按秒手设（per_second_cny），其余非对话模型按次（per_call_cny）。
 const isVideoModel = (model: EditableModel) => (model.modality ?? 'image') === 'video';
 const storedPrice = (model: EditableModel) => (isVideoModel(model) ? model.per_second_cny : model.per_call_cny);
-const priceText = (model: EditableModel) => model._price ?? (storedPrice(model) != null ? String(storedPrice(model)) : '');
+const priceText = (model: EditableModel) => (isVideoModel(model) ? model._perSecond : model._price)
+  ?? (storedPrice(model) != null ? String(storedPrice(model)) : '');
 export const TEXT_PRICE_HELP = '无精确同步价时生效（可覆盖 ≈ 参考价），并计入团队网关额度；输入、输出都填才生效';
 const priceInText = (model: EditableModel) => model._priceIn ?? (model.input_cny_per_m != null ? String(model.input_cny_per_m) : '');
 const priceOutText = (model: EditableModel) => model._priceOut ?? (model.output_cny_per_m != null ? String(model.output_cny_per_m) : '');
@@ -648,7 +649,8 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
 
   const submit = async () => {
     if (unresolvedChecked.length) return;
-    if (models.some(model => [priceText(model), priceInText(model), priceOutText(model)]
+    const selectedModels = isComfy || isGateway ? [] : mergedModels().filter(model => !model.retired_interface);
+    if (selectedModels.some(model => (model.modality === 'text' ? [priceInText(model), priceOutText(model)] : [priceText(model)])
       .some(text => parsePrice(text) === undefined))) {
       setError({ message: '单价请填 0 到 10000 之间的数字', raw: null, code: null });
       // 单价在「模型详情」里：收着就先展开，等展开动画走完再把第一个填错的框带到眼前。
@@ -661,9 +663,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
     setSaving(true);
     setError(null);
     try {
-      const cleanModels = isComfy ? [] : isGateway ? gatewayModels : mergedModels()
-        // 接口已删除的行不再写回。
-        .filter((model) => !model.retired_interface)
+      const cleanModels = isGateway ? gatewayModels : selectedModels
         .map((model) => {
           const modality = model.modality ?? 'image' as ModelModality;
           const inputModalities = modality === 'text'
@@ -1178,7 +1178,8 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
                               aria-invalid={parsePrice(priceText(model)) === undefined || undefined}
                               inputMode="decimal"
                               value={priceText(model)}
-                              onChange={(e) => setModels(models.map((m, i) => i === index ? { ...m, _price: e.target.value } : m))}
+                              onChange={(e) => setModels(models.map((m, i) => i === index
+                                ? { ...m, [isVideoModel(m) ? '_perSecond' : '_price']: e.target.value } : m))}
                               placeholder="单价"
                               className="h-7 w-20 text-xs"
                             />

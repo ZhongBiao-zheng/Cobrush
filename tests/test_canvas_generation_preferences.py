@@ -50,6 +50,13 @@ def test_gpt_image_26_params_follow_the_model():
     via = _normalized_image_preference_params(
         router, ModelSpec(id="openai/gpt-image-2.6-flare", name="F"), {**draft, "size_mode": "ratio", "ratio": "1:1"})
     assert (via.complexity, via.output_format, via.frame_count) == (None, None, None)
+    tuzi = key.model_copy(update={"base_url": "https://api.tu-zi.com/v1"})
+    for model in ("gpt-image-2.6-flare", "gpt-image-2.6-sunburst"):
+        still_only = _normalized_image_preference_params(tuzi, ModelSpec(id=model, name=model), draft)
+        assert still_only.complexity == "low"
+        assert (still_only.output_format, still_only.frame_count, still_only.frame_duration_ms) == (None, None, None)
+    gif = _normalized_image_preference_params(tuzi, ModelSpec(id="gpt-image-2.6-1k", name="1K"), draft)
+    assert gif.output_format == "gif" and gif.frame_count == 12
 
 
 def _payload(revision: int = 0) -> dict:

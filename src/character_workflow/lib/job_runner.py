@@ -279,7 +279,8 @@ _CONTENT_WORDS = ("no_image", "no downloadable image", "content policy", "conten
                   "usage policy", "violates our", "violated our", "violating our", "violate our",
                   "prohibited_content", "prohibited content",
                   "审核", "违规", "敏感", "banned prompt detected")
-_MODEL_WORDS = ("no_endpoints_available", "无可用端点", "model_not_found", "model not found",
+_MODEL_WORDS = ("no_endpoints_available", "invalidendpoint.closedendpoint", "无可用端点", "model_not_found", "model not found",
+                "this model is not supported on the chat completions endpoint", "这个模型不支持 gif",
                 "does not exist", "not support model", "unsupported model", "未开通", "无权访问",
                 "no available channel", "没有可用渠道", "no available upstream")
 _KEY_WORDS = ("invalid api key", "incorrect api key", "invalid_api_key", "api key",
@@ -530,6 +531,10 @@ def _error_hint(low: str) -> str | None:
         return "提示词未通过供应商内容审核，请修改后再试。"
     if "no available upstream" in low:
         return "供应商暂时没有可用的上游渠道，请稍后再试。"
+    if "invalidendpoint.closedendpoint" in low:
+        return "模型接入点已关闭或暂不可用，请更换模型或供应商。"
+    if "this model is not supported on the chat completions endpoint" in low:
+        return "当前渠道的这个模型不支持此接口，请更换模型或供应商。"
     # 实测方舟（12-04）：账号未开通模型时回 404 ModelNotOpen，按 HTTP 码兜底会说成「找不到接口」。
     if "modelnotopen" in low or "has not activated the model" in low:
         return "当前账号还没有开通这个模型：请用这把密钥所属的账号到供应商控制台开通后重试。"
@@ -699,6 +704,7 @@ def _freeze_estimated_cost(job: Job, params: dict[str, Any]) -> None:
         billing_group=key.billing_group, model_id=job.model,
         protocol=model.protocol if model else None, n=params.get("n") or 1,
         size=params.get("size"), size_mode=params.get("size_mode"), quality=params.get("quality"),
+        output_format=params.get("output_format"),
         resolution=params.get("resolution"), duration=params.get("duration"),
         ratio=params.get("ratio"), generate_audio=bool(params.get("generate_audio")),
         has_reference_video=bool(params.get("reference_videos")),

@@ -17,6 +17,11 @@ import type { CanvasNodeContextValue } from './CanvasEditorViews';
 import { EditableText } from '@/components/ui/editable-text';
 import { Hint } from '@/components/ui/tooltip';
 
+// 执行计划和积分确认都通过 portal 显示。事件沿 React 树冒泡到 xyflow，会移动或重新选中分组。
+function stopGroupDialogEvent(event: React.SyntheticEvent<HTMLDivElement>) {
+  if (!event.currentTarget.contains(event.target as Node)) event.stopPropagation();
+}
+
 export function CanvasGroupFrame({ node, context, selected, lock }: {
   node: CanvasGroupNode; context: CanvasNodeContextValue; selected: boolean; lock?: CanvasNodeLockView;
 }) {
@@ -77,6 +82,7 @@ export function CanvasGroupFrame({ node, context, selected, lock }: {
   // 跑完时进度原位换成勾，停约 1 秒再淡出（group-run-finished）。
   const finished = run?.status === 'done';
   return <div className={`canvas-group-shell pointer-events-none h-full w-full border bg-secondary/40 ${selected ? 'border-transparent' : 'rounded-xl border-border'}`}
+    onClick={stopGroupDialogEvent} onKeyDown={stopGroupDialogEvent}
     data-selected={selected ? 'true' : 'false'}>
     {/* 分组的框由画师决定，不再跟着成员长。改框只改框：框外的成员会被摘掉，但把框拉大盖住
         的节点不会被吞进来（要吞得去碰那个节点），见 normalizeCanvasGroups。 */}

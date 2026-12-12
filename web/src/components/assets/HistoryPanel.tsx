@@ -5,6 +5,7 @@ import { downloadLibrary, libraryWrite, LIBRARY_CHANGED, OPEN_FOLDER, type Libra
 import { AudioIcon, CanvasIcon, ChevronRightIcon, EditIcon, ImageIcon, MoveIcon, CopyIcon, TextIcon, VideoIcon } from '@/components/ui/icons';
 import { DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import { FolderPicker } from './FolderPicker';
+import { useMenuCloseAction } from './useMenuCloseAction';
 import { request } from '@/api/http';
 import { restoreTrash } from '@/api/trash';
 import { useRetained } from '@/components/ui/retained';
@@ -270,6 +271,13 @@ export function AssetItemList({
   if (layoutFilter.current.items !== items) layoutFilter.current = { filter: filterKey, items };
   const [moving, setMoving] = useState<HistoryItem | null>(null);
   const [renaming, setRenaming] = useState<HistoryItem | null>(null);
+  const renameMenu = useMenuCloseAction();
+  const titleField = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (!renaming) return;
+    titleField.current?.focus();
+    titleField.current?.select();
+  }, [renaming]);
   const [newTitle, setNewTitle] = useState('');
   const [pickRows, setPickRows] = useState<HistoryItem[] | null>(null);
   const [selection, setSelection] = useState(new Set<string>());
@@ -625,15 +633,15 @@ export function AssetItemList({
     return {
       showTitle: library,
       canvasMenu: onCanvas && <DropdownMenuItem onSelect={() => void action('canvas', [row])}><CanvasIcon />添加到画布</DropdownMenuItem>,
-      extraMenu: library && (
+      extraMenu: library ? { onCloseAutoFocus: renameMenu.onCloseAutoFocus, items: (
         <>
           <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => { setNewTitle(row.filename); setRenaming(row); }}><EditIcon />重命名</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => renameMenu.afterClose(() => { setNewTitle(row.filename); setRenaming(row); })}><EditIcon />重命名</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => setMoving(row)}><MoveIcon />移动到…</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => { void libraryWrite(row.job_id + '/copy', {}).catch(e => notify.error(errorText(e))); }}><CopyIcon />创建副本</DropdownMenuItem>
           <DropdownMenuSeparator />
         </>
-      ),
+      ) } : undefined,
       item: row,
       selecting,
       checked: selection.has(historyKey(row)),
@@ -711,7 +719,7 @@ export function AssetItemList({
             }}
           >
             <Input
-              autoFocus
+              ref={titleField}
               value={newTitle}
               maxLength={160}
               aria-label="素材名称"

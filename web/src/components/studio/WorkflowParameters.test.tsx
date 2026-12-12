@@ -63,7 +63,7 @@ describe('ComfyUI generation controls', () => {
   it('allows empty prompts and hides image controls for a workflow without prompt input', () => {
     const submit = vi.fn();
     render(<PromptInput providers={[key]} providerAlias="local" model="comfyui-upscale" onSubmit={submit} />);
-    expect(screen.getByRole('textbox', { name: '生图 prompt' })).toHaveAttribute('contenteditable', 'false');
+    expect(screen.getByRole('textbox', { name: '图片提示词' })).toHaveAttribute('contenteditable', 'false');
     expect(screen.queryByRole('button', { name: '选择比例和分辨率' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '参数' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '选择出图数量' })).toBeEnabled();
@@ -111,7 +111,7 @@ it('uses member snapshots for workflow controls, including automatic routing', (
   const props = { providers, providerAlias: '@auto', model: 'comfyui-upscale', onSubmit: vi.fn(), onReferenceImagesChange: vi.fn() };
   const { rerender } = render(<PromptInput {...props} />);
   expect(screen.getByRole('button', { name: '生成' })).toBeDisabled();
-  expect(screen.getByRole('textbox', { name: '生图 prompt' })).toHaveAttribute('contenteditable', 'false');
+  expect(screen.getByRole('textbox', { name: '图片提示词' })).toHaveAttribute('contenteditable', 'false');
   expect(screen.queryByRole('button', { name: '选择比例和分辨率' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '参数' }));
   expect(screen.getByRole('switch')).toBeInTheDocument();

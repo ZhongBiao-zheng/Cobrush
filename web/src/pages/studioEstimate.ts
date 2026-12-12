@@ -2,12 +2,13 @@ import { isRunningHubMedia, runningHubBilling } from '@/lib/runninghub';
 import type { KeyView } from '@/api/keys';
 import { MAX_REF_IMAGES } from '@/components/studio/VideoReferenceAssets';
 import type { AudioCaps } from '@/lib/audioCaps';
-import { audioUnitPriceLabel, estimateGenerationCostForSubmission, formatGenerationCost } from '@/lib/generationCost';
+import { audioEstimateLabel, estimateGenerationCostForSubmission, formatGenerationCost } from '@/lib/generationCost';
 import { MJ_IMAGES_PER_TASK, type ImageControlCaps, type Quality } from '@/lib/imageControlCaps';
 import { imageSizeMode } from '@/lib/imageSizeMode';
 import { routeChannel } from '@/lib/modelRoutes';
 import { maxReferenceImages } from '@/lib/referenceLimits';
-import type { VideoControlCaps, VideoMode, VideoQuality } from '@/lib/videoControlCaps';
+import { useGenerationEstimate } from '@/lib/useGenerationEstimate';
+import { videoReferenceLimits, type VideoControlCaps, type VideoMode, type VideoQuality } from '@/lib/videoControlCaps';
 import type { JobParams } from '@/schema/jobs';
 import { clampImageCount } from './studioJobConfig';
 
@@ -33,8 +34,9 @@ export function referenceImageLimit({ agent, kind, videoMode, imageCaps, videoCa
   return imageCaps.family === 'midjourney' ? null : imageCaps.maxRefImages ?? maxReferenceImages(model);
 }
 
-/** 提交按钮 hover 提示里的估价（「约 1.4¥」或音频单价「1¥/分钟」）；未计价、自动尺寸时返回 null。 */
-export function studioEstimateLabel(input: {
+interface StudioEstimateInput {
+  alias: string;
+  model: string;
   key: KeyView | undefined;
   modelId: string;
   kind: 'image' | 'video' | 'audio';
@@ -45,15 +47,49 @@ export function studioEstimateLabel(input: {
   referenceImages: number;
   videoCaps: VideoControlCaps;
   videoCount: number;
+  videoMode: VideoMode;
   duration: number;
   videoResolution: string;
   videoRatio: string;
   videoQuality: VideoQuality;
   generateAudio: boolean;
   referenceVideos: number;
+  prompt: string;
   audioParams?: JobParams;
-}): string | null {
-  const { key, modelId, imageCaps, videoCaps } = input;
+}
+
+/** 按当前数量和参考素材计价，只发计价字段，不带提示词、真实文件路径或工作流输入。 */
+function estimateParams(input: StudioEstimateInput): JobParams {
+  const { imageCaps, videoCaps } = input;
+  if (input.kind === 'video') {
+    const references = Math.min(input.referenceVideos, videoReferenceLimits(videoCaps, input.videoMode).videos);
+    return {
+      ...(videoCaps.durations.length > 0 ? { duration: input.duration } : {}),
+      ...(videoCaps.resolutions.length > 0 ? { resolution: input.videoResolution } : {}),
+      ...(videoCaps.ratios.length > 0 ? { ratio: input.videoRatio } : {}),
+      n: clampImageCount(input.videoCount),
+      ...(videoCaps.qualities ? { mode: input.videoQuality } : {}),
+      ...(videoCaps.supportsAudio ? { generate_audio: input.generateAudio } : {}),
+      ...(references ? { reference_videos: Array(references).fill('reference') } : {}),
+    };
+  }
+  if (input.kind === 'audio') return {};
+  const { size_mode, size, ratio, resolution } = input.sizeParams;
+  const limit = imageCaps.maxRefImages ?? maxReferenceImages(input.modelId);
+  const references = imageCaps.family === 'midjourney' ? 0 : Math.min(input.referenceImages, limit);
+  return {
+    size_mode, size, ratio, resolution,
+    ...(imageCaps.gifOutput && !references && input.sizeParams.output_format === 'gif'
+      ? { output_format: 'gif' } : {}),
+    n: imageCaps.family === 'midjourney' ? MJ_IMAGES_PER_TASK
+      : Math.max(imageCaps.minCount ?? 1, clampImageCount(input.count, imageCaps.maxCount)),
+    quality: imageCaps.qualities?.includes(input.quality) ? input.quality : undefined,
+    ...(references ? { reference_images: Array(references).fill('reference') } : {}),
+  };
+}
+
+function localEstimateLabel(input: StudioEstimateInput, params: JobParams): string | null {
+  const { key, modelId } = input;
   if (!key || !modelId) return null;
   const configured = key.models.find(item => item.id === modelId);
   if (key.provider === 'web_account') return configured?.price_label || '网页额度';
@@ -64,7 +100,9 @@ export function studioEstimateLabel(input: {
     const channel = selectedModel ? routeChannel(key, selectedModel) : null;
     const targetKey = channel?.key ?? key;
     const targetModel = channel?.model ?? selectedModel;
-    return audioUnitPriceLabel({
+    return audioEstimateLabel({
+      prompt: input.prompt,
+      count: input.audioParams?.n,
       provider: {
         provider: targetKey.provider,
         baseUrl: targetKey.base_url,
@@ -75,28 +113,18 @@ export function studioEstimateLabel(input: {
       hasReferenceVideo: input.referenceVideos > 0,
     });
   }
-  if (input.kind === 'video') {
-    const n = clampImageCount(input.videoCount);
-    const cost = estimateGenerationCostForSubmission(key, modelId, 'video', {
-      ...(videoCaps.durations.length > 0 ? { duration: input.duration } : {}),
-      ...(videoCaps.resolutions.length > 0 ? { resolution: input.videoResolution } : {}),
-      ...(videoCaps.ratios.length > 0 ? { ratio: input.videoRatio } : {}),
-      n,
-      ...(videoCaps.qualities ? { mode: input.videoQuality } : {}),
-      ...(videoCaps.supportsAudio ? { generate_audio: input.generateAudio } : {}),
-      ...(input.referenceVideos ? { reference_videos: Array(input.referenceVideos).fill('reference') } : {}),
-    });
-    return cost != null ? (cost === 0 && modelId.startsWith('agnes-') ? '免费' : costLabel(cost)) : null;
-  }
-  if (imageSizeMode(input.sizeParams) === 'auto') return null;
-  const n = imageCaps.family === 'midjourney'
-    ? MJ_IMAGES_PER_TASK
-    : Math.min(imageCaps.maxCount ?? 4, clampImageCount(input.count));
-  const cost = estimateGenerationCostForSubmission(key, modelId, 'image', {
-    ...input.sizeParams,
-    n,
-    quality: imageCaps.qualities?.includes(input.quality) ? input.quality : undefined,
-    ...(input.referenceImages ? { reference_images: Array(input.referenceImages).fill('reference') } : {}),
-  });
+  const cost = estimateGenerationCostForSubmission(key, modelId, input.kind, params);
   return cost != null ? (cost === 0 && modelId.startsWith('agnes-') ? '免费' : costLabel(cost)) : null;
+}
+
+/** Tuzi、OpenAI-HK 等由服务端快照计价。只在本地无报价时请求，自动尺寸仍不估。 */
+export function useStudioEstimateLabel(input: StudioEstimateInput): string | null {
+  const promptGif = input.imageCaps.gifViaPrompt && input.sizeParams.output_format === 'gif' && !input.referenceImages;
+  const enabled = Boolean(input.key && input.model)
+    && !(input.kind === 'image' && imageSizeMode(input.sizeParams) === 'auto' && !promptGif);
+  const params = enabled ? estimateParams(input) : {};
+  const local = enabled ? localEstimateLabel(input, params) : null;
+  const remote = useGenerationEstimate(input.alias, input.model, params,
+    enabled && !local && input.kind !== 'audio', input.kind === 'video' ? 'video' : 'image');
+  return local ?? (remote != null ? costLabel(remote) : null);
 }

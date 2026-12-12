@@ -2396,6 +2396,21 @@ def _custom_key(tmp_path, monkeypatch, base_url="https://api.example.com/v1"):
     ))
 
 
+@pytest.mark.parametrize("model", ["gpt-image-2.6-flare", "openai/GPT-Image-2.6-Sunburst"])
+def test_tuzi_rejects_non_chat_gif_before_any_paid_request(model, tmp_path, monkeypatch):
+    url = "https://api.tu-zi.com/v1"
+    _custom_key(tmp_path, monkeypatch, base_url=url)
+    monkeypatch.setattr(openai_image, "_post_json", lambda *a, **k: pytest.fail("paid request"))
+    assert openai_image.supports_image_complexity(model)
+    assert not openai_image.supports_gif_output(model, base_url=url)
+    assert openai_image.supports_gif_output(model, base_url="https://api.openai-hk.com")
+    assert openai_image.supports_gif_output("gpt-image-2.6", base_url=url)
+    assert openai_image.supports_gif_output("gpt-image-2.6-1k", base_url=url)
+    with pytest.raises(openai_image.OpenAIImageError, match="不支持 GIF"):
+        openai_image.render(prompt="p", model=model, alias="cu", output_dir=tmp_path / "o",
+                            params={"output_format": "gif"})
+
+
 def test_supports_complexity_and_gif_only_for_gpt_image_26():
     for model in ("gpt-image-2.6-flare", "gpt-image-2.6-sunburst", "openai/GPT-Image-2.6-Flare"):
         assert openai_image.supports_image_complexity(model)
@@ -2444,6 +2459,55 @@ def test_gpt_image_26_edits_carry_complexity(tmp_path, monkeypatch):
                         output_dir=tmp_path / "o", reference_images=[str(ref)],
                         params={"complexity": "low"})
     assert seen["complexity"] == "low"
+
+
+@pytest.mark.parametrize(("durations", "requested", "expectations"), [
+    ([120] * 12, 12, []),
+    ([180] * 16, 12, ["16 帧", "请求 12 帧", "每帧 180 ms", "请求 120 ms"]),
+    ([100, 140], 2, ["间隔不固定"]),
+    ([120], 2, ["静态图"]),
+])
+def test_gif_result_compares_actual_metadata_without_retry(
+    tmp_path, monkeypatch, durations, requested, expectations,
+):
+    from PIL import Image
+
+    _custom_key(tmp_path, monkeypatch)
+    frames = [Image.new("RGB", (2, 2), (i * 10, 0, 0)) for i in range(len(durations))]
+    raw = io.BytesIO()
+    frames[0].save(raw, "GIF", save_all=True, append_images=frames[1:], duration=durations)
+    posted = []
+
+    def request(*args, **kwargs):
+        posted.append(True)
+        return {"data": [{"b64_json": base64.b64encode(raw.getvalue()).decode()}]}
+
+    monkeypatch.setattr(openai_image, "_post_json", request)
+    params = {"output_format": "gif", "frame_count": requested, "frame_duration_ms": 120}
+    paths = openai_image.render(prompt="p", model="gpt-image-2.6-flare", alias="cu",
+                                output_dir=tmp_path / "o", params=params)
+    assert len(posted) == 1 and Path(paths[0]).read_bytes() == raw.getvalue()
+    warnings = params.get("warnings", [])
+    assert len(warnings) == int(bool(expectations))
+    for part in expectations:
+        assert part in warnings[0]
+
+
+@pytest.mark.parametrize("partial_block", [b"!", b","])
+def test_incomplete_gif_metadata_keeps_the_paid_result_with_a_warning(tmp_path, partial_block):
+    from PIL import Image
+
+    path = tmp_path / "partial.gif"
+    Image.new("RGB", (8, 8)).save(path, duration=160)
+    # 网关在下一段扩展块或图像描述块刚开始时截断，Pillow 读帧数会抛异常。
+    data = path.read_bytes()[:-1] + partial_block
+    path.write_bytes(data)
+    params = {}
+    openai_image._check_gif_outputs(
+        [str(path)], {"frame_count": 3, "frame_duration_ms": 160}, {"params": params},
+    )
+    assert path.read_bytes() == data
+    assert params["warnings"] == ["GIF 已保存，无法核对帧参数"]
 
 
 def test_gpt_image_26_gif_payload_and_clamped_frames(tmp_path, monkeypatch):

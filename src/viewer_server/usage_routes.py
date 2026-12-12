@@ -67,24 +67,27 @@ def get_model_durations() -> dict[str, float]:
     return model_durations()
 
 
+def _auto_estimate(kind: str, model: str, params: dict) -> float | None:
+    from character_workflow.lib.model_routes import find_route, member_estimate, ordered_members
+
+    try:
+        members = ordered_members(find_route(kind, model), params=params)
+        return member_estimate(members[0], kind, params) if members else None
+    except LookupError:
+        return None
+
+
 @usage_router.post("/pricing/estimate-batch")
 def pricing_estimate_batch(body: PricingBatchRequest) -> dict[str, float | None]:
     from character_workflow.lib.generation_pricing import estimate_submission
     from character_workflow.lib.keys import find_by_alias
-    from character_workflow.lib.model_routes import find_route, member_estimate, ordered_members
 
     params = body.params.model_dump(exclude_none=True)
     result = {}
     for item in body.items:
         cost = None
         if item.alias == "@auto":
-            try:
-                route = find_route(body.kind, item.model)
-                members = ordered_members(route, params=params)
-                if members:
-                    cost = member_estimate(members[0], body.kind, params)
-            except LookupError:
-                pass
+            cost = _auto_estimate(body.kind, item.model, params)
         else:
             key = find_by_alias(item.alias)
             if key is not None:
@@ -98,12 +101,13 @@ def pricing_estimate(body: PricingEstimateRequest) -> dict:
     from character_workflow.lib.generation_pricing import estimate_submission
     from character_workflow.lib.keys import find_by_alias
 
+    params = body.params.model_dump(exclude_none=True)
+    if body.alias == "@auto":
+        return {"estimated_cost_cny": _auto_estimate(body.kind, body.model, params)}
     key = find_by_alias(body.alias)
     if key is None:
         raise HTTPException(404, "渠道不存在")
-    return {"estimated_cost_cny": estimate_submission(
-        key, body.model, body.kind, body.params.model_dump(exclude_none=True),
-    )}
+    return {"estimated_cost_cny": estimate_submission(key, body.model, body.kind, params)}
 
 
 @usage_router.get("/pricing/tokendance")

@@ -1,4 +1,5 @@
 import { routeChannel } from '@/lib/modelRoutes';
+import { audioCapsOf, normalizeMusicParams } from '@/lib/audioCaps';
 import type { Quality } from '@/lib/imageControlCaps';
 import type { KeyView } from '@/api/keys';
 import type { JobParams } from '@/schema/jobs';
@@ -153,6 +154,7 @@ export function setTokenDancePrices(models: Record<string, TokenDancePricing>): 
 }
 
 function pricingRate(value: unknown): number | null {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
   const rate = Number(value);
   return Number.isFinite(rate) && rate >= 0 ? rate : null;
 }
@@ -172,19 +174,23 @@ function estimateTokenDanceImage(request: GenerationCostRequest): number | null 
   return rate == null ? null : priced(rate * safeCount(request.count));
 }
 
-/** TokenDance 语音「元 / 千字」：同步接口的按字符计费项；流式与音色复刻不算。与服务端 _tokendance_character_rate 同义。 */
-function estimateTokenDanceSpeech(request: GenerationCostRequest): number | null {
-  const characters = request.textLength;
-  if (characters == null || !Number.isFinite(characters) || characters < 0) return null;
-  const items = tokenDancePricing[request.model?.id ?? '']?.items ?? [];
+/** 只取同步朗读或成曲的价目，排除语音流式、音色复刻和单独写词的项目。 */
+function estimateTokenDanceAudio(request: GenerationCostRequest): number | null {
+  const id = request.model?.id ?? '';
+  const caps = audioCapsOf(id, request.provider?.provider, request.model?.protocol);
+  if (caps?.priceUnit === 'minute') return null;
+  const music = caps?.family === 'music';
+  const units = music ? normalizeMusicParams(caps, id, { n: request.count }).n : request.textLength;
+  if (units == null || !Number.isFinite(units) || units < 0) return null;
+  const items = tokenDancePricing[id]?.items ?? [];
   const rates = new Set(items
-    .filter(item => /:characters$/.test(item.id ?? '') && !(item.id ?? '').includes('_ws:')
-      && !(item.id ?? '').includes('voice_clone'))
-    .flatMap(item => (item.plans ?? []).filter(plan => plan.unit === 'kCharacters'))
+    .filter(item => music ? item.id?.endsWith(':song:songs')
+      : item.id?.endsWith(':characters') && !item.id.includes('_ws:') && !item.id.includes('voice_clone'))
+    .flatMap(item => (item.plans ?? []).filter(plan => plan.unit === (music ? 'songs' : 'kCharacters')))
     .map(plan => pricingRate(plan.rate)));
   if (rates.size !== 1) return null;
   const [rate] = [...rates];
-  return rate == null ? null : priced(rate * characters / 1000);
+  return rate == null ? null : priced(rate * units / (music ? 1 : 1000));
 }
 
 function estimateTokenDanceVideo(request: GenerationCostRequest): number | null {
@@ -343,7 +349,7 @@ export function estimateGenerationCost(request: GenerationCostRequest): number |
     }
   }
   if (request.kind === 'audio') {
-    return normalize(request.provider.provider) === 'tokendance' ? estimateTokenDanceSpeech(request) : null;
+    return normalize(request.provider.provider) === 'tokendance' ? estimateTokenDanceAudio(request) : null;
   }
   if (request.kind === 'image' && request.provider.provider === 'comfyui') return 0;
   if (request.kind === 'image' && request.provider.provider === 'chatgpt' && request.model.id === 'gpt-image-2') return 0;
@@ -457,19 +463,26 @@ export function videoEstimateDuration(params?: { duration?: number | null }): nu
   return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_VIDEO_ESTIMATE_DURATION;
 }
 
-export interface AudioUnitPriceRequest {
+export interface AudioEstimateRequest {
   provider?: GenerationCostRequest['provider'];
   model?: GenerationCostRequest['model'];
   audioTask?: string | null;
   hasReferenceVideo?: boolean;
+  prompt?: string;
+  count?: number;
 }
 
-/**
- * 按输出时长计费的音频模型单价文案（如 `1¥/分钟`、`4¥/分钟`）。
- * 规则同时命中真实渠道与模型，不把直连官价套到聚合渠道；无价目时返回 null。
- */
-export function audioUnitPriceLabel(request: AudioUnitPriceRequest): string | null {
+/** 语音按朗读字数、音乐按首数估价。输出时长未知时仅显示分钟单价。 */
+export function audioEstimateLabel(request: AudioEstimateRequest): string | null {
   if (!request.model?.id || !request.provider || request.provider.provider === 'jimeng_cli') return null;
+  if (request.provider.provider === 'tokendance') {
+    // 与服务端 len(prompt.strip()) 一致，非 BMP 字符（如 emoji）只算一次。
+    const textLength = Array.from(request.prompt?.trim() ?? '').length;
+    const amount = estimateGenerationCost({ ...request, kind: 'audio', textLength: textLength || undefined });
+    if (amount == null) return null;
+    const label = formatGenerationCost(amount);
+    return label.startsWith('<') ? label : `约 ${label}`;
+  }
   if (!isArkDirect(request.provider) || !protocolMatches(request.model.protocol, 'ark-audio')) return null;
   // 方舟模型 ID 带 6 位日期后缀（-261128），价格表按去掉后缀的型号记，与后端 generation_pricing 同一规则。
   const table = ARK_SEED_AUDIO_YUAN_PER_MINUTE[normalize(request.model.id).replace(/-\d{6}$/, '')];

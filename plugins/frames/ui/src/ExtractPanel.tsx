@@ -174,12 +174,13 @@ export function ExtractPanel({ client }: { client: PluginClient }) {
           <Checkbox label="同时输出帧数据" checked={state.frame_data} onChange={frameData => save({ frame_data: frameData })} />
         </>}
       </section>
-      <div className="spacer" />
+    </aside>
+    <footer className="actions">
       {(plan?.error ?? error) && <p role="alert" className="error">{plan?.error ?? error}</p>}
       {done && <p role="status" className="done">{done}</p>}
       <Button primary disabled={busy || !plan || Boolean(plan.error)} onClick={() => void extract()}>
         {busy ? '正在抽帧' : `抽帧（${plan?.frames.length ?? 0} 帧）`}
       </Button>
-    </aside>
+    </footer>
   </div>;
 }

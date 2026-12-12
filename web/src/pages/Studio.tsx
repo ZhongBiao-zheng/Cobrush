@@ -47,12 +47,13 @@ import type { TeamShareDialogRequest } from '@/components/studio/TeamShareDialog
 import { gptImage26JobParams, imageSizeMode, normalizeImageSizeParams, prepareImageSizeSubmission } from '@/lib/imageSizeMode';
 import { imageControlCaps, MJ_IMAGES_PER_TASK, type Quality } from '@/lib/imageControlCaps';
 import { imageFamily, isEvolinkMidjourney } from '@/lib/modelFamily';
+import { restoreMentionTokens } from '@/lib/mentionTokens';
 import { promptToAssetSegments } from '@/lib/promptVariables';
 import { evolinkMjParams, hasSrefCode, MJ_DEFAULTS, mjParamsToJob, type MjParams } from '@/lib/mjParams';
-import { agnesInputError, nearestDuration, videoControlCaps, videoFrameDurationError, type VideoMode, type VideoQuality, type VideoTask } from '@/lib/videoControlCaps';
+import { agnesInputError, nearestDuration, videoControlCaps, videoFrameDurationError, videoReferenceLimits, type VideoMode, type VideoQuality, type VideoTask } from '@/lib/videoControlCaps';
 import { deriveGenMode, filterRounds, hasHistoryFilters, mixedTimeline, type TimelineRound, DEFAULT_HISTORY_FILTERS, type HistoryFilters } from '@/lib/historyFilters';
-import { audioCapsOf, normalizeMusicParams, normalizeSpeechParams } from '@/lib/audioCaps';
-import { audioUnitPriceLabel, estimateGenerationCostForSubmission } from '@/lib/generationCost';
+import { audioCapsOf, musicDraftParams, normalizeMusicParams, normalizeSpeechParams } from '@/lib/audioCaps';
+import { audioEstimateLabel, estimateGenerationCostForSubmission } from '@/lib/generationCost';
 import { isAutoProvider, resolveChannel, sizeContext, withAutoProvider } from '@/lib/modelRoutes';
 import { useGalleryFavorites } from '@/hooks/useGalleryFavorites';
 import { useGalleryHidden } from '@/hooks/useGalleryHidden';
@@ -60,14 +61,14 @@ import { StudioCompact } from './StudioCompact';
 import { convergeModelSelection, modelsForKind } from './studioModelSelection';
 import type { Job, JobErrorCode, JobKind, JobParams } from '@/schema/jobs';
 import {
-  DEFAULT_STUDIO_SESSION_ID, NEW_SESSION_DRAFT_KEY, deleteSessionInput, readSessionInput, readStudioDraft,
+  DEFAULT_STUDIO_SESSION_ID, NEW_SESSION_DRAFT_KEY, audioSelectionParams, deleteSessionInput, readSessionInput, readStudioDraft,
   markStudioInputSubmitted, writeSessionInput, writeStudioDraft, type StudioInputMode, type StudioSessionInput,
 } from './studioDraft';
 import { clampImageCount, configForJob, isOmniVideoConfig } from './studioJobConfig';
 import { routeStudioMediaAsset } from './studioAssetRouting';
 import { recipeToDraft } from './studioRecipe';
 import { runningHubCharge } from '@/lib/runninghub';
-import { costLabel, referenceImageLimit, studioEstimateLabel } from './studioEstimate';
+import { costLabel, referenceImageLimit, useStudioEstimateLabel } from './studioEstimate';
 import { creationAssetInputUrl, markCreationAssetUsed } from '@/api/creationAssets';
 import { listCanvasProjects } from '@/api/canvas';
 import { adoptTeamAsset, fetchProfile, listTeamLibraries } from '@/api/teamLibraries';
@@ -427,7 +428,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
   const [videoCount, setVideoCount] = useState<number>(draft?.videoCount ?? clampImageCount(saved.videoCount ?? 1));
   const [videoSeed, setVideoSeed] = useState<number | undefined>(draft?.videoSeed);
   const [generateAudio, setGenerateAudio] = useState<boolean>(draft?.generateAudio ?? saved.generateAudio ?? false);
-  const [audioParams, setAudioParams] = useState<JobParams>(draft?.audioParams ?? saved.audioParams ?? {});
+  const [audioParams, setAudioParams] = useState<JobParams>(() => draft?.audioParams ?? audioSelectionParams(saved.audioParams));
   const rememberedSelection = useRef<Partial<Record<JobKind, { alias: string; model: string }>>>({
     ...(saved.audioProviderAlias && saved.audioModel ? { audio: { alias: saved.audioProviderAlias, model: saved.audioModel } } : {}),
   });
@@ -478,6 +479,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
 
   // ---- 草稿按对话存：切走时留在原对话，切回来原样恢复；新对话发出第一条建了会话时，输入跟着走。 ----
   const sessionInput: StudioSessionInput = {
+    audioParams: { lyrics: audioParams.lyrics, instructions: audioParams.instructions },
     promptText, promptAssetSourceTitle, referenceImages, referenceVideos, referenceAudios,
     videoFrames, mjRefs, videoSeed,
   };
@@ -498,6 +500,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
     setReferenceAudios(input.referenceAudios);
     setVideoFrames(input.videoFrames);
     setVideoSeed(input.videoSeed);
+    setAudioParams(previous => ({ ...audioSelectionParams(previous), ...input.audioParams }));
     setMjRefs(input.mjRefs);
   }, []);
   useEffect(() => {
@@ -522,7 +525,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
     // sessionInput 每次渲染都是新对象：按它的各字段写。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [promptText, promptAssetSourceTitle, referenceImages, referenceVideos, referenceAudios,
-    videoFrames, mjRefs, videoSeed]);
+    videoFrames, mjRefs, videoSeed, audioParams.lyrics, audioParams.instructions]);
 
   // ---- 覆盖输入：直接覆盖，输入壳上方给 8 秒「已替换当前输入 · 撤销」（悬停暂停）。 ----
   function snapshotIfFilled(): EditorSnapshot | null {
@@ -584,10 +587,11 @@ function StudioFull({ active = true }: { active?: boolean }) {
     agent: composer.mode === 'agent', kind, videoMode, imageCaps, videoCaps, audioCaps, model,
   });
   const overLimit = imageReferenceLimit !== null && referenceImages.length > imageReferenceLimit;
-  const estimateLabel = composer.mode === 'agent' || !model ? null : studioEstimateLabel({
-    key: channel.key, modelId: channel.modelId, kind, imageCaps, sizeParams, count, quality,
+  const estimateLabel = useStudioEstimateLabel({
+    alias: providerAlias, model, key: composer.mode === 'agent' ? undefined : channel.key,
+    modelId: channel.modelId, kind, imageCaps, sizeParams, count, quality,
     referenceImages: referenceImages.length, videoCaps, videoCount, duration, videoResolution, videoRatio,
-    videoQuality, generateAudio, referenceVideos: referenceVideos.length, audioParams,
+    videoQuality, generateAudio, videoMode, referenceVideos: referenceVideos.length, audioParams, prompt: promptText,
   });
   useEffect(() => {
     if (!providerAlias || !model) return;
@@ -642,7 +646,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
       const merged = { ...previous, ...patch };
       if (!audioCaps) return merged;
       return audioCaps.family === 'music'
-        ? normalizeMusicParams(audioCaps, channel.modelId, merged as Record<string, unknown>)
+        ? musicDraftParams(audioCaps, channel.modelId, merged as Record<string, unknown>)
         : normalizeSpeechParams(audioCaps, merged as Record<string, unknown>);
     });
   }, [audioCaps, channel.modelId]);
@@ -724,35 +728,36 @@ function StudioFull({ active = true }: { active?: boolean }) {
   // 每个导入的 File 记住它的来源路径 —— 去重判据是 File 身份而不是文件名：
   // 不同 job 的输出常同名（v1.png / v2.png）。删掉后 File 不在数组里，同一张图可以再导。
   const editRefSource = useRef(new WeakMap<File, string>());
+  const pendingEditRefs = useRef(new Set<string>());
   const inputMode = composer.mode;
+  const imageRoute = mediaReferenceRoute('image/', true);
+  const editTarget = 'target' in imageRoute ? imageRoute.target : null;
+  const currentEditTarget = useRef(editTarget);
+  currentEditTarget.current = editTarget;
   const handleEditAsReference = useCallback(async (path: string) => {
-    const target: 'stack' | 'frame' | 'mj' = inputMode === 'agent' ? 'stack' : kind === 'video'
-      ? (videoMode === 'omni' ? 'stack' : 'frame')
-      : kind === 'audio' ? 'stack'
-      : imageFamily(model) === 'midjourney' ? 'mj' : 'stack';
+    if (!editTarget) return;
     setClickPinned(true);
-    // 纯文生视频（maxFrames=0）没有首帧槽，导进去提交时也读不到 —— 不做无效写入。
-    if (target === 'frame' && (videoCaps?.maxFrames ?? 2) < 1) return;
     const sourceOf = (f: File | null) => (f ? editRefSource.current.get(f) : undefined);
-    const already = target === 'stack'
+    const already = editTarget === 'images'
       ? referenceImages.some((f) => sourceOf(f) === path)
-      : target === 'frame'
+      : editTarget === 'frame'
         ? sourceOf(videoFrames.first) === path
         : mjRefs.image.some((f) => sourceOf(f) === path);
-    // 已经导过同一张：不叠第二份。
-    if (already) return;
+    // 取回大图前槽位里还没有 File，连续点击同一张图也只取一次。
     const requestSequence = reEditSequence.current;
+    const pendingKey = `${requestSequence}:${editTarget}:${path}`;
+    if (already || pendingEditRefs.current.has(pendingKey)) return;
+    pendingEditRefs.current.add(pendingKey);
     try {
       const file = await fetchAssetAsFile(path, pathFileName(path).replace(/\.[^.]+$/, '') || 'edit-ref');
-      // 取图期间切了对话（或输入整套换过）：不写进别的对话的输入。
-      if (requestSequence !== reEditSequence.current) return;
+      if (requestSequence !== reEditSequence.current || editTarget !== currentEditTarget.current) return;
       editRefSource.current.set(file, path);
       if (inputMode === 'agent') {
         if (!file.type.startsWith('image/')) return;
         setReferenceImages(prev => [...prev, file].slice(0, 16));
-      } else if (target === 'frame') {
+      } else if (editTarget === 'frame') {
         setVideoFrames((prev) => ({ ...prev, first: file }));
-      } else if (target === 'mj') {
+      } else if (editTarget === 'mj') {
         setMjRefs((prev) => ({ ...prev, image: [...prev.image, file] }));
       } else {
         setReferenceImages((prev) => [...prev, file]);
@@ -760,8 +765,10 @@ function StudioFull({ active = true }: { active?: boolean }) {
       flashInput('references');
     } catch (e) {
       console.warn('[studio] 参考图导入失败（源文件取不到）', path, e);
+    } finally {
+      pendingEditRefs.current.delete(pendingKey);
     }
-  }, [inputMode, kind, videoMode, model, videoCaps?.maxFrames, videoFrames.first, mjRefs.image, referenceImages]);
+  }, [inputMode, editTarget, videoFrames.first, mjRefs.image, referenceImages]);
 
   // 首页作品深链（/studio?job=<id>）：目标轮出现在历史里后滚动定位（居中），一次性消费。
   useEffect(() => {
@@ -1026,7 +1033,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
     saveSelection({
       providerAlias, model, sizeParams, count, quality,
       kind, videoMode, duration, videoResolution, videoRatio, videoQuality, videoCount, generateAudio,
-      audioParams,
+      audioParams: audioSelectionParams(audioParams),
       ...(savedAudio ? { audioProviderAlias: savedAudio.alias, audioModel: savedAudio.model } : {}),
     });
   }, [
@@ -1248,7 +1255,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
       failLocally(myRound, config, e, { requestId: clientRequestId });
       return;
     }
-    if (submittedInput) markStudioInputSubmitted(sessionId, submittedInput);
+    if (submittedInput) markStudioInputSubmitted(sessionId, { ...submittedInput, audioParams: undefined });
     setPending(false);
     // 提交真正发出去了，复刻时的提示才算用完。
     setRecipeNotice(null);
@@ -1279,14 +1286,15 @@ function StudioFull({ active = true }: { active?: boolean }) {
     const selectedModel = selectedKey?.models.find((item) => item.id === effectiveModel);
     // 协议由后端按模型 id/供应商自动判定（read_keys_db 回填）；前端只在已知时用它精化 caps。
     const effectiveCaps = videoControlCaps(channel.modelId, selectedModel?.protocol, channel.key?.cli_edition, selectedModel);
+    const limits = videoReferenceLimits(effectiveCaps, videoMode);
     const bothFrames = overrideConfig ? overrideConfig.frameMode === 'firstlast'
       : videoMode === 'firstlast' && !!videoFrames.first && !!videoFrames.last;
     const frameError = videoFrameDurationError(selectedModel?.protocol, bothFrames, overrideConfig?.duration ?? duration);
     const frameMode = overrideConfig ? !!overrideConfig.frameMode && overrideConfig.frameMode !== 'auto' : videoMode === 'firstlast';
     const mediaError = agnesInputError(selectedModel?.protocol, frameMode,
       overrideConfig?.referenceImages?.length ?? (frameMode ? Number(!!videoFrames.first) + Number(!!videoFrames.last) : referenceImages.length),
-      overrideConfig?.referenceAudios?.length ?? referenceAudios.length,
-      overrideConfig?.referenceVideos?.length ?? referenceVideos.length,
+      overrideConfig?.referenceAudios?.length ?? Math.min(referenceAudios.length, limits.audios),
+      overrideConfig?.referenceVideos?.length ?? Math.min(referenceVideos.length, limits.videos),
       overrideConfig && frameMode ? (bothFrames ? 2 : 1) : undefined);
     if (mediaError) {
       notify.error(mediaError);
@@ -1325,7 +1333,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
     // 超出上限的参考留在输入里（置灰），只发前 N 张。
     const files: SubmissionFiles = overrideFiles ?? {
       images: referenceImages.slice(0, effectiveCaps.maxRefImages ?? MAX_REF_IMAGES), mjRefs: EMPTY_MJ_REFS,
-      frames: frameFiles, videos: referenceVideos, audios: referenceAudios,
+      frames: frameFiles, videos: referenceVideos.slice(0, limits.videos), audios: referenceAudios.slice(0, limits.audios),
     };
     const uploadsFiles = !overrideConfig || Boolean(overrideFiles);
     const upload = (list: File[]) => list.length > 0 ? Promise.all(list.map(uploadReferenceImage)) : Promise.resolve([]);
@@ -1486,7 +1494,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
       failLocally(myRound, config, e, { requestId: clientRequestId });
       return;
     }
-    if (submittedInput) markStudioInputSubmitted(sessionId, submittedInput);
+    if (submittedInput) markStudioInputSubmitted(sessionId, { ...submittedInput, audioParams: undefined });
     setPending(false);
     setRecipeNotice(null);
 
@@ -1619,7 +1627,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
       failLocally(myRound, config, e, { requestId: clientRequestId });
       return;
     }
-    if (submittedInput) markStudioInputSubmitted(sessionId, submittedInput);
+    if (submittedInput) markStudioInputSubmitted(sessionId, { ...submittedInput, audioParams: normalizedAudio });
     setPending(false);
     setRecipeNotice(null);
 
@@ -1766,7 +1774,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
           canvasTargets={roundCanvasOptions}
           onAddToCanvas={addResultToCanvas}
           onReuseReferences={embedded ? undefined : handleReuseReferences}
-          onEditAsReference={handleEditAsReference}
+          onEditAsReference={editTarget ? handleEditAsReference : undefined}
           onShareResult={(jobId, index, path, config) => setShareRequest({
             source: { kind: 'job_output', job_id: jobId, output_index: index },
             defaultTitle: assetTitleFromPrompt(displaySubjectPrompt(config.prompt)),
@@ -1792,6 +1800,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
     <div
       className="relative h-full overflow-hidden px-3 sm:px-6"
       aria-label="生图沙箱"
+      data-studio-awaiting={session?.status === 'awaiting_approval' || undefined}
     >
       {creditDialog}
       {shownSharedAuth && <Suspense fallback={null}><SharedCanvasPasscodeDialog key={shownSharedAuth.session} open={Boolean(sharedAuth)}
@@ -1812,7 +1821,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
         </div>
       </div>
       {/* col-reverse：浏览器原生钉底，scrollTop 0 即底部；rounds 反转后最新一轮落在视觉底部。
-          pt 让出查询条空间，pb 预留输入壳实际高度（bottom-4 + 48px 间距），最后一轮不被浮层压住。
+          pt 让出查询条空间，pb 预留输入壳实际高度和底部间距，短屏审查时收紧留白。
           layoutScroll：让 Motion 扣除容器滚动偏移，避免内部 ResultFrame 把滚动误判成元素位移。 */}
       <motion.div
         ref={scrollRef}
@@ -1820,7 +1829,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
         onScroll={handleHistoryScroll}
         data-studio-history-scroll
         data-testid="studio-history-scroll"
-        style={dockHeight === null ? undefined : { paddingBottom: dockHeight + 64 }}
+        style={dockHeight === null ? undefined : { paddingBottom: `calc(${dockHeight}px + var(--studio-dock-space, 64px))` }}
         // 切对话读取中：旧对话留着，150ms 后才降透明度；新对话的列表挂上时淡入（RoundList 按会话换 key）。
         className={`scroll-fade-t flex h-full flex-col-reverse overflow-y-auto [scrollbar-gutter:stable_both-edges] pt-20 pb-64 transition-opacity ${switchingSession ? 'opacity-60' : ''}`}
       >
@@ -1908,7 +1917,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
               data-testid="studio-over-limit-notice"
               className="rounded-md border border-border bg-card px-2 py-1 text-xs text-muted-foreground"
             >
-              本模型只用前 {imageReferenceLimit} 张参考图
+              {imageReferenceLimit === 0 ? '当前模型不支持参考图' : `本模型只用前 ${imageReferenceLimit} 张参考图`}
             </motion.span>
           )}
           {recipeNotice && (
@@ -2107,6 +2116,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
   function hasEditorInput(): boolean {
     return Boolean(
       promptText.trim()
+      || audioParams.lyrics || audioParams.instructions
       || referenceImages.length
       || referenceVideos.length
       || referenceAudios.length
@@ -2232,7 +2242,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
     return routeStudioMediaAsset(mime, {
       kind, videoMode, model, videoCaps: kind === 'video' ? videoCaps : null,
       audioCaps: kind === 'audio' ? audioCaps : null,
-      maxImageReferences: sizeContext(providers, providers.find(item => item.alias === providerAlias), model).caps.maxRefImages,
+      maxImageReferences: imageCaps.maxRefImages,
       counts: empty ? { images: 0, mj: 0, videos: 0, audios: 0 } : {
         images: slots.referenceImages.length, mj: slots.mjRefs.image.length,
         videos: slots.referenceVideos.length, audios: slots.referenceAudios.length,
@@ -2383,8 +2393,11 @@ function StudioFull({ active = true }: { active?: boolean }) {
       setMjRefs(routed.mjRefs);
       setReuseLimitNotice(routed.droppedCount > 0);
     }
-    // 模式与素材已同步排入同一批状态更新，Prompt 里的 @图片N 会直接生成带缩略图的 chip。
-    setPromptText(config.prompt);
+    // 首尾帧与 MJ 用独立槽位，不把提示词里的序号转成多参考标记。
+    const supportsMentions = targetKind === 'video' ? omni : targetKind === 'audio' || imageFamily(config.model) !== 'midjourney';
+    setPromptText(supportsMentions ? restoreMentionTokens(config.prompt, {
+      image: refs.images.length, video: refs.videos.length, audio: refs.audios.length,
+    }) : config.prompt);
     sourceTitleFile.current = null;
     setPromptAssetSourceTitle(config.sourceAssetTitle ?? null);
   }
@@ -2404,8 +2417,10 @@ function StudioFull({ active = true }: { active?: boolean }) {
     const channel = resolveChannel(keys, providers.find(item => item.alias === config.alias), config.model);
     if (config.kind === 'audio') {
       const selectedModel = channel.key?.models.find(item => item.id === channel.modelId);
-      const unitPrice = channel.key
-        ? audioUnitPriceLabel({
+      const estimate = channel.key
+        ? audioEstimateLabel({
+            prompt: config.prompt,
+            count: config.audioParams?.n ?? config.n,
             provider: {
               provider: channel.key.provider,
               baseUrl: channel.key.base_url,
@@ -2416,7 +2431,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
             hasReferenceVideo: (config.referenceVideos?.length ?? 0) > 0,
           })
         : null;
-      return unitPrice ? `${name} · ${unitPrice}` : name;
+      return estimate ? `${name} · ${estimate}` : name;
     }
     const cost = channel.key && config.sizeMode !== 'auto'
       ? estimateGenerationCostForSubmission(channel.key, channel.modelId, config.kind === 'video' ? 'video' : 'image', configCostParams(config))

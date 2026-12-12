@@ -76,9 +76,30 @@ describe('PromptInput 编辑区', () => {
   });
   it('隐藏原生滚动条并保留纵向滚动', () => {
     renderWith('gpt-image-2');
-    const editor = screen.getByRole('textbox', { name: '生图 prompt' });
+    const editor = screen.getByRole('textbox', { name: '图片提示词' });
     expect(editor).toHaveClass('no-scrollbar', 'overflow-y-auto');
     cleanup();
+  });
+  it('窄屏从生成参数滚回模式和模型，每步不跳过中间控件', () => {
+    renderWith('gpt-image-2');
+    const track = screen.getByTestId('kind-control-wrap').parentElement!;
+    const scrollBy = vi.fn();
+    Object.defineProperties(track, {
+      clientWidth: { value: 240 },
+      scrollWidth: { value: 480 },
+      scrollBy: { value: scrollBy },
+    });
+    fireEvent.scroll(track);
+    expect(screen.queryByLabelText('向左滚动查看更多')).toBeNull();
+    fireEvent.click(screen.getByLabelText('向右滚动查看更多'));
+    const step = scrollBy.mock.calls[0][0].left;
+    expect(step).toBeGreaterThan(0);
+    expect(step).toBeLessThanOrEqual(120);
+    track.scrollLeft = 240;
+    fireEvent.scroll(track);
+    expect(screen.queryByLabelText('向右滚动查看更多')).toBeNull();
+    fireEvent.click(screen.getByLabelText('向左滚动查看更多'));
+    expect(scrollBy).toHaveBeenLastCalledWith(expect.objectContaining({ left: -step }));
   });
 });
 
@@ -104,7 +125,7 @@ describe('PromptInput 行内变量', () => {
     expect(fields[0]).toHaveValue('');
     expect(fields[0]).toHaveAttribute('placeholder', '卡通矢量');
     expect(fields[0]).toHaveAttribute('aria-required', 'false');
-    const editor = screen.getByLabelText('生图 prompt');
+    const editor = screen.getByLabelText('图片提示词');
     fireEvent.keyDown(editor, { key: 'Enter', metaKey: true });
     expect(onSubmit.mock.lastCall![0]).toBe('以卡通矢量处理 图1；保持卡通矢量');
     onSubmit.mockClear();
@@ -127,7 +148,7 @@ describe('PromptInput 行内变量', () => {
     const onSubmit = vi.fn();
     render(<Editor initial={initial} onSubmit={onSubmit} />);
     expect(screen.getByLabelText('变量：风格')).toHaveFocus();
-    fireEvent.keyDown(screen.getByLabelText('生图 prompt'), { key: 'Enter', metaKey: true });
+    fireEvent.keyDown(screen.getByLabelText('图片提示词'), { key: 'Enter', metaKey: true });
     expect(onSubmit).not.toHaveBeenCalled();
     expect(screen.getByLabelText('变量：主体')).toHaveFocus();
     cleanup();
@@ -140,7 +161,7 @@ describe('PromptInput 行内变量', () => {
     const onSubmit = vi.fn();
     const initial = `保留${promptVariableToken({ name: '内容', example: '', value: literal })}和 @图1`;
     render(<Editor initial={initial} onSubmit={onSubmit} />);
-    fireEvent.keyDown(screen.getByLabelText('生图 prompt'), { key: 'Enter', metaKey: true });
+    fireEvent.keyDown(screen.getByLabelText('图片提示词'), { key: 'Enter', metaKey: true });
     expect(onSubmit).toHaveBeenCalledOnce();
     expect(onSubmit.mock.lastCall![0]).toBe(`保留${literal}和 图1`);
     expect(resolvePromptVariables(onSubmit.mock.lastCall![1])).toBe(onSubmit.mock.lastCall![0]);
@@ -165,11 +186,11 @@ describe('PromptInput 行内变量', () => {
   it('草稿重建保留变量结构和值，复制正文不泄露内部编码', () => {
     const initial = `以${promptVariableToken({ name: '风格', example: '矢量', value: '水彩' })}绘制`;
     const { unmount } = render(<Editor initial={initial} />);
-    const saved = domToText(screen.getByLabelText('生图 prompt'));
+    const saved = domToText(screen.getByLabelText('图片提示词'));
     unmount();
     render(<Editor initial={saved} />);
     expect(screen.getByLabelText('变量：风格')).toHaveValue('水彩');
-    const editor = screen.getByLabelText('生图 prompt');
+    const editor = screen.getByLabelText('图片提示词');
     const range = document.createRange();
     range.selectNodeContents(editor);
     const selection = window.getSelection()!;
@@ -187,7 +208,7 @@ describe('PromptInput 行内变量', () => {
   it('资产插入在既有光标位置生成变量框，不把编码显示成普通文字', () => {
     const props = { onSubmit: vi.fn(), providers: [hkKey], providerAlias: 'hk', model: 'gpt-image-2', value: '前后', onValueChange: vi.fn() };
     const { rerender } = render(<PromptInput {...props} />);
-    const editor = screen.getByLabelText('生图 prompt');
+    const editor = screen.getByLabelText('图片提示词');
     const range = document.createRange();
     range.setStart(editor.firstChild!, 1);
     range.collapse(true);
@@ -279,6 +300,26 @@ function renderVideoMode(overrides = {}) {
 }
 
 describe('PromptInput video mode', () => {
+  it.each([
+    ['i2v', '首帧', '请添加首帧图'],
+    ['r2v', '参考图', '请添加参考图'],
+    ['t2v', '文生视频', null],
+    ['video-edit', '编辑视频', 'HappyHorse 编辑仅支持公网视频直链'],
+  ])('HappyHorse %s 的输入要求与模式摘要一致', (variant, label, problem) => {
+    const videoCaps = videoControlCaps('happyhorse-1.1-' + variant);
+    const onSubmit = vi.fn();
+    renderVideoMode({ videoCaps, videoMode: videoCaps.modes[0], value: '雨街', onSubmit });
+    expect(screen.getByLabelText('视频设置')).toHaveTextContent(label!);
+    const generate = screen.getByLabelText('生成');
+    if (problem) {
+      expect(generate).toBeDisabled();
+      expect(screen.getByRole('status')).toHaveTextContent(problem);
+      fireEvent.keyDown(screen.getByLabelText('视频提示词'), { key: 'Enter', metaKey: true });
+      expect(onSubmit).not.toHaveBeenCalled();
+    } else expect(generate).toBeEnabled();
+    cleanup();
+  });
+
   it('renders the combined video settings button in video kind', () => {
     renderVideoMode();
     expect(screen.getByLabelText('视频设置')).toBeInTheDocument();
@@ -400,7 +441,7 @@ describe('PromptInput @引用参考素材', () => {
     const onSubmit = vi.fn();
     const file = new File(['x'], 'hero.png', { type: 'image/png' });
     renderVideoMode({ videoMode: 'omni', referenceImages: [file], onSubmit });
-    const editor = screen.getByLabelText('生图 prompt');
+    const editor = screen.getByLabelText('视频提示词');
     typeAtSign(editor);
     expect(screen.getByTestId('mention-popover')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('option', { name: /图1/ }));
@@ -412,9 +453,40 @@ describe('PromptInput @引用参考素材', () => {
     cleanup();
   });
 
+  it('连续引用两张图后，文字留在对应的引用后面，提交时保留顺序', () => {
+    const onSubmit = vi.fn();
+    const files = ['邮局', '信封'].map(name => new File(['x'], name + '.png', { type: 'image/png' }));
+    render(<PromptInput onSubmit={onSubmit} providers={[hkKey]} providerAlias="hk" model="gpt-image-2"
+      referenceImages={files} onReferenceImagesChange={vi.fn()} />);
+    const editor = screen.getByLabelText('图片提示词');
+    for (const [i, text] of ['的机器人，参考', '的信封'].entries()) {
+      typeAtSign(editor);
+      if (i) fireEvent.keyDown(editor, { key: 'ArrowDown' });
+      fireEvent.keyDown(editor, { key: 'Enter' });
+      const chip = editor.querySelector(`[data-mention="图${i + 1}"]`);
+      // Chromium 的 insertHTML 会把光标停在 user-select:none 标签前。
+      expect(chip).not.toHaveClass('select-none');
+      window.getSelection()!.getRangeAt(0).insertNode(document.createTextNode(text));
+      fireEvent.input(editor);
+    }
+    fireEvent.click(screen.getByLabelText('生成'));
+    expect(onSubmit).toHaveBeenCalledWith('图1 的机器人，参考图2 的信封');
+  });
+
+  it('能用键盘聚焦的添加参考图按钮打开多选文件输入框', () => {
+    render(<PromptInput onSubmit={vi.fn()} providers={[hkKey]} providerAlias="hk" model="gpt-image-2" onReferenceImagesChange={vi.fn()} />);
+    const button = screen.getByRole('button', { name: '添加参考图' });
+    const file = document.getElementById(button.getAttribute('aria-controls')!) as HTMLInputElement;
+    const open = vi.spyOn(file, 'click');
+    expect(file.multiple).toBe(true);
+    expect(button.tabIndex).toBe(0);
+    fireEvent.click(button);
+    expect(open).toHaveBeenCalledOnce();
+  });
+
   it('没有素材时敲 @ 不弹菜单', () => {
     render(<PromptInput onSubmit={vi.fn()} providers={[hkKey]} providerAlias="hk" model="gpt-image-2" />);
-    typeAtSign(screen.getByLabelText('生图 prompt'));
+    typeAtSign(screen.getByLabelText('图片提示词'));
     expect(screen.queryByTestId('mention-popover')).toBeNull();
     cleanup();
   });
@@ -426,7 +498,7 @@ describe('PromptInput @引用参考素材', () => {
       videoMode: 'omni', referenceImages: [file], onSubmit,
       value: '@图1 在雨中奔跑', onValueChange: vi.fn(),
     });
-    const editor = screen.getByLabelText('生图 prompt');
+    const editor = screen.getByLabelText('视频提示词');
     expect(editor.querySelector('[data-mention="图1"]')).not.toBeNull();
     fireEvent.click(screen.getByLabelText('生成'));
     expect(onSubmit).toHaveBeenCalledWith('图1 在雨中奔跑');
@@ -439,7 +511,7 @@ describe('PromptInput @引用参考素材', () => {
       videoMode: 'omni', referenceImages: [file],
       value: '@图1 ', onValueChange: vi.fn(),
     });
-    const chip = screen.getByLabelText('生图 prompt').querySelector('[data-mention="图1"]')!;
+    const chip = screen.getByLabelText('视频提示词').querySelector('[data-mention="图1"]')!;
     fireEvent.mouseOver(chip);
     expect(screen.getByTestId('mention-preview')).toBeInTheDocument();
     fireEvent.mouseOut(chip);
@@ -524,7 +596,7 @@ describe('PromptInput 键盘提交规范（⌘↵ / Ctrl+↵ 生成，Enter 换�
         onValueChange={vi.fn()}
       />,
     );
-    return { onSubmit, editor: screen.getByLabelText('生图 prompt') };
+    return { onSubmit, editor: screen.getByLabelText('图片提示词') };
   }
 
   it('⌘↵ / Ctrl+↵ 提交，单按 Enter 换行不提交', () => {
@@ -568,7 +640,7 @@ describe('PromptInput 创作资产插入', () => {
         onValueChange={onValueChange}
       />,
     );
-    const editor = screen.getByLabelText('生图 prompt');
+    const editor = screen.getByLabelText('图片提示词');
     const textNode = editor.firstChild!;
     const range = document.createRange();
     range.setStart(textNode, 1);
@@ -649,7 +721,10 @@ describe('PromptInput 模型不在当前列表（复刻缺模型）', () => {
   it('点厂商按当前生成类型取该厂商第一个模型', () => {
     const onModelChange = vi.fn();
     const onProviderChange = vi.fn();
-    const imageFirst: KeyView = { ...mixedKey, alias: 'image-first' };
+    const imageFirst: KeyView = { ...mixedKey, alias: 'image-first', models: [
+      ...mixedKey.models, { name: 'Chat', id: 'chat', modality: 'text' },
+      { name: 'Speech', id: 'speech', modality: 'audio' },
+    ] };
     render(
       <PromptInput
         onSubmit={vi.fn()}
@@ -662,6 +737,8 @@ describe('PromptInput 模型不在当前列表（复刻缺模型）', () => {
       />,
     );
     fireEvent.click(screen.getByLabelText('选择供应商'));
+    // 图片与视频可跨组选择，不能把对话、语音算进可选数量。
+    expect(screen.getByRole('option')).toHaveTextContent('2 个模型');
     fireEvent.click(screen.getAllByRole('option')[0]);
     expect(onProviderChange).toHaveBeenCalledWith('image-first');
     expect(onModelChange).toHaveBeenCalledWith('sora-2');
@@ -777,7 +854,7 @@ describe('参考素材堆叠与顶部抽屉', () => {
     expect(onChange).toHaveBeenCalledWith([files[0], files[2]]);
 
     // 点输入框收起回堆叠态
-    fireEvent.pointerDown(screen.getByLabelText('生图 prompt'));
+    fireEvent.pointerDown(screen.getByLabelText('图片提示词'));
     expect(panel).not.toHaveAttribute('data-inline-expanded');
     expect(screen.getByTestId('reference-inline-expand')).toBeInTheDocument();
 
@@ -909,6 +986,31 @@ describe('PromptInput 音频模式', () => {
 });
 
 
+it('Tuzi 动图只显示可生效的帧参数，加参考图后如实切回图片', () => {
+  const model = { id: 'gpt-image-2.6-1k', name: '2.6 1K', modality: 'image' as const };
+  const key = { ...hkKey, base_url: 'https://api.tu-zi.com/v1', provider: 'custom', models: [model] };
+  const props = {
+    providers: [key], model: model.id, providerAlias: key.alias, onSubmit: vi.fn(),
+    sizeParams: { output_format: 'gif' as const, frame_count: 12, frame_duration_ms: 120, ratio: '1:1' },
+    onSizeParamsChange: vi.fn(), onReferenceImagesChange: vi.fn(),
+  };
+  const { rerender } = render(<PromptInput {...props} />);
+  const trigger = screen.getByRole('button', { name: '选择比例和分辨率' });
+  expect(trigger).toHaveTextContent('GIF 12 帧');
+  fireEvent.click(trigger);
+  expect(screen.getByLabelText('帧数')).toHaveValue('12');
+  for (const label of ['选择图片尺寸', '选择质量', '选择规划强度']) expect(screen.queryByLabelText(label)).toBeNull();
+  Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: () => 'blob:local' });
+  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
+  rerender(<PromptInput {...props} referenceImages={[new File(['test'], 'ref.png', { type: 'image/png' })]} />);
+  expect(screen.getByRole('radio', { name: 'GIF' })).toBeDisabled();
+  expect(screen.getByRole('radio', { name: '图片' })).toHaveAttribute('aria-checked', 'true');
+  expect(screen.queryByLabelText('帧数')).toBeNull();
+  expect(screen.getByLabelText('选择质量')).toBeInTheDocument();
+  rerender(<PromptInput {...props} referenceImages={[]} />);
+  expect(screen.getByLabelText('帧数')).toHaveValue('12');
+});
+
 it('keeps Flow edits blocked until a reference image is attached', () => {
   const model = { id: 'web-flow-image-edit', name: 'Flow 图片编辑', modality: 'image' as const,
     protocol: 'web_account', min_refs: 1, max_refs: 1, input_modalities: ['text', 'image'] as ('text' | 'image')[] };
@@ -916,7 +1018,7 @@ it('keeps Flow edits blocked until a reference image is attached', () => {
   const props = { providers: [key], model: model.id, providerAlias: key.alias, value: '调整色调', onSubmit: vi.fn() };
   const { rerender } = render(<PromptInput {...props} />);
   expect(screen.getByText('需要一张参考图')).toBeVisible();
-  fireEvent.keyDown(screen.getByLabelText('生图 prompt'), { key: 'Enter', metaKey: true });
+  fireEvent.keyDown(screen.getByLabelText('图片提示词'), { key: 'Enter', metaKey: true });
   expect(props.onSubmit).not.toHaveBeenCalled();
   Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: () => 'blob:local' });
   Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: () => {} });

@@ -63,6 +63,23 @@ def _estimate(model, size, refs=0):
                     reference_image_count=refs)
 
 
+def test_gif_prices_each_chat_request_once_with_fixed_and_per_image_prices(monkeypatch):
+    from character_workflow.lib.generation_pricing import estimate_cost_cny
+
+    fixed, per_image = "gpt-image-2.6-1k", "gpt-image-2.6"
+    monkeypatch.setattr(tuzi_estimate, "load_snapshot", lambda: {
+        "usd_exchange_rate": 1,
+        "models": {model: {"enable_groups": ["default"]} for model in [fixed, per_image]},
+        "group_model_price": {"default": {fixed: 0.02}},
+        "billing_expr": {"default": {per_image: 'v2:tier("image", output_image_count * 0.21)'}},
+    })
+    base = dict(kind="image", provider="custom", base_url="https://api.tu-zi.com/v1",
+                billing_group="default", protocol="openai", n=3, size="2048x2048", quality="low")
+    assert estimate_cost_cny(**base, model_id=fixed) == 0.02
+    assert estimate_cost_cny(**base, model_id=fixed, output_format="gif") == 0.06
+    assert estimate_cost_cny(**base, model_id=per_image, output_format="gif") == 0.63
+
+
 def test_global_fallback_expression_is_multiplied_by_effective_group_ratio(monkeypatch):
     snapshot = _sync(monkeypatch)
     assert snapshot["expr_multiplier"] == {"default": {SEEDREAM_55: 7}}

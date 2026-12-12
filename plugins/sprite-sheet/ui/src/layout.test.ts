@@ -70,6 +70,9 @@ describe('节点数据的解析', () => {
       .toEqual([{ x: 5, y: 5, w: 45, h: 40 }, { x: 60, y: 5, w: 45, h: 40 }]);
     expect(gridFrames(100, 50, { columns: 3, rows: 2, margin: 0, spacing: 0 })[5]).toEqual({ x: 66, y: 25, w: 33, h: 25 });
     expect(gridFrames(10, 10, { columns: 40, rows: 1, margin: 0, spacing: 0 })).toEqual([]);
+    expect(gridFrames(1286, 544, { columns: 4, rows: 1, margin: 512, spacing: 0 })).toEqual([]);
+    expect(gridFrames(1286, 544, { columns: 33, rows: 32, margin: 0, spacing: 0 })).toEqual([]);
+    expect(gridFrames(1286, 544, { columns: 32, rows: 32, margin: 0, spacing: 0 })).toHaveLength(1024);
   });
 });
 

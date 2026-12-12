@@ -860,7 +860,7 @@ function PendingBatch({
       onClick={() => { void onCancel(round.jobId!); }}
     >
       <StopIcon size="sm" className="mr-1.5 fill-current" aria-hidden />
-      <SwapLabel active={Boolean(round.cancelRequested)} on="停止中…" off="停止" />
+      <SwapLabel active={Boolean(round.cancelRequested)} on="停止中…" off="停止生成" />
     </ActionButton>
   );
   const isVideo = round.config.kind === 'video';

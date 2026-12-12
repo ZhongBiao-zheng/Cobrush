@@ -8,6 +8,7 @@ import io
 import logging
 import math
 import re
+import struct
 import subprocess
 import time
 from pathlib import Path
@@ -170,7 +171,9 @@ def render(
     # 2.6 新增：complexity（规划强度）与 GIF 输出都只对支持的模型发；
     # 其他模型上这些字段即使存在也不发（Tuzi 对未知字段直接 400）。
     complexity = _complexity_param(kwargs) if supports_image_complexity(model) else None
-    gif = _gif_params(kwargs) if supports_gif_output(model) else None
+    gif = _gif_params(kwargs) if supports_image_complexity(model) else None
+    if gif and not supports_gif_output(model, base_url=base_url):
+        raise OpenAIImageError("当前渠道的这个模型不支持 GIF，请更换模型或改用图片")
     if gif and (mask_path or markup_path or _collect_ref_paths(kwargs, key.provider, model)):
         raise OpenAIImageError("GIF 只支持文生图，不能带参考图、蒙版或标注层")
     has_native_order = bool(params and params.get("provider_task_protocol") == tuzi_async.TASK_PROTOCOL
@@ -286,9 +289,7 @@ def render(
             paths.extend(_write_outputs(data, out_dir, start_index=len(paths) + 1))
             if len(paths) >= requested:
                 break
-        static = [p for p in paths if not p.lower().endswith(".gif")]
-        if static:
-            _warn(kwargs, f"网关返回了静态图而不是 GIF（{len(static)}/{len(paths)} 张）")
+        _check_gif_outputs(paths[:requested], gif, kwargs)
         return paths[:requested]
 
     # custom 走 family 判定补诚实；命名 provider(openai/seedream/tokendance/HK) 分支不动。
@@ -447,6 +448,8 @@ def render(
         if len(paths) == before:  # 一张都没多出来：厂商给不了更多，别空转
             _warn(kwargs, f"厂商只返回了 {len(paths)} 张图（请求 {requested} 张）")
             break
+    if gif:
+        _check_gif_outputs(paths[:requested], gif, kwargs)
     return paths[:requested]
 
 
@@ -960,7 +963,7 @@ def _background_param(kwargs: dict) -> str | None:
     return background if background in ("auto", "opaque", "transparent") else None
 
 
-# GPT Image 2.6 才有的两项能力：complexity 规划强度与 GIF 输出。按模型 id 判，不按 provider。
+# GPT Image 2.6 规划强度按型号判断，GIF 还需要渠道支持。
 GIF_FRAME_COUNT_RANGE = (2, 64)
 GIF_FRAME_DURATION_MS_RANGE = (20, 2000)
 GIF_DEFAULT_FRAME_COUNT = 9
@@ -971,8 +974,13 @@ def supports_image_complexity(model: str) -> bool:
     return normalized_model_id(model).startswith("gpt-image-2-6")
 
 
-def supports_gif_output(model: str) -> bool:
-    return supports_image_complexity(model)
+def supports_gif_output(model: str, *, base_url: str | None = None) -> bool:
+    # 2026-12-12 实测：Tuzi 的 GIF 走 Chat Completions，只有 2.6 和 2.6-1k 返回动图，
+    # Flare / Sunburst 在这个端点直接返回 400。其他渠道仍可用原生 Images 协议。
+    return supports_image_complexity(model) and not (
+        _is_tuzi_gateway(base_url or "")
+        and normalized_model_id(model) in {"gpt-image-2-6-flare", "gpt-image-2-6-sunburst"}
+    )
 
 
 # 能强制透明背景的模型族：Seedream 5.5 的 background=transparent 会压过提示词（2026-11-13 实测：
@@ -1045,6 +1053,47 @@ def _gif_params(kwargs: dict) -> dict[str, int] | None:
     duration = int(params.get("frame_duration_ms") or GIF_DEFAULT_FRAME_DURATION_MS)
     duration = min(high, max(low, round(duration / 10) * 10))
     return {"frame_count": frame_count, "frame_duration_ms": duration}
+
+
+def _check_gif_outputs(paths: list[str], requested: dict[str, int], kwargs: dict) -> None:
+    """网关有时忽略帧参数或返回静态图。保留已付费原件，仅在结果中提示差异。"""
+    from PIL import Image
+
+    expected = requested["frame_count"]
+    interval = requested["frame_duration_ms"]
+    static = 0
+    for index, path in enumerate(paths, 1):
+        if not path.lower().endswith(".gif"):
+            static += 1
+            continue
+        label = f"第 {index} 张 GIF" if len(paths) > 1 else "GIF"
+        try:
+            with Image.open(path) as image:
+                frames = image.n_frames
+                if frames < 2:
+                    static += 1
+                    continue
+                # 超长或超大返回只比帧数，不逐帧解码。
+                w, h = image.size
+                durations = set()
+                if frames <= GIF_FRAME_COUNT_RANGE[1] and w * h * frames <= 64_000_000:
+                    for i in range(frames):
+                        image.seek(i)
+                        durations.add(image.info.get("duration"))
+        except (OSError, EOFError, SyntaxError, ValueError, IndexError, struct.error, Image.DecompressionBombError):
+            _warn(kwargs, f"{label} 已保存，无法核对帧参数")
+            continue
+        changes = []
+        if frames != expected:
+            changes.append(f"{frames} 帧（请求 {expected} 帧）")
+        if durations and durations != {interval}:
+            actual = ("间隔不固定" if len(durations) > 1 else
+                      "未标注帧间隔" if None in durations else f"每帧 {durations.pop()} ms")
+            changes.append(f"{actual}（请求 {interval} ms）")
+        if changes:
+            _warn(kwargs, f"{label} 实际为 " + "，".join(changes))
+    if static:
+        _warn(kwargs, f"网关返回了静态图（{static}/{len(paths)} 张）")
 
 
 def max_reference_images(model: str) -> int:

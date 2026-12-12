@@ -72,6 +72,6 @@ export function toolsAccepting(kind: ToolMediaKind): BuiltinToolDefinition[] {
 export function focusedToolForLocation(location: string): BuiltinToolDefinition | null {
   const match = /^\/tools\/([^/?#]+)$/.exec(location);
   if (!match) return null;
-  const tool = findTool(decodeURIComponent(match[1]));
+  const tool = findTool(match[1]);
   return tool?.layout === 'focused' ? tool : null;
 }

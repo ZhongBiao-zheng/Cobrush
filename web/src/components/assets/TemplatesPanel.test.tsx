@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { deleteTemplate, listTemplates } from '@/api/templates';
+import { listRecipes } from '@/api/recipes';
 import { notify } from '@/lib/notify';
 import { TemplateNameDialog } from './TemplateNameDialog';
 import { TemplatesPanel } from './TemplatesPanel';
@@ -9,6 +10,42 @@ vi.mock('@/lib/uiPrefs', () => ({ loadUiPrefs: async () => ({}), saveUiPref: vi.
 vi.mock('@/api/templates', async original => ({
   ...await original<typeof import('@/api/templates')>(), listTemplates: vi.fn(), deleteTemplate: vi.fn(),
 }));
+vi.mock('@/api/recipes', async original => ({
+  ...await original<typeof import('@/api/recipes')>(), listRecipes: vi.fn(async () => ({ items: [] })),
+}));
+
+const recipe = {
+  id: 'rcp', schema_version: 1, name: '夜色', description: '深蓝', created_at: '', updated_at: '',
+  node_count: 2, connection_count: 0, stripped_count: 0, params: [], ops: [],
+};
+
+it('keeps templates usable as recipes load, fail and retry without losing the search', async () => {
+  vi.mocked(listTemplates).mockResolvedValue({ items: [{ id: 'tpl', name: '夜景', node_count: 1, cover: null }] });
+  let fail!: (reason: Error) => void;
+  vi.mocked(listRecipes).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }))
+    .mockResolvedValueOnce({ items: [recipe] });
+  render(<TemplatesPanel />);
+  expect(await screen.findByRole('article', { name: '夜景' })).toBeVisible();
+  const region = within(screen.getByRole('region', { name: '参数化配方' }));
+  expect(region.getByRole('status')).toBeVisible();
+  const input = screen.getByRole('textbox', { name: '搜索模板' });
+  fireEvent.change(input, { target: { value: '夜' } });
+  fail(new Error('配方库暂时不可用'));
+  expect(await region.findByRole('alert')).toHaveTextContent('配方库暂时不可用');
+  fireEvent.click(region.getByText('重试'));
+  expect(await region.findByRole('button', { name: '夜色' })).toBeVisible();
+  expect(input).toHaveValue('夜');
+  fireEvent.change(input, { target: { value: '清晨' } });
+  expect(region.getByText('没有匹配的配方')).toBeVisible();
+});
+
+it('keeps recipes usable if only the template service fails', async () => {
+  vi.mocked(listTemplates).mockRejectedValueOnce(new Error('模板库暂时不可用'));
+  vi.mocked(listRecipes).mockResolvedValueOnce({ items: [recipe] });
+  render(<TemplatesPanel />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('模板库暂时不可用');
+  expect(screen.getByRole('button', { name: '夜色' })).toBeVisible();
+});
 
 it('shows the save hint for an empty personal library', async () => {
   vi.mocked(listTemplates).mockResolvedValue({ items: [] });

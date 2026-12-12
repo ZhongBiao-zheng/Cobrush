@@ -63,9 +63,8 @@ def _leaf_pixels(layer: Layer, bounds: tuple[int, int, int, int]) -> Image.Image
     return pixels.convert("RGBA")
 
 
-def _rasterize(psd: PSDImage) -> tuple[bytes, bytes | None, bool, bool, list[_RasterLayer]]:
+def _source_layers(psd: PSDImage) -> tuple[list[tuple[Layer, tuple[int, int, int, int]]], int]:
     width, height = psd.size
-    source = _png(psd.composite().convert("RGBA"))
     leaves = []
     for layer in psd.descendants():  # psd-tools walks each group bottom to top.
         if layer.is_group() or layer.width <= 0 or layer.height <= 0:
@@ -74,13 +73,42 @@ def _rasterize(psd: PSDImage) -> tuple[bytes, bytes | None, bool, bool, list[_Ra
         right, bottom = min(width, layer.right), min(height, layer.bottom)
         if left < right and top < bottom:
             leaves.append((layer, (left, top, right, bottom)))
+    base_count = max(0, len(leaves) - (LAYER_DECOMPOSITION_MAX_OUTPUTS - 1))
+    if leaves and base_count == 0 and leaves[0][1] == (0, 0, width, height):
+        base_count = 1
+    return leaves, base_count
+
+
+def _matches_source_layers(data: CanvasLayerStackData, path: Path) -> bool:
+    # Imported locks and hidden layers are part of the original, not local edits.
+    # Compare metadata only: rendering again would flatten groups and text unnecessarily.
+    try:
+        leaves, base_count = _source_layers(PSDImage.open(path))
+    except Exception as error:
+        raise ValueError("无法读取 PSD，请检查文件格式或文件是否损坏") from error
+    if data.base_z_index or len(data.layers) != len(leaves) - base_count:
+        return False
+    base = leaves[0][0] if base_count == 1 else None
+    if data.base_visible != (base is None or base.is_visible()):
+        return False
+    if data.base_locked != (base is not None and _is_layer_locked(base)):
+        return False
+    for z, item in enumerate(data.layers, start=1):
+        layer, bounds = leaves[base_count + z - 1]
+        if (item.z_index != z or item.bounding_box.absolute != bounds
+                or item.name != (layer.name or f"图层 {base_count + z}")[:200]
+                or item.visible != layer.is_visible() or item.locked != _is_layer_locked(layer)):
+            return False
+    return True
+
+
+def _rasterize(psd: PSDImage) -> tuple[bytes, bytes | None, bool, bool, list[_RasterLayer]]:
+    width, height = psd.size
+    source = _png(psd.composite().convert("RGBA"))
+    leaves, base_count = _source_layers(psd)
     if not leaves:
         return source, None, True, False, []
-
     full_bounds = (0, 0, width, height)
-    base_count = max(0, len(leaves) - (LAYER_DECOMPOSITION_MAX_OUTPUTS - 1))
-    if base_count == 0 and leaves[0][1] == full_bounds:
-        base_count = 1
     base_visible = True
     base_locked = False
     if base_count > 1:
@@ -227,7 +255,8 @@ def resolve_canvas_node_source_psd(project_id: str, node_id: str) -> tuple[Path,
                 raise PermissionError("PSD 文件不属于这个画布项目的上传目录")
             if not target.is_file():
                 raise FileNotFoundError(target)
-            return target, f"{canvas_layer_exports._filename_stem(node.title)}.psd", False
+            if _matches_source_layers(node.data, target):
+                return target, f"{canvas_layer_exports._filename_stem(node.title)}.psd", False
     # The exporter acquires the project lock itself and bakes all transforms/order/visibility/locks.
     target, filename = canvas_layer_exports.export_canvas_layers_psd(project_id, node_id)
     return target, filename, True

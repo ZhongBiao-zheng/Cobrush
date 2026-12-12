@@ -11,6 +11,7 @@ export function Toaster({ topOffset = 96, ...props }: ToasterProps & { topOffset
     <Sonner
       position="top-right"
       offset={{ top: topOffset, right: 16 }}
+      mobileOffset={{ top: `calc(${topOffset}px + env(safe-area-inset-top))` }}
       gap={8}
       expand
       visibleToasts={4}

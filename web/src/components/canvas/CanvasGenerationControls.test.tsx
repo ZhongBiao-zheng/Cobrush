@@ -361,6 +361,24 @@ describe('CanvasImageSettings', () => {
     rerender(<CanvasImageSettings {...props} params={{ size_mode: 'ratio', ratio: '16:9', resolution: '4K' }} />);
     expect(screen.getByRole('button', { name: '图片设置' })).toHaveTextContent('4K');
   });
+  it('Tuzi 动图隐藏不生效的参数，连接参考图后不允许选择 GIF', () => {
+    const model = 'gpt-image-2.6-1k';
+    const caps = imageControlCaps(model, 'custom', 'https://api.tu-zi.com');
+    const props = { model, caps, onPatch: vi.fn() };
+    const { rerender } = render(<CanvasImageSettings {...props}
+      params={{ output_format: 'gif', frame_count: 12, ratio: '1:1', quality: 'low' }} />);
+    const trigger = screen.getByRole('button', { name: '图片设置' });
+    expect(trigger).toHaveTextContent('GIF 12 帧');
+    expect(trigger).not.toHaveTextContent('1:1');
+    fireEvent.click(trigger);
+    expect(screen.getByLabelText('帧数')).toHaveValue('12');
+    expect(screen.queryByText('质量')).toBeNull();
+    expect(screen.queryByText('规划')).toBeNull();
+    rerender(<CanvasImageSettings {...props} hasReferences params={{ ratio: '1:1' }} />);
+    expect(screen.getByRole('radio', { name: 'GIF' })).toBeDisabled();
+    expect(screen.getByText('质量')).toBeInTheDocument();
+  });
+
   it('shows only direct GPT Image controls, including editable count', () => {
     render(
       <CanvasImageSettings

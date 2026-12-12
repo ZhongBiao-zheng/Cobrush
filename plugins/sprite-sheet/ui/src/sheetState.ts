@@ -5,6 +5,7 @@ export interface Frame {
   x: number; y: number; w: number; h: number; ox?: number; oy?: number; ax?: number; ay?: number; src?: number;
 }
 export const MAX_SOURCES = 65;
+export const MAX_FRAMES = 1024;
 export type Align = 'bottom-center' | 'center' | 'top-left';
 export interface Grid { columns: number; rows: number; margin: number; spacing: number }
 export interface SheetState {
@@ -54,7 +55,7 @@ export function parseState(payload: unknown): SheetState {
   const anchor = raw.anchor && typeof raw.anchor === 'object' ? raw.anchor as Record<string, unknown> : {};
   return {
     version: 1,
-    frames: Array.isArray(raw.frames) ? raw.frames.flatMap(parseFrame).slice(0, 1024) : [],
+    frames: Array.isArray(raw.frames) ? raw.frames.flatMap(parseFrame).slice(0, MAX_FRAMES) : [],
     grid: grid ? {
       columns: int(grid.columns, 1, 1, 64), rows: int(grid.rows, 1, 1, 64),
       margin: int(grid.margin, 0, 0, 512), spacing: int(grid.spacing, 0, 0, 512),
@@ -73,6 +74,7 @@ export function parseState(payload: unknown): SheetState {
 /** 手动网格：与服务端 sheet.grid_frames 同一算法（行优先，余数丢在右下）。 */
 export function gridFrames(width: number, height: number, grid: Grid): Frame[] {
   const { columns, rows, margin, spacing } = grid;
+  if (columns < 1 || rows < 1 || columns * rows > MAX_FRAMES || margin < 0 || spacing < 0) return [];
   const w = Math.floor((width - 2 * margin - (columns - 1) * spacing) / columns);
   const h = Math.floor((height - 2 * margin - (rows - 1) * spacing) / rows);
   if (w < 1 || h < 1) return [];

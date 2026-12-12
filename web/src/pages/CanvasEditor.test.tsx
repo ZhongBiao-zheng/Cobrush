@@ -125,7 +125,8 @@ vi.mock('@xyflow/react', () => {
         data: unknown;
         position?: { x: number; y: number };
         className?: string;
-        style?: { width?: number; height?: number };
+        width?: number;
+        height?: number;
       }>;
       nodeTypes?: Record<string, React.ComponentType<Record<string, unknown>>>;
       onlyRenderVisibleElements?: boolean;
@@ -150,7 +151,7 @@ vi.mock('@xyflow/react', () => {
       flowHandlers.edgesChange = onEdgesChange;
       flowNodeLookup = new Map(nodes.map(node => [node.id, {
         internals: { positionAbsolute: node.position ?? { x: 0, y: 0 } },
-        measured: { width: node.style?.width, height: node.style?.height },
+        measured: { width: node.width, height: node.height },
         data: node.data,
       }]));
       return (
@@ -160,8 +161,8 @@ vi.mock('@xyflow/react', () => {
               type="button"
               key={node.id}
               aria-label={`flow-node-${node.id}`}
-              data-width={node.style?.width}
-              data-height={node.style?.height}
+              data-width={node.width}
+              data-height={node.height}
               data-hidden={node.hidden ? 'true' : undefined}
               onClick={event => {
                 // 复刻 xyflow 的真实顺序：handleNodeClick 先按 multiSelectionKeyCode 更新选择集，
@@ -359,6 +360,10 @@ vi.mock('@/api/canvas', () => ({
   cancelCanvasRun: vi.fn(),
   discardEmptyCanvasProject: vi.fn(async () => false),
   listCanvasAgentSessions: vi.fn(async () => ({ sessions: [], corrupt_session_ids: [] })),
+  listCanvasAgentGenerationModels: vi.fn(async () => ({ models: [] })),
+  listCanvasAgentChatModels: vi.fn(async () => ({ models: [] })),
+  listCanvasAgentSkills: vi.fn(async () => ({ skills: [] })),
+  getCanvasAgentSettings: vi.fn(async () => ({ confirm_above_cny: 1 })),
   createCanvasReversePromptConfig: vi.fn(),
   dismissCanvasCandidate: vi.fn(),
   getCanvasDocument: vi.fn(),
@@ -1016,12 +1021,53 @@ it('pastes nodes copied from another canvas through the server and adopts the re
   expect(saved.nodes.map(node => node.title)).toEqual(['已有', '别处的卡面']);
 });
 
-it('still pastes within the same canvas from the serialized clipboard without calling the server', async () => {
-  vi.mocked(getCanvasDocument).mockResolvedValue(documentWith({ nodes: [imageNode('local', '本地')] }));
+it('keeps an open node dialog mounted on resize without moving a visible node or changing zoom', async ({ onTestFinished }) => {
+  vi.mocked(getCanvasDocument).mockResolvedValue(documentWith({ nodes: [textNode('script', '剧本')] }));
+  flowViewport.tracking = true;
+  const dialog = document.createElement('div');
+  dialog.setAttribute('role', 'dialog');
+  dialog.dataset.canvasDialogNode = 'script';
+  dialog.dataset.state = 'open';
+  onTestFinished(() => {
+    dialog.remove();
+    Object.assign(flowViewport, { tracking: false, x: 0, y: 0, zoom: 1 });
+  });
   await renderReadyCanvas();
-  const serialized = JSON.stringify({ schema_version: 1, source_project_id: 'canvas-one', nodes: [imageNode('local', '本地')], connections: [] });
+  const region = screen.getByLabelText('画布编辑器 列车短片');
+  const owner = await screen.findByRole('button', { name: 'flow-node-script' });
+  owner.dataset.canvasNodeId = 'script';
+  vi.spyOn(region, 'getBoundingClientRect').mockReturnValue(new DOMRect(12, 0, 390, 600));
+  vi.spyOn(owner, 'getBoundingClientRect').mockReturnValue(new DOMRect(612, 132, 240, 160));
+  fireEvent.resize(window);
+  expect(flowViewport.x).toBe(0);
+  document.body.append(dialog);
+  fireEvent.resize(window);
+  await waitFor(() => expect(flowViewport.x).toBe(-525));
+  expect(flowViewport).toMatchObject({ y: 0, zoom: 1 });
+  vi.mocked(owner.getBoundingClientRect).mockReturnValue(new DOMRect(87, 132, 240, 160));
+  fireEvent.resize(window);
+  await act(async () => {});
+  expect(flowViewport.x).toBe(-525);
+});
+
+it('reveals an offscreen same-canvas paste without zooming or calling the paste server', async ({ onTestFinished }) => {
+  const node = { ...imageNode('local', '本地'), size: { width: 240, height: 160 } };
+  const blocker = { ...textNode('busy', '占位'), position: { x: 0, y: 0 }, size: { width: 800, height: 600 } };
+  vi.mocked(getCanvasDocument).mockResolvedValue(documentWith({ nodes: [node, blocker] }));
+  flowViewport.tracking = true;
+  onTestFinished(() => { Object.assign(flowViewport, { tracking: false, x: 0, y: 0, zoom: 1 }); });
+  await renderReadyCanvas();
+  vi.spyOn(screen.getByLabelText('画布编辑器 列车短片'), 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 600));
+  const serialized = JSON.stringify({ schema_version: 1, source_project_id: 'canvas-one', nodes: [node], connections: [] });
   fireEvent.paste(window, { clipboardData: { getData: (type: string) => (type === 'application/x-game-atelier-canvas-nodes' ? serialized : ''), items: [] } });
-  await waitFor(() => expect(lastSavedDocument()?.nodes).toHaveLength(2));
+  await waitFor(() => expect(lastSavedDocument()?.nodes).toHaveLength(3));
+  const pasted = lastSavedDocument()!.nodes[2];
+  expect(pasted.title).toBe('本地');
+  expect(flowViewport.zoom).toBe(1);
+  expect(pasted.position.x + flowViewport.x).toBeGreaterThanOrEqual(24);
+  expect(pasted.position.x + flowViewport.x + 240).toBeLessThanOrEqual(776);
+  expect(pasted.position.y + flowViewport.y).toBeGreaterThanOrEqual(24);
+  expect(pasted.position.y + flowViewport.y + 160).toBeLessThanOrEqual(576);
   expect(pasteIntoCanvas).not.toHaveBeenCalled();
 });
 
@@ -1217,6 +1263,10 @@ it('loads the immersive editor and stores a manually-authored text node as one c
   act(() => { editor.blur(); });
 
   expect(screen.getByTestId('flow-minimap')).toBeInTheDocument();
+  // MiniMap 只认节点自身的尺寸，单独设置 CSS 宽高会让它漏掉全部节点。
+  const card = screen.getByRole('button', { name: /^flow-node-text-/ });
+  expect(Number(card.dataset.width)).toBeGreaterThan(0);
+  expect(Number(card.dataset.height)).toBeGreaterThan(0);
   await waitFor(() => expect(saveCanvasDocument).toHaveBeenCalled(), { timeout: 1000 });
   await waitFor(() => expect(savedText(lastSavedDocument())).toBe('雨夜列车分镜'), { timeout: 1000 });
   expect(lastSavedDocument()?.nodes[0]).toMatchObject({ type: 'text', title: '文本' });
@@ -1235,6 +1285,35 @@ it('centers the viewport on a newly created node without zooming', async () => {
   expect(typeof y).toBe('number');
   expect(options).toMatchObject({ zoom: 1 });
   expect(fitBounds).not.toHaveBeenCalled();
+});
+
+it('centers a new mobile text node beside the tool rail and focuses its body after double click', async ({ onTestFinished }) => {
+  const media = vi.spyOn(window, 'matchMedia').mockImplementation(query => ({
+    matches: query === '(max-width: 767px)', media: query, onchange: null,
+    addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn(),
+  }));
+  onTestFinished(() => { media.mockRestore(); });
+  const { setCenter } = useReactFlow();
+  vi.mocked(setCenter).mockClear();
+  render(<CanvasEditor projectId="canvas-one" onBack={vi.fn()} onSwitchProject={vi.fn()} />);
+  const surface = await screen.findByLabelText('画布编辑器 列车短片');
+  vi.spyOn(surface, 'getBoundingClientRect').mockReturnValue(new DOMRect(12, 0, 320, 568));
+  const rail = surface.querySelector('.canvas-mobile-rail')!;
+  vi.spyOn(rail, 'getBoundingClientRect').mockReturnValue(new DOMRect(24, 164, 54, 240));
+  fireEvent.click(screen.getByRole('button', { name: '文本节点' }));
+  fireEvent.click(await screen.findByRole('button', { name: /^flow-node-text-/ }));
+  fireEvent.doubleClick(screen.getByText(/^双击输入文本/));
+  await waitFor(() => expect(screen.getByLabelText('编辑 文本 正文')).toHaveFocus());
+  const [x, , options] = vi.mocked(setCenter).mock.calls.at(-1)!;
+  expect(options).toMatchObject({ zoom: 1 });
+  expect(x).toBeCloseTo(12 + 320 / 2 - 66 / 2);
+  fireEvent.click(screen.getByRole('radio', { name: '生成' }));
+  fireEvent.click(screen.getByRole('button', { name: '编辑文本 文本' }));
+  expect(await screen.findByLabelText('编辑 文本 正文')).toHaveFocus();
+  fireEvent.click(screen.getByRole('radio', { name: '生成' }));
+  fireEvent.click(screen.getByText(/^双击输入文本/), { detail: 1 });
+  fireEvent.click(screen.getByRole('region', { name: '文本设置' }), { detail: 2 });
+  expect(await screen.findByLabelText('编辑 文本 正文')).toHaveFocus();
 });
 
 it('does not autosave during text editing and saves exactly once after exit', async () => {
@@ -1977,6 +2056,27 @@ it('clamps an oversized node resize instead of letting every later save 422', as
     () => expect(lastSavedDocument()?.nodes[0].size).toEqual({ width: 4000, height: 260 }),
     { timeout: 1000 },
   );
+});
+
+it('retries a pending save immediately after reconnecting with editing rights', async ({ onTestFinished }) => {
+  const ready = { phase: 'ready', generation: 1, editing: true, message: null } as const;
+  const state = vi.spyOn(connection, 'useConnectionState').mockReturnValue(ready);
+  onTestFinished(() => { state.mockRestore(); });
+  vi.mocked(saveCanvasDocument).mockRejectedValueOnce(new TypeError('offline'));
+  const canvas = () => <CanvasEditor projectId="canvas-one" onBack={vi.fn()} onSwitchProject={vi.fn()} />;
+  const { rerender } = render(canvas());
+  await screen.findByLabelText('画布编辑器 列车短片');
+  fireEvent.click(screen.getByRole('button', { name: 'simulate viewport change' }));
+  state.mockReturnValue({ ...ready, phase: 'interrupted' });
+  rerender(canvas());
+  await waitFor(() => expect(saveCanvasDocument).toHaveBeenCalledTimes(1));
+  state.mockReturnValue({ ...ready, editing: false });
+  rerender(canvas());
+  expect(saveCanvasDocument).toHaveBeenCalledTimes(1);
+  state.mockReturnValue(ready);
+  rerender(canvas());
+  expect(saveCanvasDocument).toHaveBeenCalledTimes(2);
+  expect(lastSavedDocument()?.viewport).toEqual({ x: 120, y: -40, zoom: 0.7 });
 });
 
 it('surfaces the server detail when an automatic save fails instead of claiming the content is safe', async () => {
@@ -2777,6 +2877,47 @@ it('adds the same template twice into free space beside the open asset panel', a
 /** 可用区：画布 1200 × 600，资产面板占右侧 400，四周各留 24；组标题和工具条在框上方 40。 */
 const TEMPLATE_AREA = { left: 24, right: 776, top: 24, bottom: 576 };
 
+it('pans to the placed recipe when existing nodes fill the space beside the asset panel', async ({ onTestFinished }) => {
+  const recipes = await import('@/api/recipes');
+  const initial = documentWith({ nodes: [{ ...textNode('busy', '占位'), position: { x: 0, y: 0 },
+    size: { width: 800, height: 600 } }] });
+  vi.mocked(getCanvasDocument).mockResolvedValue(initial);
+  const templates = vi.spyOn(templateApi, 'listTemplates').mockResolvedValue({ items: [] });
+  const list = vi.spyOn(recipes, 'listRecipes').mockResolvedValue({ items: [{
+    id: 'r', name: '双镜头', schema_version: 1, description: '', created_at: '', updated_at: '',
+    node_count: 2, connection_count: 0, stripped_count: 0, params: [], ops: [],
+  }] });
+  const pair = [0, 1].map(i => ({ ...textNode('shot-' + i, '镜头'), position: { x: 80 + i * 320, y: 100 },
+    size: { width: 240, height: 160 } }));
+  const apply = vi.spyOn(recipes, 'applyRecipe').mockResolvedValue({
+    project_id: initial.project_id, recipe_id: 'r', revision: initial.revision + 1,
+    node_ids: pair.map(n => n.id), connection_ids: [], aliases: {},
+    document: { ...initial, revision: initial.revision + 1, nodes: [...initial.nodes, ...pair] } });
+  flowViewport.tracking = true;
+  onTestFinished(() => {
+    templates.mockRestore(); list.mockRestore(); apply.mockRestore();
+    Object.assign(flowViewport, { tracking: false, x: 0, y: 0, zoom: 1 });
+  });
+  await renderReadyCanvas();
+  vi.spyOn(screen.getByLabelText('画布编辑器 列车短片'), 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1200, 600));
+  fireEvent.click(screen.getByRole('button', { name: '资产' }));
+  fireEvent.mouseDown(await screen.findByRole('tab', { name: '模板' }));
+  vi.spyOn(screen.getByLabelText('创作资产'), 'getBoundingClientRect').mockReturnValue(new DOMRect(800, 0, 400, 600));
+  fireEvent.click(await screen.findByRole('button', { name: '双镜头' }));
+  fireEvent.click(await screen.findByRole('button', { name: '添加到当前画布' }));
+  await waitFor(() => {
+    const placed = lastSavedDocument()?.nodes.filter(n => n.id.startsWith('shot-'));
+    expect(placed).toHaveLength(2);
+    for (const node of placed!) {
+      const x = node.position.x + flowViewport.x;
+      const y = node.position.y + flowViewport.y;
+      expect(x >= TEMPLATE_AREA.left && x + 240 <= TEMPLATE_AREA.right).toBe(true);
+      expect(y >= TEMPLATE_AREA.top && y + 160 <= TEMPLATE_AREA.bottom).toBe(true);
+    }
+  });
+  expect(flowViewport.zoom).toBe(1);
+});
+
 async function addTemplateThreeTimes(initial: CanvasDocument, size: { width: number; height: number }) {
   flowViewport.tracking = true;
   onTestFinished(() => { Object.assign(flowViewport, { tracking: false, x: 0, y: 0, zoom: 1 }); });
@@ -3030,6 +3171,28 @@ it('does not look up related recipes when inserting the dropped asset fails', as
   expect(listRelatedTeamAssets).not.toHaveBeenCalled();
 });
 
+it.each([false, true])('keeps an open Agent mounted while toggling canvas assets (wide=%s)', async wide => {
+  const media = vi.spyOn(window, 'matchMedia').mockImplementation(query => ({
+    matches: wide && query === '(min-width: 80rem)', media: query,
+    onchange: null, addListener: vi.fn(), removeListener: vi.fn(),
+    addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn(),
+  }));
+  onTestFinished(() => media.mockRestore());
+  await renderReadyCanvas();
+  const toggle = screen.getByRole('button', { name: 'Agent' });
+  fireEvent.click(toggle);
+  const message = await screen.findByLabelText('给 Agent 的消息');
+  fireEvent.change(message, { target: { value: '给这封信找一张参考图' } });
+  fireEvent.click(screen.getByRole('button', { name: '资产' }));
+  const assets = await screen.findByLabelText('创作资产');
+  expect(assets.classList.contains('canvas-library-panel-left')).toBe(wide);
+  expect(toggle).toHaveAttribute('aria-expanded', String(wide));
+  expect(message).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '关闭创作资产' }));
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByLabelText('给 Agent 的消息')).toHaveValue('给这封信找一张参考图');
+});
+
 it('opens the team tab from «look» even after the prompt panel it was suggested under is closed', async () => {
   const sha = 'f'.repeat(64);
   vi.mocked(adoptTeamAsset).mockResolvedValue({
@@ -3200,8 +3363,8 @@ it('official plugin descriptions read like the built-in add-menu subtitles', () 
   }
 });
 
-it('merges group run steps without offering 撤销本轮 while preserving external edit undo', async ({ onTestFinished }) => {
-  const state = vi.spyOn(connection, 'useConnectionState').mockReturnValue({ phase: 'ready', generation: 1, editing: true, message: null });
+it.for([true, false])('merges group runs silently and offers external edit undo only with a lease (editing=%s)', async (editing, { onTestFinished }) => {
+  const state = vi.spyOn(connection, 'useConnectionState').mockReturnValue({ phase: 'ready', generation: 1, editing, message: null });
   const events = createTestEventStream();
   vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/events' ? events.open() : Response.json([])));
   const undo = vi.spyOn(notify, 'undo');
@@ -3225,7 +3388,7 @@ it('merges group run steps without offering 撤销本轮 while preserving extern
   vi.mocked(getCanvasDocument).mockResolvedValue({...landed, revision: 9, nodes: [result, group, imageNode('extra', '外部编辑')]});
   await act(async () => events.emit('canvas-document-changed', {project_id: 'canvas-one', revision: 9}));
   await screen.findByRole('button', {name: 'flow-node-extra'});
-  expect(undo).toHaveBeenCalledOnce();
+  expect(undo).toHaveBeenCalledTimes(editing ? 1 : 0);
 });
 
 it.each([false, true])('即梦画布确认后提交当前节点报价 group=%s', async group => {

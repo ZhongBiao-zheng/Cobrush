@@ -16,6 +16,7 @@ const MIN_WIDTH = 340;
 const MIN_HEIGHT = 360;
 const EDGE_MARGIN = 16;
 const HEADER_GAP = 4;
+const HEADER_SELECTOR = '[data-app-header], .canvas-editor-top';
 
 export const DEFAULT_PANEL_BOUNDS: AssetPanelBounds = {
   width: 400,
@@ -31,7 +32,7 @@ function viewportSize() {
 /** 计算资产面板允许贴近的最高 top：存在全局顶栏时永远保持在其下方，不遮挡右上角操作按钮。 */
 export function getMinPanelTop(): number {
   if (typeof document === 'undefined') return EDGE_MARGIN;
-  const header = document.querySelector<HTMLElement>('[data-app-header]');
+  const header = document.querySelector<HTMLElement>(HEADER_SELECTOR);
   if (!header) return EDGE_MARGIN;
   const rect = header.getBoundingClientRect();
   if (rect.height <= 0) return EDGE_MARGIN;
@@ -128,7 +129,7 @@ export function useAssetPanelBounds(containerRef: React.RefObject<HTMLElement | 
     const bindHeaderObserver = () => {
       headerObserver?.disconnect();
       headerObserver = null;
-      const header = typeof document !== 'undefined' ? document.querySelector<HTMLElement>('[data-app-header]') : null;
+      const header = typeof document !== 'undefined' ? document.querySelector<HTMLElement>(HEADER_SELECTOR) : null;
       if (header && typeof ResizeObserver !== 'undefined') {
         headerObserver = new ResizeObserver(reclamp);
         headerObserver.observe(header);
@@ -176,6 +177,10 @@ export function useAssetPanelBounds(containerRef: React.RefObject<HTMLElement | 
     const startX = event.clientX;
     const startY = event.clientY;
     const initial = boundsRef.current;
+    // 画布双侧面板会限制实际宽度和下沿，拖动从手柄所在的位置起算。
+    const rect = containerRef.current?.getBoundingClientRect();
+    const startWidth = rect?.width || initial.width;
+    const startBottom = rect?.height ? window.innerHeight - rect.bottom : initial.bottom;
     const minTop = getMinPanelTop();
     setActiveEdge(edge);
 
@@ -189,13 +194,13 @@ export function useAssetPanelBounds(containerRef: React.RefObject<HTMLElement | 
 
       if (edge === 'left' || edge === 'top-left' || edge === 'bottom-left') {
         // 右侧停靠时向左拖拉宽；宽屏左侧停靠时向右拖拉宽。
-        width = pinnedLeft ? initial.width + dx : initial.width - dx;
+        width = pinnedLeft ? startWidth + dx : startWidth - dx;
       }
       if (edge === 'top' || edge === 'top-left') {
         top = initial.top + dy;
       }
       if (edge === 'bottom' || edge === 'bottom-left') {
-        bottom = initial.bottom - dy;
+        bottom = startBottom - dy;
       }
 
       const maxWidth = Math.max(MIN_WIDTH, Math.min(Math.floor(vw * 0.88), vw - EDGE_MARGIN * 2));
@@ -223,7 +228,7 @@ export function useAssetPanelBounds(containerRef: React.RefObject<HTMLElement | 
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
-  }, [persist, pinnedLeft]);
+  }, [containerRef, persist, pinnedLeft]);
 
   const toggleExpand = useCallback(() => {
     const { vw, vh } = viewportSize();

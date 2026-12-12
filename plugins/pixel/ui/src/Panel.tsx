@@ -104,8 +104,10 @@ export function Panel({ client }: { client: PluginClient }) {
     setError(null);
     setDone(null);
     try {
-      const result = await client.server.call<{ frame_count: number }>('/pixelate', requestParams(latest.current), handles);
-      setDone(`已放到画布：${result.frame_count} 张`);
+      const result = await client.server.call<{ frame_count: number; original_node_id?: string }>(
+        '/pixelate', requestParams(latest.current), handles);
+      const count = result.original_node_id ? result.frame_count * 2 : result.frame_count;
+      setDone(`已放到画布：${count} 张`);
     } catch (cause) {
       setError(message(cause));
     } finally {
@@ -118,7 +120,7 @@ export function Panel({ client }: { client: PluginClient }) {
   const source = frames[current];
   // 参数刚改、新预览还没回来时继续显示上一张，并标成过期（变淡），不闪空白。
   const stale = !preview || preview.key !== previewKey;
-  const outputSize = preview ? [preview.size[0] * state.upscale, preview.size[1] * state.upscale] : null;
+  const outputSize = !stale ? [preview.size[0] * state.upscale, preview.size[1] * state.upscale] : null;
   return <div className="panel">
     <div className="main">
       <div className="stage compare-stage">
@@ -213,12 +215,13 @@ export function Panel({ client }: { client: PluginClient }) {
           onChange={keep => save({ keep_original_size: keep })} />}
         {outputSize && <p className="count">{outputSize[0]} × {outputSize[1]}</p>}
       </section>
-      <div className="spacer" />
+    </aside>
+    <footer className="actions">
       {error && <p role="alert" className="error">{error}</p>}
       {done && <p role="status" className="done">{done}</p>}
-      <Button primary disabled={busy} onClick={() => void run()}>
+      <Button primary disabled={busy || stale} onClick={() => void run()}>
         {busy ? '正在像素化' : `像素化（${frames.length} 张）`}
       </Button>
-    </aside>
+    </footer>
   </div>;
 }

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 
 import canvasEditorSource from './CanvasEditor.tsx?raw';
+import { canvasFitViewport } from './canvas/CanvasEditorChrome';
+import { canvasChromeInsetBounds } from '@/components/canvas/CanvasEditorViews';
 
 declare const process: { cwd: () => string };
 
@@ -12,6 +14,67 @@ const libraryPanelSource = readFileSync(
 );
 
 describe('canvas chrome spatial hierarchy', () => {
+  it('窄屏按可见工具栏避让，隐藏的桌面缩放条不会占完整个高度', () => {
+    const surface = document.createElement('section');
+    surface.getBoundingClientRect = () => new DOMRect(0, 0, 390, 844);
+    for (const [name, box] of [
+      ['canvas-editor-top', new DOMRect(0, 0, 390, 66)],
+      ['canvas-mobile-rail', new DOMRect(12, 300, 54, 243)],
+      ['canvas-tool-dock', new DOMRect()],
+      ['canvas-zoom-dock', new DOMRect()],
+    ] as const) {
+      const control = document.createElement('div');
+      control.className = name;
+      control.getBoundingClientRect = () => box;
+      surface.append(control);
+    }
+    expect(canvasChromeInsetBounds(surface)).toMatchObject({ left: 66, top: 66, width: 324, height: 778 });
+  });
+
+  it('缩放已到下限且组间空白占满窄屏时，至少能看到一个结果组', () => {
+    const xPositions = [560, 2467, 3937, 11697, 12455];
+    const nodes = xPositions.map(x => ({ position: { x, y: 0 }, width: 320, height: 180 }));
+    const area = { width: 390, height: 844 };
+    const bounds = { x: 560, y: 0, width: 12215, height: 180 };
+    const view = canvasFitViewport(bounds, area, nodes);
+    expect(view.zoom).toBe(0.08);
+    expect(xPositions.some(x => view.x + x * view.zoom >= 88 && view.x + (x + 320) * view.zoom <= 358)).toBe(true);
+    const middle = { position: { x: 6600, y: 0 }, width: 320, height: 180 };
+    expect(canvasFitViewport(bounds, area, [...nodes, middle])).toEqual(canvasFitViewport(bounds, area));
+  });
+
+  it('fits the nodes between the open side panels as they move, resize and hide', () => {
+    const surface = document.createElement('section');
+    surface.className = 'canvas-editor-region';
+    surface.getBoundingClientRect = () => new DOMRect(64, 0, 1366, 840);
+    const domNode = document.createElement('div');
+    surface.append(domNode);
+    const area = { width: 1366, height: 840, domNode };
+    const nodes = { x: -200, y: 45, width: 1160, height: 450 };
+    const fit = () => {
+      const { x, zoom } = canvasFitViewport(nodes, area);
+      const left = 64 + x + nodes.x * zoom;
+      return { left, right: left + nodes.width * zoom, zoom };
+    };
+    const full = fit();
+    const agent = document.createElement('aside');
+    agent.className = 'canvas-library-panel';
+    agent.getBoundingClientRect = () => new DOMRect(1014, 96, 400, 668);
+    surface.append(agent);
+    expect(fit().right).toBeLessThan(1014);
+    agent.getBoundingClientRect = () => new DOMRect(929, 96, 485, 668);
+    expect(fit().right).toBeLessThan(929);
+    const assets = document.createElement('aside');
+    assets.className = 'canvas-library-panel canvas-library-panel-left';
+    assets.getBoundingClientRect = () => new DOMRect(144, 96, 400, 668);
+    surface.prepend(assets);
+    expect(fit().left).toBeGreaterThan(544);
+    expect(fit().right).toBeLessThan(929);
+    assets.remove();
+    agent.setAttribute('inert', '');
+    expect(fit()).toEqual(full);
+  });
+
   it('keeps project state on top and the primary tools in a left vertical rail', () => {
     expect(canvasEditorSource).toContain('canvas-editor-top');
     expect(canvasEditorSource).toContain('canvas-tool-dock contents md:absolute');
@@ -21,6 +84,19 @@ describe('canvas chrome spatial hierarchy', () => {
       /@media \(min-width: 48rem\) \{[\s\S]*?\.canvas-tool-dock \{[\s\S]*?left: max\(1rem, env\(safe-area-inset-left\)\)/,
     );
     expect(tokenSource).toMatch(/\.canvas-tool-dock \{[\s\S]*?transform: translateY\(-50%\)/);
+  });
+
+  it('leaves the bottom-left media controls clear of the minimap', () => {
+    const surface = document.createElement('section');
+    surface.className = 'canvas-editor-region';
+    surface.getBoundingClientRect = () => new DOMRect(0, 0, 1366, 840);
+    const domNode = document.createElement('div');
+    const minimap = document.createElement('div');
+    minimap.className = 'canvas-minimap';
+    minimap.getBoundingClientRect = () => new DOMRect(30, 629, 192, 120);
+    surface.append(domNode, minimap);
+    const { x, y, zoom } = canvasFitViewport({ x: 0, y: 0, width: 1160, height: 511 }, { width: 1366, height: 840, domNode });
+    expect(x > 222 || y + 511 * zoom < 629).toBe(true);
   });
 
   it('keeps direct desktop creation actions and a compact medium/mobile add entry', () => {

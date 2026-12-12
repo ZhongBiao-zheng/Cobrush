@@ -25,9 +25,15 @@ describe('imageControlCaps', () => {
       expect(direct.showAutoSize).toBe(true);
       // Tuzi 上与 2.5 同一套：五档质量、无 K 档、保留 AUTO。
       expect(imageControlCaps(model, 'custom', 'https://api.tu-zi.com', 'default')).toMatchObject({
-        resolutions: [], qualities: ['low', 'medium', 'high', 'xhigh', 'max'], showAutoSize: true, gifOutput: true,
+        resolutions: [], qualities: ['low', 'medium', 'high', 'xhigh', 'max'], showAutoSize: true, gifOutput: false,
+        complexities: ['low', 'medium', 'high'],
       });
-      expect(imageControlCaps(model, 'custom', 'https://api.openai-hk.com').showAutoSize).toBe(true);
+      expect(imageControlCaps(model, 'custom', 'https://api.openai-hk.com')).toMatchObject({
+        showAutoSize: true, gifOutput: true,
+      });
+    }
+    for (const model of ['gpt-image-2.6', 'gpt-image-2.6-1k']) {
+      expect(imageControlCaps(model, 'custom', 'https://api.tu-zi.com/v1').gifOutput).toBe(true);
     }
     for (const model of ['gpt-image-2.5-sunburst', 'gpt-image-2', 'nano-banana-pro', 'seedream-5.0-pro']) {
       expect(imageControlCaps(model, 'openai').complexities).toBeNull();

@@ -16,7 +16,7 @@ import { useGlobalAssetPanel, type GlobalAssetPanelBridge } from '@/components/a
 import { StudioComposer, useStudioComposer } from '@/components/studio/StudioComposer';
 import { MAX_REF_IMAGES, type FrameSlots } from '@/components/studio/VideoReferenceAssets';
 import { maxReferenceImages } from '@/lib/referenceLimits';
-import { studioEstimateLabel } from './studioEstimate';
+import { useStudioEstimateLabel } from './studioEstimate';
 import { errorText } from '@/lib/errorText';
 import { notify } from '@/lib/notify';
 import type { RoundConfig } from '@/components/studio/RoundList';
@@ -24,13 +24,13 @@ import { gptImage26JobParams, imageSizeMode, normalizeImageSizeParams, prepareIm
 import { imageControlCaps, MJ_IMAGES_PER_TASK, type Quality } from '@/lib/imageControlCaps';
 import { hasSrefCode, MJ_DEFAULTS, mjParamsToJob, type MjParams } from '@/lib/mjParams';
 import { EMPTY_MJ_REFS, type MjRefSlots } from '@/components/studio/MjReferenceSlots';
-import { agnesInputError, nearestDuration, videoControlCaps, videoFrameDurationError, type VideoMode, type VideoQuality, type VideoTask } from '@/lib/videoControlCaps';
-import { audioCapsOf, normalizeMusicParams, normalizeSpeechParams } from '@/lib/audioCaps';
+import { agnesInputError, nearestDuration, videoControlCaps, videoFrameDurationError, videoReferenceLimits, type VideoMode, type VideoQuality, type VideoTask } from '@/lib/videoControlCaps';
+import { audioCapsOf, musicDraftParams, normalizeMusicParams, normalizeSpeechParams } from '@/lib/audioCaps';
 import { estimateGenerationCostForSubmission } from '@/lib/generationCost';
 import { isAutoProvider, resolveChannel, sizeContext, withAutoProvider } from '@/lib/modelRoutes';
 import type { JobKind, JobParams } from '@/schema/jobs';
 import {
-  DEFAULT_STUDIO_SESSION_ID, markStudioInputSubmitted, updateStudioView, readStudioDraft, writeStudioDraft,
+  DEFAULT_STUDIO_SESSION_ID, audioSelectionParams, markStudioInputSubmitted, updateStudioView, readStudioDraft, writeStudioDraft,
 } from './studioDraft';
 import { routeStudioMediaAsset } from './studioAssetRouting';
 import { convergeModelSelection, modelsForKind } from './studioModelSelection';
@@ -125,7 +125,7 @@ export function StudioCompact({ active = true }: { active?: boolean } = {}) {
   const [videoQuality, setVideoQuality] = useState<VideoQuality>(draft?.videoQuality ?? (saved.videoQuality === 'pro' ? 'pro' : 'std'));
   const [videoCount, setVideoCount] = useState<number>(draft?.videoCount ?? clampImageCount(saved.videoCount ?? 1));
   const [generateAudio, setGenerateAudio] = useState<boolean>(draft?.generateAudio ?? saved.generateAudio ?? false);
-  const [audioParams, setAudioParams] = useState<JobParams>(draft?.audioParams ?? saved.audioParams ?? {});
+  const [audioParams, setAudioParams] = useState<JobParams>(() => draft?.audioParams ?? audioSelectionParams(saved.audioParams));
   const rememberedSelection = useRef<Partial<Record<JobKind, { alias: string; model: string }>>>({
     ...(saved.audioProviderAlias && saved.audioModel ? { audio: { alias: saved.audioProviderAlias, model: saved.audioModel } } : {}),
   });
@@ -159,11 +159,12 @@ export function StudioCompact({ active = true }: { active?: boolean } = {}) {
   const audioCaps = kind === 'audio' && channel.key
     ? audioCapsOf(channel.modelId, channel.key.provider, selectedModelObj?.protocol)
     : null;
-  const estimateLabel = composer.mode === 'agent' || !model ? null : studioEstimateLabel({
-    key: channel.key, modelId: channel.modelId, kind,
+  const estimateLabel = useStudioEstimateLabel({
+    alias: providerAlias, model, key: composer.mode === 'agent' ? undefined : channel.key,
+    modelId: channel.modelId, kind,
     imageCaps: sizeContext(providers, providers.find(item => item.alias === providerAlias), model).caps,
     sizeParams, count, quality, referenceImages: referenceImages.length, videoCaps, videoCount, duration,
-    videoResolution, videoRatio, videoQuality, generateAudio, referenceVideos: referenceVideos.length, audioParams,
+    videoResolution, videoRatio, videoQuality, generateAudio, videoMode, referenceVideos: referenceVideos.length, audioParams, prompt: promptText,
   });
 
   useEffect(() => {
@@ -247,7 +248,7 @@ export function StudioCompact({ active = true }: { active?: boolean } = {}) {
     saveSelection({
       providerAlias, model, sizeParams, count, quality,
       kind, videoMode, duration, videoResolution, videoRatio, videoQuality, videoCount, generateAudio,
-      audioParams,
+      audioParams: audioSelectionParams(audioParams),
       ...(savedAudio ? { audioProviderAlias: savedAudio.alias, audioModel: savedAudio.model } : {}),
     });
   }, [
@@ -268,7 +269,7 @@ export function StudioCompact({ active = true }: { active?: boolean } = {}) {
       const merged = { ...previous, ...patch };
       if (!audioCaps) return merged;
       return audioCaps.family === 'music'
-        ? normalizeMusicParams(audioCaps, channel.modelId, merged as Record<string, unknown>)
+        ? musicDraftParams(audioCaps, channel.modelId, merged as Record<string, unknown>)
         : normalizeSpeechParams(audioCaps, merged as Record<string, unknown>);
     });
   }, [audioCaps, channel.modelId]);
@@ -279,6 +280,7 @@ export function StudioCompact({ active = true }: { active?: boolean } = {}) {
   const submitJob = async (body: StudioJobCreate, overrideConfig?: RoundConfig) => {
     const submittedInput = overrideConfig ? null : {
       promptText, referenceImages, referenceVideos, referenceAudios, videoFrames, mjRefs,
+      audioParams: body.kind === 'audio' ? body.params : undefined,
     };
     const pendingRequest = unconfirmedRequest.current;
     const requestId = pendingRequest ?? newStudioRequestId();
@@ -433,14 +435,15 @@ export function StudioCompact({ active = true }: { active?: boolean } = {}) {
     const selectedModel = selectedKey?.models.find((item) => item.id === effectiveModel);
     const channel = resolveChannel(keys, selectedKey, effectiveModel);
     const effectiveCaps = videoControlCaps(channel.modelId, selectedModel?.protocol, channel.key?.cli_edition, selectedModel);
+    const limits = videoReferenceLimits(effectiveCaps, videoMode);
     const bothFrames = overrideConfig ? overrideConfig.frameMode === 'firstlast'
       : videoMode === 'firstlast' && !!videoFrames.first && !!videoFrames.last;
     const frameError = videoFrameDurationError(selectedModel?.protocol, bothFrames, overrideConfig?.duration ?? duration);
     const frameMode = overrideConfig ? !!overrideConfig.frameMode && overrideConfig.frameMode !== 'auto' : videoMode === 'firstlast';
     const mediaError = agnesInputError(selectedModel?.protocol, frameMode,
       overrideConfig?.referenceImages?.length ?? (frameMode ? Number(!!videoFrames.first) + Number(!!videoFrames.last) : referenceImages.length),
-      overrideConfig?.referenceAudios?.length ?? referenceAudios.length,
-      overrideConfig?.referenceVideos?.length ?? referenceVideos.length,
+      overrideConfig?.referenceAudios?.length ?? Math.min(referenceAudios.length, limits.audios),
+      overrideConfig?.referenceVideos?.length ?? Math.min(referenceVideos.length, limits.videos),
       overrideConfig && frameMode ? (bothFrames ? 2 : 1) : undefined);
     if (mediaError) {
       setCompactError(mediaError);
@@ -470,9 +473,9 @@ export function StudioCompact({ active = true }: { active?: boolean } = {}) {
             ? await Promise.all(referenceImages.slice(0, effectiveCaps.maxRefImages ?? MAX_REF_IMAGES).map(uploadReferenceImage))
             : []);
       vidPaths = overrideConfig?.referenceVideos
-        ?? (referenceVideos.length > 0 ? await Promise.all(referenceVideos.map(uploadReferenceImage)) : []);
+        ?? await Promise.all(referenceVideos.slice(0, limits.videos).map(uploadReferenceImage));
       audPaths = overrideConfig?.referenceAudios
-        ?? (referenceAudios.length > 0 ? await Promise.all(referenceAudios.map(uploadReferenceImage)) : []);
+        ?? await Promise.all(referenceAudios.slice(0, limits.audios).map(uploadReferenceImage));
     } catch (e: any) {
       finishPreparation?.();
       setPending(false);

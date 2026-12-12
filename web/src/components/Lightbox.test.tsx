@@ -5,6 +5,19 @@ import * as motion from '@/lib/motion';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
+it.each([true, false])('设为参考后返回输入区，退场时只接收一次点击（详情面板 %s）', panel => {
+  vi.spyOn(motion, 'motionAvailable').mockReturnValue(false);
+  const onClose = vi.fn();
+  const onUseAsReference = vi.fn();
+  render(<Lightbox src="/first.png" onClose={onClose} onUseAsReference={onUseAsReference}
+    meta={panel ? { prompt: '雨夜邮局' } : undefined} />);
+  const trigger = screen.getByRole('button', { name: '设为参考' });
+  fireEvent.click(trigger);
+  fireEvent.click(trigger);
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(onUseAsReference).toHaveBeenCalledOnce();
+});
+
 async function loadPhoto(width = 1600, height = 1000) {
   const image = screen.getByAltText('大图') as HTMLImageElement;
   const viewport = image.closest<HTMLElement>('[data-lightbox-viewport]')!;

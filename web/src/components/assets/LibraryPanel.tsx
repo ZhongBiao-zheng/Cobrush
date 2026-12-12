@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useMenuCloseAction } from './useMenuCloseAction';
 import { AnimatePresence, motion } from 'motion/react';
 import type { HistoryReference } from '@/api/history';
 import {
@@ -86,6 +87,13 @@ export function LibraryPanel({
   const [editor, setEditor] = useState<{ subject?: LibrarySubject } | null>(null);
   const retained = useRetainedSession(editor);
   const [form, setForm] = useState<{ id?: string; parent?: string } | null>(null);
+  const folderMenu = useMenuCloseAction();
+  const nameField = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (!form) return;
+    nameField.current?.focus();
+    nameField.current?.select();
+  }, [form]);
   const [name, setName] = useState('');
   const [move, setMove] = useState<LibraryFolder | null>(null);
   const [source, setSource] = useState<'history' | 'canvas' | null>(null);
@@ -300,7 +308,7 @@ export function LibraryPanel({
             onSubmit={e => { e.preventDefault(); void perform(createFolder); }}
           >
             <Input
-              autoFocus
+              ref={nameField}
               aria-label="文件夹名称"
               placeholder={form?.id ? '输入新文件夹名称…' : form?.parent ? '输入子文件夹名称…' : '输入文件夹名称…'}
               value={name}
@@ -321,6 +329,20 @@ export function LibraryPanel({
         </div>
       </Collapse>
 
+      {/* 父子文件夹切换时新旧视图会并存，旧视图退出不能清掉上传入口的 ref。 */}
+      {group && (
+        <FileInput
+          ref={input}
+          multiple
+          onChange={e => {
+            const files = Array.from(e.target.files || []);
+            e.target.value = '';
+            void perform(async () => {
+              for (const file of files) await add({ type: 'upload', file });
+            });
+          }}
+        />
+      )}
       <div aria-hidden={Boolean(move || editor || source)} className="relative min-h-0 flex-1 overflow-hidden">
       <AnimatePresence initial={false}>
         <motion.div
@@ -380,27 +402,16 @@ export function LibraryPanel({
                     <DropdownMenuTrigger asChild>
                       <Button aria-label="添加素材" variant="ghost" size="icon" className="size-8"><AddIcon /></Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
+                    <DropdownMenuContent align="end" onCloseAutoFocus={folderMenu.onCloseAutoFocus}>
                       <DropdownMenuItem onSelect={() => input.current?.click()}>本地上传</DropdownMenuItem>
                       <DropdownMenuItem onSelect={() => setSource('history')}>从历史选</DropdownMenuItem>
                       <DropdownMenuItem onSelect={() => setSource('canvas')}>从画布选</DropdownMenuItem>
                       {'parent_id' in group && !group.parent_id && !group.system && (
-                        <DropdownMenuItem onSelect={() => openForm(undefined, group.id)}>新建子文件夹</DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => folderMenu.afterClose(() => openForm(undefined, group.id))}>新建子文件夹</DropdownMenuItem>
                       )}
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </div>
-                <FileInput
-                  ref={input}
-                  multiple
-                  onChange={e => {
-                    const files = Array.from(e.target.files || []);
-                    e.target.value = '';
-                    void perform(async () => {
-                      for (const file of files) await add({ type: 'upload', file });
-                    });
-                  }}
-                />
               </div>
 
               {/* 文件夹内固定 5 项类型筛选（文本 → 图片 → 视频 → 音频）+ 多选开关 */}
@@ -541,8 +552,8 @@ export function LibraryPanel({
                       <AddIcon />
                     </Button>
                   </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem onSelect={() => openForm()}><FolderIcon />新建文件夹</DropdownMenuItem>
+                  <DropdownMenuContent align="end" onCloseAutoFocus={folderMenu.onCloseAutoFocus}>
+                    <DropdownMenuItem onSelect={() => folderMenu.afterClose(() => openForm())}><FolderIcon />新建文件夹</DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => setEditor({})}><SubjectIcon />新建主体</DropdownMenuItem>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem onSelect={() => zipInput.current?.click()}><ArchiveFileIcon />导入 ZIP 素材包</DropdownMenuItem>
@@ -845,6 +856,7 @@ function FolderMenu({
   onAction: (key: Action) => void;
 }) {
   const isSubject = 'handle' in group;
+  const editMenu = useMenuCloseAction();
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange}>
       <DropdownMenuTrigger asChild>
@@ -852,10 +864,10 @@ function FolderMenu({
           <MoreIcon size="sm" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
+      <DropdownMenuContent align="end" onCloseAutoFocus={editMenu.onCloseAutoFocus}>
         <DropdownMenuItem onSelect={() => onAction('open')}>打开</DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={() => onAction('edit')}>{isSubject ? '编辑' : '重命名'}</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => editMenu.afterClose(() => onAction('edit'))}>{isSubject ? '编辑' : '重命名'}</DropdownMenuItem>
         {!isSubject && <DropdownMenuItem onSelect={() => onAction('move')}>移动到…</DropdownMenuItem>}
         <DropdownMenuItem onSelect={() => onAction('copy')}>创建副本</DropdownMenuItem>
         <DropdownMenuSeparator />

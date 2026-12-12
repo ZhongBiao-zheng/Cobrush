@@ -106,7 +106,7 @@ export function PluginNodeBody({ node, projectId, inputs, resolveVersion, update
       <Button variant="outline" size="sm" className="nodrag nopan" disabled={granting} onClick={() => setConfirming(true)}>允许</Button>
       {grantError && <p role="alert" className="text-xs text-destructive">{grantError}</p>}
       <AlertDialog open={confirming} onOpenChange={open => { if (!open) setConfirming(false); }}>
-        <AlertDialogContent>
+        <AlertDialogContent onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2">
               在本项目使用「{manifest.name}」？
@@ -169,6 +169,7 @@ export function PluginNodeBody({ node, projectId, inputs, resolveVersion, update
       nodeSignature={nodeSignature} inputsSignature={inputsSignature} />
     <Dialog open={showPanel} onOpenChange={open => { if (!open) closePanel(); }}>
       <DialogContent className="flex h-[min(46rem,calc(100dvh-4rem))] max-w-5xl flex-col gap-3 p-4" aria-describedby={undefined}
+        onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
         onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}>
         <DialogTitle className="pr-10 text-base font-medium">{node.title}</DialogTitle>
         <div className="min-h-0 flex-1 overflow-hidden rounded-lg border border-border">

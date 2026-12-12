@@ -2,7 +2,19 @@ import { describe, expect, it } from 'vitest';
 import type { KeyView } from '@/api/keys';
 import type { ModelRoute } from '@/api/models';
 import { imageControlCaps } from './imageControlCaps';
-import { AUTO_PROVIDER_ALIAS, resolveChannel, routeMemberChoices, selectionImageCaps, withAutoProvider } from './modelRoutes';
+import { AUTO_PROVIDER_ALIAS, intersectImageCaps, resolveChannel, routeMemberChoices, selectionImageCaps, withAutoProvider } from './modelRoutes';
+
+it('自动路由按全部渠道的交集提供 GIF 和规划，顺序不影响结果', () => {
+  const model = 'gpt-image-2.6-flare';
+  const hk = imageControlCaps(model, 'custom', 'https://api.openai-hk.com');
+  const tuzi = imageControlCaps(model, 'custom', 'https://api.tu-zi.com');
+  const router = imageControlCaps('openai/' + model, 'openrouter');
+  for (const channels of [[hk, tuzi], [tuzi, hk]]) {
+    expect(intersectImageCaps(channels)).toMatchObject({ gifOutput: false, complexities: hk.complexities });
+    expect(intersectImageCaps([...channels, router]).complexities).toBeNull();
+  }
+  expect(intersectImageCaps([hk, hk]).gifOutput).toBe(true);
+});
 
 const key = (alias: string, provider: string, baseUrl: string | null, models: string[]): KeyView => ({
   alias, provider, base_url: baseUrl, access_key: '', secret_key: null, capabilities: [], notes: '',

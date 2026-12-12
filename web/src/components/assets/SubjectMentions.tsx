@@ -38,7 +38,7 @@ export function subjectChip(token: string, rows: LibrarySubject[], editor: 'stud
   span.setAttribute('contenteditable', 'false');
   span.tabIndex = 0;
   span.dataset.subjectToken = token;
-  span.className = (editor === 'studio' ? 'inline-flex select-none items-center gap-1 align-middle text-primary cursor-default' :
+  span.className = (editor === 'studio' ? 'inline-flex items-center gap-1 align-middle text-primary cursor-default' :
     'mx-0.5 inline-flex h-7 max-w-40 items-center gap-1 overflow-hidden rounded-md border border-border bg-secondary px-1.5 align-middle text-xs leading-none text-foreground') + (row ? '' : ' line-through');
   if (row?.cover_item_id) {
     const image = document.createElement('img'); image.alt = ''; image.src = itemThumb(row.cover_item_id);

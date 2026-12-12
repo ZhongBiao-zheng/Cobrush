@@ -38,7 +38,7 @@ export function useAgentPanelWidth() {
     event.preventDefault();
     const handle = event.currentTarget;
     const startX = event.clientX;
-    const startWidth = width;
+    const startWidth = panelRef.current?.offsetWidth || width;
     let latest = startWidth;
     let frame = 0;
     handle.setPointerCapture(event.pointerId);
@@ -71,7 +71,7 @@ export function useAgentPanelWidth() {
     const delta = event.key === 'ArrowLeft' ? KEYBOARD_STEP : event.key === 'ArrowRight' ? -KEYBOARD_STEP : 0;
     if (!delta) return;
     event.preventDefault();
-    const next = clamp(width + delta);
+    const next = clamp((panelRef.current?.offsetWidth || width) + delta);
     setWidth(next);
     writeWidth(next);
   }

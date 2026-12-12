@@ -1,11 +1,10 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AddIcon, CloseIcon, ExchangeIcon } from '@/components/ui/icons';
 
 import { Lightbox } from '../Lightbox';
 import { FileInput } from '@/components/ui/file-input';
 import { Hint } from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
-import { Label } from '@/components/ui/label';
 
 export const MAX_REF_IMAGES = 9;
 export const MAX_REF_VIDEOS = 3;
@@ -77,6 +76,7 @@ export function FixedSlot({
   onRemove: () => void;
 }) {
   const inputId = useId();
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [zoomed, setZoomed] = useState(false);
   const preview = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
@@ -102,12 +102,12 @@ export function FixedSlot({
 
   return (
     <>
-      <FileInput id={inputId} accept={accept} className="hidden"
+      <FileInput ref={fileInputRef} id={inputId} disabled={disabled} accept={accept} className="hidden"
         onChange={(e) => { const f = e.target.files?.[0]; if (f) onPick(f); e.target.value = ''; }} />
-      <Hint label={disabled ? disabledHint : undefined}><Label
-        htmlFor={disabled ? undefined : inputId}
+      <Hint label={disabled ? disabledHint : undefined}><Button variant="ghost" size="icon" type="button"
+        aria-controls={inputId} onClick={() => fileInputRef.current?.click()}
         aria-label={label}
-        aria-disabled={disabled || undefined}
+        disabled={disabled}
         className={`flex ${SLOT} ${rotate} flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-border bg-secondary transition-[scale,border-color] duration-150 ${
           disabled
             ? 'cursor-not-allowed opacity-40'
@@ -115,7 +115,7 @@ export function FixedSlot({
         }`}>
         <AddIcon className="text-muted-foreground" />
         <span className="text-xs leading-none text-muted-foreground">{caption}</span>
-      </Label></Hint>
+      </Button></Hint>
     </>
   );
 }

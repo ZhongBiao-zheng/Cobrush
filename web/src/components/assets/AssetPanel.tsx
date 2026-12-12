@@ -161,7 +161,7 @@ export function AssetPanel(props: CreationAssetPanelProps & {
       style={{
         width: `min(${bounds.width}px, calc(100vw - 2rem))`,
         top: `${bounds.top}px`,
-        bottom: `${bounds.bottom}px`,
+        bottom: props.projectId ? `max(${bounds.bottom}px, var(--canvas-panel-clearance, 0px))` : `${bounds.bottom}px`,
       }}
       className={cn(
         'fixed right-4 z-40 flex flex-col overflow-hidden rounded-xl border border-border bg-panel shell-glow',

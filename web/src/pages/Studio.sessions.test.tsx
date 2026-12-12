@@ -70,7 +70,7 @@ function mount(compact = false) {
   return loc;
 }
 function enter(text: string) {
-  const el = screen.getByRole('textbox', { name: '生图 prompt' });
+  const el = screen.getByRole('textbox', { name: '图片提示词' });
   el.textContent = text;
   fireEvent.input(el);
 }
@@ -85,6 +85,52 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+it.each([false, true])('音乐输入保留本轮歌词，偏好与纯音乐任务不携带文本（紧凑模式 %s）', async compact => {
+  updateStudioView({ inputMode: 'audio' });
+  localStorage.setItem('studio:selection', JSON.stringify({ audioParams: { n: 2, lyrics: '上次歌词', instructions: '上次配音' } }));
+  const { requests, finish } = server();
+  const respond = requests.getMockImplementation()!;
+  requests.mockImplementation((url, init) => url === '/api/keys'
+    ? Promise.resolve(Response.json({ keys: [{ alias: 'td', provider: 'tokendance', models: [
+      { id: 'yc-song-4.0', name: 'Song', modality: 'audio', protocol: 'yinchao-song' },
+    ] }] }))
+    : respond(url, init));
+  mount(compact);
+  const settings = await screen.findByRole('button', { name: '音乐设置' });
+  expect(settings).toHaveTextContent('歌曲 · 2 首');
+  fireEvent.click(settings);
+  const lyrics = () => screen.getByLabelText('歌词');
+  expect(lyrics()).toHaveValue('');
+  fireEvent.change(lyrics(), { target: { value: '雨停了' } });
+  fireEvent.blur(lyrics());
+  fireEvent.click(screen.getByRole('radio', { name: '纯音乐' }));
+  fireEvent.click(screen.getByRole('radio', { name: '歌曲' }));
+  expect(lyrics()).toHaveValue('雨停了');
+  expect(JSON.parse(localStorage.getItem('studio:selection')!).audioParams).toEqual({ instrumental: false, n: 2 });
+  if (!compact) {
+    fireEvent.click(settings);
+    fireEvent.click(screen.getByLabelText('新对话'));
+    fireEvent.click(settings);
+    expect(lyrics()).toHaveValue('');
+    fireEvent.click(settings);
+    fireEvent.click(screen.getByLabelText('切换对话'));
+    fireEvent.click(await screen.findByRole('button', { name: '默认对话' }));
+    await waitFor(() => expect(settings).toHaveTextContent('自定义歌词'));
+    fireEvent.click(settings);
+    expect(lyrics()).toHaveValue('雨停了');
+  }
+  fireEvent.click(screen.getByRole('radio', { name: '纯音乐' }));
+  fireEvent.click(settings);
+  const prompt = screen.getByLabelText('音频提示词');
+  prompt.textContent = '雨滴木琴';
+  fireEvent.input(prompt);
+  fireEvent.click(screen.getByLabelText('生成'));
+  const submission = () => requests.mock.calls.find(([url]) => url === '/api/studio/jobs')?.[1];
+  await waitFor(() => expect(submission()).toBeDefined());
+  expect(JSON.parse(String(submission()?.body)).params).toEqual({ instrumental: true, n: 2 });
+  await act(async () => finish());
+});
+
 it('切换会话隔离历史；列表固定默认项，标出运行并可在统一输入框停止', async () => {
   const { requests } = server(true);
   mount();
@@ -98,7 +144,7 @@ it('切换会话隔离历史；列表固定默认项，标出运行并可在统�
   expect(await screen.findByText('配个背景')).toBeVisible();
   expect(screen.queryByText('无归属字段的旧图')).toBeNull();
   choose('Agent');
-  fireEvent.click(await screen.findByRole('button', { name: '停止' }));
+  fireEvent.click(await screen.findByRole('button', { name: '停止当前回复' }));
   expect(await screen.findByRole('button', { name: '发送' })).toBeVisible();
   expect(requests.mock.calls.some(([url]) => url === base + '/' + ordinary + '/cancel')).toBe(true);
 });
@@ -110,7 +156,7 @@ it('手动与 Agent 按提交时间混排；搜索、追问回填和乐观手动
   const suggestion = await screen.findByRole('button', { name: '再试落日' });
   expect(screen.getByText('第一幅草图').compareDocumentPosition(screen.getByText('配个背景')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   fireEvent.click(screen.getByLabelText('搜索'));
-  const search = screen.getByLabelText('按提示词搜索出图记录');
+  const search = screen.getByLabelText('按提示词搜索生成记录');
   fireEvent.change(search, { target: { value: '松绿' } });
   expect(screen.getByText('配个背景')).toBeVisible();
   expect(screen.queryByText('第一幅草图')).toBeNull();
@@ -188,7 +234,7 @@ it('时间、生成模式、喜欢和任务提示词均以整轮为筛选单位'
   pick('喜欢');
   toggle('筛选');
   toggle('搜索');
-  fireEvent.change(screen.getByLabelText('按提示词搜索出图记录'), { target: { value: '林间版画' } });
+  fireEvent.change(screen.getByLabelText('按提示词搜索生成记录'), { target: { value: '林间版画' } });
   expect(turn()).toBeVisible();
   expect(manual()).toBeNull();
 });
@@ -232,12 +278,36 @@ it('切换会话读取失败时整体退回原会话，记录与提交仍归原�
   expect(JSON.parse(String(call?.[1]?.body)).studio_agent_session_id).toBe(DEFAULT_STUDIO_SESSION_ID);
 });
 
+it('待审会话重开后为短屏确认卡留出空间，切回普通会话恢复输入区', async () => {
+  const { requests } = server();
+  const respond = requests.getMockImplementation()!;
+  requests.mockImplementation(async (url, init) => {
+    const response = await respond(url, init);
+    if (url !== base + '/' + ordinary) return response;
+    const details = await response.json();
+    details.status = details.turns[0].status = 'awaiting_approval';
+    details.pending_approvals = [{ call_id: 'quote', tool: 'run_generation', summary: '预计 0.23 元' }];
+    return Response.json(details);
+  });
+  mount();
+  await screen.findByText('无归属字段的旧图');
+  const studio = screen.getByLabelText('生图沙箱');
+  expect(studio).not.toHaveAttribute('data-studio-awaiting');
+  fireEvent.click(screen.getByLabelText('切换对话'));
+  fireEvent.click(await screen.findByRole('button', { name: '山色' }));
+  expect(await screen.findByRole('group', { name: '待确认的操作' })).toHaveTextContent('预计 0.23 元');
+  expect(studio).toHaveAttribute('data-studio-awaiting');
+  fireEvent.click(screen.getByLabelText('切换对话'));
+  fireEvent.click(await screen.findByRole('button', { name: '默认对话' }));
+  await waitFor(() => expect(studio).not.toHaveAttribute('data-studio-awaiting'));
+});
+
 it('滚动时保留实际输入焦点，已卸载的弹窗焦点不会持续撑开输入壳', async () => {
   server();
   mount();
   await screen.findByText('无归属字段的旧图');
   const scroll = screen.getByTestId('studio-history-scroll');
-  const editor = screen.getByLabelText('生图 prompt');
+  const editor = screen.getByLabelText('图片提示词');
   const shell = screen.getByTestId('studio-prompt-shell');
   scroll.scrollTop = -200;
   act(() => editor.focus());
@@ -375,9 +445,9 @@ it('首页 Agent 输入在切换图片/音频模式与切到创作台后保持�
   agentBox.textContent = '你好呀';
   fireEvent.input(agentBox);
   choose('图片');
-  expect(screen.getByRole('textbox', { name: '生图 prompt' })).toHaveTextContent('你好呀');
+  expect(screen.getByRole('textbox', { name: '图片提示词' })).toHaveTextContent('你好呀');
   choose('音频');
-  expect(screen.getByRole('textbox')).toHaveTextContent('你好呀');
+  expect(screen.getByRole('textbox', { name: '音频提示词' })).toHaveTextContent('你好呀');
   choose('Agent');
   expect(screen.getByRole('textbox', { name: 'Agent 消息' })).toHaveTextContent('你好呀');
   home.unmount();
@@ -385,5 +455,5 @@ it('首页 Agent 输入在切换图片/音频模式与切到创作台后保持�
   mount();
   expect(await screen.findByRole('textbox', { name: 'Agent 消息' })).toHaveTextContent('你好呀');
   choose('图片');
-  expect(screen.getByRole('textbox', { name: '生图 prompt' })).toHaveTextContent('你好呀');
+  expect(screen.getByRole('textbox', { name: '图片提示词' })).toHaveTextContent('你好呀');
 });

@@ -24,6 +24,40 @@ const catalog: LibraryCatalog = { folders: [
   },
 } };
 describe('素材库', () => {
+  it('父子文件夹切换时保留上传入口，退出动画结束后仍能选文件', async () => {
+    vi.mocked(listLibrary).mockResolvedValue({
+      ...catalog,
+      folders: [...catalog.folders, { id: 'fld_2', name: '分镜原图', parent_id: 'fld_1', item_ids: [] }],
+    });
+    const onTarget = vi.fn();
+    const { container, rerender } = render(<LibraryPanel target="fld_1" onTarget={onTarget} onReference={vi.fn()} />);
+    await screen.findByRole('button', { name: '分镜原图' });
+    const picker = container.querySelector<HTMLInputElement>('input[type=file][multiple]')!;
+    const select = vi.spyOn(picker, 'click');
+    rerender(<LibraryPanel target="fld_2" onTarget={onTarget} onReference={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByRole('button', { name: '分镜原图' })).toBeNull());
+    fireEvent.keyDown(screen.getByRole('button', { name: '添加素材' }), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: '本地上传' }));
+    expect(select).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [null, '包装终稿', '文件夹名称'],
+    ['fld_1', '3D角色提示词', '素材名称'],
+    ['fld_1', '森林猫头鹰.png', '素材名称'],
+    ['fld_1', '森林环境音.mp3', '素材名称'],
+  ] as const)('菜单退出后选中原名称，支持直接输入或按 Escape 取消（%s / %s）', async (target, name, field) => {
+    vi.mocked(listLibrary).mockResolvedValue(catalog);
+    render(<LibraryPanel target={target} onTarget={vi.fn()} onReference={vi.fn()} />);
+    fireEvent.contextMenu(await screen.findByRole('button', { name }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '重命名' }));
+    const input = await screen.findByRole<HTMLInputElement>('textbox', { name: field });
+    await waitFor(() => expect(input).toHaveFocus());
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, name.length]);
+    fireEvent.keyDown(input, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: field })).toBeNull());
+  });
+
   it('opens a folder and uses the same actions from its context menu', async () => {
     vi.mocked(listLibrary).mockResolvedValue(catalog);
     const open = vi.fn();

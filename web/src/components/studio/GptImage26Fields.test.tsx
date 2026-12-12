@@ -48,4 +48,23 @@ describe('GptImage26Fields', () => {
     render(<Harness model="gpt-image-2.6-sunburst" hasReferences />);
     expect(screen.getByRole('radio', { name: 'GIF' })).toBeDisabled();
   });
+
+  it('逐位输入时保留暂时小于下限的数字，失焦后再显示有效帧间隔', () => {
+    render(<Harness model="gpt-image-2.6-flare" />);
+    fireEvent.click(screen.getByRole('radio', { name: 'GIF' }));
+    const count = screen.getByRole<HTMLInputElement>('spinbutton', { name: '帧数' });
+    const interval = screen.getByRole<HTMLInputElement>('spinbutton', { name: '帧间隔 ms' });
+    for (const field of [count, interval]) {
+      fireEvent.change(field, { target: { value: '1' } });
+      expect(field.value).toBe('1');
+      fireEvent.change(field, { target: { value: field.value + '2' } });
+      expect(field.value).toBe('12');
+    }
+    fireEvent.change(interval, { target: { value: interval.value + '1' } });
+    fireEvent.blur(interval);
+    expect(interval.value).toBe('120');
+    expect(JSON.parse(screen.getByRole('status').textContent ?? '{}')).toMatchObject({
+      frame_count: 12, frame_duration_ms: 120,
+    });
+  });
 });

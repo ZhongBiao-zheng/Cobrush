@@ -141,7 +141,7 @@ describe('Studio 变量冻结边界', () => {
     render(<Router hook={hook}><Studio compact={compact} /></Router>);
     await screen.findByRole('button', { name: '选择比例和分辨率' });
     const template = `绘制${promptVariableToken({ name: '内容', example: '', value: '城堡' })}`;
-    typePrompt(screen.getByLabelText('生图 prompt'), template);
+    typePrompt(screen.getByLabelText('图片提示词'), template);
     await waitFor(() => expect(screen.getByLabelText('生成')).not.toBeDisabled());
     fireEvent.click(screen.getByLabelText('生成'));
     const fetchMock = globalThis.fetch as ReturnType<typeof vi.fn>;
@@ -174,7 +174,7 @@ describe('Studio 变量冻结边界', () => {
   });
 });
 
-function mockCompletedBatchAndKeys() {
+function mockCompletedBatchAndKeys(input?: { prompt: string; images: string[] }) {
   const fetchMock = vi.fn((url: RequestInfo | URL, _init?: RequestInit) => {
     if (url === '/api/keys') {
       return Promise.resolve({
@@ -201,7 +201,7 @@ function mockCompletedBatchAndKeys() {
         json: async () => ({ jobs: [{
           job_id: 'job-studio-1',
           character_id: 'volc',
-          prompt: '一个身披白床单的幽灵般的身影在上海某城市公园的儿童游乐场玩耍，她戴着太阳镜，没有眼。背景是万圣节夜森。',
+          prompt: input?.prompt ?? '一个身披白床单的幽灵般的身影在上海某城市公园的儿童游乐场玩耍，她戴着太阳镜，没有眼。背景是万圣节夜森。',
           submitted_at: '2026-05-27T01:00:00Z',
           model: 'doubao-seedream-4-5-251128',
           params: {
@@ -212,7 +212,7 @@ function mockCompletedBatchAndKeys() {
             estimated_cost_cny: 0.5,
             actual_cost_cny: 0.63,
             creation_asset_source_title: '雨夜电影感',
-            reference_images: ['/tmp/ref.png'],
+            reference_images: input?.images ?? ['/tmp/ref.png'],
           },
           output_paths: ['/tmp/studio/job-studio-1/v1.png', '/tmp/studio/job-studio-1/v2.png'],
           status: 'done',
@@ -269,7 +269,7 @@ function renderStudioWithCompletedBatch() {
 describe('Studio', () => {
   it('renders prompt input on studio page', () => {
     renderStudio();
-    expect(screen.getByLabelText('生图 prompt')).toBeInTheDocument();
+    expect(screen.getByLabelText('图片提示词')).toBeInTheDocument();
   });
 
   it('uses the responsive prompt shell on the studio page', () => {
@@ -316,7 +316,7 @@ describe('Studio', () => {
   it('Cmd+Enter submits the prompt', async () => {
     renderStudio();
     await screen.findByText('Volcengine Ark');
-    const textarea = screen.getByLabelText('生图 prompt');
+    const textarea = screen.getByLabelText('图片提示词');
     typePrompt(textarea, 'test prompt');
     fireEvent.keyDown(textarea, { key: 'Enter', metaKey: true });
     await waitFor(() => {
@@ -387,7 +387,7 @@ describe('Studio', () => {
     fireEvent.click(screen.getByRole('button', { name: /选择出图数量/ }));
     fireEvent.click(screen.getByRole('radio', { name: '3' }));
 
-    const textarea = screen.getByLabelText('生图 prompt');
+    const textarea = screen.getByLabelText('图片提示词');
     typePrompt(textarea, '广西南宁城市海报');
     fireEvent.click(screen.getByLabelText('生成'));
 
@@ -445,7 +445,7 @@ describe('Studio', () => {
     globalThis.fetch = fetchMock as any;
 
     renderStudio();
-    typePrompt(await screen.findByLabelText('生图 prompt'), '一张风景');
+    typePrompt(await screen.findByLabelText('图片提示词'), '一张风景');
     fireEvent.click(screen.getByLabelText('生成'));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/studio/jobs', expect.any(Object)));
@@ -490,7 +490,7 @@ describe('Studio', () => {
     globalThis.fetch = fetchMock as any;
 
     renderStudio();
-    typePrompt(await screen.findByLabelText('生图 prompt'), '一张竖版角色海报');
+    typePrompt(await screen.findByLabelText('图片提示词'), '一张竖版角色海报');
     fireEvent.click(screen.getByLabelText('生成'));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/studio/jobs', expect.any(Object)));
@@ -515,7 +515,7 @@ describe('Studio', () => {
     fireEvent.click(screen.getByRole('radio', { name: '4' }));
     expect(countButton).toHaveTextContent('4 张');
 
-    typePrompt(screen.getByLabelText('生图 prompt'), '四张草图');
+    typePrompt(screen.getByLabelText('图片提示词'), '四张草图');
     fireEvent.click(screen.getByLabelText('生成'));
 
     const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
@@ -541,7 +541,7 @@ describe('Studio', () => {
 
     // 不做任何下拉操作，直接提交 —— provider/model 从 localStorage 恢复；
     // 张数与质量也记住（D7，与视频参数一致）。旧版顶层 ratio 不参与尺寸选择。
-    const textarea = await screen.findByLabelText('生图 prompt');
+    const textarea = await screen.findByLabelText('图片提示词');
     typePrompt(textarea, '恢复测试');
     fireEvent.click(screen.getByLabelText('生成'));
 
@@ -626,7 +626,7 @@ describe('Studio', () => {
     expect(screen.getByLabelText('输出宽度')).toHaveValue(2048);
     expect(screen.getByLabelText('输出高度')).toHaveValue(1152);
 
-    typePrompt(screen.getByLabelText('生图 prompt'), '宽幅海报');
+    typePrompt(screen.getByLabelText('图片提示词'), '宽幅海报');
     fireEvent.click(screen.getByLabelText('生成'));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/studio/jobs', expect.any(Object)));
@@ -706,7 +706,7 @@ describe('Studio', () => {
 
     renderStudio();
 
-    typePrompt(await screen.findByLabelText('生图 prompt'), '开箱即用');
+    typePrompt(await screen.findByLabelText('图片提示词'), '开箱即用');
     fireEvent.click(screen.getByLabelText('生成'));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/studio/jobs', expect.any(Object)));
@@ -785,7 +785,7 @@ describe('Studio', () => {
     expect(screen.getByLabelText('输出宽度')).toHaveValue(1728);
     expect(screen.getByLabelText('输出高度')).toHaveValue(2304);
 
-    typePrompt(screen.getByLabelText('生图 prompt'), '竖版角色海报');
+    typePrompt(screen.getByLabelText('图片提示词'), '竖版角色海报');
     fireEvent.click(screen.getByLabelText('生成'));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/studio/jobs', expect.any(Object)));
@@ -837,7 +837,7 @@ describe('Studio', () => {
     expect(screen.getByLabelText('输出宽度')).toHaveValue(1920);
     expect(screen.getByLabelText('输出高度')).toHaveValue(1920);
 
-    typePrompt(screen.getByLabelText('生图 prompt'), '方形角色头像');
+    typePrompt(screen.getByLabelText('图片提示词'), '方形角色头像');
     fireEvent.click(screen.getByLabelText('生成'));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/studio/jobs', expect.any(Object)));
@@ -916,7 +916,7 @@ describe('Studio', () => {
 
   it('Enter without Cmd inserts newline (not submit)', () => {
     renderStudio();
-    const textarea = screen.getByLabelText('生图 prompt');
+    const textarea = screen.getByLabelText('图片提示词');
     typePrompt(textarea, 'line1');
     fireEvent.keyDown(textarea, { key: 'Enter' });
     expect(globalThis.fetch as unknown as ReturnType<typeof vi.fn>).not.toHaveBeenCalledWith(
@@ -1102,7 +1102,7 @@ describe('Studio', () => {
 
     renderStudio();
     const stop = await screen.findByTestId('studio-cancel-round');
-    expect(stop).toHaveTextContent('停止');
+    expect(stop).toHaveAccessibleName('停止生成');
     expect(screen.queryByLabelText('删除出图记录')).not.toBeInTheDocument();
 
     fireEvent.click(stop);
@@ -1308,13 +1308,28 @@ describe('Studio', () => {
     fireEvent.click(await screen.findByRole('button', { name: '重新编辑' }));
 
     await waitFor(() => {
-      expect(screen.getByLabelText('生图 prompt').textContent).toContain('一个身披白床单');
+      expect(screen.getByLabelText('图片提示词').textContent).toContain('一个身披白床单');
     });
     expect(screen.getByTestId('reference-images-panel').querySelector('img')).not.toBeNull();
     const sizeButton = screen.getByRole('button', { name: '选择比例和分辨率' });
     expect(sizeButton).toHaveTextContent('4:3');
     expect(sizeButton).not.toHaveTextContent('2304');
     expect(sizeButton).toHaveTextContent('2K');
+  });
+
+  it('restores serialized reference numbers on re-edit and renumbers remaining images when removing the first', async () => {
+    mockCompletedBatchAndKeys({
+      prompt: '沿用图1 的机器人，保留图2 的信封。文字图3。构图1:1。',
+      images: ['/tmp/office.png', '/tmp/letter.png'],
+    });
+    renderStudio();
+    fireEvent.click(await screen.findByRole('button', { name: '重新编辑' }));
+    const editor = screen.getByLabelText('图片提示词');
+    await waitFor(() => expect(editor.querySelectorAll('[data-mention]')).toHaveLength(2));
+    fireEvent.click(screen.getByTestId('reference-inline-expand'));
+    fireEvent.click(screen.getByRole('button', { name: '移除参考素材 1' }));
+    await waitFor(() => expect(editor.querySelectorAll('[data-mention]')).toHaveLength(1));
+    expect(editor.textContent).toBe('沿用 的机器人，保留图1 的信封。文字图3。构图1:1。');
   });
 
   it('keeps the current editor snapshot when a re-edit reference cannot be restored', async () => {
@@ -1329,7 +1344,7 @@ describe('Studio', () => {
     const errorToast = vi.spyOn(notify, 'error');
     renderStudio();
 
-    const editor = screen.getByLabelText('生图 prompt');
+    const editor = screen.getByLabelText('图片提示词');
     typePrompt(editor, '保留当前编辑内容');
     fireEvent.click(await screen.findByRole('button', { name: '重新编辑' }));
 
@@ -1531,7 +1546,7 @@ describe('Studio', () => {
     fireEvent.change(screen.getByLabelText('输出宽度'), { target: { value: '1920' } });
     fireEvent.change(screen.getByLabelText('输出高度'), { target: { value: '1080' } });
 
-    typePrompt(screen.getByLabelText('生图 prompt'), '自定义尺寸测试');
+    typePrompt(screen.getByLabelText('图片提示词'), '自定义尺寸测试');
     fireEvent.click(screen.getByLabelText('生成'));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/studio/jobs', expect.any(Object)));
@@ -1565,7 +1580,7 @@ describe('Studio', () => {
     expect(screen.getByRole('radio', { name: '1:1' })).toHaveAttribute('aria-checked', 'false');
     expect(screen.queryByLabelText('输出宽度')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '选择比例和分辨率' })).toHaveTextContent('AUTO');
-    typePrompt(screen.getByLabelText('生图 prompt'), '自动构图');
+    typePrompt(screen.getByLabelText('图片提示词'), '自动构图');
     fireEvent.click(screen.getByLabelText('生成'));
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === '/api/studio/jobs')).toBe(true));
     const payload = () => JSON.parse(String(fetchMock.mock.calls.filter(([url]) => url === '/api/studio/jobs').at(-1)![1].body));
@@ -1577,7 +1592,7 @@ describe('Studio', () => {
     const { hook } = memoryLocation({ path: '/', static: true });
     render(<Router hook={hook}><Studio compact /></Router>);
     await waitFor(() => expect(screen.getByRole('button', { name: '选择比例和分辨率' })).toHaveTextContent('AUTO'));
-    typePrompt(screen.getByLabelText('生图 prompt'), '首页自动构图');
+    typePrompt(screen.getByLabelText('图片提示词'), '首页自动构图');
     fireEvent.click(screen.getByLabelText('生成'));
     await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url === '/api/studio/jobs')).toHaveLength(2));
     expect(payload().params).toMatchObject({ size_mode: 'auto', size: 'auto' });
@@ -1599,9 +1614,9 @@ describe('Studio', () => {
     expect(screen.getByLabelText('输出宽度')).toHaveValue(1360);
     expect(screen.getByLabelText('输出高度')).toHaveValue(2048);
     fireEvent.change(screen.getByLabelText('输出宽度'), { target: { value: '' } });
-    typePrompt(screen.getByLabelText('生图 prompt'), '无效尺寸');
+    typePrompt(screen.getByLabelText('图片提示词'), '无效尺寸');
     expect(screen.getByLabelText('生成')).toBeDisabled();
-    fireEvent.keyDown(screen.getByLabelText('生图 prompt'), { key: 'Enter' });
+    fireEvent.keyDown(screen.getByLabelText('图片提示词'), { key: 'Enter' });
     expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.some(([url]) => url === '/api/studio/jobs')).toBe(false);
   });
 
@@ -1699,7 +1714,7 @@ describe('Studio video submission', () => {
     fireEvent.click(await screen.findByRole('button', { name: '选择生成模式' }));
     fireEvent.click(screen.getByRole('option', { name: /^视频$/ }));
 
-    const textarea = screen.getByLabelText('生图 prompt');
+    const textarea = screen.getByLabelText('视频提示词');
     typePrompt(textarea, '一段电影质感的镜头');
     fireEvent.click(screen.getByLabelText('生成'));
 
@@ -1772,14 +1787,14 @@ describe('Studio video submission', () => {
     fireEvent.click(await screen.findByRole('button', { name: '选择生成模式' }));
     fireEvent.click(screen.getByRole('option', { name: /^视频$/ }));
 
-    // 通过 label htmlFor 拿到 首帧 槽的 file input，附一张参考图。
+    // 通过上传按钮找到首帧槽，附一张参考图。
     const srcLabel = await screen.findByLabelText('上传首帧');
-    const inputId = srcLabel.getAttribute('for')!;
+    const inputId = srcLabel.getAttribute('aria-controls')!;
     const srcInput = document.getElementById(inputId) as HTMLInputElement;
     const refFile = new File(['x'], 'first.png', { type: 'image/png' });
     fireEvent.change(srcInput, { target: { files: [refFile] } });
 
-    const textarea = screen.getByLabelText('生图 prompt');
+    const textarea = screen.getByLabelText('视频提示词');
     typePrompt(textarea, '一段电影质感的镜头');
     fireEvent.click(screen.getByLabelText('生成'));
 
@@ -1846,11 +1861,11 @@ describe('Studio video submission', () => {
 
     // 只填尾帧（首帧留空）—— Seedance 不支持，应被客户端拦下：提示出现 + 提交禁用 + 不发出图请求。
     const lastLabel = await screen.findByLabelText('上传尾帧');
-    const inputId = lastLabel.getAttribute('for')!;
+    const inputId = lastLabel.getAttribute('aria-controls')!;
     const lastInput = document.getElementById(inputId) as HTMLInputElement;
     fireEvent.change(lastInput, { target: { files: [new File(['y'], 'last.png', { type: 'image/png' })] } });
 
-    typePrompt(screen.getByLabelText('生图 prompt'), '收束到这一帧');
+    typePrompt(screen.getByLabelText('视频提示词'), '收束到这一帧');
 
     expect(await screen.findByTestId('frame-block-hint')).toBeInTheDocument();
     const submitBtn = screen.getByLabelText('生成') as HTMLButtonElement;
@@ -1950,7 +1965,7 @@ describe('Studio video submission', () => {
     expect(fetchMock).not.toHaveBeenCalledWith('/api/uploads', expect.any(Object));
   });
 
-  it('re-edits a video job with its prompt and every omni reference asset', async () => {
+  it.each(['邮差@图片1 参考@视频1，配合@音频1。', '邮差图1 参考视频1，配合音频1。'])('re-edits a video job with every omni reference asset in %s', async prompt => {
     const fetchMock = vi.fn((url: RequestInfo | URL, init?: RequestInit) => {
       const href = String(url);
       if (url === '/api/keys') {
@@ -1972,7 +1987,7 @@ describe('Studio video submission', () => {
           ok: true,
           json: async () => ({ jobs: [{
             job_id: 'job-video-edit', character_id: '',
-            prompt: '曹操@图片1 参考@视频1，配合@音频1。',
+            prompt,
             submitted_at: '2026-08-22T14:35:52Z', model: 'seedance-2.0-mini',
             params: {
               duration: 15, resolution: '720p', ratio: '9:16',
@@ -2001,7 +2016,7 @@ describe('Studio video submission', () => {
     renderStudio();
     fireEvent.click(await screen.findByRole('button', { name: '重新编辑' }));
 
-    const editor = screen.getByLabelText('生图 prompt');
+    const editor = await screen.findByLabelText('视频提示词');
     await waitFor(() => {
       expect(editor.querySelector('[data-mention="图1"]')).not.toBeNull();
       expect(editor.querySelector('[data-mention="视频1"]')).not.toBeNull();
@@ -2030,6 +2045,44 @@ describe('Studio compact mode errors', () => {
     );
   }
 
+  it.each([true, false])('显示服务端快照报价，输入提示词不重复计价 compact=%s', async compact => {
+    const estimates: unknown[] = [];
+    globalThis.fetch = vi.fn(async (url, init) => {
+      if (url === '/api/keys') return Response.json({
+        default_alias: 'tuzi', keys: [{
+          alias: 'tuzi', provider: 'custom', base_url: 'https://api.tu-zi.com',
+          billing_group: 'default', capabilities: [], is_default: true,
+          models: [{ name: 'GPT Image 2.6 Flare', id: 'gpt-image-2.6-flare', protocol: 'openai' }],
+        }],
+      });
+      if (url === '/api/pricing/estimate') {
+        estimates.push(JSON.parse(String(init?.body)));
+        return Response.json({ estimated_cost_cny: 0.21 });
+      }
+      return Response.json({ jobs: [], keys: [], routes: [] });
+    }) as typeof fetch;
+    if (compact) renderStudioCompact();
+    else renderStudio();
+    const field = await screen.findByLabelText('图片提示词');
+    const sizes = await screen.findByRole('button', { name: '选择比例和分辨率' });
+    fireEvent.click(sizes);
+    fireEvent.click(screen.getByRole('radio', { name: '1:1' }));
+    fireEvent.click(sizes);
+    await waitFor(() => expect(screen.getByLabelText('生成')).toHaveAttribute('data-estimate', '约 0.21¥'));
+    vi.useFakeTimers();
+    try {
+      typePrompt(field, '点亮雨夜邮局门口的灯');
+      await act(() => vi.advanceTimersByTimeAsync(350));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(estimates).toEqual([expect.objectContaining({
+      alias: 'tuzi', model: 'gpt-image-2.6-flare', kind: 'image',
+      params: expect.objectContaining({ n: 1 }),
+    })]);
+    expect(JSON.stringify(estimates)).not.toContain('雨夜邮局');
+  });
+
   it('shows an inline error when compact submission fails instead of failing silently', async () => {
     globalThis.fetch = vi.fn((url: RequestInfo | URL) => {
       if (url === '/api/keys') {
@@ -2053,7 +2106,7 @@ describe('Studio compact mode errors', () => {
 
     renderStudioCompact();
 
-    const textarea = await screen.findByLabelText('生图 prompt');
+    const textarea = await screen.findByLabelText('图片提示词');
     typePrompt(textarea, '失败也要有反馈');
     fireEvent.click(screen.getByLabelText('生成'));
 
@@ -2094,7 +2147,7 @@ describe('Studio compact mode errors', () => {
     globalThis.fetch = fetchMock as any;
     renderStudioCompact();
 
-    const textarea = await screen.findByLabelText('生图 prompt');
+    const textarea = await screen.findByLabelText('图片提示词');
     typePrompt(textarea, '首页也要记录费用');
     fireEvent.click(screen.getByLabelText('生成'));
 
@@ -2137,6 +2190,23 @@ describe('Studio 首页深链定位（?job=）', () => {
 });
 
 describe('Studio 图卡编辑导入参考图', () => {
+  it('取图还没结束时重复点击同一张，只下载一次且只占一个槽', async () => {
+    const inner = mockCompletedBatchAndKeys();
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { finish = resolve; });
+    const download = vi.fn(() => pending);
+    globalThis.fetch = vi.fn((url: RequestInfo | URL, init?: RequestInit) =>
+      String(url).startsWith('/api/gallery/image') ? download() : inner(url, init));
+    renderStudio();
+    const [edit] = await screen.findAllByRole('button', { name: /^生成结果 \d+ 用作参考$/ });
+    fireEvent.click(edit);
+    fireEvent.click(edit);
+    expect(download).toHaveBeenCalledOnce();
+    finish(new Response(new Blob(['image'], { type: 'image/png' })));
+    expect(await screen.findByRole('button', { name: '查看参考图大图' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '展开参考素材（2）' })).toBeNull();
+  });
+
   it('点编辑取图成功：参考图追加进输入框（缩略图出现）', async () => {
     const inner = mockCompletedBatchAndKeys();
     // 编辑取图走 /api/gallery/image → blob；其余请求回落通用 mock
@@ -2383,7 +2453,7 @@ describe('Studio 复刻生成资产', () => {
 
     await reproduceViaTeamAction(generationAsset(recipe()));
 
-    const editor = screen.getByLabelText('生图 prompt');
+    const editor = screen.getByLabelText('图片提示词');
     await waitFor(() => expect(editor.textContent).toContain('橘猫坐在窗台'));
     expect(fetchMock.mock.calls.some(([url]) => url === '/api/creation-assets/gen-1/inputs/0')).toBe(true);
     expect(screen.getByTestId('reference-images-panel').querySelector('img')).not.toBeNull();
@@ -2398,7 +2468,7 @@ describe('Studio 复刻生成资产', () => {
     mockPanelEndpoints();
     renderStudio();
     await screen.findByText('Volcengine Ark');
-    const editor = screen.getByLabelText('生图 prompt');
+    const editor = screen.getByLabelText('图片提示词');
     typePrompt(editor, '我正在写的');
 
     await reproduceViaTeamAction(generationAsset(recipe()));
@@ -2428,7 +2498,7 @@ describe('Studio 复刻生成资产', () => {
       ],
     })));
 
-    const editor = screen.getByLabelText('生图 prompt');
+    const editor = screen.getByLabelText('图片提示词');
     await waitFor(() => expect(editor.textContent).toContain('橘猫坐在窗台'));
     const notice = screen.getByTestId('studio-recipe-notice');
     expect(notice).toHaveTextContent('本机没有 seedream-9');
@@ -2519,6 +2589,36 @@ function pickKind(label: '图片' | '视频') {
 }
 
 describe('Studio 模型选择按模态收敛（界面显示 = 实际提交）', () => {
+  it.each([false, true])('切回首尾帧后不上传隐藏的参考音视频，保留全能参考草稿，compact=%s', async compact => {
+    const fetchMock = mockPanelEndpoints(IMAGE_AND_VIDEO_KEYS);
+    const fallback = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: RequestInfo | URL, init?: RequestInit) => {
+      if (url === '/api/studio/jobs') return Promise.resolve(Response.json({
+        job_id: 'job-video', status: 'pending', submitted_at: '2026-09-23T00:00:00Z',
+      }));
+      return fallback(url, init);
+    });
+    updateStudioView({ inputMode: 'video' });
+    writeStudioDraft(baseDraft({
+      providerAlias: 'tokendance', model: 'doubao-seedance-2-0-260128', kind: 'video',
+      promptText: '雨街', videoMode: 'firstlast',
+      referenceVideos: [new File(['v'], 'v.mp4', { type: 'video/mp4' })],
+      referenceAudios: [new File(['a'], 'a.wav', { type: 'audio/wav' })],
+    }));
+    const { hook } = memoryLocation({ path: compact ? '/' : '/studio', static: true });
+    render(<Router hook={hook}><Studio compact={compact} /></Router>);
+    await waitFor(() => expect(screen.getByLabelText('生成')).toBeEnabled());
+    fireEvent.click(screen.getByLabelText('生成'));
+    const submitted = () => fetchMock.mock.calls.find(([url]) => url === '/api/studio/jobs');
+    await waitFor(() => expect(submitted()).toBeDefined());
+    const params = JSON.parse(String(submitted()![1]!.body)).params;
+    expect(params).not.toHaveProperty('reference_videos');
+    expect(params).not.toHaveProperty('reference_audios');
+    expect(fetchMock.mock.calls.some(([url]) => url === '/api/uploads')).toBe(false);
+    expect(readStudioDraft()?.referenceVideos).toHaveLength(1);
+    expect(readStudioDraft()?.referenceAudios).toHaveLength(1);
+  });
+
   it.each([false, true])('视频切回图片后提交的 model 就是界面显示的模型，compact=%s', async (compact) => {
     const fetchMock = globalThis.fetch as ReturnType<typeof vi.fn>;
     const fallback = fetchMock.getMockImplementation()!;
@@ -2538,7 +2638,7 @@ describe('Studio 模型选择按模态收敛（界面显示 = 实际提交）', 
     pickKind('图片');
     await waitFor(() => expect(screen.getByLabelText('选择模型')).toHaveTextContent('图片 5.0 Lite'));
 
-    typePrompt(screen.getByLabelText('生图 prompt'), '一座城堡');
+    typePrompt(screen.getByLabelText('图片提示词'), '一座城堡');
     await waitFor(() => expect(screen.getByLabelText('生成')).not.toBeDisabled());
     fireEvent.click(screen.getByLabelText('生成'));
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === '/api/studio/jobs')).toBe(true));
@@ -2642,7 +2742,7 @@ describe('Studio 复刻：边界', () => {
     const errorToast = vi.spyOn(notify, 'error');
     renderStudio();
     await screen.findByText('Volcengine Ark');
-    const editor = screen.getByLabelText('生图 prompt');
+    const editor = screen.getByLabelText('图片提示词');
     typePrompt(editor, '我正在写的');
 
     await reproduceViaTeamAction(generationAsset(recipe()));
@@ -2665,7 +2765,7 @@ describe('Studio 复刻：边界', () => {
     await waitFor(() => expect(vi.mocked(globalThis.fetch).mock.calls.some(([url]) => url === '/api/creation-assets/gen-1/inputs/0')).toBe(true));
 
     fireEvent.click(reEditButton);
-    const editor = screen.getByLabelText('生图 prompt');
+    const editor = screen.getByLabelText('图片提示词');
     await waitFor(() => expect(editor.textContent).toContain('一个身披白床单'));
     await act(async () => { release(); await gate; });
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -2681,7 +2781,7 @@ describe('Studio 复刻：边界', () => {
 
     await reproduceViaTeamAction(generationAsset(recipe()));
 
-    const editor = screen.getByLabelText('生图 prompt');
+    const editor = screen.getByLabelText('图片提示词');
     await waitFor(() => expect(editor.textContent).toContain('橘猫坐在窗台'));
     expect(screen.queryByText('模型列表未加载')).not.toBeInTheDocument();
     expect(readStudioDraft()?.referenceImages).toHaveLength(1);
@@ -2694,7 +2794,7 @@ describe('Studio 复刻：边界', () => {
     renderStudio();
     await reproduceViaTeamAction(generationAsset(recipe()));
     await act(async () => { await Promise.resolve(); });
-    expect(screen.getByLabelText('生图 prompt').textContent).toBe('');
+    expect(screen.getByLabelText('图片提示词').textContent).toBe('');
     expect(screen.queryByText(/本机没有/)).not.toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/inputs/'))).toBe(false);
   });
@@ -2838,7 +2938,7 @@ describe('Studio 响应团队资产动作', () => {
     act(() => { claimed = dispatchTeamAssetAction({ library_id: 'lib-art', asset_id: 'ta_1', action: 'reproduce' }); });
     expect(claimed).toBe(true);
 
-    const editor = screen.getByLabelText('生图 prompt');
+    const editor = screen.getByLabelText('图片提示词');
     await waitFor(() => expect(editor.textContent).toContain('橘猫坐在窗台'));
     const calls = adoptCalls(fetchMock);
     expect(calls).toHaveLength(1);
@@ -2887,7 +2987,7 @@ describe('Studio 响应团队资产动作', () => {
 
     act(() => { dispatchTeamAssetAction({ library_id: 'lib-art', asset_id: 'ta_1', action: 'reproduce' }); });
 
-    const editor = screen.getByLabelText('生图 prompt');
+    const editor = screen.getByLabelText('图片提示词');
     await waitFor(() => expect(editor.textContent).toContain('橘猫坐在窗台'));
     const urls = fetchMock.mock.calls.map(([url]) => String(url));
     const used = urls.indexOf('/api/creation-assets/gen-1/use');
@@ -2908,7 +3008,7 @@ describe('Studio 响应团队资产动作', () => {
     act(() => { dispatchTeamAssetAction({ library_id: 'lib-art', asset_id: 'ta_1', action: 'reproduce' }); });
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === '/api/creation-assets/gen-1/use')).toBe(true));
     await act(async () => { await Promise.resolve(); });
-    const editor = screen.getByLabelText('生图 prompt');
+    const editor = screen.getByLabelText('图片提示词');
     expect(editor.textContent).toBe('');
 
     await act(async () => { releaseKeys(); await keysGate; });
@@ -2931,7 +3031,7 @@ describe('Studio 响应团队资产动作', () => {
 
     act(() => { dispatchTeamAssetAction({ library_id: 'lib-art', asset_id: 'ta_1', action: 'reproduce' }); });
     await waitFor(() => expect(errorToast).toHaveBeenCalledWith(expect.stringMatching(/这条资产还没同步完整/)));
-    expect(screen.getByLabelText('生图 prompt').textContent).not.toContain('橘猫坐在窗台');
+    expect(screen.getByLabelText('图片提示词').textContent).not.toContain('橘猫坐在窗台');
   });
 
   it('卸载后不再认领', async () => {
@@ -2950,7 +3050,7 @@ describe('Studio 响应团队资产动作', () => {
     });
     render(<Router hook={hook} searchHook={searchHook}><Studio /></Router>);
 
-    const editor = await screen.findByLabelText('生图 prompt');
+    const editor = await screen.findByLabelText('图片提示词');
     await waitFor(() => expect(editor.textContent).toContain('橘猫坐在窗台'));
     expect(history).toEqual(['/studio']);
     await act(async () => { await Promise.resolve(); });
@@ -3006,7 +3106,7 @@ describe('Studio「自动」供应商', () => {
     const { hook } = memoryLocation({ path: compact ? '/' : '/studio', static: true });
     render(<Router hook={hook}><Studio compact={compact} /></Router>);
     expect(await screen.findByRole('button', { name: '选择供应商' })).toHaveTextContent('全部模型');
-    typePrompt(screen.getByLabelText('生图 prompt'), '城堡');
+    typePrompt(screen.getByLabelText('图片提示词'), '城堡');
     await waitFor(() => expect(screen.getByLabelText('生成')).not.toBeDisabled());
     fireEvent.click(screen.getByLabelText('生成'));
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === '/api/studio/jobs')).toBe(true));
@@ -3029,7 +3129,7 @@ describe('Studio「自动」供应商', () => {
     const fetchMock = withRoutes();
     renderStudio();
     expect(await screen.findByRole('button', { name: '选择供应商' })).not.toHaveTextContent('全部模型');
-    typePrompt(screen.getByLabelText('生图 prompt'), '城堡');
+    typePrompt(screen.getByLabelText('图片提示词'), '城堡');
     await waitFor(() => expect(screen.getByLabelText('生成')).not.toBeDisabled());
     fireEvent.click(screen.getByLabelText('生成'));
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === '/api/studio/jobs')).toBe(true));
@@ -3211,7 +3311,7 @@ it('即梦生成确认前不占历史，取消后可以重新报价，完成后�
   });
   renderStudio();
   await screen.findByRole('button', { name: '选择比例和分辨率' });
-  typePrompt(screen.getByLabelText('生图 prompt'), '猫');
+  typePrompt(screen.getByLabelText('图片提示词'), '猫');
   for (const accept of [false, true]) {
     await waitFor(() => expect(screen.getByLabelText('生成')).toBeEnabled());
     fireEvent.click(screen.getByLabelText('生成'));
@@ -3279,7 +3379,7 @@ it('音频模式提交 kind=audio 并对参数执行规整', async () => {
   fireEvent.click(within(screen.getByLabelText('选择音量')).getByRole('radio', { name: '2x' }));
   fireEvent.click(screen.getByRole('button', { name: '音频设置' }));
 
-  typePrompt(screen.getByLabelText('生图 prompt'), '旁白：欢迎来到海边');
+  typePrompt(screen.getByLabelText('音频提示词'), '旁白：欢迎来到海边');
   await waitFor(() => expect(screen.getByLabelText('生成')).toBeEnabled());
   fireEvent.click(screen.getByLabelText('生成'));
 

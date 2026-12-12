@@ -9,6 +9,7 @@ import * as tuziAccount from '@/api/tuziAccount';
 import * as toolKeys from '@/api/toolKeys';
 import type { KeyModel, KeyView, RemoteModel } from '@/api/keys';
 import { ProviderDetailPage } from './ProviderDetailPage';
+import { ModelEditDialog } from './ModelEditDialog';
 import { forgetPreview } from './modelStore';
 
 vi.mock('@/api/keys', async original => ({
@@ -625,6 +626,23 @@ it('多变体系列收起时只启用了默认变体：系列行显示默认变�
   // 展开后价格只在变体行里。
   expect(within(series).getAllByText('0.6¥/秒')).toHaveLength(1);
   expect(within(series.querySelector<HTMLElement>('[data-model="seedance-2.0"]')!).getByText('0.6¥/秒')).toBeVisible();
+});
+
+it('修改未识别模型类型时，只校验并提交当前计价方式的输入', async () => {
+  const save = vi.fn();
+  render(<ModelEditDialog open target={{ model: { name: 'rain', id: 'rain' }, manual: false, typeLocked: false, defaultModality: 'text' }}
+    existingIds={new Set()} onClose={vi.fn()} onDelete={vi.fn()} onSave={save} />);
+  const input = screen.getByLabelText('输入单价');
+  fireEvent.change(input, { target: { value: '-1' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  expect(save).not.toHaveBeenCalled();
+  expect(input).toHaveAttribute('aria-invalid', 'true');
+  fireEvent.keyDown(screen.getByRole('combobox', { name: '类型' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('option', { name: '图片' }));
+  fireEvent.change(await screen.findByRole('textbox', { name: '单价' }), { target: { value: '0.25' } });
+  fireEvent.click(screen.getByRole('button', { name: '保存' }));
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ modality: 'image', per_call_cny: 0.25 }), 'rain');
+  expect(save.mock.calls[0][0]).not.toHaveProperty('input_cny_per_m');
 });
 
 it('?model=<视频 id> 聚焦「元/秒」，保存写 per_second_cny；已存的 per_call_cny 原样保留', async () => {

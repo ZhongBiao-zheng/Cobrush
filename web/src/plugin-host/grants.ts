@@ -1,5 +1,5 @@
 /** 项目对插件的批准（ADR-0012 的 grant）：按项目取、按项目存。 */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
 import { requestJson } from '@/api/http';
 
@@ -40,17 +40,22 @@ function publish(projectId: string, grants: PluginGrants) {
   for (const listener of listeners.get(projectId) ?? []) listener();
 }
 
-/** `grants` 为 null 表示还没读到。读取失败按「没有批准」处理，不会放大权限。 */
-export function useProjectGrants(projectId: string, refreshKey: string) {
-  const [grants, setGrants] = useState<PluginGrants | null>(() => cache.get(projectId) ?? null);
-  useEffect(() => {
-    let active = true;
-    const sync = () => { if (active) setGrants(cache.get(projectId) ?? null); };
+/** 工具栏只订阅节点已经读取的批准状态，不为每次选中再发请求。 */
+export function useCachedProjectGrants(projectId: string) {
+  const subscribe = useCallback((sync: () => void) => {
     const set = listeners.get(projectId) ?? new Set();
     set.add(sync);
     listeners.set(projectId, set);
+    return () => { set.delete(sync); };
+  }, [projectId]);
+  return useSyncExternalStore(subscribe, () => cache.get(projectId) ?? null);
+}
+
+/** `grants` 为 null 表示还没读到。读取失败按「没有批准」处理，不会放大权限。 */
+export function useProjectGrants(projectId: string, refreshKey: string) {
+  const grants = useCachedProjectGrants(projectId);
+  useEffect(() => {
     fetchPluginGrants(projectId).then(next => publish(projectId, next)).catch(() => publish(projectId, {}));
-    return () => { active = false; set.delete(sync); };
   }, [projectId, refreshKey]);
   const grant = useCallback(async (pluginId: string) => {
     publish(projectId, await grantPlugin(projectId, pluginId));

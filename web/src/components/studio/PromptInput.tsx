@@ -8,7 +8,7 @@ import { ModelLogo, ProviderBrandIcon } from '@/components/ProviderBrandIcon';
 import { type KeyboardEvent, type ReactNode, type RefObject, useImperativeHandle, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { openOnboarding } from '@/lib/onboardingGuide';
-import { AddIcon, AiIcon, ArrowUpIcon, StopIcon, AspectRatioIcon, AudioFileIcon, AudioIcon, ChevronRightIcon, CloseIcon, CollapseIcon, ImageIcon, ImagesIcon, SaveAssetIcon, VideoIcon, WorkflowIcon, iconMarkup } from '@/components/ui/icons';
+import { AddIcon, AiIcon, ArrowUpIcon, StopIcon, AspectRatioIcon, AudioFileIcon, AudioIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, CollapseIcon, ImageIcon, ImagesIcon, SaveAssetIcon, VideoIcon, WorkflowIcon, iconMarkup } from '@/components/ui/icons';
 import { AudioSettings } from '@/components/audio/AudioSettings';
 import { CanvasMusicSettings } from '@/components/canvas/CanvasGenerationControls';
 import type { AudioCaps } from '@/lib/audioCaps';
@@ -25,7 +25,7 @@ import { localComfyUrl, useComfyStatus } from '@/lib/useComfyStatus';
 import { normalizeImagePixelSize } from '@/lib/studioSize';
 import { LoraList } from './LoraList';
 import { ImageSizeFields } from './ImageSizeFields';
-import { GptImage26Fields } from './GptImage26Fields';
+import { GptImage26Fields, gifSummary } from './GptImage26Fields';
 import { ThinkingLevelField } from './ThinkingLevelField';
 import { TransparentBackgroundField } from './TransparentBackgroundField';
 import { keyName, providerLabel } from '@/lib/providerLabels';
@@ -46,14 +46,12 @@ import { VideoControls } from './VideoControls';
 import { TypewriterPlaceholder, resolveStudioPlaceholder } from './TypewriterPlaceholder';
 import {
   FirstLastFrames,
-  MAX_REF_AUDIOS,
   MAX_REF_IMAGES,
-  MAX_REF_VIDEOS,
   type FrameSlots,
 } from './VideoReferenceAssets';
 import { Lightbox } from '../Lightbox';
 import { ToolbarPopover } from './ToolbarPopover';
-import type { VideoControlCaps, VideoMode, VideoQuality, VideoTask } from '@/lib/videoControlCaps';
+import { videoInputError, videoReferenceLimits, type VideoControlCaps, type VideoMode, type VideoQuality, type VideoTask } from '@/lib/videoControlCaps';
 import type { StudioInputMode } from '@/pages/studioDraft';
 import type { JobParams } from '@/schema/jobs';
 import {
@@ -70,7 +68,6 @@ import { SwapIcon } from '@/components/ui/swap-icon';
 import { MentionTabs, SubjectFeedback, subjectChip, subjectToken, useSubjects, withSubjectChips } from '@/components/assets/SubjectMentions';
 import { itemThumb } from '@/api/library';
 import { Button } from '@/components/ui/button';
-import { Label } from '@/components/ui/label';
 import { announcePromptSubmitted } from '@/lib/promptEvents';
 import { useImeGuard } from '@/lib/ime';
 import { editorText } from '@/lib/editorText';
@@ -264,9 +261,10 @@ function decorateChip(span: HTMLSpanElement, label: string, meta: ChipMeta | und
 
 function buildChipEl(label: string, meta: ChipMeta | undefined): HTMLSpanElement {
   const span = document.createElement('span');
+  // 原子标记靠 contentEditable=false 整体编辑。select-none 会让 Chromium 把插入后的光标留在标记前。
   span.setAttribute('data-mention', label);
   span.contentEditable = 'false';
-  span.className = 'inline-flex select-none items-center gap-1 align-middle text-primary cursor-default';
+  span.className = 'inline-flex items-center gap-1 align-middle text-primary cursor-default';
   decorateChip(span, label, meta);
   return span;
 }
@@ -373,7 +371,7 @@ export function PromptInput({
   const modelRef = useRef<HTMLDivElement>(null);
   const sizeRef = useRef<HTMLDivElement>(null);
   const countRef = useRef<HTMLDivElement>(null);
-  // 控件行横滚：track 容器 + 是否还能右滚 + 底栏 hover（决定右缘箭头是否浮现）。
+  // 控件行横滚：鼠标用户向右看完参数后也能点回模型和模式。
   const trackRef = useRef<HTMLDivElement>(null);
   // 切换 图片 / 视频 / Agent：控件行整排换成另一套，新的一排 150ms 淡入，不硬切。
   useAnimateOnChange(kind, (_next, _previous, reduced) => {
@@ -382,6 +380,7 @@ export function PromptInput({
     clearOnFinish(animate(element, reduced ? { opacity: [0, 1] } : { opacity: [0, 1], x: [-4, 0] },
       { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle }), element);
   }, { keepWhenReduced: true });
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
   const [barHovering, setBarHovering] = useState(false);
   const [refHovered, setRefHovered] = useState<number | null>(null);
@@ -427,12 +426,13 @@ export function PromptInput({
   const provider = visibleProviders.find((item) => item.alias === providerAlias) ?? visibleProviders[0];
   const providerDisplayName = providerName(provider);
   const models = sortModels(provider?.models.filter((m) => visibleModel(m, provider)) ?? []);
-  const pickerChoices = (provider?.models ?? []).filter(m =>
+  const pickerModels = (key: KeyView) => key.models.filter(m =>
     (isAudio
-      ? modelModality(m, provider) === 'audio'
-      : ['image', 'video'].includes(modelModality(m, provider)))
-    && isVisibleEvolinkModel(m, provider)
-  ).map(model => ({ key: provider!, model }));
+      ? modelModality(m, key) === 'audio'
+      : ['image', 'video'].includes(modelModality(m, key)))
+    && isVisibleEvolinkModel(m, key)
+  );
+  const pickerChoices = provider ? pickerModels(provider).map(model => ({ key: provider, model })) : [];
   // 模型不在当前列表时模型位空着、不能生成，不偷偷换成第一个模型：换类型后的收敛由上层做。
   const selectedModel = isAgent ? undefined : models.find((item) => item.id === model);
   const channel = provider && selectedModel ? routeChannel(provider, selectedModel) : null;
@@ -447,9 +447,18 @@ export function PromptInput({
     ...(referenceVideos.length ? ['video'] : []),
     ...(referenceAudios.length ? ['audio'] : []),
   ];
-  const referenceProblem = webAccountReferenceError(selectedModel, referenceImages.length, webRefKinds)
-    ?? workflowReferenceError(workflowInputs, referenceImages.length, Boolean(sizeParams.mask_image));
   const isOmni = isVideo && videoMode === 'omni' && Boolean(videoCaps);
+  const videoLimits = isVideo && videoCaps ? videoReferenceLimits(videoCaps, videoMode) : null;
+  const videoProblem = videoLimits && videoCaps ? videoInputError(videoCaps, {
+    firstFrame: !isOmni && Boolean(videoFrames?.first),
+    images: isOmni ? Math.min(videoLimits.images, referenceImages.length) : 0,
+    videos: Math.min(videoLimits.videos, referenceVideos.length),
+    audios: Math.min(videoLimits.audios, referenceAudios.length),
+    task: videoTask,
+  }) : null;
+  const referenceProblem = webAccountReferenceError(selectedModel, referenceImages.length, webRefKinds)
+    ?? workflowReferenceError(workflowInputs, referenceImages.length, Boolean(sizeParams.mask_image))
+    ?? videoProblem;
   const audioMaxRefImgs = isAudio ? (audioCaps?.maxReferenceImages ?? 0) : 0;
   const audioMaxRefVids = isAudio ? (audioCaps?.maxReferenceVideos ?? 0) : 0;
   const audioMaxRefAudios = isAudio ? (audioCaps?.maxReferenceAudios ?? 0) : 0;
@@ -725,10 +734,11 @@ export function PromptInput({
     syncFromDom();
   }
 
-  // 控件行能否右滚 → 决定右缘渐隐 + 箭头是否出现。内容（厂商/模型/模式）变化都会改 scrollWidth。
+  // 厂商、模型、模式变化都会改 scrollWidth。
   const updateScroll = useCallback(() => {
     const el = trackRef.current;
     if (!el) return;
+    setCanScrollLeft(el.scrollLeft > 1);
     setCanScrollRight(el.scrollLeft < el.scrollWidth - el.clientWidth - 1);
   }, []);
 
@@ -743,6 +753,8 @@ export function PromptInput({
   // 能力四项按模型族判（provider 只决定端点/协议，openrouter 另外改 size 语义）；「自动」取成员交集。
   const size = sizeContext(providers, provider, selectedModel?.id ?? '');
   const caps = size.caps;
+  const gifActive = caps.gifOutput && sizeParams.output_format === 'gif' && referenceImages.length === 0;
+  const promptGif = gifActive && caps.gifViaPrompt;
   useVipResolutionFallback(isVideo || isAudio ? undefined : caps.vipResolutions, caps.resolutions.map(String),
     sizeParams.resolution, resolution => onSizeParamsChange?.({ resolution, size: undefined }), caps.cliEdition);
   const sizeModelRef = useRef<string | null>(null);
@@ -780,12 +792,12 @@ export function PromptInput({
   const isEvoMj = isEvolinkMidjourney(size.modelId, size.provider);
   const maxRef = isAgent ? 16 : caps.maxRefImages ?? maxReferenceImages(selectedModel?.id);
   // 多参考上限：视频 omni 按族覆盖（缺省 9/3/3）；音频按 audioCaps。
-  const maxRefImgs = isAudio ? audioMaxRefImgs : (videoCaps?.maxRefImages ?? MAX_REF_IMAGES);
-  const maxRefVids = isAudio ? audioMaxRefVids : (videoCaps?.maxRefVideos ?? MAX_REF_VIDEOS);
-  const maxRefAudios = isAudio ? audioMaxRefAudios : (videoCaps?.maxRefAudios ?? MAX_REF_AUDIOS);
+  const maxRefImgs = isAudio ? audioMaxRefImgs : (videoLimits?.images ?? MAX_REF_IMAGES);
+  const maxRefVids = isAudio ? audioMaxRefVids : (videoLimits?.videos ?? 0);
+  const maxRefAudios = isAudio ? audioMaxRefAudios : (videoLimits?.audios ?? 0);
   const supportsRefImg = isAudio ? audioMaxRefImgs > 0 : maxRefImgs > 0;
-  const supportsRefVid = isAudio ? audioMaxRefVids > 0 : Boolean(videoCaps?.supportsReferenceVideo) && maxRefVids > 0;
-  const supportsRefAudio = isAudio ? audioMaxRefAudios > 0 : Boolean(videoCaps?.supportsReferenceAudio) && maxRefAudios > 0;
+  const supportsRefVid = maxRefVids > 0;
+  const supportsRefAudio = maxRefAudios > 0;
   const stackAccept = isMultiRef
     ? [supportsRefImg && 'image/*', supportsRefVid && 'video/*', supportsRefAudio && 'audio/*']
         .filter(Boolean)
@@ -804,6 +816,7 @@ export function PromptInput({
     isVideo &&
     videoMode === 'firstlast' &&
     blockLastFrameOnly &&
+    videoCaps?.requiredInput !== 'first' &&
     (videoCaps?.maxFrames ?? 0) >= 2 &&
     !videoFrames?.first &&
     Boolean(videoFrames?.last);
@@ -819,22 +832,34 @@ export function PromptInput({
                 }, video: {
                   duration, resolution: videoResolution, ratio: videoRatio, quality: videoQuality,
                   generate_audio: generateAudio,
-                  reference_videos: referenceVideos.length ? ['reference'] : [],
+                  reference_videos: isOmni && maxRefVids && referenceVideos.length ? ['reference'] : [],
                 } };
 
-  // 控件行右缘渐隐 + 箭头几何：悬停时为箭头让出 36px 槽位，渐隐带 40px 落在箭头左侧。
+  // 给两端箭头与渐隐带留出空间，窄屏每次翻动不超过可点击的宽度。
   const SCROLL_ARROW = 36;
-  const SCROLL_FADE = 40;
+  const SCROLL_FADE = 24;
   const scrollReserve = barHovering ? SCROLL_ARROW : 0;
   const scrollBlockWidth = scrollReserve + SCROLL_FADE;
-  const trackMask =
-    `linear-gradient(to right, black calc(100% - ${scrollBlockWidth}px), transparent calc(100% - ${scrollReserve}px))`;
+  const leftMask = canScrollLeft ? `transparent ${scrollReserve}px, black ${scrollBlockWidth}px` : 'black';
+  const rightMask = canScrollRight ? `black calc(100% - ${scrollBlockWidth}px), transparent calc(100% - ${scrollReserve}px)` : 'black';
+  const trackMask = canScrollLeft || canScrollRight ? `linear-gradient(to right, ${leftMask}, ${rightMask})` : undefined;
+  function scrollControls(direction: number) {
+    const track = trackRef.current;
+    if (!track) return;
+    const distance = Math.min(200, Math.max(56, track.clientWidth - 2 * (SCROLL_ARROW + SCROLL_FADE)));
+    track.scrollBy({ left: direction * distance, behavior: 'smooth' });
+  }
 
   // 切换模型（16 张的 gpt-image → 3 张的 nano-banana）不截参考：超出上限的留在堆叠里置灰，
   // 提交时只发前 N 张（Studio 负责截取并在输入壳上方说明），换回模型后自动恢复。
   const refImagesLimit = isAgent ? null : isAudio ? (isAudioMultiRef ? maxRefImgs : null) : isVideo ? (isOmni ? maxRefImgs : null) : maxRef;
-  const overLimitImage = (item: { kind: string; live: number | null }) =>
-    refImagesLimit !== null && item.kind === 'image' && item.live !== null && item.live >= refImagesLimit;
+  const overLimitReference = (item: { kind: string; live: number | null }) => {
+    if (item.live === null) return false;
+    if (item.kind === 'image') return refImagesLimit !== null && item.live >= refImagesLimit;
+    // 堆叠下标按图片、视频、音频排列。切回原模型时，超出本模型上限的素材仍可恢复。
+    const offset = item.live - referenceImages.length;
+    return item.kind === 'video' ? offset >= maxRefVids : offset - referenceVideos.length >= maxRefAudios;
+  };
 
   const submit = useCallback(() => {
     if (isAgent) {
@@ -1191,9 +1216,9 @@ export function PromptInput({
                   key={item.key}
                   data-ref-key={item.key}
                   data-testid={leaving ? undefined : 'reference-drawer-item'}
-                  data-over-limit={overLimitImage(item) || undefined}
+                  data-over-limit={overLimitReference(item) || undefined}
                   aria-hidden={leaving || undefined}
-                  className={`group relative shrink-0 ${overLimitImage(item) ? 'opacity-40' : ''}`}
+                  className={`group relative shrink-0 ${overLimitReference(item) ? 'opacity-40' : ''}`}
                   style={{ width: REF_W, height: REF_H }}
                   onMouseEnter={leaving ? undefined : () => setRefHovered(i)}
                   onMouseLeave={leaving ? undefined : () => setRefHovered(null)}
@@ -1242,14 +1267,14 @@ export function PromptInput({
               );
             })}
             {stackCanAdd && (
-              <Label
-                htmlFor={refInputId}
+              <Button variant="ghost" size="icon" type="button"
+                aria-controls={refInputId} onClick={() => refFileInputRef.current?.click()}
                 className="flex shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-border bg-secondary text-muted-foreground transition-colors hover:border-input hover:text-foreground"
                 style={{ width: REF_W, height: REF_H }}
               >
                 <AddIcon size="md" />
                 <span className="text-xs">添加</span>
-              </Label>
+              </Button>
             )}
           </div>
         </div>
@@ -1303,14 +1328,14 @@ export function PromptInput({
             onMouseLeave={() => { setRefPanelHovered(false); setRefHovered(null); }}
           >
             {displayRefs.length === 0 ? (
-              <Label
-                htmlFor={refInputId}
+              <Button variant="ghost" size="icon" type="button"
+                aria-controls={refInputId} onClick={() => refFileInputRef.current?.click()}
                 aria-label={isMultiRef ? '添加参考内容' : '添加参考图'}
                 className="absolute top-1/2 left-0 flex flex-col items-center justify-center gap-1 cursor-pointer rounded-lg border border-dashed border-border bg-secondary transition-[scale,border-color] duration-150 hover:scale-[1.02] hover:border-input"
                 style={{ width: REF_W, height: REF_H, transform: 'translateY(-50%) rotate(-8deg)' }}
               >
                 <AddIcon size="lg" className="text-muted-foreground" />
-              </Label>
+              </Button>
             ) : (
               <>
                 {/* 1 张：点击看大图、悬停出 ×；2–3 张：悬停微散开，点击原地横向丝滑展开；
@@ -1359,7 +1384,7 @@ export function PromptInput({
                       <div
                         key={item.key}
                         data-testid={leaving ? undefined : 'reference-stack-item'}
-                        data-over-limit={overLimitImage(item) || undefined}
+                        data-over-limit={overLimitReference(item) || undefined}
                         aria-hidden={leaving || undefined}
                         onMouseEnter={!stackInteractive && !leaving ? () => {
                           if (!collapsed && item.live !== null) {
@@ -1368,7 +1393,7 @@ export function PromptInput({
                           }
                         } : undefined}
                         onMouseLeave={!stackInteractive && !leaving ? () => setRefHovered(null) : undefined}
-                        className={`group absolute top-1/2 left-0 transition-[transform,opacity] duration-300 ease-out ${overLimitImage(item) ? 'opacity-40' : ''}`}
+                        className={`group absolute top-1/2 left-0 transition-[transform,opacity] duration-300 ease-out ${overLimitReference(item) ? 'opacity-40' : ''}`}
                         style={{
                           width: REF_W,
                           height: REF_H,
@@ -1446,15 +1471,15 @@ export function PromptInput({
                     className="pointer-events-none absolute left-0 top-1/2 z-50 transition-[transform] duration-300 ease-out"
                     style={{ transform: `translate(${addX}px, ${addY}px) translateY(-50%)` }}
                   >
-                    <Label
+                    <Button variant="ghost" size="icon" type="button"
                       data-testid="reference-stack-add"
-                      htmlFor={refInputId}
+                      aria-controls={refInputId} onClick={() => refFileInputRef.current?.click()}
                       aria-label={isMultiRef ? '添加参考内容' : '添加参考图'}
                       onMouseEnter={() => { if (!collapsed) { setRefPanelHovered(true); setRefHovered(null); } }}
                       className="pointer-events-auto flex size-[26px] cursor-pointer items-center justify-center rounded-full border border-border bg-secondary text-muted-foreground transition-[scale,border-color,background-color,color] duration-150 ease-out hover:scale-110 hover:border-input hover:bg-card hover:text-foreground active:scale-95"
                     >
                       <AddIcon size="sm" className="shrink-0" />
-                    </Label>
+                    </Button>
                   </div>
                 )}
               </>
@@ -1513,7 +1538,7 @@ export function PromptInput({
           suppressContentEditableWarning
           role="textbox"
           aria-multiline="true"
-          aria-label={isAgent ? "Agent 消息" : "生图 prompt"}
+          aria-label={isAgent ? 'Agent 消息' : isVideo ? '视频提示词' : isAudio ? '音频提示词' : '图片提示词'}
           aria-describedby={variableError ? variableErrorId : undefined}
           onInput={onEditorInput}
           onKeyDown={onKey}
@@ -1533,7 +1558,7 @@ export function PromptInput({
           onCompositionEnd={(e) => { ime.compositionProps.onCompositionEnd(); setComposing(false); onEditorInput(e); }}
           onMouseOver={onEditorMouseOver}
           onMouseOut={onEditorMouseOut}
-          className={`${isLongPrompt && !collapsed ? 'thin-scrollbar' : 'no-scrollbar'} w-full min-h-[92px] max-h-[220px] py-1 cursor-text whitespace-pre-wrap break-words bg-transparent text-sm leading-6 text-foreground focus:outline-none rounded-md pl-2 ${
+          className={`${isLongPrompt && !collapsed ? 'thin-scrollbar' : 'no-scrollbar'} w-full min-h-[var(--studio-prompt-min-height,92px)] max-h-[220px] py-1 cursor-text whitespace-pre-wrap break-words bg-transparent text-sm leading-6 text-foreground focus:outline-none rounded-md pl-2 ${
             collapsed ? 'overflow-hidden pr-10' : `overflow-y-auto ${onSavePromptAsset ? 'pr-10' : 'pr-2'}`
           }`}
         />
@@ -1634,17 +1659,15 @@ export function PromptInput({
       <div
         onMouseEnter={() => setBarHovering(true)}
         onMouseLeave={() => setBarHovering(false)}
-        className="flex items-center gap-3"
+        className="flex flex-wrap-reverse items-center gap-x-3 gap-y-2 pr-12"
       >
-        {/* 控件行：单排横向滚动，超出宽度的控件向右缘渐隐（mask 逐像素淡到背景），
-            悬停底栏任意处右缘浮现实心箭头胶囊（最顶层），点它或触控板横滑查看被隐控件。
-            弹窗已 portal 出本容器，不受 overflow-x:auto 的纵向裁剪。 */}
-        <div className="relative flex-1 min-w-0">
+        {/* 提示放不下时换到上方，给单排横滚的控件留出宽度。 */}
+        <div className="relative min-w-0 flex-1 basis-56">
           <div
             ref={trackRef}
             onScroll={updateScroll}
-            className="flex gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-            style={canScrollRight ? { maskImage: trackMask, WebkitMaskImage: trackMask } : undefined}
+            className="flex gap-2 overflow-x-auto scroll-px-14 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            style={{ maskImage: trackMask, WebkitMaskImage: trackMask }}
           >
           <div ref={kindRef} data-testid="kind-control-wrap" className="relative shrink-0">
             <ControlButton
@@ -1730,7 +1753,7 @@ export function PromptInput({
                     <ProviderBrandIcon provider={item} />
                     <span className="min-w-0">
                       <span className="block truncate text-sm font-medium">{providerName(item)}</span>
-                      <span className="block truncate text-xs text-muted-foreground">{isAutoProvider(item) ? '' : `${keyName(item)} · `}{item.models.length} 个模型</span>
+                      <span className="block truncate text-xs text-muted-foreground">{isAutoProvider(item) ? '' : `${keyName(item)} · `}{pickerModels(item).length} 个模型</span>
                     </span>
                   </Button>
                 ))}
@@ -1779,9 +1802,9 @@ export function PromptInput({
               onClick={() => setOpenPanel(openPanel === 'size' ? null : 'size')}
             >
               <AspectRatioIcon size="sm" aria-hidden />
-              {imageSizeSummary(sizeParams)}
+              {promptGif ? gifSummary(sizeParams) : imageSizeSummary(sizeParams)}
               {/* 第二段没有实际参数时连分隔符一起省掉，避免按钮末尾挂一根竖线。 */}
-              {sizeControlDetail && (
+              {!promptGif && sizeControlDetail && (
                 <>
                   <span className="text-muted-foreground">|</span>
                   {sizeControlDetail}
@@ -1798,9 +1821,9 @@ export function PromptInput({
             >
                 <div className="space-y-4">
                   {loraEditor}
-                  <ImageSizeFields caps={caps} model={size.modelId} baseUrl={size.baseUrl} params={sizeParams} onPatch={patch => onSizeParamsChange?.(patch)} />
+                  {!promptGif && <ImageSizeFields caps={caps} model={size.modelId} baseUrl={size.baseUrl} params={sizeParams} onPatch={patch => onSizeParamsChange?.(patch)} />}
 
-                  {caps.qualities && (
+                  {!promptGif && caps.qualities && (
                     <section className="w-[296px]">
                       <div className="py-1 px-1 text-xs text-muted-foreground">质量</div>
                       <Segmented
@@ -1817,7 +1840,8 @@ export function PromptInput({
                     </section>
                   )}
 
-                  <GptImage26Fields caps={caps} params={sizeParams} hasReferences={referenceImages.length > 0}
+                  <GptImage26Fields caps={caps} params={gifActive ? sizeParams : { ...sizeParams, output_format: undefined }}
+                    hasReferences={referenceImages.length > 0}
                     onPatch={patch => onSizeParamsChange?.(patch)} />
                   <ThinkingLevelField caps={caps} params={sizeParams}
                     onPatch={patch => onSizeParamsChange?.(patch)} />
@@ -1957,25 +1981,27 @@ export function PromptInput({
           )}
           </>}
           </div>
-          {/* 渐隐区拦截层：被盖住的控件不可 hover / 点击，必须先滚出来。 */}
-          {canScrollRight && (
-            <div aria-hidden className="absolute right-0 inset-y-0" style={{ width: scrollBlockWidth }} />
-          )}
-          {/* 右缘滚动箭头：实心胶囊、浮在最顶层，悬停底栏任意处即现。 */}
-          <Button variant="bare"
-            type="button"
-            aria-label="向右滚动查看更多"
-            onClick={() => trackRef.current?.scrollBy({ left: 200, behavior: 'smooth' })}
-            className={`absolute right-0 top-1/2 -translate-y-1/2 inline-flex h-9 w-9 items-center justify-center rounded-md border border-border bg-secondary text-foreground transition-opacity ${
-              canScrollRight && barHovering ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-            }`}
-          >
-            <ChevronRightIcon size="lg" aria-hidden />
-          </Button>
+          {(['left', 'right'] as const).map(side => {
+            const left = side === 'left';
+            if (!(left ? canScrollLeft : canScrollRight)) return null;
+            const Icon = left ? ChevronLeftIcon : ChevronRightIcon;
+            return (
+              <div key={side} className={`absolute inset-y-0 ${left ? 'left-0' : 'right-0'}`} style={{ width: scrollBlockWidth }}>
+                <Button variant="bare" type="button"
+                  aria-label={left ? '向左滚动查看更多' : '向右滚动查看更多'}
+                  onClick={() => scrollControls(left ? -1 : 1)}
+                  className={`absolute ${left ? 'left-0' : 'right-0'} top-1/2 -translate-y-1/2 inline-flex size-9 items-center justify-center rounded-md border border-border bg-secondary text-foreground transition-opacity focus-visible:opacity-100 ${
+                    barHovering ? 'opacity-100' : 'pointer-events-none opacity-0'
+                  }`}
+                >
+                  <Icon size="lg" aria-hidden />
+                </Button>
+              </div>
+            );
+          })}
         </div>
         {/* 估价与「ComfyUI 未启动」「需先放首帧」等提示互相替换时 150ms 淡入，不硬切。 */}
-        {/* pr-12 给提交按钮让位：按钮已改为绝对定位锚在壳右下角（见 shell 末尾），不再占这一行的 flex 位 */}
-        <div className="flex items-center gap-3 shrink-0 pr-12">
+        <div className="flex max-w-full flex-wrap items-center gap-3 empty:hidden">
           {kind === 'image' && referenceImages.length > 0 && caps.editPromptNotice && (
             <span role="status" className="text-xs text-muted-foreground">{caps.editPromptNotice}</span>
           )}
@@ -2012,17 +2038,17 @@ export function PromptInput({
       {/* 提交按钮：唯一一颗，锚定壳右下角，固定 40px。估价收进按钮 hover 提示，保持输入壳视觉纯净。 */}
       <div className={`absolute bottom-4 right-4 origin-center transition-transform duration-300 ease-in-out ${collapsed ? '-translate-y-0.5 scale-80' : ''}`}>
       <Hint label={isAgent
-        ? (onStop ? '停止' : '发送 ↵')
+        ? (onStop ? '停止当前回复' : '发送 ↵')
         : referenceProblem
           ?? (lastFrameOnlyBlocked
-            ? 'Seedance 不支持只给尾帧：请先放首帧，或首尾都放'
+            ? '当前模型不支持只给尾帧，请先放首帧'
             : estimateLabel && !comfyStopped ? `${estimateLabel} · ⌘↵ 生成` : '生成 ⌘↵ / Ctrl+↵')}><Button variant="bare"
         ref={submitButtonRef}
         type="button"
         data-estimate={estimateLabel && !referenceProblem && !lastFrameOnlyBlocked && !comfyStopped ? estimateLabel : undefined}
         onClick={(e) => { e.stopPropagation(); if (onStop) onStop(); else submit(); }}
         disabled={!onStop && !canSubmit}
-        aria-label={isAgent ? (onStop ? "停止" : "发送") : "生成"}
+        aria-label={isAgent ? (onStop ? "停止当前回复" : "发送") : "生成"}
         className="inline-flex size-10 items-center justify-center rounded-full bg-primary text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ring-offset-2 ring-offset-background"
       >
         <SwapIcon swapKey={ActionIcon === StopIcon ? 'stop' : 'send'}><ActionIcon size="lg" aria-hidden /></SwapIcon>

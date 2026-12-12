@@ -9,7 +9,9 @@ import { useFadePresence } from './useFadePresence';
 import { useAnnotationToolbarSwap } from './annotation/useAnnotationToolbarSwap';
 import { SharedGenerationStatus } from './SharedGenerationStatus';
 import { PluginNodeBody, type PluginNodeInput } from '@/plugin-host/PluginNodeBody';
-import { enabledPlugins, usePlugins } from '@/plugin-host/registry';
+import { enabledNodeContribution, enabledPlugins, usePlugins } from '@/plugin-host/registry';
+import { useCachedProjectGrants } from '@/plugin-host/grants';
+import { requestPluginPanel } from '@/plugin-host/panelRequests';
 import {
   hostNodeType, isHostPluginId, useHostPluginBusy, type HostPluginApi, type HostPluginModule,
 } from '@/plugin-host/hostPlugins';
@@ -127,7 +129,7 @@ import { formatCanvasBytes, formatCanvasImageInfo } from '@/components/canvas/ca
 import { LoraList } from '@/components/studio/LoraList';
 import { useGenerationEstimate } from '@/lib/useGenerationEstimate';
 import { localComfyUrl, useComfyStatus } from '@/lib/useComfyStatus';
-import { audioUnitPriceLabel, formatGenerationCost } from '@/lib/generationCost';
+import { audioEstimateLabel, formatGenerationCost } from '@/lib/generationCost';
 import { CANVAS_SAVE_ASSET_TEXT, CANVAS_SHARE_TEXT, IMAGE_TOOLBAR_INLINE_LIMIT, orderedCanvasImageTools } from '@/components/canvas/canvasImageToolbar';
 import { CanvasSmartUpscalePopover } from '@/components/canvas/CanvasSmartUpscalePopover';
 import {
@@ -145,6 +147,7 @@ import {
   videoReferenceLimits,
   type VideoReferenceLimits,
   videoFrameDurationError,
+  videoInputError,
 } from '@/lib/videoControlCaps';
 import { dragFileName, FILE_DRAG_HINT, fileDragProps } from '@/lib/fileDrag';
 import { cn } from '@/lib/utils';
@@ -209,7 +212,7 @@ import { Hint } from '@/components/ui/tooltip';
 import { Label } from '@/components/ui/label';
 import { Segmented, SegmentedItem } from '@/components/ui/segmented';
 
-export type CanvasFlowNode = Node<{ domain: CanvasNode; lock?: CanvasNodeLockView }, 'canvasNode'>;
+export type CanvasFlowNode = Node<{ domain: CanvasNode; lock?: CanvasNodeLockView; multiSelected?: boolean }, 'canvasNode'>;
 /** 本地媒体操作（抠图 / 裁剪 / 切图 / 放大）进行中的占位节点：不在文档里，结果节点落地即撤。 */
 export type CanvasPlaceholderFlowNode = Node<Pick<CanvasMediaOperationPlaceholder, 'label' | 'leaving' | 'preview'>, 'canvasPlaceholder'>;
 export type FlowNode = CanvasFlowNode | CanvasPlaceholderFlowNode;
@@ -218,6 +221,7 @@ export interface CanvasGenerationPanelContextValue {
   dismissedNodeId: string | null;
   narrowViewport: boolean;
   dismiss: (id: string) => void;
+  requestMobileTextFocus?: (id: string) => void;
   /** 面板 portal 的落点（画布区域，position:relative）。缺省时退回 body + fixed 定位。 */
   surfaceRef?: RefObject<HTMLElement | null>;
 }
@@ -478,8 +482,11 @@ export function CanvasPlaceholderCard({ id, data }: NodeProps<CanvasPlaceholderF
   );
 }
 
-export function CanvasNodeCard({ data, selected, dragging = false }: NodeProps<CanvasFlowNode>) {
+export function CanvasNodeCard({ data, selected: flowSelected, dragging = false }: NodeProps<CanvasFlowNode>) {
   const context = useContext(CanvasNodeContext);
+  // xyflow 在 effect 里接收受控 nodes，比 context 晚一次渲染。退出多选时旧的 selected
+  // 仍属于多选，不能让每张卡都短暂打开单选工具条、编辑面板和缩放柄。
+  const selected = flowSelected && (!data.multiSelected || context?.multiSelectionActive);
   const setTextEditing = context?.setTextEditing;
   const node = data.domain;
   const [isEditingInlineText, setIsEditingInlineText] = useState(false);
@@ -670,7 +677,8 @@ export function CanvasNodeCard({ data, selected, dragging = false }: NodeProps<C
   function beginTextEditing() {
     if (!context || node.type !== 'text') return;
     context.selectNode(node.id);
-    setTextFocusRequest(request => request + 1);
+    if (context.generationPanel.narrowViewport) context.generationPanel.requestMobileTextFocus?.(node.id);
+    else setTextFocusRequest(request => request + 1);
   }
 
   function toggleHidden() {
@@ -775,20 +783,22 @@ export function CanvasNodeCard({ data, selected, dragging = false }: NodeProps<C
         data-phase={toolbarPresence.phase}
         className={cn('nodrag canvas-toolbar-presence', annotationToolbar.className)}
       >
-        {annotationToolbar.annotating && context.annotationController ? <CanvasAnnotationToolbarBounds nodeId={node.id}><AnnotationToolbar editor={annotationEditor}
+        <CanvasNodeToolbarBounds nodeId={node.id}>
+        {annotationToolbar.annotating && context.annotationController ? <AnnotationToolbar editor={annotationEditor}
           undo={context.annotationController.undo} redo={context.annotationController.redo}
           canUndo={context.annotationController.canUndo} canRedo={context.annotationController.canRedo}
           onExpand={context.annotationController.expand}
-          onEdit={context.editWithAnnotation ? () => void context.editWithAnnotation?.(node.id) : undefined} busy={submittingNode} /></CanvasAnnotationToolbarBounds> : <div
+          onEdit={context.editWithAnnotation ? () => void context.editWithAnnotation?.(node.id) : undefined} busy={submittingNode} /> : <div
           ref={toolbarRef}
           role="toolbar"
           aria-label={`${node.title} 节点工具`}
           data-canvas-node-toolbar={node.id}
           className={cn(
-            'flex items-center gap-1 rounded-xl border border-border bg-glass p-1 backdrop-blur-glass shell-glow',
+            'flex w-max items-center sm:gap-1 rounded-xl border border-border bg-glass p-1 backdrop-blur-glass shell-glow',
             canvasDragChromeClass(dragging, 'down'),
           )}
           onFocusCapture={event => {
+            if (!event.currentTarget.contains(event.target)) return;
             const focused = (event.target as HTMLElement).closest<HTMLElement>('button, a[href]');
             updateToolbarTabStops(toolbarControls(event.currentTarget), focused);
           }}
@@ -864,6 +874,7 @@ export function CanvasNodeCard({ data, selected, dragging = false }: NodeProps<C
             <PluginVideoActionsMenu node={node} context={context} onOverlayOpenChange={setToolbarOverlayOpen} />
           )}
         </div>}
+        </CanvasNodeToolbarBounds>
       </NodeToolbar>
       {context.annotationController && content?.kind === 'image' && <AnnotationFullscreen
         open={annotating && context.annotationController.fullscreen}
@@ -1256,20 +1267,36 @@ export function placeCanvasGenerationPanel(
   return { ...chosen, width, maxHeight };
 }
 
+/** 宽屏两侧都能停靠面板。窄屏被资产库盖住的 Agent 仍挂载，忽略它保留的宽度。 */
+function canvasSidePanelInsets(surface: HTMLElement, bounds: DOMRect) {
+  let left = 0, right = 0;
+  for (const panel of surface.querySelectorAll('.canvas-library-panel')) {
+    if (panel.closest('[inert]')) continue;
+    const rect = panel.getBoundingClientRect();
+    if (!rect.width || !rect.height) continue;
+    if (panel.classList.contains('canvas-library-panel-left')) left = Math.max(left, rect.right - bounds.left);
+    else right = Math.max(right, bounds.right - rect.left);
+  }
+  return { left, right };
+}
+
 /** 画布外框上的常驻控件占了哪几条边。
  *
  *  只夹进视口还不够：面板贴着可视区下沿摆的时候，「开始生成」正好落在底部那两组控件底下
  *  （1280×720 实测），主操作点不到。按控件的实际矩形收缩可用区域，尺寸变了不用改这里。 */
 export function canvasChromeInsetBounds(surface: HTMLElement): CanvasPanelRect {
   const bounds = surface.getBoundingClientRect();
-  const edge = (selector: string) => surface.querySelector(selector)?.getBoundingClientRect() ?? null;
+  const edge = (selector: string) => {
+    const rect = surface.querySelector(selector)?.getBoundingClientRect();
+    return rect?.width && rect.height ? rect : null;
+  };
   const rail = edge('.canvas-tool-dock') ?? edge('.canvas-mobile-rail');
   const zoom = edge('.canvas-zoom-dock');
   const config = edge('.canvas-config-dock');
-  const library = edge('.canvas-library-panel');
+  const panels = canvasSidePanelInsets(surface, bounds);
   const top = edge('.canvas-editor-top');
-  const left = rail ? Math.max(bounds.left, rail.right) : bounds.left;
-  const right = library ? Math.min(bounds.right, library.left) : bounds.right;
+  const left = Math.max(bounds.left + panels.left, rail?.right ?? bounds.left);
+  const right = bounds.right - panels.right;
   const upper = top ? Math.max(bounds.top, top.bottom) : bounds.top;
   const lower = Math.min(bounds.bottom, zoom?.top ?? bounds.bottom, config?.top ?? bounds.bottom);
   return {
@@ -1295,6 +1322,7 @@ export function canvasFreeAreaBounds(surface: HTMLElement): CanvasPanelRect {
   let area = { left: outer.left, right: outer.right, top: outer.top, bottom: outer.bottom };
   const size = (rect: typeof area) => Math.max(0, rect.right - rect.left) * Math.max(0, rect.bottom - rect.top);
   const chrome = [...surface.querySelectorAll(CANVAS_FLOATING_CHROME)]
+    .filter(element => !element.closest('[inert]'))
     .map(element => element.getBoundingClientRect())
     .filter(rect => rect.width > 0 && rect.height > 0)
     .sort((left, right) => right.width * right.height - left.width * left.height);
@@ -1318,7 +1346,7 @@ export function canvasFreeAreaBounds(surface: HTMLElement): CanvasPanelRect {
 const canvasFlowTransform = (state: ReactFlowState) => state.transform;
 
 /** NodeToolbar keeps a fixed screen size; keep its controls reachable at the viewport edges. */
-function CanvasAnnotationToolbarBounds({ nodeId, children }: { nodeId: string; children: ReactNode }) {
+function CanvasNodeToolbarBounds({ nodeId, children }: { nodeId: string; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const transform = useStore(canvasFlowTransform);
   const geometrySelector = useCallback((state: ReactFlowState) => canvasNodeGeometry(state, nodeId), [nodeId]);
@@ -1326,20 +1354,25 @@ function CanvasAnnotationToolbarBounds({ nodeId, children }: { nodeId: string; c
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
+    const surface = element.closest<HTMLElement>('.canvas-editor-region');
     const place = () => {
+      const free = surface && canvasFreeAreaBounds(surface);
+      const bounds = free && free.width > 96 && free.height > 96 ? free : new DOMRect(0, 0, innerWidth, innerHeight);
+      element.style.maxWidth = `${bounds.width - 16}px`;
       element.style.translate = 'none';
       const rect = element.getBoundingClientRect();
-      const dx = Math.max(16 - rect.left, Math.min(0, window.innerWidth - 16 - rect.right));
-      const dy = Math.max(16 - rect.top, Math.min(0, window.innerHeight - 16 - rect.bottom));
+      const dx = Math.max(bounds.left + 8 - rect.left, Math.min(0, bounds.right - 8 - rect.right));
+      const dy = Math.max(bounds.top + 8 - rect.top, Math.min(0, bounds.bottom - 8 - rect.bottom));
       element.style.translate = dx || dy ? `${dx}px ${dy}px` : 'none';
     };
     place();
     const observer = new ResizeObserver(place);
     observer.observe(element);
+    surface?.querySelectorAll(CANVAS_FLOATING_CHROME).forEach(control => observer.observe(control));
     window.addEventListener('resize', place);
     return () => { observer.disconnect(); window.removeEventListener('resize', place); };
   }, [geometry, transform]);
-  return <div ref={ref} className="max-w-[calc(100vw-32px)] overflow-x-auto rounded-xl">{children}</div>;
+  return <div ref={ref} className="nowheel nopan max-w-[calc(100vw-16px)] overflow-x-auto overscroll-x-contain rounded-xl no-scrollbar">{children}</div>;
 }
 
 
@@ -1910,6 +1943,15 @@ function PluginNodeContent({ node, context, selected }: {
     savePendingEdits={context.savePendingEdits} />;
 }
 
+function PluginPanelButton({ node, projectId }: { node: CanvasPluginNode; projectId: string }) {
+  const grants = useCachedProjectGrants(projectId);
+  const contribution = enabledNodeContribution(node.data.plugin_id, node.data.node_type);
+  if (!grants?.[node.data.plugin_id] || !contribution?.node.surfaces.includes('panel')) return null;
+  return <MediaToolButton label={`查看 ${node.title} 设置`} text="查看设置" onClick={() => requestPluginPanel(node.id)}>
+    <ShowIcon />
+  </MediaToolButton>;
+}
+
 function CanvasNodeToolbar({
   node,
   content,
@@ -2036,7 +2078,9 @@ function CanvasNodeToolbar({
           </MediaToolButton>
         </>
       )}
-      {node.type !== 'compare' && <MediaToolButton
+      {node.type === 'plugin' && !context.renderPluginNode && !context.readOnly && !node.data.shared_placeholder &&
+        <PluginPanelButton node={node} projectId={context.projectId} />}
+      {node.type !== 'compare' && node.type !== 'plugin' && <MediaToolButton
         label={content || node.type === 'layer_stack' ? `查看 ${node.title} 详情` : `查看 ${node.title} 设置`}
         text={content || node.type === 'layer_stack' ? '查看' : '查看设置'}
         shortcut={(node.type === 'image' || node.type === 'video') && content?.kind === node.type ? 'F' : undefined}
@@ -2123,6 +2167,11 @@ function isCanvasContentNode(node: CanvasNode): node is CanvasContentNode {
 }
 
 function handleToolbarKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+  // 工具条打开的菜单、弹窗自己处理方向键，不能再切换工具或移动底下的节点。
+  if (!event.currentTarget.contains(event.target as Element)) {
+    event.stopPropagation();
+    return;
+  }
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
   const controls = toolbarControls(event.currentTarget);
   if (!controls.length) return;
@@ -2692,8 +2741,10 @@ export function CanvasGenerationComposer({
   const audioDubbing = draft.mode === 'audio' && draft.params.audio_task === 'dub';
   const audioHasVideoReference = draft.mode === 'audio'
     && mentionReferences.some(reference => reference.kind === 'video');
-  const audioUnitPrice = draft.mode === 'audio' && channel
-    ? audioUnitPriceLabel({
+  const audioEstimate = draft.mode === 'audio' && channel
+    ? audioEstimateLabel({
+        prompt: draft.prompt,
+        count: draft.params.n,
         provider: {
           provider: channel.key.provider,
           baseUrl: channel.key.base_url,
@@ -2709,7 +2760,7 @@ export function CanvasGenerationComposer({
       : channelProtocol?.startsWith('modelscope-') ? '免费额度'
         : isRunningHubMedia(selectedModel?.protocol) ? runningHubBilling
           : estimate != null ? (estimate === 0 && draft.model?.startsWith('agnes-') ? '免费' : `约 ${formatGenerationCost(estimate)}`)
-            : audioUnitPrice;
+            : audioEstimate;
   // 提示词摘要态 / 展开态（飙哥 2026-09-14）：已有内容时默认只露 3 行，点提示词或「展开」进编辑态；
   // 面板外点一下或 Esc 收回。收起由明确动作触发，不挂 blur——切窗口 / 输入法候选框夺焦都会误收。
   const panelRef = useRef<HTMLElement>(null);
@@ -2809,7 +2860,17 @@ export function CanvasGenerationComposer({
     : null;
   const webInputProblem = webAccountReferenceError(selectedModel, connectedVideoMediaCounts.image,
     mentionReferences.map(ref => ref.kind));
-  const modelInputProblem = workflowReferenceProblem ?? workBuddyInputProblem ?? webInputProblem;
+  const videoProblem = videoCaps && draft.mode === 'video' ? videoInputError(videoCaps, {
+    firstFrame: Boolean(videoFrames.first_frame),
+    images: connectedVideoMediaCounts.image,
+    videos: connectedVideoMediaCounts.video,
+    audios: connectedVideoMediaCounts.audio,
+    task: draft.params.video_task,
+  }) : null;
+  const hasImageReferences = connectedVideoMediaCounts.image > 0 || mentionReferences.some(ref => ref.kind === 'image');
+  const gifProblem = imageCaps?.gifOutput && draft.params.output_format === 'gif' && hasImageReferences
+    ? 'GIF 仅支持文生图，请移除参考图或改用图片。' : null;
+  const modelInputProblem = workflowReferenceProblem ?? workBuddyInputProblem ?? webInputProblem ?? videoProblem ?? gifProblem;
   const blockedReason = generateBlock?.message
     ?? (workflowWithoutPrompt ? null : promptVariableError(draft.prompt)) ?? referenceProblem ?? modelInputProblem;
 
@@ -3122,6 +3183,7 @@ export function CanvasGenerationComposer({
           <CanvasImageSettings
             extraControls={loraEditor}
             caps={imageCaps}
+            hasReferences={hasImageReferences}
             workflowInputs={selectedModel?.workflow_inputs}
             model={channelModelId}
             baseUrl={channel?.key.base_url}
@@ -3696,10 +3758,12 @@ export function CanvasMobileGenerationPanel({
   node,
   draft,
   context,
+  textFocusRequest,
 }: {
   node: CanvasNode;
   draft: CanvasGenerationDraft;
   context: CanvasNodeContextValue;
+  textFocusRequest?: number;
 }) {
   return (
     <aside className="canvas-mobile-generation-panel absolute z-20 rounded-xl border border-border bg-glass p-3 backdrop-blur-glass shell-glow">
@@ -3709,6 +3773,7 @@ export function CanvasMobileGenerationPanel({
           node={node}
           draft={draft}
           context={context}
+          focusRequest={textFocusRequest}
           onClose={() => context.generationPanel.dismiss(node.id)}
         />
       ) : (
@@ -5187,6 +5252,7 @@ function useLazyMedia(src: string, enabled = true) {
 export const canvasNodeTypes = {
   canvasNode: memo(CanvasNodeCard, (previous, next) => (
     previous.selected === next.selected
+    && previous.data.multiSelected === next.data.multiSelected
     && previous.dragging === next.dragging
     && previous.data.domain === next.data.domain
     // 锁不在节点对象里（locks.json 旁车）：锁变了节点对象不变，必须单独比，否则锁图标、缩放柄不跟着更新。

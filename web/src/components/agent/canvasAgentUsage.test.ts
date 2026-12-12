@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { agentTurnCostBadge } from './canvasAgentUsage';
+import { agentTurnCostBadge, agentUsageLabel } from './canvasAgentUsage';
+
+it('切换对话模型后，单轮花费和累计花费标明各自范围', () => {
+  const session = { requests: 2, input_tokens: 29514, output_tokens: 988, cost_cny: 0.01631, unpriced: 0, source: 'local' as const };
+  const turn = { ...session, requests: 1, input_tokens: 14945, output_tokens: 262, cost_cny: 0.004955 };
+  const label = agentUsageLabel({ ...session, turn });
+  expect(label).toMatchObject({ scope: '本轮对话', text: '1.5万 token · <0.01¥' });
+  expect(label?.detail).toContain('对话累计 3.1万 token · 0.02¥');
+  expect(agentUsageLabel(session)).toMatchObject({ scope: '对话累计', text: '3.1万 token · 0.02¥' });
+});
 
 describe('agentTurnCostBadge', () => {
   it('合并展示单轮对话与生成费用并在明细中拆解', () => {

@@ -282,7 +282,7 @@ def estimate_cost_cny(
     size_mode: str | None = None, quality: str | None = None, duration: float | None = None,
     resolution: str | None = None, ratio: str | None = None, generate_audio: bool = False,
     has_reference_video: bool = False, image_edit: bool = False,
-    reference_image_count: int = 0, layer_decomposition: bool = False,
+    reference_image_count: int = 0, layer_decomposition: bool = False, output_format: str | None = None,
     text_length: int | None = None,
 ) -> float | None:
     """Estimate one generation request; None means no verified price."""
@@ -375,6 +375,7 @@ def estimate_cost_cny(
             return estimate(model_id=model_id, provider=provider, base_url=base_url,
                             billing_group=billing_group, protocol=protocol, n=count,
                             size=size, quality=quality, resolution=resolution,
+                            output_format=output_format,
                             reference_image_count=reference_image_count,
                             layer_decomposition=layer_decomposition)
         if _domain(host, "seedance.nz"):
@@ -835,6 +836,7 @@ def estimate_submission(key, model_id: str, kind: str, params: dict, *,
         kind=kind, provider=key.provider, base_url=key.base_url, billing_group=key.billing_group,
         model_id=model_id, protocol=model.protocol, n=values.get("n") or 1,
         size=values.get("size"), size_mode=values.get("size_mode"), quality=values.get("quality"),
+        output_format=values.get("output_format"),
         resolution=values.get("resolution"), duration=values.get("duration"), ratio=values.get("ratio"),
         generate_audio=bool(values.get("generate_audio")),
         has_reference_video=bool(values.get("reference_videos")),

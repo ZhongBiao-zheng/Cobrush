@@ -103,6 +103,18 @@ describe('modelSearch QWERTY-weighted fuzzy matcher', () => {
     expect(topIds('万相', 1)).toEqual(['wan2.7-image']);
   });
 
+  it('finds GIF by channel capability even when multiple gateways list the same model', () => {
+    const models = ['gpt-image-2.6-flare', 'gpt-image-2.6-1k'].map(id => ({ id, name: id, modality: 'image' as const }));
+    const tuzi = { ...makeKey('内测', models), base_url: 'https://api.tu-zi.com/v1' };
+    const hk = { ...makeKey('直连', [models[0]]), base_url: 'https://api.openai-hk.com/v1' };
+    const choices = [tuzi, hk].flatMap(key => key.models.map(model => ({ key, model, modality: 'image' })));
+    for (const query of ['GIF', '动图']) {
+      expect(filterAndRankModels(choices, query).map(c => [c.key.alias, c.model.id])).toEqual([
+        ['内测', 'gpt-image-2.6-1k'], ['直连', 'gpt-image-2.6-flare'],
+      ]);
+    }
+  });
+
   it('does not cross-bleed sibling product lines under the same brand', () => {
     const sedanceIds = filterAndRankModels(ALL_CHOICES, 'sedance').map(c => c.model.id);
     expect(sedanceIds.every(id => id.includes('seedance'))).toBe(true);

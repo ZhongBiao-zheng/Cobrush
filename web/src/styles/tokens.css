@@ -511,8 +511,8 @@
   /* 可滚动区上下边缘渐隐：明示「上面 / 下面还有内容」。硬切边缘在暗底上尤其像内容被截断。
      用 mask 而不是渐变遮罩层——DESIGN.md 禁 bg-gradient，且遮罩层会挡住滚动条。
      渐隐宽度由 ui/scroll-fade.ts 按离顶 / 离底的距离连续写入（最多 24px），滚到头时随滚动收成 0，
-     不靠增删类名硬切。 */
-  .scroll-fade-y {
+     内容放得下时不挂遮罩，避免大画布上每张短文本卡都参加遮罩合成。 */
+  .scroll-fade-y[data-scroll-fade] {
     -webkit-mask-image: linear-gradient(to bottom, transparent, #000 var(--scroll-fade-top, 0px), #000 calc(100% - var(--scroll-fade-bottom, 0px)), transparent);
     mask-image: linear-gradient(to bottom, transparent, #000 var(--scroll-fade-top, 0px), #000 calc(100% - var(--scroll-fade-bottom, 0px)), transparent);
   }
@@ -583,6 +583,14 @@
   }
   :root[data-window-inactive] :is(.app-titlebar, .canvas-editor-top) {
     opacity: 0.6;
+  }
+
+  /* 等待审查时暂时不能发送，短屏把输入区的留白让给报价和执行按钮。 */
+  @media (max-height: 640px) {
+    [data-studio-awaiting] {
+      --studio-dock-space: 24px;
+      --studio-prompt-min-height: 60px;
+    }
   }
 
   /* 创作台历史区顶部渐隐：顶部的对话入口与筛选没有底，内容滚上去会和标题叠字。
@@ -762,12 +770,17 @@
   .canvas-library-panel {
     right: max(0.75rem, env(safe-area-inset-right));
     left: auto;
-    bottom: max(0.75rem, env(safe-area-inset-bottom));
+    --canvas-panel-clearance: max(0.75rem, env(safe-area-inset-bottom));
+    bottom: var(--canvas-panel-clearance);
   }
   /* 画布宽屏与 Agent 并列时资产库靠左停靠：同时避开外层侧边窄轨与画布左侧工具条。 */
   .canvas-library-panel-left {
     left: calc(var(--app-rail-width, 0px) + 5rem) !important;
     right: auto !important;
+  }
+  /* 并排时在左右边距（5rem + 1rem）之间，至少留出一个默认文本节点宽（16rem）。 */
+  .canvas-editor-region:has(.canvas-library-panel-left) .canvas-library-panel {
+    max-width: calc((100vw - var(--app-rail-width, 0px) - 22rem) / 2);
   }
   /* 侧边模式全局布局变量与窄轨表面：暗色抬一档石墨（--panel），浅色沿用 --sidebar，
      保证暗/浅双主题下 bg-popover 选中行与内层圆角画框边界都清晰可辨。 */
@@ -839,8 +852,6 @@
   .canvas-flow .react-flow__minimap.canvas-minimap {
     left: calc(max(0.75rem, env(safe-area-inset-left)) + 3.25rem) !important;
     bottom: calc(max(0.75rem, env(safe-area-inset-bottom)) + 4rem) !important;
-    width: 12rem;
-    height: 7.5rem;
     overflow: hidden;
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
@@ -932,11 +943,11 @@
     left: calc(50% + var(--handle-offset, 0px));
     pointer-events: none;
   }
-  /* The extra hit area moves with the painted circle. Its events still target
-     the logical Handle, which xyflow uses to snap and validate connections. */
+  /* Move the hit area with the dot. Keep this 2D so even invisible handles
+     don't each get a separate compositor layer on large canvases. */
   .canvas-flow-local [data-magnetic-side].connectable::after,
   .canvas-flow-local [data-magnetic-side].connectable :is(.canvas-node-handle-dot, .canvas-group-add) {
-    transform: translate(-50%, -50%) translate3d(calc(var(--magnetic-x, 0px) / var(--canvas-zoom, 1)), calc(var(--magnetic-y, 0px) / var(--canvas-zoom, 1)), 0);
+    transform: translate(-50%, -50%) translate(calc(var(--magnetic-x, 0px) / var(--canvas-zoom, 1)), calc(var(--magnetic-y, 0px) / var(--canvas-zoom, 1)));
   }
   .canvas-flow-local [data-magnetic-side].connectable::after {
     position: absolute;
@@ -1131,12 +1142,13 @@
     .canvas-library-panel {
       right: max(1rem, env(safe-area-inset-right));
       left: auto;
-      bottom: calc(max(0.75rem, env(safe-area-inset-bottom)) + 4rem);
+      max-width: calc(100vw - var(--app-rail-width, 0px) - 16rem);
+      --canvas-panel-clearance: calc(max(0.75rem, env(safe-area-inset-bottom)) + 4rem);
     }
   }
   @media (min-width: 48rem) and (max-width: 63.999rem) {
     .canvas-library-panel {
-      bottom: calc(max(0.75rem, env(safe-area-inset-bottom)) + 8.125rem);
+      --canvas-panel-clearance: calc(max(0.75rem, env(safe-area-inset-bottom)) + 8.125rem);
     }
   }
   @media (prefers-reduced-motion: reduce) {

@@ -62,6 +62,7 @@ export function clearStudioDraft(): void {
 
 /** 每段对话各自的未提交输入：切到别的对话再切回来，提示词和参考素材原样回来。同样只活在内存里。 */
 export interface StudioSessionInput {
+  audioParams?: Pick<JobParams, 'lyrics' | 'instructions'>;
   videoSeed?: number;
   promptText: string;
   promptAssetSourceTitle: string | null;
@@ -70,6 +71,14 @@ export interface StudioSessionInput {
   referenceAudios: File[];
   videoFrames: FrameSlots;
   mjRefs: MjRefSlots;
+}
+
+/** 歌词和配音指令属于对话内容，不跟随音色、语速等通用偏好进入其他对话。 */
+export function audioSelectionParams(params: JobParams = {}): JobParams {
+  const selection = { ...params };
+  delete selection.lyrics;
+  delete selection.instructions;
+  return selection;
 }
 
 /** 还没建会话的「新对话」用这个键存草稿。 */
@@ -96,7 +105,7 @@ export function deleteSessionInput(key: string): void {
  * 由用户选。已经生成过的输入不算——它在记录里，重新编辑就能取回。
  */
 type TrackedInput = Pick<StudioSessionInput,
-  'promptText' | 'referenceImages' | 'referenceVideos' | 'referenceAudios' | 'videoFrames' | 'mjRefs'>;
+  'promptText' | 'referenceImages' | 'referenceVideos' | 'referenceAudios' | 'videoFrames' | 'mjRefs' | 'audioParams'>;
 const submittedInputs = new Map<string, TrackedInput>();
 
 /** 这段对话的输入刚提交成功：之后没改动就不算未保存。 */
@@ -113,13 +122,16 @@ function inputFiles(input: TrackedInput): (File | null)[] {
 }
 
 function hasInput(input: TrackedInput): boolean {
-  return Boolean(input.promptText.trim() || inputFiles(input).some(Boolean));
+  return Boolean(input.promptText.trim() || input.audioParams?.lyrics || input.audioParams?.instructions
+    || inputFiles(input).some(Boolean));
 }
 
 function sameInput(a: TrackedInput, b: TrackedInput): boolean {
   const filesA = inputFiles(a);
   const filesB = inputFiles(b);
   return a.promptText === b.promptText
+    && a.audioParams?.lyrics === b.audioParams?.lyrics
+    && a.audioParams?.instructions === b.audioParams?.instructions
     && filesA.length === filesB.length && filesA.every((file, index) => file === filesB[index]);
 }
 

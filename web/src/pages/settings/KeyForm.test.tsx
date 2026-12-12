@@ -253,6 +253,29 @@ describe('未计价模型的单价', () => {
     expect(screen.getByRole('group', { name: '模型分类 1' })).toHaveTextContent('图片');
   });
 
+  it('新配置中按次和按秒的价格分开保留，隐藏的对话单价不阻止保存', async () => {
+    vi.mocked(createKey).mockResolvedValue({ alias: initial.alias });
+    render(<KeyForm mode="create" presetId="custom" initial={initial} onCreated={vi.fn()} onCancel={vi.fn()} />);
+    fireEvent.click(screen.getByText('模型详情'));
+    const choose = (name: string) => fireEvent.click(within(screen.getByLabelText('模型分类 1')).getByRole('radio', { name }));
+    fireEvent.change(screen.getByLabelText('单价 1'), { target: { value: '0.25' } });
+    choose('视频');
+    expect(screen.getByLabelText('单价 1')).toHaveValue('');
+    fireEvent.change(screen.getByLabelText('单价 1'), { target: { value: '0.6' } });
+    choose('对话');
+    fireEvent.change(screen.getByLabelText('输入单价 1'), { target: { value: '10001' } });
+    choose('图片');
+    expect(screen.getByLabelText('单价 1')).toHaveValue('0.25');
+    choose('视频');
+    expect(screen.getByLabelText('单价 1')).toHaveValue('0.6');
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(createKey).toHaveBeenCalled());
+    const saved = vi.mocked(createKey).mock.calls.at(-1)![0].models![0];
+    expect(saved).toMatchObject({ modality: 'video', per_second_cny: 0.6 });
+    expect(saved).not.toHaveProperty('per_call_cny');
+    expect(saved).not.toHaveProperty('input_cny_per_m');
+  });
+
   it('保存时带上单价，清空即回到未计价', async () => {
     vi.mocked(patchKey).mockResolvedValue(undefined);
     render(<KeyForm mode="edit" initial={initial} onCreated={vi.fn()} onCancel={vi.fn()} />);

@@ -5,6 +5,7 @@ import { Collapse } from '@/components/ui/collapse';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { HelpIcon } from '@/components/ui/icons';
 import { Input } from '@/components/ui/input';
+import { revealInvalidField } from '@/components/ui/invalid-field';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Hint } from '@/components/ui/tooltip';
@@ -63,7 +64,12 @@ export function ModelEditDialog({ target, open, fixedPrice = false, existingIds,
     const nextId = id.trim();
     if (!nextId) { setError('填写模型 ID'); return; }
     if (nextId !== model?.id && existingIds.has(nextId)) { setError(`模型「${nextId}」已存在`); return; }
-    if ([price, perSecond, priceIn, priceOut].some(invalid)) { setError('单价请填 0 到 10000 之间的数字'); return; }
+    const prices = text ? [priceIn, priceOut] : [video ? perSecond : price];
+    if (!fixedPrice && prices.some(invalid)) {
+      setError('单价请填 0 到 10000 之间的数字');
+      revealInvalidField(priceRef.current?.parentElement?.querySelector<HTMLInputElement>('input[aria-invalid="true"]') ?? null);
+      return;
+    }
     const { per_call_cny: call, per_second_cny: _second, input_cny_per_m: _in, output_cny_per_m: _out, price_approximate: wasApprox, ...rest } = model ?? { name: '', id: '' };
     const manualFixed = (video && parsePrice(perSecond) != null)
       || (!text && !video && parsePrice(price) != null)
@@ -98,12 +104,12 @@ export function ModelEditDialog({ target, open, fixedPrice = false, existingIds,
         <Input id="model-edit-id" value={id} readOnly={!target.manual} onChange={event => { setId(event.target.value); setError(null); }}
           className="font-mono" />
         <Label htmlFor="model-edit-type" className="text-xs text-muted-foreground">类型</Label>
-        <Select value={modality} disabled={target.typeLocked} onValueChange={value => setModality(value as ModelModality)}>
+        <Select value={modality} disabled={target.typeLocked} onValueChange={value => { setModality(value as ModelModality); setError(null); }}>
           <SelectTrigger id="model-edit-type"><SelectValue /></SelectTrigger>
           <SelectContent>{MODALITIES.map(item => <SelectItem key={item} value={item}>{MODALITY_LABELS[item]}</SelectItem>)}</SelectContent>
         </Select>
         {!fixedPrice && <><Label htmlFor="model-edit-price" className="text-xs text-muted-foreground">单价</Label>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5" onChange={() => setError(null)}>
           {text ? <>
             <Input id="model-edit-price" ref={priceRef} aria-label="输入单价" aria-invalid={invalid(priceIn) || undefined} inputMode="decimal"
               value={priceIn} onChange={event => setPriceIn(event.target.value)} placeholder="输入" className="w-20" />

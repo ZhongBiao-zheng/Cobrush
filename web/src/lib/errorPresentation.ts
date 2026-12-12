@@ -30,7 +30,7 @@ type ErrorKeySpec = Pick<KeyView, 'homepage_url'>;
 
 const FIXED: Record<Exclude<JobErrorCode, 'insufficient_balance' | 'timeout' | 'unknown'>, JobErrorPresentation> = {
   invalid_key: { message: '供应商密钥无效或已失效', action: { label: '更新密钥', kind: 'open_provider' } },
-  model_unavailable: { message: '当前密钥未开通此模型', action: { label: '更换模型', kind: 'change_model' } },
+  model_unavailable: { message: '此模型在当前供应商不可用', action: { label: '更换模型', kind: 'change_model' } },
   content_rejected: { message: '提示词或参考图未通过安全审核', action: { label: '修改提示词', kind: 'edit_prompt' } },
   network: { message: '无法连接供应商，请检查网络或代理设置', action: { label: '重试', kind: 'retry' } },
   rate_limited: { message: '供应商请求过于频繁，请稍后重试', action: { label: '重试', kind: 'retry' } },

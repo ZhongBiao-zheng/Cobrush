@@ -211,9 +211,9 @@ export interface KeyBalance {
   at: string;
 }
 
-export function fetchKeyBalance(alias: string, refresh = false): Promise<KeyBalance> {
+export function fetchKeyBalance(alias: string, refresh = false, signal?: AbortSignal): Promise<KeyBalance> {
   return requestJson<KeyBalance>(`/api/keys/${encodeURIComponent(alias)}/balance${refresh ? '?refresh=1' : ''}`, '查询额度',
-    { cache: 'no-store' });
+    { cache: 'no-store', signal });
 }
 
 export interface VolcengineBillingResult {

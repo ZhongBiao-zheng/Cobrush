@@ -172,13 +172,14 @@ export function TweenPanel({ client }: { client: PluginClient }) {
           <Checkbox label="同时输出帧数据" checked={state.frame_data} onChange={frameData => save({ frame_data: frameData })} />
         </>}
       </section>
-      <div className="spacer" />
+    </aside>
+    <footer className="actions">
       {tooMany && <p role="alert" className="error">最多输出 {MAX_OUTPUT} 帧，现在是 {total} 帧</p>}
       {!tooMany && error && <p role="alert" className="error">{error}</p>}
       {done && <p role="status" className="done">{done}</p>}
       <Button primary disabled={busy || tooMany} onClick={() => void run()}>
         {busy ? '正在补间' : `补间（${total} 帧）`}
       </Button>
-    </aside>
+    </footer>
   </div>;
 }

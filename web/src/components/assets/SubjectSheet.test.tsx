@@ -29,6 +29,7 @@ it('preserves the saved label of a missing subject in either editor', () => {
     const token = subjectToken(subject);
     const chip = subjectChip(token, [], editor);
     expect(chip).toHaveTextContent('@阿橙');
+    expect(chip).not.toHaveClass('select-none');
     expect(chip).toHaveClass('line-through');
     expect(subjectChip(token, [subject], editor)).not.toHaveClass('line-through');
   }

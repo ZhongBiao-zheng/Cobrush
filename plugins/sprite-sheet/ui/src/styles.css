@@ -9,8 +9,9 @@ body { background: transparent; color: var(--foreground); font: 14px/1.5 var(--f
   border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; }
 .empty { flex: 1; display: grid; place-items: center; font-size: 12px; color: var(--muted-foreground); }
 
-.panel { display: grid; grid-template-columns: minmax(0, 1fr) 18rem; height: 100%; background: var(--card); }
-.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.panel { display: grid; grid-template-columns: minmax(0, 1fr) 18rem; grid-template-rows: minmax(0, 1fr) auto; height: 100%; background: var(--card); }
+.panel > .empty { grid-area: 1 / 1 / -1 / -1; }
+.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; grid-row: 1 / -1; }
 .main > .stage { flex: 1; }
 /* 原图区域接收方向键，但不画整圈强调色：选中态只靠帧框高亮，聚焦时原图的细边框略加深。 */
 .stage:focus, .stage:focus-visible { outline: none; }
@@ -32,7 +33,13 @@ body { background: transparent; color: var(--foreground); font: 14px/1.5 var(--f
 .stage canvas { max-width: 100%; max-height: 100%; border-radius: 10px; outline: 1px solid var(--border); }
 .side { display: flex; flex-direction: column; gap: 24px; padding: 20px; border-left: 1px solid var(--border); overflow-y: auto; }
 .group { display: flex; flex-direction: column; gap: 12px; flex-shrink: 0; }
-.side > .btn, .side > p { flex-shrink: 0; }
+.actions { display: grid; gap: 8px; padding: 12px 20px; overflow-wrap: anywhere; border-left: 1px solid var(--border); border-top: 1px solid var(--border); }
+@media (max-width: 40rem) {
+  .panel { grid-template-columns: minmax(0, 1fr); grid-template-rows: 40% minmax(0, 1fr) auto; }
+  .main { grid-row: auto; }
+  .side { border-left: none; border-top: 1px solid var(--border); padding: 16px; gap: 16px; }
+  .actions { border-left: none; padding: 12px 16px; }
+}
 .group h2 { margin: 0; font-size: 12px; font-weight: 400; color: var(--muted-foreground); }
 .row { display: flex; align-items: center; gap: 8px; }
 .row > * { flex: 1; min-width: 0; }
@@ -42,7 +49,6 @@ body { background: transparent; color: var(--foreground); font: 14px/1.5 var(--f
 .preview canvas { max-width: 100%; max-height: 88px; image-rendering: pixelated; }
 .error { margin: 0; font-size: 12px; color: var(--destructive); }
 .done { margin: 0; font-size: 12px; color: var(--status-done); }
-.spacer { flex: 1; }
 
 .btn { height: 36px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--border); background: var(--secondary);
   color: var(--foreground); font: inherit; font-weight: 500; cursor: pointer; transition: background-color 150ms ease-out; }

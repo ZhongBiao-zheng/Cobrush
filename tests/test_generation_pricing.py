@@ -56,6 +56,27 @@ def test_batch_estimates_match_single_submission(monkeypatch, kind, model, param
         }
 
 
+def test_auto_estimate_matches_picker_and_preserves_quantity(monkeypatch):
+    from character_workflow.lib import model_routes
+    from tests.local_client import LocalTestClient
+    from viewer_server.server_app import build_app
+
+    monkeypatch.setattr(model_routes, "find_route", lambda kind, model: (kind, model))
+    monkeypatch.setattr(model_routes, "ordered_members", lambda route, *, params: ("first", "second"))
+    monkeypatch.setattr(model_routes, "member_estimate", lambda member, kind, params:
+                        (0.21 if member == "first" else 0.5) * params["n"])
+    item = {"alias": "@auto", "model": "test-image"}
+    intent = {"kind": "image", "params": {"n": 2}}
+    with LocalTestClient(app=build_app(), base_url="http://127.0.0.1") as client:
+        picker = client.post("/api/pricing/estimate-batch", json={**intent, "items": [item]})
+        selected = client.post("/api/pricing/estimate", json={**intent, **item})
+        assert picker.json() == {"@auto:test-image": 0.42}
+        assert selected.status_code == 200
+        assert selected.json() == {"estimated_cost_cny": 0.42}
+        missing = client.post("/api/pricing/estimate", json={**intent, **item, "alias": "missing"})
+        assert missing.status_code == 404
+
+
 def test_tokendance_kling_video_picks_feature_and_skips_input_billing(monkeypatch):
     from character_workflow.lib import tokendance_prices
 

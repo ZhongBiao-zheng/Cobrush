@@ -45,9 +45,10 @@ it('switches inline between 我的资产 and 在线素材 without opening a sepa
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
-it('clamps persisted out-of-bounds top below the global app header and keeps expand below header', async () => {
+it.each(['app', 'canvas'])('keeps persisted and expanded bounds below the %s header', async mode => {
   const header = document.createElement('header');
-  header.setAttribute('data-app-header', '');
+  if (mode === 'canvas') header.className = 'canvas-editor-top';
+  else header.setAttribute('data-app-header', '');
   header.getBoundingClientRect = () => ({
     top: 0, left: 0, right: 1440, bottom: 80, width: 1440, height: 80, x: 0, y: 0, toJSON: () => ({}),
   });

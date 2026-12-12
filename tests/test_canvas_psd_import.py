@@ -6,11 +6,12 @@ import pytest
 from PIL import Image
 from psd_tools import PSDImage
 from psd_tools.constants import BlendMode, Tag
+from psd_tools.psd.tagged_blocks import ProtectedSetting
 
 from character_workflow.lib import canvas_layer_exports, canvas_psd_import
 from character_workflow.lib.canvas_projects import (
     IMAGE_UPLOAD_MAX_BYTES, canvas_project_dir, canvas_project_lock_path, create_canvas_project,
-    read_canvas_document,
+    read_canvas_document, save_canvas_document,
 )
 from character_workflow.lib.file_lock import try_file_lock
 from tests.local_client import LocalTestClient
@@ -91,6 +92,49 @@ def test_import_and_download_original_twice(client):
         assert response.headers["cache-control"] == "no-store"
         assert response.headers["x-content-type-options"] == "nosniff"
         assert "人物设定.psd" in unquote(response.headers["content-disposition"])
+
+
+@pytest.mark.parametrize("locked", ["background", "foreground"])
+def test_original_psd_survives_imported_locks_but_not_an_unlock(client, locked):
+    pid = create_canvas_project("原有锁定").project_id
+    psd = PSDImage.new("RGBA", (8, 8))
+    bg = _pixel(psd, "Background", "blue", (8, 8))
+    fg = _pixel(psd, "信封", "red", (4, 4))
+    layer = bg if locked == "background" else fg
+    layer.tagged_blocks.set_data(Tag.PROTECTED_SETTING, ProtectedSetting(5))
+    original = _bytes(psd)
+    document, node = canvas_psd_import.import_canvas_psd(pid, original, filename="信封.psd")
+    url = f"/api/canvas/projects/{pid}/nodes/{node.id}/source-psd"
+    assert client.get(url).content == original
+    document.nodes[0].data.base_locked = document.nodes[0].data.layers[0].locked = False
+    save_canvas_document(pid, document, document.revision)
+    edited = client.get(url)
+    assert edited.status_code == 200 and edited.content != original
+    assert not any(layer.tagged_blocks.get_data(Tag.PROTECTED_SETTING)
+                   for layer in PSDImage.open(BytesIO(edited.content)))
+
+
+@pytest.mark.parametrize("edit", ["hide", "reorder"])
+def test_reopen_includes_visibility_and_order_changes(client, edit):
+    pid = create_canvas_project("图层顺序").project_id
+    psd = PSDImage.new("RGBA", (8, 8))
+    _pixel(psd, "Background", "blue", (8, 8))
+    _pixel(psd, "信封", "red", (4, 4))
+    original = _bytes(psd)
+    document, node = canvas_psd_import.import_canvas_psd(pid, original, filename="信封.psd")
+    data = document.nodes[0].data
+    if edit == "hide":
+        data.layers[0].visible = False
+    else:
+        data.base_z_index, data.layers[0].z_index = 1, 0
+    save_canvas_document(pid, document, document.revision)
+    response = client.get(f"/api/canvas/projects/{pid}/nodes/{node.id}/source-psd")
+    assert response.status_code == 200
+    layers = PSDImage.open(BytesIO(response.content))
+    if edit == "hide":
+        assert not layers[1].visible
+    else:
+        assert layers[0].name == "信封"
 
 
 def test_ai_stack_exports_temporary_psd(client, monkeypatch):

@@ -79,6 +79,11 @@ it('normalizes MiniMax speech by its own voices, formats and speed range', () =>
 });
 
 it('keeps speech and music apart: model filter, draft defaults and remembered preference', async () => {
+  const draft = normalizeCanvasAudioParams('yc-song-4.0', 'tokendance', 'yinchao-song',
+    { instrumental: true, n: 2, lyrics: '  雨停了  ' });
+  expect(draft).toEqual({ instrumental: true, n: 2, lyrics: '雨停了' });
+  expect(normalizeCanvasAudioParams('yc-song-4.0', 'tokendance', 'yinchao-song',
+    { ...draft, instrumental: false }).lyrics).toBe('雨停了');
   const { canvasGenerationModelSupportsMode, canvasGenerationPreferenceForModel, canvasGenerationSlot, createCanvasGenerationDraft } = await import('./canvasEditorModel');
   const td = {
     alias: 'td', provider: 'tokendance', base_url: 'https://tokendance.space/gateway/v1', access_key: '***',

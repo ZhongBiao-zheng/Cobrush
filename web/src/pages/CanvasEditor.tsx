@@ -9,6 +9,7 @@ import {
   CANVAS_DELETE_KEYS,
   CANVAS_LOCK_KEYS,
   CANVAS_MAX_ZOOM,
+  CANVAS_MINIMAP_SIZE,
   CANVAS_MIN_ZOOM,
   CANVAS_MOD_KEY,
   CANVAS_MOUSE_PAN_BUTTONS,
@@ -35,11 +36,12 @@ import { requestPluginPanel } from '@/plugin-host/panelRequests';
 import { pluginIcon } from '@/components/ui/icons';
 import { CanvasCopyForAgentItem } from '@/components/canvas/CanvasCopyForAgentItem';
 import { flushSync } from 'react-dom';
-import { markUnsavedChanges } from '@/api/connection';
+import { markUnsavedChanges, useConnectionState } from '@/api/connection';
 import { createAnnotatedGeneration, ensureAnnotatedInputs, type AnnotationDocumentBridge } from '@/components/canvas/annotation/annotationRendering';
 import { useCanvasAnnotation } from '@/components/canvas/annotation/useCanvasAnnotation';
 import '@xyflow/react/dist/style.css';
 import { readablePromptVariables } from '@/lib/promptVariables';
+import { isImeKeyEvent } from '@/lib/ime';
 
 import {
   Background,
@@ -672,6 +674,8 @@ function CanvasEditorInner({
   const latestSelectedNodeIds = useRef(selectedNodeIds);
   const [selectedConnectionIds, setSelectedConnectionIds] = useState<Set<string>>(() => new Set());
   const [dismissedGenerationPanelNodeId, setDismissedGenerationPanelNodeId] = useState<string | null>(null);
+  const [mobileTextFocus, setMobileTextFocus] = useState<{ id: string; request: number } | null>(null);
+  const mobileFirstClickNode = useRef<string | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
   const [connectionInProgress, setConnectionInProgress] = useState(false);
   const [materialPick, setMaterialPick] = useState<MaterialPickState | null>(null);
@@ -771,6 +775,7 @@ function CanvasEditorInner({
   const flowNodeCache = useRef(new Map<string, {
     node: CanvasNode;
     selected: boolean;
+    multiSelected: boolean;
     liveLayout: LiveNodeLayout | undefined;
     hidden: boolean;
     stackMember: boolean;
@@ -1273,8 +1278,8 @@ function CanvasEditorInner({
 
   useEffect(() => {
     function handleEscape(event: KeyboardEvent) {
-      if (event.key !== 'Escape') return;
-      if (event.target instanceof Element && event.target.closest('[role="dialog"]')) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || isImeKeyEvent(event)) return;
+      if (event.target instanceof Element && event.target.closest('[role="dialog"], [role="alertdialog"]')) return;
       if (materialPick) {
         event.preventDefault();
         setMaterialPick(null);
@@ -1524,6 +1529,14 @@ function CanvasEditorInner({
     };
   }, [projectId]);
 
+  const connection = useConnectionState();
+  const hasEditLease = connection.phase === 'ready' && connection.editing;
+  useEffect(() => {
+    // 断网时仍走原来的退避。拿回编辑权后立即补交，不必等下个十秒探测周期。
+    if (hasEditLease && saveFailure.current && saveQueued.current && !saveInFlight.current) {
+      void flushSaveRef.current().catch(() => undefined);
+    }
+  }, [hasEditLease]);
   // Agent 经 MCP 改画布（#92）：服务端 canvas.json 一落盘就广播 canvas-document-changed，
   // 本页按 revision 判断是不是别人的改动——自己的保存也会触发同一事件。
   /** 外部改动（Agent 一轮落盘）进撤销栈：一轮 = 一步，toast 只留一条并累计删除数（规格 2.1）。
@@ -1549,6 +1562,11 @@ function CanvasEditorInner({
       history.current.past = past.slice(-50);
     }
     history.current.future = [];
+    // 只读窗口也要同步画布并保留历史，但不能弹出点不了的「撤销本轮」。
+    if (!hasEditLease) {
+      externalRound.current = null;
+      return;
+    }
     const steps = continues && round ? [...round.steps, { before, after }] : [{ before, after }];
     const total = deleted + (continues && round ? round.deleted : 0);
     const message = total
@@ -1564,7 +1582,7 @@ function CanvasEditorInner({
     };
     next.toastId = notify.undo(message, () => undoExternalRoundRef.current(next), { actionLabel: '撤销本轮' });
     externalRound.current = next;
-  }, []);
+  }, [hasEditLease]);
 
   const reloadDocumentFromServer = useCallback(async (fromNotification = false) => {
     const remote = await localCanvasTransport.read(projectId);
@@ -1934,6 +1952,7 @@ function CanvasEditorInner({
     const next = (document?.nodes ?? []).map(node => {
       activeIds.add(node.id);
       const selected = selectedNodeIds.has(node.id);
+      const multiSelected = selected && selectedNodeIds.size > 1;
       const liveLayout = liveNodeLayout?.nodeId === node.id ? liveNodeLayout : undefined;
       const stackMember = resultStackOwnerById.has(node.id);
       const lock = canvasNodeLockView(lockOrigins.get(node.id), immovableIds.has(node.id));
@@ -1952,6 +1971,7 @@ function CanvasEditorInner({
         cached?.node === node
         && cached.flowNode.className === className
         && cached.selected === selected
+        && cached.multiSelected === multiSelected
         && cached.liveLayout === liveLayout
         && cached.hidden === hidden
         && cached.stackMember === stackMember
@@ -1968,9 +1988,10 @@ function CanvasEditorInner({
         type: 'canvasNode',
         className,
         position: liveLayout?.position ?? node.position,
+        // 小地图和视口计算直接读节点尺寸，不会读取卡片的 CSS。
+        width: renderedSize.width,
+        height: renderedSize.height,
         style: {
-          width: renderedSize.width,
-          height: renderedSize.height,
           zIndex: node.type === 'group' ? 0 : canvasNodeRenderZIndex(node.z_index + 1, selected, maximumPersistedZIndex + 1),
           // React Flow 的外层仍会捕获点击；仅让分组内部穿透不足以露出连线。
           ...(node.type === 'group' ? { pointerEvents: 'none' as const } : {}),
@@ -1979,9 +2000,9 @@ function CanvasEditorInner({
         hidden,
         // 成员的位置由封面决定（拖封面整组移动），自己不能单独拖走；锁定的、含锁定成员的封面不能拖。
         draggable: !stackMember && !lock?.view.frozen,
-        data: lockView ? { domain: node, lock: lockView } : { domain: node },
+        data: { domain: node, lock: lockView, multiSelected },
       };
-      flowNodeCache.current.set(node.id, { node, selected, liveLayout, hidden, stackMember, lockKey, lockView, shownVersionId, flowNode });
+      flowNodeCache.current.set(node.id, { node, selected, multiSelected, liveLayout, hidden, stackMember, lockKey, lockView, shownVersionId, flowNode });
       return flowNode;
     });
     for (const id of flowNodeCache.current.keys()) {
@@ -2851,6 +2872,11 @@ function CanvasEditorInner({
     && selectedDraft
     && dismissedGenerationPanelNodeId !== selectedNode.id,
   );
+  useEffect(() => {
+    if (mobileTextFocus && (!narrowViewport || !generationPanelOpen || mobileTextFocus.id !== selectedId)) {
+      setMobileTextFocus(null);
+    }
+  }, [generationPanelOpen, mobileTextFocus, narrowViewport, selectedId]);
   const projectName = projects.find(project => project.project_id === projectId)?.name ?? '画布项目';
 
   function beginProjectRename() {
@@ -2998,12 +3024,10 @@ function CanvasEditorInner({
     {
       placement = 'each',
       centerGroupInViewport = false,
-      onInserted,
       onError = insertError => setError((insertError as Error).message),
     }: {
       placement?: 'each' | 'group';
       centerGroupInViewport?: boolean;
-      onInserted?: (nodes: readonly CanvasNode[]) => void;
       onError?: (error: unknown) => void;
     } = {},
   ): Promise<boolean> {
@@ -3013,6 +3037,7 @@ function CanvasEditorInner({
     const dirtyAtInsertion = dirtyVersion.current;
     libraryInsertInFlight.current = true;
     let inserted = false;
+    let placed: readonly CanvasNode[] = [];
     const command = (async () => {
       try {
         const remote = await request(serverRevision.current);
@@ -3087,7 +3112,7 @@ function CanvasEditorInner({
         setSelectedConnectionIds(new Set());
         setSelectedNodeIds(new Set());
         if (!centerGroupInViewport) setFocusVariableNodeId(insertedNodes.find(node => node.type === 'text')?.id ?? null);
-        onInserted?.(placedInsertedNodes);
+        placed = placedInsertedNodes;
         inserted = true;
       } catch (insertError) {
         onError(insertError);
@@ -3108,6 +3133,7 @@ function CanvasEditorInner({
     } finally {
       if (libraryInsertCommand.current === command) libraryInsertCommand.current = null;
     }
+    if (inserted && placement === 'group') await revealPlacedGroup(placed);
     return inserted;
   }
 
@@ -3115,19 +3141,13 @@ function CanvasEditorInner({
     const { flowBounds } = canvasPlacementBounds(true);
     const center = { x: (flowBounds.left + flowBounds.right) / 2, y: (flowBounds.top + flowBounds.bottom) / 2 };
     let groupId = '';
-    let placedGroup: CanvasNode | undefined;
     const added = await applyServerInsertion(async revision => {
       const result = await pasteTemplate(projectId, templateId, center, revision);
       groupId = result.group_id;
       return result.document;
-    }, {
-      placement: 'group',
-      centerGroupInViewport: true,
-      onInserted: nodes => { placedGroup = nodes.find(node => node.id === groupId); },
-    });
+    }, { placement: 'group', centerGroupInViewport: true });
     if (!added) return;
     setSelectedNodeIds(new Set([groupId]));
-    if (placedGroup) await revealPlacedGroup(placedGroup);
     flashCanvasNodes([groupId]);
   }
 
@@ -3142,26 +3162,28 @@ function CanvasEditorInner({
       const result = await applyRecipe(projectId, recipeId, paramValues, { center, expectedRevision: revision });
       createdIds = result.node_ids;
       return result.document;
-    }, { placement: 'group' });
+    }, { placement: 'group', centerGroupInViewport: true });
     if (!added || createdIds.length === 0) return;
     setSelectedNodeIds(new Set(createdIds));
     flashCanvasNodes(createdIds);
     notify.info(`已应用配方（${createdIds.length} 个节点）`);
   }
 
-  /** 新组的左上角和组工具条不在可用区里时（可用区放不下，落到了外面），缩放不变，把视口平移过去：
-   *  放得下的组居中，比可用区大的组左上角贴可用区左上角。 */
-  async function revealPlacedGroup(group: CanvasNode) {
+  /** 模板有分组框，配方和粘贴可能是一批散节点。避让旧节点后若超出可用区，保持缩放平移到新内容，
+   *  放得下就居中，放不下就从左上角开始展示。 */
+  async function revealPlacedGroup(nodes: readonly CanvasNode[]) {
+    if (!editorMounted.current || projectIdRef.current !== projectId) return;
+    const bounds = canvasArrangeBounds(nodes.map(arrangeBox));
+    if (!bounds) return;
     const { screenBounds: area } = canvasPlacementBounds(true);
     if (area.right <= area.left || area.bottom <= area.top) return;
     const zoom = getZoom();
-    const size = canvasNodeRenderedSize(group, latestDocument.current?.content_versions ?? {});
-    const topLeft = flowToScreenPosition(group.position);
+    const topLeft = flowToScreenPosition({ x: bounds.x, y: bounds.y });
     const box = {
       left: topLeft.x,
       top: topLeft.y - CANVAS_GROUP_HEADER_SPACE * zoom,
-      width: size.width * zoom,
-      height: size.height * zoom + CANVAS_GROUP_HEADER_SPACE * zoom,
+      width: bounds.width * zoom,
+      height: bounds.height * zoom + CANVAS_GROUP_HEADER_SPACE * zoom,
     };
     const fitsX = box.width <= area.right - area.left;
     const fitsY = box.height <= area.bottom - area.top;
@@ -3812,6 +3834,7 @@ function CanvasEditorInner({
     }), true);
     setSelectedConnectionIds(new Set());
     setSelectedNodeIds(new Set(selectPasted ? nodes.map(node => node.id) : []));
+    void revealPlacedGroup(nodes);
     announceToolNotice(`已粘贴 ${nodes.length} 个节点`);
   }
 
@@ -3849,6 +3872,7 @@ function CanvasEditorInner({
     }), true);
     setSelectedConnectionIds(new Set());
     setSelectedNodeIds(new Set());
+    void revealPlacedGroup([node]);
     announceToolNotice('已从剪贴板创建文本节点');
   }
 
@@ -4513,6 +4537,30 @@ function CanvasEditorInner({
     return operation;
   }, [commitViewportDocument, getViewport, projectId]);
 
+  // 窗口突然缩小时，React Flow 会卸载屏外节点及其弹窗，连正在解析的分镜也会丢失。
+  // 在尺寸观察器更新可见节点之前，只把弹窗所属节点移回视口，不改变缩放和节点坐标。
+  useEffect(() => {
+    const keepDialogOwnerVisible = () => {
+      const id = window.document.querySelector<HTMLElement>('[role="dialog"][data-canvas-dialog-node][data-state="open"]')
+        ?.dataset.canvasDialogNode;
+      const surface = editorRegionRef.current;
+      const owner = id && documentQueryNode(id);
+      if (!surface || !owner || !surface.contains(owner)) return;
+      const bounds = surface.getBoundingClientRect();
+      const node = owner.getBoundingClientRect();
+      if (!bounds.width || !bounds.height) return;
+      const dx = node.left >= bounds.right || node.right <= bounds.left
+        ? bounds.left + bounds.width / 2 - node.left - node.width / 2 : 0;
+      const dy = node.top >= bounds.bottom || node.bottom <= bounds.top
+        ? bounds.top + bounds.height / 2 - node.top - node.height / 2 : 0;
+      if (!dx && !dy) return;
+      const { x, y, zoom } = getViewport();
+      void runViewportCommand(() => setViewport({ x: x + dx, y: y + dy, zoom }));
+    };
+    window.addEventListener('resize', keepDialogOwnerVisible);
+    return () => window.removeEventListener('resize', keepDialogOwnerVisible);
+  }, [getViewport, runViewportCommand, setViewport]);
+
   const disableMagnetism = connectionInProgress || !!createMenu || selectedNodeIds.size > 1;
   useLayoutEffect(() => {
     const region = editorRegionRef.current;
@@ -4886,15 +4934,14 @@ function CanvasEditorInner({
   const fitAllNodes = () => {
     const nodes = getNodes().filter(node => !node.hidden);
     if (!nodes.length) return;
-    void runViewportCommand(() => setViewport(canvasFitViewport(getNodesBounds(nodes), flowStore.getState()),
+    void runViewportCommand(() => setViewport(canvasFitViewport(getNodesBounds(nodes), flowStore.getState(), nodes),
       canvasViewportMove('travel')));
   };
   /** 适配选中：视口对准当前选中节点的包围盒；没有选中时不动，返回 false。 */
   const fitSelectedNodes = (): boolean => {
-    const selected = (latestDocument.current?.nodes ?? []).filter(node => latestSelectedNodeIds.current.has(node.id));
-    const bounds = canvasArrangeBounds(selected.map(arrangeBox));
-    if (!bounds) return false;
-    void runViewportCommand(() => setViewport(canvasFitViewport(bounds, flowStore.getState()), canvasViewportMove('travel')));
+    const selected = getNodes().filter(node => !node.hidden && latestSelectedNodeIds.current.has(node.id));
+    if (!selected.length) return false;
+    void runViewportCommand(() => setViewport(canvasFitViewport(getNodesBounds(selected), flowStore.getState(), selected), canvasViewportMove('travel')));
     return true;
   };
 
@@ -6483,8 +6530,17 @@ function CanvasEditorInner({
       right = Math.max(right, node.position.x + size.width);
       bottom = Math.max(bottom, node.position.y + size.height);
     }
-    void runViewportCommand(() => setCenter((left + right) / 2, (top + bottom) / 2,
-      { zoom: getZoom(), ...canvasViewportMove('travel') }));
+    // 保持当前缩放，把新节点放到可见区域中央，避开侧栏和手机左侧工具条。
+    const zoom = getZoom();
+    const surface = editorRegionRef.current;
+    const frame = surface?.getBoundingClientRect();
+    const free = surface && canvasFreeAreaBounds(surface);
+    let x = (left + right) / 2, y = (top + bottom) / 2;
+    if (frame && free && free.width > 96 && free.height > 96) {
+      x += (frame.left + frame.right - free.left - free.right) / (2 * zoom);
+      y += (frame.top + frame.bottom - free.top - free.bottom) / (2 * zoom);
+    }
+    void runViewportCommand(() => setCenter(x, y, { zoom, ...canvasViewportMove('travel') }));
   };
 
   // 框选时选中数每帧在变；context 只关心「是否多选」，依赖写成 size 会让所有节点跟着每帧重渲染。
@@ -6752,6 +6808,7 @@ function CanvasEditorInner({
       dismissedNodeId: dismissedGenerationPanelNodeId,
       narrowViewport,
       dismiss: dismissGenerationPanel,
+      requestMobileTextFocus: id => setMobileTextFocus(prev => ({ id, request: (prev?.request ?? 0) + 1 })),
       surfaceRef: editorRegionRef,
     },
     materialPick,
@@ -6940,6 +6997,8 @@ function CanvasEditorInner({
     if (!region) return;
     const preventBrowserHistoryNavigation = (event: WheelEvent) => {
       if (event.cancelable && shouldPreventCanvasHistoryNavigation(event)) {
+        // 工具条自身已限制横向回弹，保留它的原生横滚。
+        if (event.target instanceof Element && event.target.closest('.react-flow__node-toolbar .nowheel')) return;
         event.preventDefault();
       }
     };
@@ -7050,7 +7109,6 @@ function CanvasEditorInner({
   );
   const toggleAssetLibrary = () => {
     setAddOpen(false);
-    setAgentOpen(false);
     setCreateMenu(null);
     if (libraryMode) closeLibrary();
     else setLibraryMode('prompts');
@@ -7206,6 +7264,19 @@ function CanvasEditorInner({
         tabIndex={-1}
         className="canvas-editor-region relative h-full min-h-0 overflow-hidden bg-background outline-none"
         aria-label={`画布编辑器 ${projectName}`}
+        onClickCapture={narrowViewport ? event => {
+          // 首击选中节点后，底部面板可能盖住原位置，接走双击的第二下。
+          const target = event.target instanceof Element ? event.target : null;
+          const first = mobileFirstClickNode.current;
+          mobileFirstClickNode.current = event.detail === 1 && !target?.closest('button, a[href]')
+            ? target?.closest<HTMLElement>('[data-canvas-node-id]:not([aria-busy="true"])')?.dataset.canvasNodeId ?? null
+            : null;
+          if (event.detail !== 2 || selectedNode?.type !== 'text' || selectedNode.id !== first
+            || !target?.closest('.canvas-mobile-generation-panel')) return;
+          event.preventDefault();
+          event.stopPropagation();
+          contextValue.generationPanel.requestMobileTextFocus?.(first);
+        } : undefined}
         onPointerMove={event => {
           if (!sharedOwner || !ownerRoom.connected) return;
           ownerPresence({ cursor: screenToFlowPosition({ x: event.clientX, y: event.clientY }) });
@@ -7388,6 +7459,7 @@ function CanvasEditorInner({
             <CanvasChromeFade key="minimap">
             <MiniMap
               position="bottom-left"
+              style={CANVAS_MINIMAP_SIZE}
               className="canvas-minimap hidden sm:block"
               pannable
               zoomable
@@ -7880,9 +7952,11 @@ function CanvasEditorInner({
 
         {narrowViewport && generationPanelOpen && selectedNode && selectedDraft && (
           <CanvasMobileGenerationPanel
+            key={selectedNode.id}
             node={selectedNode}
             draft={selectedDraft}
             context={contextValue}
+            textFocusRequest={mobileTextFocus?.id === selectedNode.id ? mobileTextFocus.request : 0}
           />
         )}
 

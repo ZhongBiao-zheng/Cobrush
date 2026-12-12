@@ -130,6 +130,7 @@ export function intersectImageCaps(all: ImageControlCaps[]): ImageControlCaps {
   const keep = <T,>(values: T[], pick: (caps: ImageControlCaps) => T[]) =>
     values.filter(value => rest.every(caps => pick(caps).includes(value)));
   const resolutions = keep(first.resolutions, caps => caps.resolutions);
+  const gifOutput = all.every(caps => caps.gifOutput);
   const qualities = all.every(caps => caps.qualities)
     ? keep(first.qualities!, caps => caps.qualities!)
     : null;
@@ -149,7 +150,10 @@ export function intersectImageCaps(all: ImageControlCaps[]): ImageControlCaps {
     showAutoSize: all.every(caps => caps.showAutoSize),
     ...(all.every(caps => Boolean(caps.resolutionInAuto)) ? { resolutionInAuto: true } : {}),
     qualities: qualities?.length ? qualities : null,
-    // 透明背景与思考等级均为请求参数：「自动」路由到不支持成员会静默丢掉，所以必须全成员支持。
+    // 「自动」切换渠道后仍应能提交同一套参数。
+    gifOutput,
+    ...(all.some(caps => caps.gifViaPrompt) ? { gifViaPrompt: gifOutput } : {}),
+    complexities: all.every(caps => caps.complexities) ? first.complexities : null,
     transparentBackground: all.every(caps => caps.transparentBackground),
     thinkingLevels: thinkingLevels?.length ? thinkingLevels : null,
   };

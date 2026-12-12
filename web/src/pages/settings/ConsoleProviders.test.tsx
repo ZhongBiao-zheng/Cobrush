@@ -44,6 +44,28 @@ const openCatalog = async () => {
   fireEvent.click(screen.getByRole('button', { name: '添加供应商' }));
   return within(await screen.findByRole('dialog')).findByRole('region', { name: '添加供应商' });
 };
+it('添加页返回时保留目录筛选，搜索框先用 Escape 清空再关闭', async () => {
+  vi.spyOn(keys, 'listKeys').mockResolvedValueOnce({ keys: [] });
+  render(<KeysPage embedded />);
+  await screen.findByText('还没有配置供应商');
+  const catalog = await openCatalog();
+  fireEvent.mouseDown(within(catalog).getByRole('tab', { name: '官方' }));
+  fireEvent.click(within(catalog).getByRole('button', { name: '音频' }));
+  const search = within(catalog).getByRole('textbox', { name: '搜索供应商' });
+  fireEvent.change(search, { target: { value: 'MiniMax' } });
+  fireEvent.click(card(catalog, 'MiniMax')!);
+  fireEvent.click(await screen.findByRole('button', { name: '返回' }));
+  const restored = within(screen.getByRole('dialog'));
+  expect(restored.getByRole('textbox', { name: '搜索供应商' })).toHaveValue('MiniMax');
+  expect(restored.getByRole('tab', { name: '官方' })).toHaveAttribute('aria-selected', 'true');
+  expect(restored.getByRole('button', { name: '音频' })).toHaveAttribute('aria-pressed', 'true');
+  search.focus();
+  fireEvent.keyDown(search, { key: 'Escape' });
+  expect(search).toHaveValue('');
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+  fireEvent.keyDown(search, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+});
 it('缺地址的团队网关排第一显示待配置，添加弹窗里已配置的团队网关标已添加', async () => {
   render(<KeysPage embedded />);
   await screen.findByText('lan');

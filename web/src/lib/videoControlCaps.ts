@@ -64,6 +64,8 @@ export interface VideoControlCaps {
   supportsReferenceAudio: boolean;
   /** 首尾帧模式开放的帧槽数：2=首+尾，1=仅首帧（happyhorse i2v），0=纯文生（t2v）。 */
   maxFrames: 0 | 1 | 2;
+  /** 同一厂商按输入拆分的型号，不能把「最多可传」当成「允许不传」。 */
+  requiredInput?: 'first' | 'image' | 'media' | 'video-url';
   /** 参考素材上限覆盖（缺省用 9/3/3 全局常量；happyhorse video-edit = 5 图 + 1 视频）。 */
   maxRefImages?: number;
   maxRefVideos?: number;
@@ -170,16 +172,17 @@ function happyhorseCaps(id: string): VideoControlCaps {
       durations: [],
       ratios: [],
       supportsReferenceVideo: true,
+      requiredInput: 'video-url',
       maxFrames: 0,
       maxRefImages: 5,
       maxRefVideos: 1,
     };
   }
   if (id.includes('r2v')) {
-    return { ...HAPPYHORSE_BASE, modes: ['omni'], ratios: HAPPYHORSE_RATIOS, maxFrames: 0 };
+    return { ...HAPPYHORSE_BASE, modes: ['omni'], ratios: HAPPYHORSE_RATIOS, maxFrames: 0, requiredInput: 'image' };
   }
   if (id.includes('i2v')) {
-    return { ...HAPPYHORSE_BASE, modes: ['firstlast'], ratios: [], maxFrames: 1 };
+    return { ...HAPPYHORSE_BASE, modes: ['firstlast'], ratios: [], maxFrames: 1, requiredInput: 'first' };
   }
   // t2v（及未知 happyhorse 变体按纯文生兜底）
   return { ...HAPPYHORSE_BASE, modes: ['firstlast'], ratios: HAPPYHORSE_RATIOS, maxFrames: 0 };
@@ -494,12 +497,14 @@ function happywanCaps(id: string, protocol: string): VideoControlCaps | null {
         supportsReferenceAudio: false,
         maxFrames: 2,
         blockLastFrameOnly: true,
+        requiredInput: 'first',
       };
     }
     return {
       ...base,
       modes: ['omni'],
       videoTasks: prime ? ['generate', 'edit', 'extend'] : ['generate', 'edit'],
+      requiredInput: 'media',
       supportsReferenceVideo: true,
       supportsReferenceAudio: true,
       maxFrames: 0,
@@ -643,6 +648,14 @@ export const VIDEO_MODE_LABELS: Record<VideoMode, string> = {
   omni: '全能参考',
 };
 
+export function videoModeLabel(caps: VideoControlCaps, mode: VideoMode): string {
+  if (caps.requiredInput === 'video-url') return VIDEO_TASK_LABELS.edit;
+  if (caps.requiredInput === 'image') return '参考图';
+  if (mode === 'firstlast' && caps.maxFrames === 0) return '文生视频';
+  if (mode === 'firstlast' && caps.maxFrames === 1) return '首帧';
+  return VIDEO_MODE_LABELS[mode];
+}
+
 /** 比例的展示标签：adaptive 显示为中文，其余原样。 */
 export function ratioLabel(ratio: string): string {
   return ratio === 'adaptive' ? '自适应' : ratio;
@@ -668,6 +681,25 @@ export function videoReferenceLimits(
     audios: caps.supportsReferenceAudio ? caps.maxRefAudios ?? 3 : 0,
     ...(caps.maxMixedReferences ? { mixedTotal: caps.maxMixedReferences } : {}),
   };
+}
+
+export function videoInputError(caps: VideoControlCaps, input: {
+  firstFrame: boolean; images: number; videos: number; audios: number; task?: VideoTask;
+}): string | null {
+  const { firstFrame, images, videos, audios, task } = input;
+  if (caps.requiredInput === 'first' && !firstFrame) return '请添加首帧图';
+  if (caps.requiredInput === 'image' && !images) return '请添加参考图';
+  // 本地编辑器只能选择本机文件。已有直链的历史任务仍能按原参数再次生成。
+  if (caps.requiredInput === 'video-url') return 'HappyHorse 编辑仅支持公网视频直链';
+  if (task && task !== 'generate' && caps.videoTasks?.includes(task)) {
+    if (!videos) return task === 'edit' ? '请添加要编辑的视频' : '请添加要延长的视频';
+    if (task === 'extend' && (images || audios)) return '延长视频时请移除图片和音频';
+  }
+  if (caps.requiredInput === 'media' && !images && !videos && !audios) return '请添加参考素材';
+  if (caps.maxMixedReferences && images + videos + audios > caps.maxMixedReferences) {
+    return `参考素材合计最多 ${caps.maxMixedReferences} 个`;
+  }
+  return null;
 }
 
 export function videoReferenceLimitLabel(limits: VideoReferenceLimits): string {

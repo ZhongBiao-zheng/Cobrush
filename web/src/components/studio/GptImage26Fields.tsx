@@ -2,8 +2,8 @@ import type { JobParams } from '@/schema/jobs';
 import {
   COMPLEXITY_LABELS, GIF_FRAME_COUNT, GIF_FRAME_DURATION_MS, type Complexity, type ImageControlCaps,
 } from '@/lib/imageControlCaps';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { NumberInput } from '@/components/ui/number-input';
 import { Segmented, SegmentedItem } from '@/components/ui/segmented';
 
 /** GPT Image 2.6 专属控件：规划强度与 GIF 输出。两者都只在 caps 声明支持时渲染，
@@ -20,14 +20,8 @@ export function GptImage26Fields({ caps, params, onPatch, hasReferences = false 
   const frameCount = params.frame_count ?? GIF_FRAME_COUNT.default;
   const frameDuration = params.frame_duration_ms ?? GIF_FRAME_DURATION_MS.default;
 
-  function clamp(value: string, range: { min: number; max: number; default: number }): number {
-    const parsed = Number.parseInt(value, 10);
-    if (!Number.isFinite(parsed)) return range.default;
-    return Math.min(range.max, Math.max(range.min, parsed));
-  }
-
   return <>
-    {caps.complexities && (
+    {caps.complexities && !(gif && caps.gifViaPrompt) && (
       <section className="w-full">
         <div className="py-1 px-1 text-xs text-muted-foreground">规划</div>
         <Segmented aria-label="选择规划强度" className="grid h-9 grid-cols-3 rounded-lg bg-popover p-0.5">
@@ -55,18 +49,18 @@ export function GptImage26Fields({ caps, params, onPatch, hasReferences = false 
         </Segmented>
         {gif && (
           <div className="grid grid-cols-2 gap-2">
-            <div className="space-y-1">
-              <Label htmlFor="gif-frame-count" className="px-1 text-xs text-muted-foreground">帧数</Label>
-              <Input id="gif-frame-count" type="number" inputMode="numeric"
+            <Label className="space-y-1 text-xs text-muted-foreground">
+              <span className="px-1">帧数</span>
+              <NumberInput aria-label="帧数" className="w-full" live stepper={false}
                 min={GIF_FRAME_COUNT.min} max={GIF_FRAME_COUNT.max} value={frameCount}
-                onChange={event => onPatch({ frame_count: clamp(event.target.value, GIF_FRAME_COUNT) })} />
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="gif-frame-duration" className="px-1 text-xs text-muted-foreground">帧间隔 ms</Label>
-              <Input id="gif-frame-duration" type="number" inputMode="numeric" step={10}
+                onValueChange={value => onPatch({ frame_count: value })} />
+            </Label>
+            <Label className="space-y-1 text-xs text-muted-foreground">
+              <span className="px-1">帧间隔 ms</span>
+              <NumberInput aria-label="帧间隔 ms" className="w-full" live stepper={false} step={10}
                 min={GIF_FRAME_DURATION_MS.min} max={GIF_FRAME_DURATION_MS.max} value={frameDuration}
-                onChange={event => onPatch({ frame_duration_ms: clamp(event.target.value, GIF_FRAME_DURATION_MS) })} />
-            </div>
+                onValueChange={value => onPatch({ frame_duration_ms: value })} />
+            </Label>
           </div>
         )}
       </section>

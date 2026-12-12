@@ -54,6 +54,7 @@ export function StoryboardEditor({ open, onOpenChange, initialTab = 'shots', tit
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
   const [generate, setGenerate] = useState<GenerateRequest | null>(null);
   const [tab, setTab] = useState<StoryboardEditorTab>(initialTab);
+  const [scriptPending, setScriptPending] = useState(false);
   useEffect(() => { if (open) setTab(initialTab); }, [open, initialTab]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
@@ -92,7 +93,8 @@ export function StoryboardEditor({ open, onOpenChange, initialTab = 'shots', tit
   };
 
   return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent className="flex h-[min(46rem,calc(100dvh-4rem))] max-w-5xl flex-col gap-3 p-4" aria-describedby={undefined}
+    <DialogContent dirty={scriptPending} data-canvas-dialog-node={nodeId}
+      className="flex h-[min(46rem,calc(100dvh-4rem))] max-w-5xl flex-col gap-3 p-4" aria-describedby={undefined}
       onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
       onBlurCapture={endTyping}>
       <DialogTitle className="pr-10 text-base font-medium">{title}</DialogTitle>
@@ -102,8 +104,8 @@ export function StoryboardEditor({ open, onOpenChange, initialTab = 'shots', tit
           <TabsTrigger value="entities">角色与场景</TabsTrigger>
           {!host.sharedMediaUrl && <TabsTrigger value="script">剧本</TabsTrigger>}
         </TabsList>
-        <TabsContent value="shots" className="flex min-h-0 flex-1 gap-3 data-[state=inactive]:hidden">
-          <div className="flex w-72 shrink-0 flex-col overflow-hidden rounded-lg border border-border">
+        <TabsContent value="shots" className="flex min-h-0 flex-1 flex-col gap-3 data-[state=inactive]:hidden md:flex-row">
+          <div className="flex shrink-0 flex-col overflow-hidden rounded-lg border border-border max-md:h-[min(13rem,36%)] max-md:min-h-24 md:w-72">
             <ol aria-label="镜头" className="min-h-0 flex-1 overflow-y-auto">
               {payload.shots.map((shot, index) => <li key={shot.id} draggable
                 aria-current={shot.id === selected?.id ? 'true' : undefined}
@@ -171,12 +173,14 @@ export function StoryboardEditor({ open, onOpenChange, initialTab = 'shots', tit
         <TabsContent value="entities" className="min-h-0 flex-1 overflow-y-auto pr-1 data-[state=inactive]:hidden">
           <EntitiesForm payload={payload} host={host} type={type} change={change} />
         </TabsContent>
-        <TabsContent value="script" className="min-h-0 flex-1 overflow-y-auto pr-1 data-[state=inactive]:hidden">
-          {!host.sharedMediaUrl && <StoryboardScript payload={payload} host={host} change={change} onWritten={() => setTab('shots')} />}
+        {/* 解析可能已计费。切页签时保留进行中的请求和待写入结果，未打开剧本时不额外拉模型。 */}
+        <TabsContent value="script" forceMount={scriptPending || undefined} className="min-h-0 flex-1 overflow-y-auto pr-1 data-[state=inactive]:hidden">
+          {!host.sharedMediaUrl && <StoryboardScript payload={payload} host={host} change={change}
+            onPendingChange={setScriptPending} onWritten={() => setTab('shots')} />}
         </TabsContent>
       </Tabs>
-      <div className="flex shrink-0 items-center gap-2">
-        <p className="text-xs tabular-nums text-muted-foreground">
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <p className="text-xs tabular-nums text-muted-foreground max-sm:basis-full">
           {payload.shots.length} 镜 · {formatStoryboardDuration(storyboardTotalDuration(payload))}
           {checked.size > 0 && ` · 已选 ${payload.shots.filter(shot => checked.has(shot.id)).length}`}
         </p>
@@ -196,7 +200,7 @@ export function StoryboardEditor({ open, onOpenChange, initialTab = 'shots', tit
 function Field({ id, label, hint, children, className }: {
   id: string; label: string; hint?: string; children: React.ReactNode; className?: string;
 }) {
-  return <div className={cn('space-y-1.5', className)}>
+  return <div className={cn('min-w-0 space-y-1.5', className)}>
     <div className="flex items-center gap-1">
       <Label htmlFor={id} className="text-xs text-muted-foreground">{label}</Label>
       {hint && <Hint label={hint}>
@@ -350,7 +354,7 @@ function EntitiesForm({ payload, host, type, change }: {
   const images = (host.listNodes?.() ?? []).filter(node => node.type === 'image'
     && host.resolveVersion(node.data.current_version_id)?.kind === 'image');
   return <div className="space-y-4">
-    <div className="grid grid-cols-[10rem_1fr] gap-4">
+    <div className="grid gap-4 sm:grid-cols-[10rem_minmax(0,1fr)]">
       <Field id="storyboard-ratio" label="画幅">
         <Select value={payload.ratio} onValueChange={ratio => change({ ...payload, ratio })}>
           <SelectTrigger id="storyboard-ratio" aria-label="画幅"><SelectValue /></SelectTrigger>
@@ -365,7 +369,8 @@ function EntitiesForm({ payload, host, type, change }: {
       </Field>
     </div>
     <ul aria-label="角色与场景" className="space-y-2">
-      {payload.entities.map(entity => <li key={entity.id} className="grid grid-cols-[6rem_10rem_1fr_4rem_10rem_auto] items-start gap-2">
+      {payload.entities.map(entity => <li key={entity.id}
+        className="grid grid-cols-[6rem_minmax(0,1fr)_auto] items-start gap-2 max-lg:border-b max-lg:border-border max-lg:pb-2 lg:grid-cols-[6rem_10rem_minmax(0,1fr)_4rem_10rem_auto]">
         <Select value={entity.kind}
           onValueChange={kind => change(updateStoryboardEntity(payload, entity.id, { kind: kind as StoryboardEntityKind }))}>
           <SelectTrigger aria-label="类型"><SelectValue /></SelectTrigger>
@@ -373,9 +378,9 @@ function EntitiesForm({ payload, host, type, change }: {
             {STORYBOARD_ENTITY_KINDS.map(kind => <SelectItem key={kind} value={kind}>{STORYBOARD_ENTITY_KIND_LABELS[kind]}</SelectItem>)}
           </SelectContent>
         </Select>
-        <Input aria-label="名称" placeholder="名称" value={entity.name} maxLength={STORYBOARD_TEXT_LIMITS.entity_name}
+        <Input className="max-lg:col-span-2" aria-label="名称" placeholder="名称" value={entity.name} maxLength={STORYBOARD_TEXT_LIMITS.entity_name}
           onChange={event => type(updateStoryboardEntity(payload, entity.id, { name: event.target.value }))} />
-        <Textarea aria-label="固定描述" placeholder="固定描述" rows={2} value={entity.description}
+        <Textarea className="max-lg:col-span-3" aria-label="固定描述" placeholder="固定描述" rows={2} value={entity.description}
           maxLength={STORYBOARD_TEXT_LIMITS.entity_description}
           onChange={event => type(updateStoryboardEntity(payload, entity.id, { description: event.target.value }))} />
         <StoryboardThumb host={host} imageNodeId={entity.reference_node_id} />

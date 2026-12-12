@@ -67,11 +67,14 @@ export const AgentMarkdown = memo(function AgentMarkdown({ text }: { text: strin
   );
 });
 
+// 分镜、台词常用单换行分行。react-markdown 的硬换行同时输出 <br> 和换行符，只显示一次。
+const paragraphClass = 'my-2 whitespace-pre-line first:mt-0 last:mb-0 [&_br]:hidden';
+
 const MARKDOWN_COMPONENTS: Components = {
   h1: ({ node: _node, ...props }) => <p className="my-2 font-medium first:mt-0" {...props} />,
   h2: ({ node: _node, ...props }) => <p className="my-2 font-medium first:mt-0" {...props} />,
   h3: ({ node: _node, ...props }) => <p className="my-2 font-medium first:mt-0" {...props} />,
-  p: ({ node: _node, ...props }) => <p className="my-2 first:mt-0 last:mb-0" {...props} />,
+  p: ({ node: _node, ...props }) => <p className={paragraphClass} {...props} />,
   ul: ({ node: _node, ...props }) => <ul className="my-2 list-disc space-y-0.5 pl-4" {...props} />,
   ol: ({ node: _node, ...props }) => <ol className="my-2 list-decimal space-y-0.5 pl-4" {...props} />,
   code: ({ node: _node, ...props }) => <code className="rounded bg-secondary px-1 text-xs" {...props} />,
@@ -152,7 +155,7 @@ const STREAMING_COMPONENTS: Components = {
   h1: ({ node: _node, children, ...props }) => <p className="my-2 font-medium first:mt-0" {...props}>{streamWords(children)}</p>,
   h2: ({ node: _node, children, ...props }) => <p className="my-2 font-medium first:mt-0" {...props}>{streamWords(children)}</p>,
   h3: ({ node: _node, children, ...props }) => <p className="my-2 font-medium first:mt-0" {...props}>{streamWords(children)}</p>,
-  p: ({ node: _node, children, ...props }) => <p className="my-2 first:mt-0 last:mb-0" {...props}>{streamWords(children)}</p>,
+  p: ({ node: _node, children, ...props }) => <p className={paragraphClass} {...props}>{streamWords(children)}</p>,
   li: ({ node: _node, children, ...props }) => <li {...props}>{streamWords(children)}</li>,
   strong: ({ node: _node, children, ...props }) => <strong {...props}>{streamWords(children)}</strong>,
   em: ({ node: _node, children, ...props }) => <em {...props}>{streamWords(children)}</em>,

@@ -36,13 +36,13 @@ export function agentTurnCostBadge(turn: CanvasAgentTurnUsage | undefined): { te
 }
 
 /** 面板上的用量：显示本轮（最后一条用户消息之后），悬停看本轮明细与对话累计。经局域网网关的金额是查回来的主机结算额，查回之前显示「主机结算」。没有请求时不显示。 */
-export function agentUsageLabel(usage: CanvasAgentSessionUsage | null): { text: string; detail: string } | null {
+export function agentUsageLabel(usage: CanvasAgentSessionUsage | null) {
   if (!usage || usage.requests === 0) return null;
   const turn = usage.turn;
-  if (!turn) return { text: summary(usage), detail: breakdown(usage) };
+  if (!turn) return { scope: '对话累计', text: summary(usage), detail: breakdown(usage) };
   const total = `对话累计 ${summary(usage)} · ${cacheLabel(usage)}`;
-  if (turn.requests === 0) return { text: '0 token', detail: total };
-  return { text: summary(turn), detail: `本轮 ${breakdown(turn)}\n${total}` };
+  if (turn.requests === 0) return { scope: '本轮对话', text: '0 token', detail: total };
+  return { scope: '本轮对话', text: summary(turn), detail: `本轮 ${breakdown(turn)}\n${total}` };
 }
 
 function summary(usage: Totals): string {

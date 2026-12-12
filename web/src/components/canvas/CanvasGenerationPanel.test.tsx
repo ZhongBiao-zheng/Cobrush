@@ -1274,6 +1274,23 @@ it('keeps reverse-prompt failure on the node badge without a persistent panel li
 });
 
 
+it('blocks GIF generation if an image was connected after choosing GIF', () => {
+  const model = { id: 'gpt-image-2.6-1k', name: '2.6 1K', modality: 'image' as const, protocol: 'openai' };
+  const key: KeyView = { alias: 'tuzi', provider: 'custom', base_url: 'https://api.tu-zi.com', access_key: '', secret_key: null,
+    capabilities: [], notes: '', created_at: '', models: [model] };
+  const candidate = { ...draft, model: model.id, alias: key.alias, prompt: '雨夜',
+    params: { ...draft.params, output_format: 'gif' as const } };
+  const context = nodeContext({ keys: [key], mentionReferencesByNodeId: new Map([[node.id,
+    [{ nodeId: 'ref', versionId: 'v-ref', kind: 'image', title: '图片', label: '图片1' }]]]) });
+  const { rerender } = render(<CanvasGenerationComposer node={node} draft={candidate} context={context} />);
+  expect(screen.getByText(/GIF 仅支持文生图/)).toBeVisible();
+  expect(screen.getByRole('button', { name: '生成' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: '生成' }));
+  expect(context.submitRun).not.toHaveBeenCalled();
+  rerender(<CanvasGenerationComposer node={node} draft={{ ...candidate, params: draft.params }} context={context} />);
+  expect(screen.getByRole('button', { name: '生成' })).toBeEnabled();
+});
+
 it('blocks WorkBuddy text-only models with image inputs and lets the vision model submit', () => {
   const model = { id: 'text', name: 'Text model', modality: 'text' as const, protocol: 'workbuddy-chat' };
   const key: KeyView = { alias: 'workbuddy', provider: 'workbuddy', base_url: null, access_key: '***', secret_key: null,

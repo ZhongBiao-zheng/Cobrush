@@ -231,8 +231,8 @@ export function CanvasTextContentPanel({
             }}
           />
         </div>
-        <div className="flex items-center gap-1.5">
-          <CanvasModelPicker fit="content" choices={choices} alias={draft.alias ?? null} model={draft.model}
+        <div className={cn('flex items-center gap-1.5', embedded && 'flex-wrap')}>
+          <CanvasModelPicker fit={embedded ? 'fill' : 'content'} choices={choices} alias={draft.alias ?? null} model={draft.model}
             params={draft.params} onSelect={selectModel} />
           <span className="flex-1" />
           {/* 任务还没回到列表（running 但没有 activeJob）时按钮留在原地转圈，不整个消失。 */}

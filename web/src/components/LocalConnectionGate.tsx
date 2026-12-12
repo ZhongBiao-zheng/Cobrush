@@ -87,6 +87,23 @@ export function LocalConnectionGate({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     if (fieldsetRef.current) fieldsetRef.current.inert = quietBlocked;
   }, [quietBlocked]);
+  useLayoutEffect(() => {
+    // 画布在按下鼠标时把移动监听挂到 window 捕获阶段。必须比它先注册，
+    // 才能在拖到一半丢失编辑权时截住后续位移。松手仍交还给画布清理手势。
+    const stopDrag = (event: MouseEvent | TouchEvent) => {
+      if (event instanceof MouseEvent && !event.buttons) return;
+      const fieldset = fieldsetRef.current;
+      if (fieldset?.disabled || fieldset?.inert) event.stopImmediatePropagation();
+    };
+    window.addEventListener('mousemove', stopDrag, true);
+    window.addEventListener('pointermove', stopDrag, true);
+    window.addEventListener('touchmove', stopDrag, true);
+    return () => {
+      window.removeEventListener('mousemove', stopDrag, true);
+      window.removeEventListener('pointermove', stopDrag, true);
+      window.removeEventListener('touchmove', stopDrag, true);
+    };
+  }, []);
   const showViewOnly = activated && ((ready && viewOnly) || takingOver);
   const [sidebarNavMode, setSidebarNavMode] = useState(
     () => typeof document !== 'undefined' && document.documentElement.dataset.navMode === 'sidebar',
@@ -190,7 +207,8 @@ export function LocalConnectionGate({ children }: { children: ReactNode }) {
     setTakingOver(true);
     void localConnection.start({ editing: true, takeover: true }).finally(() => setTakingOver(false));
   }
-  // 表单禁用之外还要阻止画布拖动、快捷键和富文本输入；保留原生滚动与文本选取。
+  // 画布直接监听 mousedown、touchstart 和 wheel，仅拦 pointerdown 仍会把只读时的拖动留到接管后写入。
+  // 手势只停传播，保留浏览器原生滚动与文本选取。
   const safeClose = (event: SyntheticEvent) => event.target instanceof Element && Boolean(event.target.closest('[data-connection-dismiss]'));
   const stopEditing = blocked ? (event: SyntheticEvent) => { if (!safeClose(event)) event.stopPropagation(); } : undefined;
   const preventEditing = blocked ? (event: SyntheticEvent) => {
@@ -200,7 +218,10 @@ export function LocalConnectionGate({ children }: { children: ReactNode }) {
   return (
     <>
       <fieldset ref={fieldsetRef} disabled={dimmed} className="m-0 min-w-0 border-0 p-0"
-        aria-busy={!ready} onPointerDownCapture={stopEditing} onKeyDownCapture={stopEditing}
+        aria-busy={!ready} onKeyDownCapture={stopEditing}
+        onPointerDownCapture={stopEditing} onMouseDownCapture={stopEditing} onTouchStartCapture={stopEditing}
+        onWheelCapture={stopEditing} onDragStartCapture={stopEditing}
+        onDoubleClickCapture={stopEditing} onContextMenuCapture={stopEditing}
         onClickCapture={preventEditing} onChangeCapture={preventEditing}
         onBeforeInputCapture={preventEditing} onDropCapture={preventEditing} onSubmitCapture={preventEditing}>
         {activated && children}

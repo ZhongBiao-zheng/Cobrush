@@ -9,8 +9,8 @@ import type { CanvasNode } from '@/schema/canvas';
 type NodeLookup = Map<string, InternalNode<FlowNode>>;
 
 function edgeCenter(node: InternalNode<FlowNode>, side: 'left' | 'right', fraction = 0.5): XYPosition {
-  const width = node.measured.width ?? Number(node.style?.width ?? 0);
-  const height = node.measured.height ?? Number(node.style?.height ?? 0);
+  const width = node.measured.width ?? node.width ?? 0;
+  const height = node.measured.height ?? node.height ?? 0;
   const { x, y } = node.internals.positionAbsolute;
   return { x: side === 'right' ? x + width : x, y: y + height * fraction };
 }

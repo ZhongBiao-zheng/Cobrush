@@ -50,6 +50,7 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
   if (error) lastError.current = error;
   const hasLoadedOnce = useRef(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const catalogTrigger = useRef<HTMLElement | null>(null);
   const [, setLocation] = useLocation();
   const [showForm, setShowForm] = useState(mode === 'onboarding');
   const [formPreset, setFormPreset] = useState<{ preset: ProviderPreset; initial: Partial<KeyCreatePayload> } | null>(null);
@@ -69,6 +70,8 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
   // 状态列的输入（SPEC A2–A4）：健康记录、额度、没存密钥的供应商、订阅与即梦 CLI 的实时探测。
   const [health, setHealth] = useState<Record<string, ProviderHealth>>({});
   const [balances, setBalances] = useState<Record<string, KeyBalance | null>>({});
+  const listRequest = useRef<AbortController | null>(null);
+  const balanceRequests = useRef(new Map<string, Promise<KeyBalance>>());
   const [balanceRefreshing, setBalanceRefreshing] = useState<Set<string>>(new Set());
   const [checking, setChecking] = useState<Set<string>>(new Set());
   const [missingKey, setMissingKey] = useState<Set<string>>(new Set());
@@ -98,50 +101,68 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
   }, [loading]);
 
   const refresh = useCallback(async () => {
+    listRequest.current?.abort();
+    listRequest.current = new AbortController();
+    const { signal } = listRequest.current;
     // 只有首次加载进入 loading；后续保存/删除静默刷新，旧内容留在原地直接过渡到新状态，不闪骨架。
     if (!hasLoadedOnce.current) setLoading(true);
     setError(null);
     try {
-      // 「最近使用」只是辅助列：读不到时显示「—」，不挡住供应商列表本身。
-      const none: Record<string, string> = {};
-      const [resp, lastUsed, statuses, records] = await Promise.all([
-        listKeys(),
-        embedded ? fetchKeyLastUsed().catch(() => none) : none,
-        embedded ? fetchGatewayMembers().catch(() => null) : null,
-        // 健康记录读不到时一律「未检测」，不挡列表。
-        embedded ? fetchKeyHealth().catch(() => ({})) : {},
-      ]);
-      setOverdue(new Set(statuses?.members.filter(member => member.reason === 'insufficient_balance').map(member => member.alias)));
-      setHealth(records);
+      const resp = await listKeys();
+      if (signal.aborted) return;
       setMissingKey(new Set(resp.keys.filter(key => !key.access_key).map(key => key.alias)));
-      const rows = resp.keys.map((k) => toKeyRow({ ...k, last_used_at: lastUsed[k.alias] ?? null }));
-      if (embedded) {
-        // 额度、订阅与即梦 CLI 各自到了再补进对应行；单家失败显示「—」或「未检测」。
-        for (const row of rows) loadBalance(row.alias);
-        if (rows.some(row => row.provider === 'chatgpt')) void probeChatgpt();
-        for (const row of rows.filter(row => row.provider === 'jimeng_cli')) void probeJimeng(row);
-      }
+      const rows = resp.keys.map(toKeyRow);
       setListMotion('reveal');
       setKeys(rows);
       setClosedAliases(new Set(rows.filter(row => !row.enabled).map(row => row.alias)));
+      if (embedded) {
+        // 辅助列晚到时只补自己的字段，保留用户已经切换的启用状态。
+        void fetchKeyLastUsed().then(lastUsed => {
+          if (!signal.aborted) setKeys(current => current.map(row => ({ ...row, last_used_at: lastUsed[row.alias] ?? null })));
+        }).catch(() => undefined);
+        void fetchGatewayMembers().then(({ members }) => {
+          if (!signal.aborted) setOverdue(new Set(members.filter(member => member.reason === 'insufficient_balance').map(member => member.alias)));
+        }).catch(() => undefined);
+        void fetchKeyHealth().then(records => {
+          if (!signal.aborted) setHealth(records);
+        }).catch(() => undefined);
+        if (rows.some(row => row.provider === 'chatgpt')) void probeChatgpt();
+        for (const row of rows.filter(row => row.provider === 'jimeng_cli')) void probeJimeng(row);
+        // 额度可能要等上游数秒。本机 HTTP 连接还要供导航、事件流和编辑心跳使用。
+        const queue = rows.values();
+        async function loadNext() {
+          for (const row of queue) {
+            if (signal.aborted) return;
+            await loadBalance(row.alias, false, signal);
+          }
+        }
+        for (let i = 0; i < 3; i++) void loadNext();
+      }
     } catch (e: unknown) {
-      setError(errorText(e));
+      if (!signal.aborted) setError(errorText(e));
     } finally {
-      hasLoadedOnce.current = true;
-      setLoading(false);
+      if (!signal.aborted) {
+        hasLoadedOnce.current = true;
+        setLoading(false);
+      }
     }
   }, [embedded]);
 
   useEffect(() => {
     void refresh();
+    return () => listRequest.current?.abort();
   }, [refresh]);
 
-  function loadBalance(alias: string, refresh = false) {
+  async function loadBalance(alias: string, refresh = false, signal?: AbortSignal) {
     if (refresh) setBalanceRefreshing(current => new Set(current).add(alias));
-    void fetchKeyBalance(alias, refresh)
-      .then(balance => setBalances(current => ({ ...current, [alias]: balance })))
-      .catch(() => { if (!refresh) setBalances(current => ({ ...current, [alias]: null })); })
-      .finally(() => { if (refresh) setBalanceRefreshing(current => { const next = new Set(current); next.delete(alias); return next; }); });
+    const request = refresh ? fetchKeyBalance(alias, true) : fetchKeyBalance(alias, false, signal);
+    balanceRequests.current.set(alias, request);
+    const balance = await request.catch(() => null);
+    // 「重新检测」可能抢在初次探测之前返回，旧结果不能把它覆盖掉。
+    if (balanceRequests.current.get(alias) !== request) return;
+    balanceRequests.current.delete(alias);
+    if (!signal?.aborted && (balance || !refresh)) setBalances(current => ({ ...current, [alias]: balance }));
+    if (refresh) setBalanceRefreshing(current => { const next = new Set(current); next.delete(alias); return next; });
   }
   async function probeChatgpt() { setChatgptLive(await probeChatgptLive()); }
   async function probeJimeng(row: KeyRow) {
@@ -398,17 +419,27 @@ export function KeysPage({ mode, onComplete, embedded = false }: Props = {}) {
 
       {embedded && (
         <Dialog open={showAdd} onOpenChange={open => { setShowAdd(open); if (!open) setAdding(null); }}>
-          <DialogContent className={adding ? 'max-w-2xl' : 'max-w-3xl'}>
+          <DialogContent className={adding ? 'max-w-2xl' : 'max-w-3xl'} onEscapeKeyDown={event => {
+            // Radix 在捕获阶段处理 Escape，先让有搜索词的输入框自行清空。
+            if (event.target instanceof HTMLInputElement && event.target.hasAttribute('data-catalog-search') && event.target.value) {
+              event.preventDefault();
+            }
+          }}>
             <DialogHeader><DialogTitle>添加供应商</DialogTitle></DialogHeader>
-            {adding
-              ? <AddProviderForm key={adding.id} preset={adding} onBack={() => setAdding(null)}
-                taken={new Set(keys.flatMap(key => key.display_name ? [key.alias, key.display_name] : [key.alias]))}
-                onCreated={alias => { setShowAdd(false); setAdding(null); onSaved(alias); }} />
-              : <ProviderCatalogSection keys={keys} onSelect={preset => {
+            <div hidden={Boolean(adding)} className="min-w-0">
+              <ProviderCatalogSection keys={keys} onSelect={preset => {
                 // 即梦 CLI 直接建；团队网关与自定义供应商进入完整配置表单（协议、图标、按类获取模型）。
                 if ((preset.id === 'jimeng_cli' || preset.id === 'dreamina-intl') || preset.id === 'pippit_cli' || preset.id === 'agy_cli' || preset.kind === 'team' || preset.id === 'custom') { setShowAdd(false); openPreset(preset); return; }
+                catalogTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
                 setAdding(preset);
-              }} />}
+              }} />
+            </div>
+            {adding && <AddProviderForm key={adding.id} preset={adding} onBack={() => {
+              setAdding(null);
+              requestAnimationFrame(() => catalogTrigger.current?.focus({ preventScroll: true }));
+            }}
+              taken={new Set(keys.flatMap(key => key.display_name ? [key.alias, key.display_name] : [key.alias]))}
+              onCreated={alias => { setShowAdd(false); setAdding(null); onSaved(alias); }} />}
           </DialogContent>
         </Dialog>
       )}

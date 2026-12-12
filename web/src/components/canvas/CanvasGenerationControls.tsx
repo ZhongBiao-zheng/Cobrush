@@ -139,6 +139,7 @@ export function CanvasModelPicker({ choices, alias, model, onSelect, params = {}
 export function CanvasImageSettings({
   extraControls,
   workflowInputs,
+  hasReferences = false,
   caps,
   model,
   baseUrl,
@@ -150,6 +151,7 @@ export function CanvasImageSettings({
   extraControls?: ReactNode;
   caps: ImageControlCaps;
   workflowInputs?: WorkflowInput[] | null;
+  hasReferences?: boolean;
   model: string;
   baseUrl?: string | null;
   params: JobParams;
@@ -163,12 +165,13 @@ export function CanvasImageSettings({
   const count = fixedWorkflowSeed ? 1 : caps.family === 'midjourney'
     ? 4
     : Math.max(caps.minCount ?? 1, Math.min(caps.maxCount ?? 4, Number(params.n) || 1));
+  const promptGif = caps.gifViaPrompt && params.output_format === 'gif';
   const summary = [
-    caps.ratios.length || caps.showAutoSize || caps.showCustomSize ? imageSizeSummary(params) : null,
-    caps.showResolution && (imageSizeMode(params) === 'ratio' || (imageSizeMode(params) === 'auto' && caps.resolutionInAuto))
+    !promptGif && (caps.ratios.length || caps.showAutoSize || caps.showCustomSize) ? imageSizeSummary(params) : null,
+    !promptGif && caps.showResolution && (imageSizeMode(params) === 'ratio' || (imageSizeMode(params) === 'auto' && caps.resolutionInAuto))
       ? params.resolution ?? (caps.sizeKind === 'ratio' ? null : defaultResolution(caps.resolutions))
       : null,
-    caps.qualities ? QUALITY_LABELS[(params.quality as Quality) ?? caps.qualities[0]] : null,
+    !promptGif && caps.qualities ? QUALITY_LABELS[(params.quality as Quality) ?? caps.qualities[0]] : null,
     caps.gifOutput ? gifSummary(params) : null,
     caps.thinkingLevels && params.thinking_level ? `思考 ${THINKING_LEVEL_LABELS[params.thinking_level]}` : null,
     caps.transparentBackground && params.background === 'transparent' ? '透明背景' : null,
@@ -204,9 +207,9 @@ export function CanvasImageSettings({
       >
         <div className="space-y-4">
           {extraControls}
-          {(caps.ratios.length > 0 || caps.showAutoSize || caps.showCustomSize) && <ImageSizeFields caps={caps} model={model} baseUrl={baseUrl} params={params} onPatch={onPatch} />}
+          {!promptGif && (caps.ratios.length > 0 || caps.showAutoSize || caps.showCustomSize) && <ImageSizeFields caps={caps} model={model} baseUrl={baseUrl} params={params} onPatch={onPatch} />}
 
-          {caps.qualities && (
+          {!promptGif && caps.qualities && (
             <SettingsSection title="质量">
               <OptionTrack
                 label="选择图片质量"
@@ -218,7 +221,7 @@ export function CanvasImageSettings({
             </SettingsSection>
           )}
 
-          <GptImage26Fields caps={caps} params={params} onPatch={onPatch} />
+          <GptImage26Fields caps={caps} params={params} hasReferences={hasReferences} onPatch={onPatch} />
           <ThinkingLevelField caps={caps} params={params} onPatch={onPatch} />
           <TransparentBackgroundField caps={caps} params={params} onPatch={onPatch} />
 

@@ -47,6 +47,27 @@ def test_update_status_to_done(runtime):
     assert updated.output_paths == ["/tmp/a.png", "/tmp/b.png"]
 
 
+def test_concurrent_list_read_does_not_cache_previous_job_under_new_file(runtime, monkeypatch):
+    from character_workflow.lib import jobs
+
+    job = write_job(
+        job_id="job-001", character_id="c1", prompt="p",
+        model="gpt-image-2", params={}, status=JobStatus.PENDING,
+    )
+    original = jobs.read_text_with_retry
+
+    def replace_after_read(path):
+        content = original(path)
+        monkeypatch.setattr(jobs, "read_text_with_retry", original)
+        update_job_status(job.job_id, status=JobStatus.DONE, output_paths=["/tmp/result.png"])
+        return content
+
+    monkeypatch.setattr(jobs, "read_text_with_retry", replace_after_read)
+    list_jobs()
+    assert read_job(job.job_id).status == JobStatus.DONE
+    assert list_jobs()[0].output_paths == ["/tmp/result.png"]
+
+
 def test_update_status_to_done_stamps_completed_at(runtime):
     # Studio 卡片靠 completed_at 算出图耗时 + 展示生成时间；DONE/FAILED 终态必须盖上，PENDING 不盖。
     write_job(job_id="job-001", character_id="c1", prompt="p", model="gpt-image-2", params={})

@@ -255,3 +255,11 @@ export function normalizeMusicParams(caps: AudioCaps, modelId: string, params: R
   if (lyrics && !instrumental && caps.maxLyricsChars > 0) normalized.lyrics = lyrics;
   return normalized;
 }
+
+/** 切到纯音乐时保留草稿里的歌词，切回歌曲还能接着写。提交任务时仍用 normalizeMusicParams。 */
+export function musicDraftParams(caps: AudioCaps, modelId: string, params: Record<string, unknown>): MusicParams {
+  const draft = normalizeMusicParams(caps, modelId, params);
+  const lyrics = String(params.lyrics ?? '').trim();
+  if (lyrics && draft.instrumental && caps.maxLyricsChars > 0) draft.lyrics = lyrics;
+  return draft;
+}

@@ -605,6 +605,21 @@ describe('sidebar navigation mode', () => {
     expect(window.localStorage.getItem('atelier:nav-mode')).toBe('sidebar');
   });
 
+  it.each([
+    ['/Canvas/', '/canvas', '画布项目'],
+    ['/canvas/%E0%A4%A', '/canvas', '画布项目'],
+    ['/tools/%25', '/tools', 'PhotoCraft'],
+    ['/tools/%E0%A4%A', '/tools', 'PhotoCraft'],
+    ['/TOOLS/Removed/', '/tools', 'PhotoCraft'],
+    ['/tools/missing', '/tools', 'PhotoCraft'],
+  ])('keeps a usable workspace for %s', async (path, expected, heading) => {
+    mockShellFetch();
+    const loc = memoryLocation({ path, record: true });
+    render(<Router hook={loc.hook}><AppShell /></Router>);
+    expect(await screen.findByRole('heading', { name: heading })).toBeVisible();
+    expect(loc.history).toEqual([expected]);
+  });
+
   it('keeps the narrow sidebar rail on immersive canvas while hiding top bar in top mode', () => {
     mockShellFetch();
     const { unmount } = renderAt('/canvas/demo-project');

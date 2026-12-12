@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { HelpIcon, MuteIcon, VideoIcon, VolumeIcon } from '@/components/ui/icons';
 import {
-  VIDEO_MODE_LABELS,
+  videoModeLabel,
   VIDEO_QUALITY_LABELS,
   VIDEO_TASK_LABELS,
   durationRangeOf,
@@ -97,7 +97,7 @@ export function VideoControls({
   const canRestoreSeed = caps.supportsSeed ?? ['seedance', 'happyhorse', 'openrouter', 'vidu'].includes(caps.family);
   const leadLabel = isVideoEdit || isVideoExtend
     ? VIDEO_TASK_LABELS[effectiveTask]
-    : VIDEO_MODE_LABELS[mode];
+    : videoModeLabel(caps, mode);
   const summary = [
     fixedSeed && !canRestoreSeed ? '种子支持未确认' : null,
     showRatios ? ratioLabel(ratio) : null,
@@ -165,7 +165,7 @@ export function VideoControls({
                 <Segmented aria-label="选择生成方式" className="grid h-9 grid-cols-2 rounded-lg bg-popover p-0.5">
                   {caps.modes.map((m) => (
                     <SegmentedItem key={m} value={String(m)} selected={mode === m} onSelect={() => onModeChange(m)}>
-                      {VIDEO_MODE_LABELS[m]}
+                      {videoModeLabel(caps, m)}
                     </SegmentedItem>
                   ))}
                 </Segmented>

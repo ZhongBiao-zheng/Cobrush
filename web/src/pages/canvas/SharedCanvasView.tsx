@@ -131,6 +131,7 @@ import {
   CANVAS_CHROME_BUTTON_CLASS,
   CANVAS_DELETE_KEYS,
   CANVAS_MAX_ZOOM,
+  CANVAS_MINIMAP_SIZE,
   CANVAS_MIN_ZOOM,
   CANVAS_MOD_KEY,
   CANVAS_MOUSE_PAN_BUTTONS,
@@ -275,8 +276,6 @@ export function SharedCanvasView({ transport, projectId, onBack, zoomDock }: {
   const [connecting, setConnecting] = useState(false);
   const [dragging, setDragging] = useState<Record<string, CanvasPoint>>({});
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
-  /** xyflow 量到的节点尺寸：受控节点每次换新对象都要带上，否则节点会被当成未测量而隐藏。 */
-  const measured = useRef(new Map<string, {width: number; height: number}>());
   const [resizing, setResizing] = useState<Record<string, {position: CanvasPoint; size: {width: number; height: number}}>>({});
   const uploadRef = useRef<HTMLInputElement>(null);
   const replaceMediaRef = useRef<HTMLInputElement>(null);
@@ -831,10 +830,12 @@ export function SharedCanvasView({ transport, projectId, onBack, zoomDock }: {
     const result = doc.nodes.map<FlowNode>(node => {
       const remote = dragging[node.id] ? undefined : remoteMembers.find(member => member.positions?.[node.id])?.positions[node.id];
       const position = dragging[node.id] ?? resizing[node.id]?.position ?? remote ?? node.position;
+      const selected = selectedIdSet.has(node.id);
+      const multiSelected = selected && selectedIdSet.size > 1;
       const key = [
         node, viewNode, position.x, position.y, Boolean(remote), collapsedMembers.has(node.id),
-        measured.current.get(node.id), editable, owners.has(node.id), immovableIds.has(node.id),
-        resizing[node.id]?.size, selectedIds.includes(node.id), lockOrigins.get(node.id),
+        editable, owners.has(node.id), immovableIds.has(node.id),
+        resizing[node.id]?.size, selected, multiSelected, lockOrigins.get(node.id),
       ];
       const cached = nodeCache.current.get(node.id);
       const built: FlowNode = cached && cached.key.length === key.length && cached.key.every((value, index) => Object.is(value, key[index]))
@@ -844,14 +845,15 @@ export function SharedCanvasView({ transport, projectId, onBack, zoomDock }: {
           type: 'canvasNode',
           position,
           hidden: collapsedMembers.has(node.id),
-          measured: measured.current.get(node.id),
           className: remote ? 'shared-remote-moving' : undefined,
           draggable: editable && !owners.has(node.id) && !immovableIds.has(node.id),
           zIndex: node.type === 'group' ? -1 : node.z_index,
-          style: resizing[node.id]?.size ?? canvasNodeRenderedSize(node, doc.content_versions),
-          selected: selectedIds.includes(node.id),
+          // 受控节点首次显示及拖动时都要带尺寸，小地图读取的就是这份数据。
+          ...(resizing[node.id]?.size ?? canvasNodeRenderedSize(node, doc.content_versions)),
+          selected,
           data: {
             domain: viewNode(node),
+            multiSelected,
             lock: canvasNodeLockView(lockOrigins.get(node.id), false)?.view,
           },
         };
@@ -860,7 +862,7 @@ export function SharedCanvasView({ transport, projectId, onBack, zoomDock }: {
     });
     nodeCache.current = cache;
     return result;
-  }, [doc, selectedIds, dragging, resizing, editable, remoteMembers, owners, immovableIds, lockOrigins, collapsedMembers, viewNode]);
+  }, [doc, selectedIdSet, dragging, resizing, editable, remoteMembers, owners, immovableIds, lockOrigins, collapsedMembers, viewNode]);
 
   const edges = useMemo<Edge[]>(() => doc?.connections.flatMap(edge => {
     const source = collapsedMembers.get(edge.source_node_id) ?? edge.source_node_id;
@@ -1076,12 +1078,12 @@ export function SharedCanvasView({ transport, projectId, onBack, zoomDock }: {
   const fitAllNodes = useCallback(() => {
     const visible = getNodes().filter(node => !node.hidden);
     if (!visible.length) return;
-    void setViewport(canvasFitViewport(getNodesBounds(visible), flowStore.getState()), canvasViewportMove('travel'));
+    void setViewport(canvasFitViewport(getNodesBounds(visible), flowStore.getState(), visible), canvasViewportMove('travel'));
   }, [getNodes, getNodesBounds, flowStore, setViewport]);
   const fitSelectedNodes = useCallback(() => {
     const visible = getNodes().filter(node => !node.hidden && selectedIdSet.has(node.id));
     if (!visible.length) return;
-    void setViewport(canvasFitViewport(getNodesBounds(visible), flowStore.getState()), canvasViewportMove('travel'));
+    void setViewport(canvasFitViewport(getNodesBounds(visible), flowStore.getState(), visible), canvasViewportMove('travel'));
   }, [getNodes, selectedIdSet, getNodesBounds, flowStore, setViewport]);
 
   const jumpToNode = useCallback((nodeId: string) => {
@@ -1337,11 +1339,6 @@ export function SharedCanvasView({ transport, projectId, onBack, zoomDock }: {
   }, [editable, removeWithUndo]);
 
   const onNodesChange = useCallback((changes: NodeChange<FlowNode>[]) => {
-    for (const change of changes) {
-      if (change.type === 'dimensions' && change.dimensions) {
-        measured.current.set(change.id, change.dimensions);
-      }
-    }
     const selections = changes.filter(change => change.type === 'select');
     if (selections.length) {
       setSelectedIds(previous => {
@@ -1582,6 +1579,7 @@ export function SharedCanvasView({ transport, projectId, onBack, zoomDock }: {
                 <CanvasChromeFade key="minimap">
                   <MiniMap
                     position="bottom-left"
+                    style={CANVAS_MINIMAP_SIZE}
                     className="canvas-minimap hidden sm:block"
                     pannable
                     zoomable

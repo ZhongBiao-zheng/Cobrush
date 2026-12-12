@@ -9,8 +9,8 @@ beforeAll(() => {
 });
 
 function inputFor(label: string): HTMLInputElement {
-  const target = screen.getByLabelText(label);
-  return document.getElementById(target.getAttribute('for')!) as HTMLInputElement;
+  const target = screen.getByRole('button', { name: label });
+  return document.getElementById(target.getAttribute('aria-controls')!) as HTMLInputElement;
 }
 
 describe('MjReferenceSlots', () => {

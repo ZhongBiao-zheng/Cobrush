@@ -184,7 +184,7 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
   renderJobs: (jobs: Job[]) => ReactNode;
   last: boolean;
   /** 本次 Agent 会话累计用量：仅归属到会话最后一条 Agent 回复底部，避免混排普通直出时误贴在普通生图下。 */
-  sessionUsage?: { text: string; detail: string } | null;
+  sessionUsage?: { scope: string; text: string; detail: string } | null;
   /** 最后一轮出错或被停止时显示「重试」：同一条消息和附件重发。 */
   onRetry?: () => void;
   onPickSuggestion?: (text: string) => void;
@@ -333,7 +333,7 @@ export function StudioAgentTurnCard({ turn, session, agent, jobs, messages, rend
     {!running && sessionUsage && (
       <div data-testid="studio-agent-session-usage" className="pt-1">
         <Hint label={<span className="whitespace-pre-line">{sessionUsage.detail}</span>}>
-          <span className="cursor-default text-xs tabular-nums text-muted-foreground">Agent 会话 · {sessionUsage.text}</span>
+          <span className="cursor-default text-xs tabular-nums text-muted-foreground">{sessionUsage.scope} · {sessionUsage.text}</span>
         </Hint>
       </div>
     )}

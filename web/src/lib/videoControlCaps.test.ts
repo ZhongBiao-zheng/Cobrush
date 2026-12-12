@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { durationRangeOf, nearestDuration, videoControlCaps } from './videoControlCaps';
+import { durationRangeOf, nearestDuration, videoControlCaps, videoInputError } from './videoControlCaps';
 
 describe('videoControlCaps', () => {
+  it('checks required video inputs without blocking text-to-video or valid first frames', () => {
+    const empty = { firstFrame: false, images: 0, videos: 0, audios: 0 };
+    expect(videoInputError(videoControlCaps('happyhorse-1.1-i2v'), { ...empty, firstFrame: true })).toBeNull();
+    expect(videoInputError(videoControlCaps('happyhorse-1.1-r2v'), { ...empty, images: 1 })).toBeNull();
+    const seedance = videoControlCaps('seedance-2.0');
+    expect(videoInputError(seedance, empty)).toBeNull();
+    expect(videoInputError(seedance, { ...empty, images: 9, videos: 3, audios: 1 })).toContain('12');
+    const wan = videoControlCaps('happywan-prime-r2v', 'zhenzhen-video');
+    expect(videoInputError(wan, empty)).toBe('请添加参考素材');
+    expect(videoInputError(wan, { ...empty, task: 'edit', images: 1 })).toContain('视频');
+    expect(videoInputError(wan, { ...empty, task: 'extend', videos: 1 })).toBeNull();
+    expect(videoInputError(wan, { ...empty, task: 'extend', videos: 1, audios: 1 })).toContain('移除');
+  });
+
   it('seedance 2.0 supports the full matrix with official duration/ratio ranges', () => {
     const caps = videoControlCaps('seedance-2.0');
     expect(caps.family).toBe('seedance');

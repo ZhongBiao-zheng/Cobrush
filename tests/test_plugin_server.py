@@ -379,6 +379,21 @@ def test_repack_can_put_frame_data_on_the_canvas_as_a_text_node(sprite):
     assert data["frames"][0] == {"x": 0, "y": 0, "w": 8, "h": 12, "anchor_x": 4, "anchor_y": 12}
 
 
+def test_plugin_text_uses_rendered_height_and_avoids_existing_content():
+    from character_workflow.lib.canvas_agent_layout import GAP, node_rect
+
+    project_id, _, _ = project_with_image()
+    first = plugin_server._create_text_node(project_id, "A", "帧数据", "image-1")
+    second = plugin_server._create_text_node(project_id, "B", "第二份帧数据", "image-1")
+    standalone = plugin_server._create_text_node(project_id, "C", "说明", None)
+    document = read_canvas_document(project_id)
+    boxes = {node.id: node_rect(node, document) for node in document.nodes}
+    source = boxes["image-1"]
+    assert boxes[first].x == source.x and boxes[first].y >= source.y + source.height + GAP
+    for node_id in (first, second, standalone):
+        assert all(not boxes[node_id].overlaps(box) for key, box in boxes.items() if key != node_id)
+
+
 def test_surface_repack_end_to_end_through_the_route(client, sprite):
     """界面那条路：经分发路由调用 /detect 与 /repack，素材由服务端按连线核对。"""
     plugin_registry.set_enabled("sprite-sheet", True)

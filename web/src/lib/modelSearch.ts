@@ -1,5 +1,7 @@
 import { modelBrand, modelCatalog, type ModelBrand } from './modelCatalog';
 import { modelPickerName } from './modelVariants';
+import { selectionImageCaps } from './modelRoutes';
+import { supportsGptImage26 } from './imageControlCaps';
 import type { KeyModel, KeyView } from '@/api/keys';
 import { keyName } from './providerLabels';
 
@@ -258,7 +260,9 @@ function buildDoc(choice: SearchableModelChoice): SearchDoc {
   const modalityWords = MODALITY_KEYWORDS[choice.modality] ?? [];
   const primaryText = [pickerName, choice.model.name, choice.model.id, entry?.name ?? ''].filter(Boolean).join(' ');
   const aliasText = aliases.join(' ');
-  const secondaryText = [entry?.description ?? '', keyName(choice.key), ...modalityWords].filter(Boolean).join(' ');
+  const gif = choice.modality === 'image' && supportsGptImage26(choice.model.id)
+    && selectionImageCaps(choice.key, choice.model.id).gifOutput;
+  const secondaryText = [entry?.description ?? '', gif && 'GIF 动图', keyName(choice.key), ...modalityWords].filter(Boolean).join(' ');
   return {
     primaryText,
     primaryWords: [...new Set(tokenize(primaryText))],

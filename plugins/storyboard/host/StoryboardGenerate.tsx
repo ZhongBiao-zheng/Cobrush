@@ -52,7 +52,7 @@ export function StoryboardGenerate({ request, nodeId, host, onClose }: {
         <AlertDialogTitle>生成{label}</AlertDialogTitle>
         <AlertDialogDescription>每个镜头是一次独立的生成任务。</AlertDialogDescription>
       </AlertDialogHeader>
-      <dl className="grid grid-cols-[5rem_1fr] items-center gap-x-3 gap-y-2 text-sm">
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 text-sm sm:grid-cols-[5rem_minmax(0,1fr)]">
         <dt className="text-muted-foreground">镜头</dt>
         <dd className="tabular-nums">{plan.items.length} 个{plan.items.length > 0 && `（${plan.items.map(item => item.label).join('、')}）`}</dd>
         <dt className="text-muted-foreground">模型</dt>
@@ -60,7 +60,7 @@ export function StoryboardGenerate({ request, nodeId, host, onClose }: {
         {request.kind === 'image' && <>
           <dt className="text-muted-foreground">每镜</dt>
           <dd>
-            <Segmented aria-label="每镜张数" className="w-48 grid-cols-4">
+            <Segmented aria-label="每镜张数" className="w-full max-w-48 grid-cols-4">
               {COUNTS.map(value => <SegmentedItem key={value} value={String(value)} selected={count === value}
                 onSelect={() => setCount(value)}>{value} 张</SegmentedItem>)}
             </Segmented>

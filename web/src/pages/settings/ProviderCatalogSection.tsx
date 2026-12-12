@@ -90,6 +90,7 @@ export interface ProviderCatalogSectionProps {
 export function ProviderCatalogSection({ keys, onSelect }: ProviderCatalogSectionProps) {
   const [query, setQuery] = useState('');
   const [channel, setChannel] = useState<ChannelTab>('all');
+  const [narrow, setNarrow] = useState(() => window.matchMedia?.('(width < 40rem)')?.matches ?? false);
   const [capabilities, setCapabilities] = useState<CapabilityKey[]>([]);
   const [subscription, setSubscription] = useState<ChatGPTSubscriptionStatus | null>(null);
   const [subscriptionError, setSubscriptionError] = useState<string | null>(null);
@@ -98,6 +99,14 @@ export function ProviderCatalogSection({ keys, onSelect }: ProviderCatalogSectio
   const searchRef = useRef<HTMLInputElement>(null);
   const ime = useImeGuard();
   const scrollFadeRef = useScrollFade<HTMLDivElement>();
+
+  useEffect(() => {
+    const media = window.matchMedia?.('(width < 40rem)');
+    if (!media) return;
+    const update = () => setNarrow(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
 
   const configuredIds = useMemo(
     () => new Set(keys.map(key => providerPresetId(key)).filter(id => id !== 'custom')),
@@ -162,6 +171,7 @@ export function ProviderCatalogSection({ keys, onSelect }: ProviderCatalogSectio
       <InputGroupAddon><SearchIcon aria-hidden /></InputGroupAddon>
       <InputGroupInput
         ref={searchRef}
+        data-catalog-search=""
         aria-label="搜索供应商"
         placeholder="搜索供应商"
         value={query}
@@ -202,10 +212,10 @@ export function ProviderCatalogSection({ keys, onSelect }: ProviderCatalogSectio
   );
 
   return (
-    <section aria-label="添加供应商" className="flex h-[min(34rem,72dvh)] min-h-0 gap-4">
-      {/* 渠道竖排在左：七个页签横排会挤成一行小字，竖排后右侧整块留给目录。 */}
-      <Tabs value={channel} onValueChange={value => setChannel(value as ChannelTab)} orientation="vertical" className="w-28 shrink-0">
-        <TabsList aria-label="渠道" className="h-auto w-full flex-col items-stretch gap-0.5 bg-transparent p-0">
+    <section aria-label="添加供应商" className="flex h-[min(34rem,72dvh)] min-h-0 min-w-0 flex-col gap-2 sm:flex-row sm:gap-4">
+      {/* 窄屏渠道排在搜索框上方，键盘方向跟随排列变化。 */}
+      <Tabs value={channel} onValueChange={value => setChannel(value as ChannelTab)} orientation={narrow ? 'horizontal' : 'vertical'} className="min-w-0 shrink-0 sm:w-28">
+        <TabsList aria-label="渠道" className="h-auto w-full flex-wrap items-stretch gap-0.5 bg-transparent p-0 sm:flex-col sm:flex-nowrap">
           {CHANNEL_TABS.map(tab => (
             <TabsTrigger key={tab.value} value={tab.value} className="h-8 flex-none justify-start px-2.5 font-normal data-[state=active]:bg-secondary">
               {tab.label}
@@ -214,9 +224,9 @@ export function ProviderCatalogSection({ keys, onSelect }: ProviderCatalogSectio
         </TabsList>
       </Tabs>
 
-      <div className="flex min-w-0 flex-1 flex-col border-l border-border pl-4">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col border-border sm:border-l sm:pl-4">
         <div className="flex shrink-0 flex-wrap items-center gap-2 pb-3">
-          <div className="min-w-48 flex-1">{searchBox}</div>
+          <div className="min-w-0 basis-full sm:min-w-48 sm:flex-1">{searchBox}</div>
           <ToggleGroup
             type="multiple"
             size="sm"

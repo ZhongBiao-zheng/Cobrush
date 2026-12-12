@@ -98,7 +98,7 @@ export function StudioQueryBar({
           ref={searchInputRef}
           value={filters.search}
           placeholder="搜索提示词…"
-          aria-label="按提示词搜索出图记录"
+          aria-label="按提示词搜索生成记录"
           tabIndex={searchOpen ? 0 : -1}
           onChange={(e) => onChange({ ...filters, search: e.target.value })}
           onBlur={() => { if (!filters.search) setSearchOpen(false); }}

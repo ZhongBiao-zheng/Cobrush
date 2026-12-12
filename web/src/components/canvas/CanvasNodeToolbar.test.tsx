@@ -1,6 +1,6 @@
 import type { CanvasContentVersion } from '@/schema/canvas';
 import { downloadCanvasLayers } from '@/api/canvas';
-import { act, createEvent, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { Profiler, useState } from 'react';
 import { bindCanvasMagneticHandles } from './canvasMagneticInteraction';
@@ -9,6 +9,7 @@ import { promptVariableToken } from '@/lib/promptVariables';
 import {
   CanvasNodeCard,
   CanvasNodeContext,
+  canvasNodeTypes,
   CanvasLayerStackSurface,
   copyablePromptForNode,
   type CanvasNodeContextValue,
@@ -27,6 +28,9 @@ import spriteLock from '../../../../plugins/sprite-sheet/package/manifest.lock.j
 vi.mock('@/api/canvas', async importOriginal => ({
   ...await importOriginal<typeof import('@/api/canvas')>(),
   downloadCanvasLayers: vi.fn(async () => undefined),
+}));
+vi.mock('@/plugin-host/PluginSurface', () => ({
+  PluginSurface: ({ title }: { title: string }) => <span>{title}</span>,
 }));
 
 
@@ -169,6 +173,50 @@ const NodeCard = CanvasNodeCard as React.ComponentType<{
   selected: boolean;
 }>;
 
+it('does not mount single-node controls for stale multi-select flags while xyflow catches up', () => {
+  const Card = canvasNodeTypes.canvasNode;
+  const multi = nodeContext({ multiSelectionActive: true });
+  const single = nodeContext({ multiSelectionActive: false });
+  const view = (context: CanvasNodeContextValue, multiSelected: boolean) => (
+    <CanvasNodeContext.Provider value={context}>
+      <Card id="config" type="canvasNode" data={{ domain: nodes[4], multiSelected }}
+        positionAbsoluteX={0} positionAbsoluteY={0} zIndex={0}
+        selected selectable draggable deletable isConnectable dragging={false} />
+    </CanvasNodeContext.Provider>
+  );
+  const { rerender } = render(view(multi, true));
+  expect(screen.queryByRole('toolbar')).toBeNull();
+  // 先收到画布退出多选，再收到 xyflow 对这张卡的更新。两次的 selected 一直为 true。
+  rerender(view(single, true));
+  expect(screen.queryByRole('toolbar')).toBeNull();
+  expect(document.querySelector('[data-canvas-node-panel-anchor]')).toBeNull();
+  rerender(view(single, false));
+  expect(screen.getByRole('toolbar')).toBeInTheDocument();
+});
+
+it('keeps group plan navigation and locating blocked nodes out of the parent flow node', async ({ onTestFinished }) => {
+  const groups = await import('@/api/canvasGroupRuns');
+  const read = vi.spyOn(groups, 'planGroupRun').mockResolvedValue({
+    quote_id: 'plan', order: [], steps: [], total_cny: 0, unpriced: 0, cycle: false, needs_confirmation: false,
+    blocked: [{ node_id: 'config', name: '配置', reason: '未选择模型' }],
+  });
+  onTestFinished(() => read.mockRestore());
+  const outer = vi.fn();
+  const context = nodeContext({ findNode: id => nodes.find(n => n.id === id), locateNode: vi.fn() });
+  const group: CanvasNode = { id: 'group', type: 'group', title: '分组', position: { x: 0, y: 0 },
+    z_index: 0, data: { member_node_ids: ['config'] } };
+  render(<div onClick={outer} onKeyDown={outer}>
+    <CanvasNodeContext.Provider value={context}><NodeCard data={{ domain: group }} selected /></CanvasNodeContext.Provider>
+  </div>);
+  fireEvent.click(screen.getByRole('button', { name: '整体执行' }));
+  const row = await screen.findByRole('button', { name: /配置 · 未选择模型/ });
+  outer.mockClear();
+  fireEvent.keyDown(row, { key: 'ArrowRight' });
+  fireEvent.click(row);
+  expect(context.locateNode).toHaveBeenCalledWith('config');
+  expect(outer).not.toHaveBeenCalled();
+});
+
 it('magnetises a selected node from the blank pane without React commits', async () => {
   const renders = vi.fn();
   const view = render(<div className="react-flow__renderer">
@@ -183,8 +231,7 @@ it('magnetises a selected node from the blank pane without React commits', async
   try {
     renders.mockClear();
     for (let x = 365; x <= 380; x++) fireEvent(pane, new MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: 312 }));
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 65)); });
-    expect(parseFloat(handle.style.getPropertyValue('--magnetic-x'))).toBeGreaterThan(0);
+    await waitFor(() => expect(parseFloat(handle.style.getPropertyValue('--magnetic-x'))).toBeGreaterThan(0));
     expect(renders).not.toHaveBeenCalled();
   } finally { stop(); }
 });
@@ -347,6 +394,37 @@ it('puts plugin video actions in a More menu on the video toolbar', async () => 
   fireEvent.click(await screen.findByRole('menuitem', { name: '抽帧' }));
   expect(createPluginNodeFromMedia).toHaveBeenCalledWith(video, plugin, plugin.contributes.video_actions[0]);
   act(() => setPluginsSnapshot([]));
+});
+
+it('opens approved plugin settings from the node toolbar and keeps dialog keys off the canvas', async ({ onTestFinished }) => {
+  const manifest = spriteLock as unknown as PluginPackageLock;
+  const plugin: CanvasNode = { id: 'sheet-panel', type: 'plugin', title: '精灵表', position: { x: 0, y: 0 }, z_index: 0,
+    data: { plugin_id: 'sprite-sheet', node_type: 'sheet', plugin_version: '0.1.0',
+      data_schema_version: 1, payload: {}, generation_draft: null } };
+  const context = nodeContext({ projectId: 'toolbar-plugin-project' });
+  const network = vi.fn(async (_url: string, init?: RequestInit) => new Response(JSON.stringify({
+    grants: init?.method === 'PUT' ? { 'sprite-sheet': { capabilities: manifest.capabilities } } : {},
+  })));
+  vi.stubGlobal('fetch', network);
+  setPluginsSnapshot([{ id: manifest.id, availability: 'ok', reason: null, enabled: true, manifest }]);
+  onTestFinished(() => { vi.unstubAllGlobals(); setPluginsSnapshot([]); });
+  const flowKey = vi.fn();
+  render(<div onKeyDown={flowKey}><CanvasNodeContext.Provider value={context}>
+    <NodeCard data={{ domain: plugin }} selected />
+  </CanvasNodeContext.Provider></div>);
+  const button = { name: '查看 精灵表 设置' };
+  fireEvent.click(await screen.findByRole('button', { name: '允许' }));
+  expect(screen.queryByRole('button', { ...button, hidden: true })).toBeNull();
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '允许' }));
+  const settings = await screen.findByRole('button', button);
+  vi.mocked(context.selectNode).mockClear();
+  fireEvent.click(settings);
+  const panel = await screen.findByText('精灵表 编辑面板');
+  fireEvent.keyDown(panel, { key: 'ArrowRight' });
+  fireEvent.keyDown(panel, { key: 'Escape' });
+  expect(flowKey).not.toHaveBeenCalled();
+  expect(network).toHaveBeenCalledTimes(2);
+  expect(context.selectNode).not.toHaveBeenCalled();
 });
 
 it('shows plugin image actions only while the plugin is enabled', async () => {
@@ -686,7 +764,11 @@ it('omits removed actions even in saved preferences and keeps allowed tools moun
   act(() => moreButton.focus());
   fireEvent.keyDown(moreButton, { key: 'Enter' });
   fireEvent.click(await screen.findByRole('menuitem', { name: '配置图片快捷工具' }));
-  expect(await screen.findByRole('dialog', { name: '自定义图片快捷工具' })).toBeInTheDocument();
+  const dialog = await screen.findByRole('dialog', { name: '自定义图片快捷工具' });
+  const cancel = within(dialog).getByRole('button', { name: '取消' });
+  act(() => cancel.focus());
+  expect(fireEvent.keyDown(cancel, { key: 'ArrowRight' })).toBe(true);
+  expect(cancel).toHaveFocus();
   for (const label of ['删除节点', '存入资产库', '复制提示词', '反推提示词', '替换图片', '局部编辑']) {
     expect(screen.queryByRole('checkbox', { name: `显示${label}` })).not.toBeInTheDocument();
   }

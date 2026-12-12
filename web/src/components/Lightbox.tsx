@@ -157,6 +157,12 @@ export function Lightbox({
     const scrimFaded = new Promise<void>(resolve => { closeTimer.current = window.setTimeout(resolve, MOTION_DURATION.fast * 1000); });
     void Promise.all([transition(true), scrimFaded]).then(() => onCloseRef.current());
   }, [transition]);
+  // 添加结果在输入区显示。回到输入区，也避免退场时再次触发。
+  const referenceCurrent = () => {
+    if (closingRef.current) return;
+    onUseAsReference?.();
+    requestClose();
+  };
   /** 跟手操作打断开场过渡；关闭途中不打断（飞回要落地）。 */
   const interruptTransition = useCallback(() => {
     if (!closingRef.current) cancelTransition();
@@ -466,7 +472,7 @@ export function Lightbox({
             {hasFooterActions && (
               <footer className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3">
                 {onUseAsReference && (
-                  <Button variant="secondary" size="sm" type="button" aria-label="设为参考" onClick={onUseAsReference} className="gap-1.5">
+                  <Button variant="secondary" size="sm" type="button" aria-label="设为参考" onClick={referenceCurrent} className="gap-1.5">
                     <AddImageIcon size="sm" aria-hidden />设为参考
                   </Button>
                 )}
@@ -542,7 +548,7 @@ export function Lightbox({
           </Button>
         </Hint>}
         {onUseAsReference && <Hint label="设为参考">
-          <Button variant="ghost" size="icon" type="button" aria-label="设为参考" onClick={onUseAsReference} className={ACTION_CLASS}>
+          <Button variant="ghost" size="icon" type="button" aria-label="设为参考" onClick={referenceCurrent} className={ACTION_CLASS}>
             <AddImageIcon size="lg" aria-hidden />
           </Button>
         </Hint>}

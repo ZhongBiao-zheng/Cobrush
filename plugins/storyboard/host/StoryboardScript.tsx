@@ -45,12 +45,13 @@ function usageText(results: readonly StoryboardParseResult[]): string {
 }
 
 /** 编辑弹窗的「剧本」页签：选剧本来源与对话模型，逐段解析，预览后写入。解析是计费调用。 */
-export function StoryboardScript({ payload, host, change, onWritten }: {
+export function StoryboardScript({ payload, host, change, onWritten, onPendingChange }: {
   payload: StoryboardPayload;
   host: StoryboardHost;
   /** 记一步撤销并写回节点；超过载荷上限时返回 false 并已提示。 */
   change: (next: StoryboardPayload) => boolean;
   onWritten: () => void;
+  onPendingChange?: (pending: boolean) => void;
 }) {
   const [models, setModels] = useState<StoryboardParseModel[] | null>(null);
   const [selected, setSelected] = useState('');
@@ -60,6 +61,11 @@ export function StoryboardScript({ payload, host, change, onWritten }: {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [errorRaw, setErrorRaw] = useState<string | null>(null);
+  const pending = running || results.length > 0;
+  useEffect(() => {
+    onPendingChange?.(pending);
+    return () => onPendingChange?.(false);
+  }, [onPendingChange, pending]);
 
   useEffect(() => {
     let active = true;
@@ -147,13 +153,13 @@ export function StoryboardScript({ payload, host, change, onWritten }: {
           <span className="min-w-0 flex-1 truncate">{node.title}</span>
           <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{textOf(node).trim().length} 字</span>
           <Button variant="ghost" size="icon" className="size-7 shrink-0 text-muted-foreground" aria-label={`移除 ${node.title}`}
-            disabled={running} onClick={() => setSources(payload.script_node_ids.filter(id => id !== node.id))}>
+            disabled={pending} onClick={() => setSources(payload.script_node_ids.filter(id => id !== node.id))}>
             <CloseIcon />
           </Button>
         </li>)}
       </ul>
       {addable.length > 0 && payload.script_node_ids.length < STORYBOARD_MAX_SCRIPT_NODES
-        && <Select value="" onValueChange={id => setSources([...payload.script_node_ids, id])} disabled={running}>
+        && <Select value="" onValueChange={id => setSources([...payload.script_node_ids, id])} disabled={pending}>
           <SelectTrigger size="sm" aria-label="添加文本节点" className="w-auto"><SelectValue placeholder="添加文本节点" /></SelectTrigger>
           <SelectContent>{addable.map(node => <SelectItem key={node.id} value={node.id}>{node.title}</SelectItem>)}</SelectContent>
         </Select>}

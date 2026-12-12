@@ -46,11 +46,10 @@ def _filename_stem(name: str) -> str:
 
 
 def has_local_layer_transforms(node: CanvasLayerStackNode) -> bool:
-    """Whether any layer or the base has position/rotation/mirror/lock edits beyond raw import."""
+    """Geometry changes are always relative to the imported pixels."""
     data = node.data
     if (
-        data.base_locked
-        or data.base_offset_x != 0
+        data.base_offset_x != 0
         or data.base_offset_y != 0
         or (data.base_rotation % 360) != 0
         or data.base_flip_x
@@ -58,8 +57,7 @@ def has_local_layer_transforms(node: CanvasLayerStackNode) -> bool:
     ):
         return True
     return any(
-        layer.locked
-        or layer.offset_x != 0
+        layer.offset_x != 0
         or layer.offset_y != 0
         or (layer.rotation % 360) != 0
         or layer.flip_x

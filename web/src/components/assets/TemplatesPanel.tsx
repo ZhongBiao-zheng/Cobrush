@@ -13,6 +13,7 @@ import {
   DeleteIcon,
   EditIcon,
   GridIcon,
+  LoadingIcon,
   MoreIcon,
   ParamsIcon,
   SearchIcon,
@@ -67,9 +68,10 @@ export function TemplatesPanel({
   viewMode?: 'grid' | 'list';
 }) {
   const [items, setItems] = useState<CanvasTemplate[] | null>(null);
-  const [recipes, setRecipes] = useState<CanvasRecipe[]>([]);
+  const [recipes, setRecipes] = useState<CanvasRecipe[] | null>(null);
   const [query, setQuery] = useState('');
-  const [error, setError] = useState('');
+  const [templateError, setTemplateError] = useState('');
+  const [recipeError, setRecipeError] = useState('');
   const [reload, setReload] = useState(0);
   const [busy, setBusy] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -84,32 +86,27 @@ export function TemplatesPanel({
   const shownEditingRecipe = useRetainedSession(editingRecipe);
   const list = useRef<HTMLDivElement>(null);
   const scrollTop = useRef<number | null>(null);
-  const restoreTop = useRef<number | null>(null);
+  const [savedTop, setSavedTop] = useState(0);
 
   useEffect(() => {
     let active = true;
-    void Promise.all([
-      listTemplates(),
-      listRecipes().catch(() => ({ items: [] as CanvasRecipe[] })),
-      loadUiPrefs(),
-    ])
-      .then(([page, recipePage, prefs]) => {
-        if (!active) return;
-        restoreTop.current = scrollTop.current ?? Number(prefs?.[scrollKey] ?? 0);
-        setItems(page.items);
-        setRecipes(recipePage.items);
-        setError('');
-      })
-      .catch(cause => {
-        if (active) setError(errorText(cause));
-      });
+    setTemplateError('');
+    setRecipeError('');
+    void listTemplates().then(page => {
+      if (active) setItems(page.items);
+    }).catch(cause => {
+      if (active) { setItems(null); setTemplateError(errorText(cause)); }
+    });
+    void listRecipes().then(page => {
+      if (active) setRecipes(page.items);
+    }).catch(cause => {
+      if (active) { setRecipes(null); setRecipeError(errorText(cause)); }
+    });
+    void loadUiPrefs().then(prefs => {
+      if (active) setSavedTop(Number(prefs?.[scrollKey] ?? 0));
+    });
     return () => { active = false; };
   }, [reload, refreshKey]);
-
-  useLayoutEffect(() => {
-    if (list.current && restoreTop.current !== null) list.current.scrollTop = restoreTop.current;
-    restoreTop.current = null;
-  }, [items]);
 
   useEffect(() => () => {
     if (scrollTop.current !== null) void saveUiPref(scrollKey, scrollTop.current);
@@ -122,9 +119,16 @@ export function TemplatesPanel({
       const latest = items?.find(t => t.id === detail.item.id);
       return latest ? { kind: 'template', item: latest } : null;
     }
-    const latest = recipes.find(r => r.id === detail.item.id);
+    const latest = recipes?.find(r => r.id === detail.item.id);
     return latest ? { kind: 'recipe', item: latest } : null;
   }, [detail, items, recipes]);
+
+  // 两栏可独立展示。等列表高度稳定后再恢复滚动位置，用户已滚动时优先用当前位置。
+  useLayoutEffect(() => {
+    if (list.current && !resolvedDetail && (items || templateError) && (recipes || recipeError)) {
+      list.current.scrollTop = scrollTop.current ?? savedTop;
+    }
+  }, [items, recipes, recipeError, templateError, resolvedDetail, savedTop]);
 
   function openDetail(next: DetailSelection) {
     setDetail(next);
@@ -164,7 +168,7 @@ export function TemplatesPanel({
     if (detail?.kind === 'recipe' && detail.item.id === id) setDetail(null);
     try {
       const receipt = await deleteRecipe(id);
-      setRecipes(current => current.filter(item => item.id !== id));
+      setRecipes(current => current?.filter(item => item.id !== id) ?? null);
       setReload(value => value + 1);
       notify.undo('已移至回收站', () => {
         void action(async () => {
@@ -213,19 +217,19 @@ export function TemplatesPanel({
     await action(() => onApplyRecipe(recipe.id, parsed));
   }
 
-  if (error) {
-    return (
-      <div role="alert" className="p-3 text-sm">
-        {error}
-        <Button variant="ghost" onClick={() => setReload(value => value + 1)}>重试</Button>
-      </div>
-    );
+  function loadStatus(error: string) {
+    if (!error) return <div role="status" aria-label="加载中" className="delayed-reveal grid place-items-center py-3">
+      <LoadingIcon className="animate-spin text-muted-foreground" />
+    </div>;
+    return <div role="alert" className="break-words text-sm">
+      {error}
+      <Button variant="ghost" onClick={() => setReload(value => value + 1)}>重试</Button>
+    </div>;
   }
-  if (!items) return null;
 
   const q = query.trim().toLowerCase();
-  const visibleItems = items.filter(item => item.id !== deletingId && (!q || item.name.toLowerCase().includes(q)));
-  const visibleRecipes = recipes.filter(
+  const visibleItems = (items ?? []).filter(item => item.id !== deletingId && (!q || item.name.toLowerCase().includes(q)));
+  const visibleRecipes = (recipes ?? []).filter(
     item => item.id !== deletingRecipeId && (!q || item.name.toLowerCase().includes(q) || item.description.toLowerCase().includes(q)),
   );
   const animated = motionAvailable();
@@ -482,7 +486,7 @@ export function TemplatesPanel({
                   </AnimatePresence>
                 </div>
               )}
-              {visibleItems.length === 0 && (
+              {!items ? loadStatus(templateError) : visibleItems.length === 0 && (
                 <div className="space-y-1 py-6 text-center">
                   <p className="text-sm">{q ? '没有匹配的模板' : '还没有模板'}</p>
                   {!q && <p className="text-xs text-muted-foreground">在画布里选中一个组，点「存为模板」</p>}
@@ -492,7 +496,7 @@ export function TemplatesPanel({
 
             <section aria-label="参数化配方">
                 <h3 className="mb-2 text-xs font-medium text-muted-foreground">参数化配方</h3>
-                {visibleRecipes.length > 0 ? (
+                {!recipes ? loadStatus(recipeError) : visibleRecipes.length > 0 ? (
                   <div className={cn(viewMode === 'list' ? 'space-y-1.5' : `grid gap-3 ${gridClass}`)}>
                     {visibleRecipes.map(recipe => (
                       <div key={recipe.id} role="group" aria-label={recipe.name} className="group min-w-0">
@@ -573,7 +577,7 @@ export function TemplatesPanel({
                     ))}
                   </div>
                 ) : (
-                  <p className="py-3 text-center text-xs text-muted-foreground">在画布选中节点，右键「捕获为配方」</p>
+                  <p className="py-3 text-center text-xs text-muted-foreground">{q ? '没有匹配的配方' : '在画布选中节点，右键「捕获为配方」'}</p>
                 )}
             </section>
 

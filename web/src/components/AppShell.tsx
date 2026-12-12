@@ -4,7 +4,7 @@ import { animate, clearOnFinish, MOTION_DURATION, MOTION_EASE, MOTION_SPRING, mo
 import { Link, Redirect, Route, Switch, useLocation } from 'wouter';
 import { AiIcon, CanvasIcon, DarkModeIcon, HomeIcon, LibraryIcon, LightModeIcon, SettingsIcon, SidebarLeftIcon, ToolsIcon } from '@/components/ui/icons';
 import { ToolChromeProvider, useToolChrome } from '@/tools/ToolChromeContext';
-import { focusedToolForLocation } from '@/tools/registry';
+import { findTool, focusedToolForLocation } from '@/tools/registry';
 import { rememberLastCanvasProject } from '@/tools/handoff';
 import { AssetPanelProvider, useGlobalAssetPanel } from '@/components/assets/AssetPanelContext';
 import { AppSidebar, SHELL_MODE_SPRING, SIDEBAR_COLLAPSED_WIDTH } from '@/components/AppSidebar';
@@ -163,7 +163,12 @@ export function AppShell({ latestRelease = null, runtimeMode = 'source' }: { lat
 }
 
 function AppShellContent() {
-  const [loc, setLocation] = useLocation();
+  const [path, setLocation] = useLocation();
+  // wouter 匹配时忽略大小写和尾斜线，保活页面的显隐判断也要一致。动态的项目 ID 和供应商别名保持原样。
+  const loc = path.startsWith('//') ? '/' : path.replace(/\/+$/, '')
+    .replace(/^\/(?:studio|canvas|(?:settings|tools)(?:\/[^/]+)?)(?=\/|$)/i, part => part.toLowerCase()) || '/';
+  // useLocation 已做过 URL 解码。损坏的转义或字面量 % 不能再解码一次。
+  const localProjectId = /^\/canvas\/([a-z0-9-]+)$/.exec(loc)?.[1];
   const assetPanel = useGlobalAssetPanel();
   const toolChrome = useToolChrome();
   const focusedTool = focusedToolForLocation(loc);
@@ -230,11 +235,10 @@ function AppShellContent() {
   }, [onHome, onStudio, onCanvasIndex, visitedTabs]);
   useEffect(() => {
     rememberCreativeLocation(loc + window.location.search);
-    const localCanvasMatch = /^\/canvas\/([^/]+)$/.exec(loc);
-    if (localCanvasMatch && localCanvasMatch[1] !== 'shared') {
-      rememberLastCanvasProject(decodeURIComponent(localCanvasMatch[1]));
+    if (localProjectId && localProjectId !== 'shared') {
+      rememberLastCanvasProject(localProjectId);
     }
-  }, [loc]);
+  }, [loc, localProjectId]);
   useEffect(() => {
     const navigate = (event: Event) => {
       const path = desktopNavigatePath(event);
@@ -304,7 +308,7 @@ function AppShellContent() {
     const content = contentRef.current;
     if (content) clearOnFinish(animate(content, { opacity: [0, 1] }, { duration: MOTION_DURATION.fast, ease: MOTION_EASE.subtle }), content, ['opacity']);
   }, { keepWhenReduced: true });
-  const toastTopOffset = sidebarMode ? (sidebarDesktopTitlebar ? 52 : 16) : 96;
+  const toastTopOffset = sidebarMode && !immersiveCanvas ? (sidebarDesktopTitlebar ? 52 : 16) : 96;
   const useInsetFrame = sidebarMode && !onSettings;
   const animatedShell = motionAvailable() && !prefersReducedMotion();
   const shellTransition = animatedShell ? SHELL_MODE_SPRING : { duration: 0 };
@@ -499,6 +503,8 @@ function AppShellContent() {
           )}
         >
           <Switch>
+            {/* Redirect 只在挂载时执行。规范化后仍可能是无效链接，要让目标路由自己的跳转重新挂载。 */}
+            {path !== loc && <Route key={path}><Redirect to={loc + window.location.search + window.location.hash} replace /></Route>}
             <Route path="/">{() => null}</Route>
             <Route path="/studio">{() => null}</Route>
             <Route path="/canvas/shared/:peerKey/:projectId">{params => (
@@ -509,11 +515,11 @@ function AppShellContent() {
                   onSwitchProject={projectId => setLocation(`/canvas/${encodeURIComponent(projectId)}`)} />
               </Suspense>
             )}</Route>
-            <Route path="/canvas/:projectId">{params => (
+            <Route path="/canvas/:projectId">{() => !localProjectId ? <Redirect to="/canvas" replace /> : (
               <Suspense fallback={null}>
                 <CanvasEditor
-                  key={params.projectId}
-                  projectId={decodeURIComponent(params.projectId)}
+                  key={localProjectId}
+                  projectId={localProjectId}
                   onBack={() => setLocation('/canvas')}
                   onSwitchProject={projectId => setLocation(`/canvas/${encodeURIComponent(projectId)}`)}
                 />
@@ -521,7 +527,7 @@ function AppShellContent() {
             )}</Route>
             <Route path="/canvas">{() => null}</Route>
             <Route path="/tools">{() => null}</Route>
-            <Route path="/tools/:toolId">{() => null}</Route>
+            <Route path="/tools/:toolId">{params => findTool(params.toolId) ? null : <Redirect to="/tools" replace />}</Route>
             <Route path="/settings">{() => <Redirect to="/settings/providers" replace />}</Route>
             <Route path="/settings/:page">{() => <Suspense fallback={null}><ConsoleLayout /></Suspense>}</Route>
             <Route path="/settings/providers/:alias">{() => <Suspense fallback={null}><ConsoleLayout /></Suspense>}</Route>

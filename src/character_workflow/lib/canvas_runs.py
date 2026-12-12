@@ -540,7 +540,7 @@ def _supports_canvas_image_generation(key: KeySpec, model: ModelSpec) -> bool:
 
 def _image_control_params(key: KeySpec, model: ModelSpec, params: dict[str, Any]) -> dict[str, Any]:
     from character_workflow.lib.callers.openai_image import (
-        supports_image_complexity, supports_thinking_level, supports_transparent_background,
+        supports_gif_output, supports_image_complexity, supports_thinking_level, supports_transparent_background,
     )
 
     channel = {"protocol": model.protocol, "base_url": key.base_url}
@@ -555,12 +555,12 @@ def _image_control_params(key: KeySpec, model: ModelSpec, params: dict[str, Any]
         kept["thinking_level"] = params["thinking_level"]
     if key.provider == "openrouter" or not supports_image_complexity(model.id):
         return kept
-    kept.update({name: params[name] for name in (
-        "complexity", "output_format", "frame_count", "frame_duration_ms",
-    ) if params.get(name) is not None})
-    if kept.get("output_format") != "gif":
-        kept.pop("frame_count", None)
-        kept.pop("frame_duration_ms", None)
+    if params.get("complexity") is not None:
+        kept["complexity"] = params["complexity"]
+    if params.get("output_format") == "gif" and supports_gif_output(model.id, base_url=key.base_url):
+        kept.update({name: params[name] for name in (
+            "output_format", "frame_count", "frame_duration_ms",
+        ) if params.get(name) is not None})
     return kept
 
 

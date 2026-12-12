@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ProviderRow } from '@/components/keys/ProviderRow';
 import { providerStatus } from '@/lib/providerStatus';
 import { KeysPage } from './Keys';
 import * as keys from '@/api/keys';
+import { fetchKeyLastUsed } from '@/api/usage';
 import * as comfyApi from '@/api/comfyui';
 
 vi.mock('@/api/keys', async original => ({
@@ -20,7 +21,7 @@ vi.mock('@/api/comfyui', async original => ({
   ...await original<typeof import('@/api/comfyui')>(),
   checkComfyUI: vi.fn(),
 }));
-vi.mock('@/api/usage', () => ({ fetchKeyLastUsed: async () => ({ recent: new Date().toISOString() }) }));
+vi.mock('@/api/usage', () => ({ fetchKeyLastUsed: vi.fn(async () => ({ recent: new Date().toISOString() })) }));
 vi.mock('@/api/gateway', () => ({ fetchGatewayMembers: async () => ({ members: [], unavailable_routes: [] }) }));
 vi.mock('@/api/jimengCli', async original => ({
   ...await original<typeof import('@/api/jimengCli')>(),
@@ -65,6 +66,31 @@ describe('状态列（SPEC A2）', () => {
 });
 
 describe('供应商列表', () => {
+  it('最近使用尚未返回时，可以先进入供应商详情', async () => {
+    let finish!: (rows: Record<string, string>) => void;
+    vi.mocked(fetchKeyLastUsed).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    vi.mocked(keys.listKeys).mockResolvedValueOnce({ keys: [key('recent')] });
+    render(<KeysPage embedded />);
+    expect(await screen.findByRole('button', { name: '编辑 recent' })).toBeEnabled();
+    await act(async () => finish({ recent: new Date().toISOString() }));
+    expect(screen.getByRole('button', { name: '编辑 recent' })).toBeEnabled();
+  });
+
+  it('额度慢时为页面导航保留连接，离开页面后不再发出排队请求', async () => {
+    const balance = vi.mocked(keys.fetchKeyBalance);
+    balance.mockClear();
+    let finish!: (result: keys.KeyBalance) => void;
+    const pending = new Promise<keys.KeyBalance>(resolve => { finish = resolve; });
+    for (let index = 0; index < 3; index++) balance.mockReturnValueOnce(pending);
+    vi.mocked(keys.listKeys).mockResolvedValueOnce({ keys: Array.from({ length: 12 }, (_, i) => key(`demo${i}`)) });
+    const view = render(<KeysPage embedded />);
+    await screen.findByRole('button', { name: '编辑 demo11' });
+    expect(balance).toHaveBeenCalledTimes(3);
+    view.unmount();
+    await act(async () => finish({ value: 8, unit: 'cny', detail: null, at: '' }));
+    expect(balance).toHaveBeenCalledTimes(3);
+  });
+
   it('即梦 CLI：额度列显示积分，行内没有「刷新」，弹层里有会员等级与刷新', async () => {
     vi.mocked(keys.listKeys).mockResolvedValueOnce({ keys: [key('即梦', { provider: 'jimeng_cli', base_url: null, access_key: '' as never })] });
     vi.mocked(keys.fetchKeyBalance).mockResolvedValueOnce({ value: 40, unit: 'credits', detail: '高级会员', at: '2026-12-03T05:00:00Z' });
@@ -106,6 +132,10 @@ describe('供应商列表', () => {
   });
 
   it('「重新检测」顺带强制刷新额度，充值后不再停在余额不足', async () => {
+    let initial!: (result: keys.KeyBalance) => void;
+    vi.mocked(keys.fetchKeyBalance)
+      .mockReturnValueOnce(new Promise(resolve => { initial = resolve; }))
+      .mockResolvedValueOnce({ value: 40, unit: 'credits', detail: null, at: '' });
     vi.mocked(keys.listKeys).mockResolvedValueOnce({ keys: [key('broken')] });
     vi.mocked(keys.fetchKeyHealth).mockResolvedValueOnce({ broken: failed });
     vi.mocked(keys.previewModels).mockResolvedValueOnce({ models: [] } as never);
@@ -113,6 +143,9 @@ describe('供应商列表', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'broken：调用失败' }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '重新检测' }));
     await waitFor(() => expect(keys.fetchKeyBalance).toHaveBeenCalledWith('broken', true));
+    expect(await screen.findByText('40 积分')).toBeInTheDocument();
+    await act(async () => initial({ value: 0, unit: 'credits', detail: null, at: '' }));
+    expect(screen.getByText('40 积分')).toBeInTheDocument();
   });
 
   it('ComfyUI 行「重新检测」同时重测实时状态，启动后不再停在「未启动」', async () => {

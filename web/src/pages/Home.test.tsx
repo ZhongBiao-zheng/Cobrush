@@ -403,7 +403,7 @@ describe('Home', () => {
     const { location } = renderNavigableHome();
 
     await screen.findByText('Volcengine Ark');
-    typePrompt(screen.getByLabelText('生图 prompt'), '首页提交跳转');
+    typePrompt(screen.getByLabelText('图片提示词'), '首页提交跳转');
     fireEvent.click(screen.getByLabelText('生成'));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/studio/jobs', expect.any(Object)));
@@ -443,12 +443,12 @@ describe('Home', () => {
     await act(async () => {
       await latestBridge!.onHistoryReference([{ kind: 'text', read: async () => textFile }]);
     });
-    expect(screen.getByLabelText('生图 prompt')).toHaveTextContent('赛博朋克霓虹雨夜');
+    expect(screen.getByLabelText('图片提示词')).toHaveTextContent('赛博朋克霓虹雨夜');
 
     await act(async () => {
       latestBridge!.onSubject?.('@xiaoming');
     });
-    expect(screen.getByLabelText('生图 prompt')).toHaveTextContent('赛博朋克霓虹雨夜 @xiaoming');
+    expect(screen.getByLabelText('图片提示词')).toHaveTextContent('赛博朋克霓虹雨夜 @xiaoming');
 
     const audio = vi.fn();
     await act(async () => {

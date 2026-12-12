@@ -8,7 +8,7 @@ import type { Job, JobParams } from '@/schema/jobs';
 import { modelModality, type KeyModel, type KeyView } from '@/api/keys';
 import { isEvolinkMidjourney } from '@/lib/modelFamily';
 import { evolinkImageSpec } from '@/lib/imageSizeCatalog';
-import { audioCapsOf, audioProtocolOf, normalizeMusicParams, normalizeSpeechParams } from '@/lib/audioCaps';
+import { audioCapsOf, audioProtocolOf, musicDraftParams, normalizeSpeechParams } from '@/lib/audioCaps';
 import type {
   CanvasContentNode,
   CanvasCompareSlot,
@@ -180,6 +180,11 @@ export function canvasNodeRenderedSize(
   versions: Readonly<Record<string, CanvasContentVersion>>,
 ): CanvasSize {
   if (node.type === 'text') return node.size ?? CANVAS_TEXT_NODE_DEFAULT_SIZE;
+  if (node.type === 'layer_stack' && !node.size) {
+    // PhotoCraft 导入的节点没有显式尺寸，通用卡片的 320px 容不下预览和 288px 图层栏。
+    const source = versions[node.data.source_version_id];
+    return layerStackSizeForCanvasVersion(source?.kind === 'image' ? source : {});
+  }
   if (node.type === 'image_edit') {
     // 编辑节点按输出画框比例显示：扩图 16:9 节点就是 16:9，局部修改与源图同比例。
     const { frame } = node.data.editor_state;
@@ -1788,7 +1793,7 @@ export function normalizeCanvasAudioParams(
   const caps = audioCapsOf(model, provider, protocol);
   if (!caps) return {};
   return caps.family === 'music'
-    ? normalizeMusicParams(caps, model, current as Record<string, unknown>)
+    ? musicDraftParams(caps, model, current as Record<string, unknown>)
     : normalizeSpeechParams(caps, current as Record<string, unknown>);
 }
 

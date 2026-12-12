@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  audioUnitPriceLabel,
+  audioEstimateLabel,
   estimateGenerationCost,
   estimateGenerationCostForSubmission,
   formatGenerationCost,
@@ -561,25 +561,60 @@ describe('estimateGenerationCost', () => {
   });
 });
 
-describe('audioUnitPriceLabel', () => {
+describe('audioEstimateLabel', () => {
   const arkProvider = { provider: 'volces', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3' };
   const seedAudio = { id: 'doubao-seed-audio-1-5', protocol: 'ark-audio' };
 
+  it('朗读按去掉首尾空白后的 Unicode 字符数估价，不把几厘钱显示成免费', () => {
+    const input = { provider: { provider: 'tokendance' }, model: { id: 'seed-tts-2.0', protocol: 'ark-tts' } };
+    setTokenDancePrices({ 'seed-tts-2.0': { items: [
+      { id: 'ark:tts:characters', plans: [{ unit: 'kCharacters', rate: '0.24' }] },
+      { id: 'ark:tts_ws:characters', plans: [{ unit: 'kCharacters', rate: '0.4' }] },
+    ] } });
+    try {
+      expect(audioEstimateLabel({ ...input, prompt: '  ' })).toBeNull();
+      expect(audioEstimateLabel({ ...input, prompt: '雨停了。' })).toBe('<0.01¥');
+      expect(audioEstimateLabel({ ...input, prompt: `  ${'💌'.repeat(500)}  ` })).toBe('约 0.12¥');
+      expect(audioEstimateLabel({ ...input, prompt: '雨声', provider: { provider: 'custom' } })).toBeNull();
+    } finally {
+      setTokenDancePrices({});
+    }
+  });
+
+  it('音乐按实际提交首数估价，排除写词项，缺价或无效价不能当成零元', () => {
+    const input = { provider: { provider: 'tokendance' }, model: { id: 'yc-song-4.0', protocol: 'yinchao-song' } };
+    const prices = (rate: string) => setTokenDancePrices({ 'yc-song-4.0': { items: [
+      { id: 'yinchao:song:songs', plans: [{ unit: 'songs', rate }] },
+      { id: 'yinchao:lyric-generate:lyrics', plans: [{ unit: 'songs', rate: '0.07' }] },
+    ] } });
+    try {
+      prices('0.22');
+      expect(audioEstimateLabel(input)).toBe('约 0.22¥');
+      expect(audioEstimateLabel({ ...input, count: 2 })).toBe('约 0.44¥');
+      expect(audioEstimateLabel({ ...input, count: 10 })).toBe('约 0.44¥');
+      prices(' ');
+      expect(audioEstimateLabel(input)).toBeNull();
+    } finally {
+      setTokenDancePrices({});
+    }
+    expect(audioEstimateLabel(input)).toBeNull();
+  });
+
   it('按任务与是否含视频返回 Seed Audio 1.5 单价文案', () => {
-    expect(audioUnitPriceLabel({ provider: arkProvider, model: seedAudio })).toBe('1¥/分钟');
-    expect(audioUnitPriceLabel({ provider: arkProvider, model: seedAudio, hasReferenceVideo: true })).toBe('6¥/分钟');
-    expect(audioUnitPriceLabel({ provider: arkProvider, model: seedAudio, audioTask: 'dub' })).toBe('4¥/分钟');
-    expect(audioUnitPriceLabel({ provider: arkProvider, model: seedAudio, audioTask: 'separate' })).toBe('0.35¥/分钟');
+    expect(audioEstimateLabel({ provider: arkProvider, model: seedAudio })).toBe('1¥/分钟');
+    expect(audioEstimateLabel({ provider: arkProvider, model: seedAudio, hasReferenceVideo: true })).toBe('6¥/分钟');
+    expect(audioEstimateLabel({ provider: arkProvider, model: seedAudio, audioTask: 'dub' })).toBe('4¥/分钟');
+    expect(audioEstimateLabel({ provider: arkProvider, model: seedAudio, audioTask: 'separate' })).toBe('0.35¥/分钟');
   });
 
   it('方舟返回的带日期后缀的模型 ID 按同一型号计价', () => {
     const dated = { id: 'doubao-seed-audio-1-5-261128', protocol: 'ark-audio' };
-    expect(audioUnitPriceLabel({ provider: arkProvider, model: dated })).toBe('1¥/分钟');
-    expect(audioUnitPriceLabel({ provider: arkProvider, model: dated, audioTask: 'dub' })).toBe('4¥/分钟');
+    expect(audioEstimateLabel({ provider: arkProvider, model: dated })).toBe('1¥/分钟');
+    expect(audioEstimateLabel({ provider: arkProvider, model: dated, audioTask: 'dub' })).toBe('4¥/分钟');
   });
 
   it('非火山直连渠道不套用直连单价', () => {
-    expect(audioUnitPriceLabel({
+    expect(audioEstimateLabel({
       provider: { provider: 'custom', baseUrl: 'https://api.example.com/v1' },
       model: seedAudio,
     })).toBeNull();

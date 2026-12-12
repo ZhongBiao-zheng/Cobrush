@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AddIcon, CloseIcon } from '@/components/ui/icons';
 
 import { refSlotSupported } from '@/lib/mjParams';
@@ -8,7 +8,6 @@ import { Lightbox } from '../Lightbox';
 import { FileInput } from '@/components/ui/file-input';
 import { Hint } from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
-import { Label } from '@/components/ui/label';
 
 /** MJ 的四个语义参考槽：图片（垫图 Image Prompt）/ 风格 / 角色 / Omni。
  *
@@ -93,6 +92,7 @@ function MjReferenceGroup({
   onLimit: () => void;
 }) {
   const inputId = useId();
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [zoomed, setZoomed] = useState<string | null>(null);
   const previews = useMemo(() => files.map((file) => URL.createObjectURL(file)), [files]);
   useEffect(() => () => previews.forEach((preview) => URL.revokeObjectURL(preview)), [previews]);
@@ -103,6 +103,7 @@ function MjReferenceGroup({
       className={`group relative h-[70px] w-[56px] shrink-0 ${disabled && files.length > 0 ? 'opacity-40' : ''}`}
     >
       <FileInput
+        ref={fileInputRef}
         id={inputId}
         accept="image/*"
         multiple
@@ -119,17 +120,17 @@ function MjReferenceGroup({
         }}
       />
       {files.length === 0 ? (
-        <Hint label={disabled ? disabledHint : undefined}><Label
-          htmlFor={disabled ? undefined : inputId}
+        <Hint label={disabled ? disabledHint : undefined}><Button variant="ghost" size="icon" type="button"
+          aria-controls={inputId} onClick={() => fileInputRef.current?.click()}
           aria-label={label}
-          aria-disabled={disabled || undefined}
+          disabled={disabled}
           className={`flex h-full w-full flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-border bg-secondary transition-[scale,border-color] duration-150 ${
             disabled ? 'cursor-not-allowed opacity-40' : 'cursor-pointer hover:scale-[1.02] hover:border-input'
           }`}
         >
           <AddIcon className="text-muted-foreground" />
           <span className="text-xs leading-none text-muted-foreground">{caption}</span>
-        </Label></Hint>
+        </Button></Hint>
       ) : (
         <>
           <Button variant="bare"
@@ -168,14 +169,14 @@ function MjReferenceGroup({
               </div>
             ))}
             {files.length < MAX_MJ_REFS_PER_SLOT && (
-              <Label
-                htmlFor={inputId}
+              <Button variant="ghost" size="icon" type="button"
+                aria-controls={inputId} onClick={() => fileInputRef.current?.click()}
                 aria-label={`添加${caption}参考图`}
                 className="flex h-[70px] w-[52px] cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-border bg-secondary text-muted-foreground transition-colors hover:border-input hover:text-foreground"
               >
                 <AddIcon aria-hidden />
                 <span className="text-xs">继续添加</span>
-              </Label>
+              </Button>
             )}
           </div>}
         </>
