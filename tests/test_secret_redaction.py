@@ -46,3 +46,11 @@ def test_redacts_gateway_token_in_headers_and_payloads():
     logger.info("Authorization: Bearer %s; payload: %s", token, {"token": token})
     assert token not in output.getvalue()
     assert output.getvalue().count("atg_***") == 2
+
+
+def test_redacts_volcengine_billing_keys():
+    logger, output = _build_logger("test-redact-volc-billing")
+    logger.info("billing_access_key=AKLTsecret123 billing_secret_key=SKsecret456")
+    text = output.getvalue()
+    assert "AKLTsecret123" not in text and "SKsecret456" not in text
+    assert "billing_access_key=***" in text and "billing_secret_key=***" in text

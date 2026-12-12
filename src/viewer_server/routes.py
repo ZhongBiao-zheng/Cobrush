@@ -1836,6 +1836,63 @@ def logout_tuzi_account():
     return tuzi_mcp_auth.logout()
 
 
+class VolcengineBillingUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+    access_key_id: str | None = None
+    secret_access_key: str | None = None
+    reuse_jimeng: bool = False
+
+
+@router.put("/keys/{alias}/volcengine-billing")
+def put_volcengine_billing(alias: str, payload: VolcengineBillingUpdate) -> dict:
+    """为火山引擎供应商验证并绑定费用中心只读 IAM AK/SK（用于查账户余额）。"""
+    from character_workflow.lib import volcengine_billing
+
+    spec = keys.find_by_alias(alias)
+    if spec is None:
+        raise HTTPException(404, f"找不到别名「{alias}」的密钥")
+    if spec.provider != "seedream":
+        raise HTTPException(422, "仅火山引擎供应商支持绑定费用中心余额密钥")
+    if payload.reuse_jimeng:
+        creds = keys.read_jimeng_credentials()
+        if creds is None:
+            raise HTTPException(422, "本机尚未配置即梦智能超清密钥")
+        ak, sk = creds.access_key_id, creds.secret_access_key
+    else:
+        ak = (payload.access_key_id or "").strip()
+        sk = (payload.secret_access_key or "").strip()
+        if not ak or not sk:
+            raise HTTPException(422, "请填写 Access Key ID 与 Secret Access Key")
+    try:
+        value, unit, detail = volcengine_billing.query_balance(ak, sk)
+    except TimeoutError:
+        raise HTTPException(504, "连接火山费用中心超时，请稍后重试") from None
+    except volcengine_billing.VolcengineBillingError as error:
+        raise HTTPException(422, str(error)) from None
+    hint = keys.set_key_billing_credentials(alias, ak, sk)
+    return {
+        "billing_access_key_hint": hint,
+        "balance": {
+            "value": value,
+            "unit": unit,
+            "detail": detail,
+            "at": datetime.now(timezone.utc).isoformat(),
+        },
+    }
+
+
+@router.delete("/keys/{alias}/volcengine-billing")
+def delete_volcengine_billing(alias: str) -> dict:
+    """解绑火山引擎供应商的费用中心余额密钥；不影响方舟 API Key 与模型列表。"""
+    try:
+        keys.set_key_billing_credentials(alias, None, None)
+    except keys.NoSuchAliasError as error:
+        raise HTTPException(404, str(error)) from None
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+    return {"billing_access_key_hint": None}
+
+
 @router.get("/jimeng-cli/models")
 def get_jimeng_models(refresh: bool = False, edition: Literal["cn", "intl"] = "cn"):
     from character_workflow.lib import jimeng_cli, jimeng_cli_contract as contract, jimeng_edition

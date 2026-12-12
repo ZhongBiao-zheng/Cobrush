@@ -937,7 +937,7 @@ def _safe_error(error: BaseException) -> str:
 
     message = _friendly_error(error)
     for key in keys.read_keys_db().keys:
-        for secret in (key.access_key, key.secret_key):
+        for secret in (key.access_key, key.secret_key, key.billing_access_key, key.billing_secret_key):
             if secret:
                 message = message.replace(secret, "<redacted>")
     return message

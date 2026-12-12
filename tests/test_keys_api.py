@@ -972,3 +972,58 @@ def test_models_preview_rejects_removed_catalog_parameter(client, monkeypatch):
     assert normal.is_success
     assert [m["id"] for m in normal.json()["models"]] == ["gpt-image-2"]
     assert "discovered" not in normal.json()
+
+
+def test_volcengine_billing_bind_reuse_and_unbind_never_leaks_secret(client, monkeypatch):
+    from character_workflow.lib import volcengine_billing
+
+    client.post("/api/keys", json={**_make_payload("ark"), "provider": "seedream", "secret_key": None})
+    client.post("/api/keys", json={**_make_payload("oa"), "provider": "openai", "secret_key": None})
+
+    # 非火山引擎拒绝绑定
+    wrong = client.put("/api/keys/oa/volcengine-billing", json={
+        "access_key_id": "AKLT1234567890", "secret_access_key": "secret-val",
+    })
+    assert wrong.status_code == 422
+
+    # 校验失败不落盘
+    monkeypatch.setattr(
+        volcengine_billing,
+        "query_balance",
+        lambda ak, sk: (_ for _ in ()).throw(volcengine_billing.VolcengineBillingError("密钥无效")),
+    )
+    bad = client.put("/api/keys/ark/volcengine-billing", json={
+        "access_key_id": "AKLTbadkey1234", "secret_access_key": "bad-secret",
+    })
+    assert bad.status_code == 422
+    assert keys.find_by_alias("ark").billing_access_key is None
+
+    # 校验通过后落盘，列表只回 hint 永不回明文
+    monkeypatch.setattr(volcengine_billing, "query_balance", lambda ak, sk: (74.18, "cny", None))
+    ok = client.put("/api/keys/ark/volcengine-billing", json={
+        "access_key_id": "AKLT1234567890", "secret_access_key": "super-secret-value",
+    })
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body["billing_access_key_hint"] == "AKLT…7890"
+    assert body["balance"]["value"] == 74.18 and body["balance"]["unit"] == "cny"
+
+    listed = next(row for row in client.get("/api/keys").json()["keys"] if row["alias"] == "ark")
+    assert listed["billing_access_key_hint"] == "AKLT…7890"
+    assert "billing_access_key" not in listed and "billing_secret_key" not in listed
+
+    # 支持一键复用即梦超清密钥
+    keys.set_jimeng_credentials(keys.JimengCredentials(
+        access_key_id="AKLTjimeng9999", secret_access_key="jimeng-secret-value",
+    ))
+    reused = client.put("/api/keys/ark/volcengine-billing", json={"reuse_jimeng": True})
+    assert reused.status_code == 200
+    assert reused.json()["billing_access_key_hint"] == "AKLT…9999"
+
+    # 解绑只清余额密钥，保留方舟 API Key
+    removed = client.delete("/api/keys/ark/volcengine-billing")
+    assert removed.status_code == 200
+    assert removed.json()["billing_access_key_hint"] is None
+    stored = keys.find_by_alias("ark")
+    assert stored.access_key == "ak"
+    assert stored.billing_access_key is None and stored.billing_secret_key is None

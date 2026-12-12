@@ -6,6 +6,7 @@ import { AgyStatus } from '@/components/keys/AgyStatus';
 import { PippitStatus } from '@/components/keys/PippitStatus';
 import { JimengCliStatus, JimengDailyCredits } from '@/components/keys/JimengCliStatus';
 import { TuziAccountRow } from '@/components/keys/TuziAccountRow';
+import { VolcengineAccountRow } from '@/components/keys/VolcengineAccountRow';
 import { ProviderStatusCell } from '@/components/keys/ProviderRow';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
@@ -103,6 +104,7 @@ export function ConnectionCard(props: Props) {
     </div>
     {kind === 'jimeng' && (key.cli_edition ?? 'cn') === 'cn' && <JimengDailyCredits />}
     {providerPresetId(key) === 'tuzi' && <TuziAccountRow onChanged={props.onBalanceChanged} />}
+    {key.provider === 'seedream' && <VolcengineAccountRow key={key.alias} provider={key} onSaved={props.onSaved} />}
     {editable && <Collapse open={open}>
       <div className="border-t border-border px-4 py-4">
         {kind === 'keyed' ? <KeyedFields key={session} {...props} onDone={close} onCancel={cancel} />

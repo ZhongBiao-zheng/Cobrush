@@ -185,6 +185,9 @@ class KeySpec(BaseModel):
     access_key: str = ""
     auth_source: Literal["codex-cli", "dreamina-cli"] | None = None
     secret_key: str | None = None
+    # 火山引擎费用中心只读 IAM 密钥（仅 provider=seedream 可选绑定，用于查账户余额；API 永不回明文）。
+    billing_access_key: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    billing_secret_key: str | None = Field(default=None, exclude_if=lambda v: v is None)
     capabilities: list[Kind] = Field(default_factory=list)
     models: list[ModelSpec] = Field(default_factory=list)
     homepage_url: str | None = None
@@ -236,7 +239,8 @@ class KeySpec(BaseModel):
     def _omit_empty_auth_source(self, handler):
         data = handler(self)
         # 没设的可选字段不写进 keys.json / API：旧数据与精确比对的断言保持原样。
-        for field in ("auth_source", "text_protocol", "icon", "display_name"):
+        for field in ("auth_source", "text_protocol", "icon", "display_name",
+                      "billing_access_key", "billing_secret_key"):
             if data.get(field) is None:
                 data.pop(field, None)
         return data
@@ -824,6 +828,12 @@ def keys_for_api(db: KeysDB | None = None) -> list[dict]:
                 row["unpriced"] = True  # 只在未定价时出现：供应商页据此显示「单价」框
         d["access_key"] = ("••••••••" if k.access_key else "") if k.provider == "workbuddy" else _mask(k.access_key)
         d["secret_key"] = None
+        d.pop("billing_access_key", None)
+        d.pop("billing_secret_key", None)
+        if k.billing_access_key and k.billing_secret_key:
+            from character_workflow.lib.volcengine_billing import access_key_hint
+
+            d["billing_access_key_hint"] = access_key_hint(k.billing_access_key)
         d["is_default"] = (k.alias == db.default_alias)
         out.append(d)
     return out
@@ -863,3 +873,29 @@ def set_jimeng_credentials(creds: JimengCredentials | None) -> None:
         db = read_keys_db()
         db.jimeng = creds
         write_keys_db(db)
+
+
+def set_key_billing_credentials(
+    alias: str, access_key_id: str | None, secret_access_key: str | None,
+) -> str | None:
+    """为火山引擎供应商设置或清空费用中心只读 IAM 密钥，返回脱敏提示串。"""
+    from character_workflow.lib import provider_balance
+    from character_workflow.lib.volcengine_billing import access_key_hint
+
+    ak = (access_key_id or "").strip() or None
+    sk = (secret_access_key or "").strip() or None
+    if bool(ak) != bool(sk):
+        raise ValueError("Access Key ID 与 Secret Access Key 需成对填写")
+    with keys_lock():
+        db = read_keys_db()
+        target = next((k for k in db.keys if k.alias == alias), None)
+        if target is None:
+            raise NoSuchAliasError(f"找不到别名「{alias}」的密钥")
+        if target.provider != "seedream":
+            raise ValueError("仅火山引擎供应商支持绑定费用中心余额密钥")
+        target.billing_access_key = ak
+        target.billing_secret_key = sk
+        write_keys_db(db)
+    with provider_balance._lock:
+        provider_balance._cache.clear()
+    return access_key_hint(ak) if ak and sk else None

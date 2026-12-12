@@ -105,6 +105,8 @@ GET /api/tuzi-account/status
 POST /api/tuzi-account/login
 DELETE /api/tuzi-account/login
 DELETE /api/tuzi-account
+PUT /api/keys/{alias}/volcengine-billing
+DELETE /api/keys/{alias}/volcengine-billing
 GET /api/tool-keys/jimeng
 PUT /api/tool-keys/jimeng
 DELETE /api/tool-keys/jimeng
@@ -398,6 +400,7 @@ LOCAL_MANAGEMENT = frozenset({
 
     "/api/config", "/api/keys", "/api/keys/{alias}", "/api/keys/{alias}/reveal",
     "/api/keys/health", "/api/keys/{alias}/health", "/api/keys/{alias}/balance",
+    "/api/keys/{alias}/volcengine-billing",
     # 上传供应商图标往数据目录写文件，属于供应商管理，只给本机页面。
     "/api/provider-icons", "/api/provider-icons/fetch",
     "/api/subscriptions/chatgpt",

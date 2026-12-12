@@ -7,6 +7,8 @@ import re
 _PATTERNS = [
     re.compile(r"(access_key)[=:\s'\"]+([A-Za-z0-9_\-]+)"),
     re.compile(r"(secret_key)[=:\s'\"]+([A-Za-z0-9_\-]+)"),
+    re.compile(r"(billing_access_key)[=:\s'\"]+([A-Za-z0-9_\-]+)"),
+    re.compile(r"(billing_secret_key)[=:\s'\"]+([A-Za-z0-9_\-]+)"),
 ]
 
 

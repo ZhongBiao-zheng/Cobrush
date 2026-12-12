@@ -6,6 +6,7 @@ import * as keys from '@/api/keys';
 import * as onboarding from '@/api/onboarding';
 import * as comfyApi from '@/api/comfyui';
 import * as tuziAccount from '@/api/tuziAccount';
+import * as toolKeys from '@/api/toolKeys';
 import type { KeyModel, KeyView, RemoteModel } from '@/api/keys';
 import { ProviderDetailPage } from './ProviderDetailPage';
 import { forgetPreview } from './modelStore';
@@ -18,6 +19,8 @@ vi.mock('@/api/keys', async original => ({
   deleteKey: vi.fn(),
   fetchKeyHealth: vi.fn().mockResolvedValue({}),
   fetchKeyBalance: vi.fn().mockResolvedValue({ value: null, unit: null, detail: null, at: '2026-12-03T05:00:00Z' }),
+  saveVolcengineBilling: vi.fn(),
+  deleteVolcengineBilling: vi.fn(),
   reportKeyHealth: vi.fn().mockResolvedValue(undefined),
   getChatGPTSubscription: vi.fn().mockResolvedValue({ available: false, email: null, plan: null }),
   testChatGPTSubscription: vi.fn().mockResolvedValue({
@@ -46,6 +49,10 @@ vi.mock('@/api/tuziAccount', async original => ({
   startTuziAccountLogin: vi.fn(),
   cancelTuziAccountLogin: vi.fn(),
   logoutTuziAccount: vi.fn(),
+}));
+vi.mock('@/api/toolKeys', async original => ({
+  ...await original<typeof import('@/api/toolKeys')>(),
+  getJimengKeyStatus: vi.fn().mockResolvedValue({ configured: false, access_key_id_hint: null }),
 }));
 // 单价接口另有测试；这里只看开关与分段。
 vi.mock('@/lib/useModelPickerMetrics', () => ({ useModelPickerMetrics: () => ({ prices: {}, durations: {} }) }));
@@ -712,4 +719,46 @@ it('Tuzi 详情页支持 OAuth 登录查余额：授权完成后刷新页头账�
   } finally {
     openSpy.mockRestore();
   }
+});
+
+it('火山引擎详情页支持绑定 / 复用即梦密钥 / 解绑火山余额密钥并刷新页头余额', async () => {
+  const arkUnbound: KeyView = {
+    alias: 'seedream', provider: 'seedream', base_url: 'https://ark.cn-beijing.volces.com/api/v3',
+    access_key: 'ark...123', secret_key: null, capabilities: ['image'], models: [], notes: '', created_at: '2026-12-12T00:00:00Z',
+  };
+  const arkBound: KeyView = { ...arkUnbound, billing_access_key_hint: 'AKLT…7890' };
+  vi.mocked(toolKeys.getJimengKeyStatus).mockResolvedValue({ configured: true, access_key_id_hint: 'AKLT…7890' });
+  vi.mocked(keys.saveVolcengineBilling).mockResolvedValueOnce({
+    billing_access_key_hint: 'AKLT…7890',
+    balance: { value: 74.18, unit: 'cny', detail: null, at: '2026-12-12T07:30:00Z' },
+  });
+  vi.mocked(keys.deleteVolcengineBilling).mockResolvedValueOnce({ billing_access_key_hint: null });
+  vi.mocked(keys.fetchKeyBalance)
+    .mockResolvedValueOnce({ value: null, unit: null, detail: null, at: '2026-12-12T07:29:00Z' })
+    .mockResolvedValueOnce({ value: 74.18, unit: 'cny', detail: null, at: '2026-12-12T07:30:00Z' })
+    .mockResolvedValueOnce({ value: null, unit: null, detail: null, at: '2026-12-12T07:31:00Z' });
+  vi.mocked(keys.listKeys)
+    .mockResolvedValueOnce({ keys: [arkUnbound] })
+    .mockResolvedValueOnce({ keys: [arkBound] })
+    .mockResolvedValueOnce({ keys: [arkUnbound] });
+
+  renderDetail(arkUnbound);
+  // renderDetail 默认设置 listKeys 为 mockResolvedValue，需要重设一次按序返回
+  vi.mocked(keys.listKeys)
+    .mockResolvedValueOnce({ keys: [arkBound] })
+    .mockResolvedValueOnce({ keys: [arkUnbound] });
+
+  fireEvent.click(await screen.findByRole('button', { name: '绑定查余额' }));
+  const reuseBtn = await screen.findByRole('button', { name: '直接复用' });
+  fireEvent.click(reuseBtn);
+
+  await waitFor(() => expect(keys.saveVolcengineBilling).toHaveBeenCalledWith('seedream', { reuse_jimeng: true }));
+  expect(await screen.findByText('AKLT…7890')).toBeInTheDocument();
+  expect(await screen.findByText('¥74.18')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: '解绑' }));
+  const confirm = await screen.findByRole('alertdialog');
+  fireEvent.click(within(confirm).getByRole('button', { name: '解绑' }));
+  await waitFor(() => expect(keys.deleteVolcengineBilling).toHaveBeenCalledWith('seedream'));
+  expect(await screen.findByRole('button', { name: '绑定查余额' })).toBeInTheDocument();
 });

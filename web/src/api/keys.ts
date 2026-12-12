@@ -32,6 +32,8 @@ export interface KeyView {
   icon?: string | null;
   /** 用户改的显示名；没有 = 显示 alias（alias 是身份键，不随改名变）。 */
   display_name?: string | null;
+  /** 火山引擎费用中心只读 IAM Access Key ID 脱敏提示；未绑定时不存在。 */
+  billing_access_key_hint?: string | null;
 }
 
 export interface KeyCreatePayload {
@@ -210,6 +212,34 @@ export interface KeyBalance {
 export function fetchKeyBalance(alias: string, refresh = false): Promise<KeyBalance> {
   return requestJson<KeyBalance>(`/api/keys/${encodeURIComponent(alias)}/balance${refresh ? '?refresh=1' : ''}`, '查询额度',
     { cache: 'no-store' });
+}
+
+export interface VolcengineBillingResult {
+  billing_access_key_hint: string | null;
+  balance?: KeyBalance;
+}
+
+export function saveVolcengineBilling(
+  alias: string,
+  payload: { access_key_id: string; secret_access_key: string } | { reuse_jimeng: true },
+): Promise<VolcengineBillingResult> {
+  return requestJson<VolcengineBillingResult>(
+    `/api/keys/${encodeURIComponent(alias)}/volcengine-billing`,
+    '绑定火山余额密钥',
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function deleteVolcengineBilling(alias: string): Promise<VolcengineBillingResult> {
+  return requestJson<VolcengineBillingResult>(
+    `/api/keys/${encodeURIComponent(alias)}/volcengine-billing`,
+    '解绑火山余额密钥',
+    { method: 'DELETE' },
+  );
 }
 
 /** 按需取某个已存密钥的明文（编辑表单查看用）；列表/创建接口仍只回掩码。 */

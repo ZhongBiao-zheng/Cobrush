@@ -101,9 +101,84 @@ def test_new_api_without_quota_unit_returns_null(upstream):
 
 def test_unsupported_relay_is_not_queried(upstream):
     url, _routes, seen = upstream
-    result = provider_balance.get_balance(_key("tokendance", url))
-    assert result["value"] is None and result["detail"] is None
+    assert provider_balance.get_balance(_key("openai", url))["value"] is None
+    assert provider_balance.get_balance(_key("seedream", url))["value"] is None
     assert seen == []
+
+
+def test_tokendance_balance_converts_micro_cny_to_cny(upstream):
+    url, routes, seen = upstream
+    routes["/portal/api/v1/user/balance"] = (
+        200,
+        {"balance": {"credits": 6_490_000_000, "credits_used": 6_422_423_236, "balance": 67_576_764}},
+    )
+    result = provider_balance.get_balance(_key("tokendance", url))
+    assert (round(result["value"], 2), result["unit"], result["detail"]) == (67.58, "cny", None)
+    assert seen == [("/portal/api/v1/user/balance", "Bearer sk-test-only")]
+
+
+def test_zhenzhen_wallet_balance_reads_wallet_and_currency_symbol(upstream, monkeypatch):
+    from character_workflow.lib.callers import zhenzhen_common
+
+    url, routes, seen = upstream
+    monkeypatch.setattr(zhenzhen_common, "is_zhenzhen_gateway", lambda _u: True)
+    routes["/api/status"] = (200, {"data": {"quota_per_unit": 500000, "custom_currency_symbol": "¥"}})
+    routes["/api/usage/wallet/"] = (
+        200,
+        {"code": True, "data": {"amount": 18.48312, "display_type": "CUSTOM", "used_amount": 1.51688}},
+    )
+    result = provider_balance.get_balance(_key("custom", url))
+    assert (round(result["value"], 2), result["unit"], result["detail"]) == (18.48, "cny", None)
+    assert seen == [("/api/usage/wallet/", "Bearer sk-test-only"), ("/api/status", None)]
+
+    # display_type=USD 直接识别美元，不回退到 /api/usage/token
+    routes["/api/usage/wallet/"] = (200, {"code": True, "data": {"amount": 9.5, "display_type": "USD"}})
+    usd = provider_balance.get_balance(_key("custom", url), refresh=True)
+    assert (usd["value"], usd["unit"], usd["detail"]) == (9.5, "usd", None)
+
+
+def test_volcengine_billing_query_v4_signing_and_errors(upstream, monkeypatch):
+    from urllib.parse import urlsplit
+    from character_workflow.lib import volcengine_billing
+
+    url, routes, seen = upstream
+    host = urlsplit(url).netloc
+    monkeypatch.setattr(volcengine_billing, "BILLING_HOST", host)
+    orig_query = volcengine_billing.query_balance
+    monkeypatch.setattr(
+        volcengine_billing,
+        "query_balance",
+        lambda ak, sk, **kw: orig_query(ak, sk, host=host, scheme="http", **kw),
+    )
+
+    routes["/?Action=QueryBalanceAcct&Version=2022-01-01"] = (
+        200,
+        {"ResponseMetadata": {"Action": "QueryBalanceAcct"}, "Result": {"AvailableBalance": "74.18", "Currency": "CNY"}},
+    )
+    key = _key("seedream", url).model_copy(update={"billing_access_key": "AKLTtest123456", "billing_secret_key": "sk-secret"})
+    res = provider_balance.get_balance(key)
+    assert (res["value"], res["unit"], res["detail"]) == (74.18, "cny", None)
+    assert len(seen) == 1
+    path, auth = seen[0]
+    assert path == "/?Action=QueryBalanceAcct&Version=2022-01-01"
+    assert auth and auth.startswith("HMAC-SHA256 Credential=AKLTtest123456/")
+    assert "cn-beijing/billing/request" in auth
+
+    # 权限不足给出明确中文提示
+    routes["/?Action=QueryBalanceAcct&Version=2022-01-01"] = (
+        403,
+        {"ResponseMetadata": {"Error": {"Code": "AccessDenied", "Message": "no permission"}}},
+    )
+    denied = provider_balance.get_balance(key, refresh=True)
+    assert denied["value"] is None and "billing:QueryBalanceAcct" in (denied["detail"] or "")
+
+    # 换绑 AK/SK 立即失效缓存
+    routes["/?Action=QueryBalanceAcct&Version=2022-01-01"] = (
+        200,
+        {"Result": {"AvailableBalance": "120.50", "Currency": "USD"}},
+    )
+    rotated = provider_balance.get_balance(key.model_copy(update={"billing_access_key": "AKLTnew987654"}))
+    assert (rotated["value"], rotated["unit"]) == (120.5, "usd")
 
 
 def test_changing_key_skips_cached_balance(upstream):

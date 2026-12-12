@@ -54,7 +54,10 @@ def channel_id(key: KeySpec) -> str:
 
 def _safe_label(value: str, key: KeySpec) -> bool:
     return (len(value) <= 200 and public_text(value) == value and "://" not in value
-            and not any(secret and secret in value for secret in (key.access_key, key.secret_key))
+            and not any(
+                secret and secret in value
+                for secret in (key.access_key, key.secret_key, key.billing_access_key, key.billing_secret_key)
+            )
             and not any(ord(char) < 32 for char in value))
 
 

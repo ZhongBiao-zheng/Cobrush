@@ -49,7 +49,8 @@ _ERROR_MESSAGES = {
 }
 # 工具结果里不允许出现的字段名（不分大小写）。服务端的干跑校验预览按同一份名单藏字段（canvas_agent_routes）。
 PRIVATE_KEYS = frozenset({
-    "access_key", "secret_key", "api_key", "grant_token", "session_token", "authorization",
+    "access_key", "secret_key", "billing_access_key", "billing_secret_key",
+    "api_key", "grant_token", "session_token", "authorization",
     "data_root", "output_paths", "source_image", "absolute_path", "credential_path",
 })
 
