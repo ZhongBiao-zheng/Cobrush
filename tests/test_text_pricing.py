@@ -283,3 +283,35 @@ def test_admission_reserves_with_the_token_price(relay):
     client = relay(TUZI, handle)
     client.post(f"{BASE}/chat/completions", json={"model": SONNET, "messages": ["x" * 3000]})
     assert seen and seen[0]["reserved_cny"] > 0
+
+
+def test_official_direct_text_pricing_is_host_scoped():
+    ark = _key("ark", provider="seedream", base_url="https://ark.cn-beijing.volces.com/api/v3",
+               model="doubao-seed-2-0-lite-260428")
+    gemini = _key("gemini", provider="custom", base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+                  model="models/gemini-3.8-flash")
+    deepseek = _key("ds", provider="custom", base_url="https://api.deepseek.com", model="deepseek-v4-flash")
+    kimi = _key("kimi", provider="custom", base_url="https://api.moonshot.cn/v1", model="kimi-k2.6")
+    anthropic = _key("ant", provider="custom", base_url="https://api.anthropic.com", model="claude-sonnet-5-5")
+    openai = _key("oai", provider="openai", base_url="https://api.openai.com/v1", model="gpt-5")
+    zhipu = _key("zp", provider="custom", base_url="https://open.bigmodel.cn/api/paas/v4", model="glm-5")
+    custom_relay = _key("relay", provider="custom", base_url="https://relay.example.com/v1",
+                        model="gemini-3.8-flash")
+
+    # 火山方舟按输入长度分档
+    assert generation_pricing.estimate_text_cost_cny("doubao-seed-2-0-lite-260428", 1000, 1000, key=ark) == 0.0042
+    assert generation_pricing.estimate_text_cost_cny("doubao-seed-2-0-lite-260428", 50000, 1000, key=ark) == 0.0504
+    # Google Gemini 去 models/ 前缀，美元 × 7
+    assert generation_pricing.estimate_text_cost_cny("models/gemini-3.8-flash", 1000, 1000, key=gemini) == 0.0315
+    assert generation_pricing.estimate_text_cost_cny("gemini-4-neon", 1000, 1000, key=gemini) == 0.126
+    # DeepSeek / Kimi / Anthropic / OpenAI / 智谱
+    assert generation_pricing.estimate_text_cost_cny("deepseek-v4-flash", 1000, 1000, key=deepseek) == 0.003
+    assert generation_pricing.estimate_text_cost_cny("kimi-k2.6", 1000, 1000, key=kimi) == 0.0335
+    assert generation_pricing.estimate_text_cost_cny("claude-sonnet-5-5", 1000, 1000, key=anthropic) == 0.084
+    assert generation_pricing.estimate_text_cost_cny("gpt-5", 1000, 1000, key=openai) == 0.07875
+    assert generation_pricing.estimate_text_cost_cny("glm-5", 1000, 1000, key=zhipu) == 0.0294
+    # 第三方中转站绝不套用官方直连单价
+    assert generation_pricing.estimate_text_cost_cny("gemini-3.8-flash", 1000, 1000, key=custom_relay) is None
+    assert generation_pricing.has_no_synced_price(ark, ark.models[0]) is False
+    assert generation_pricing.has_no_synced_price(gemini, gemini.models[0]) is False
+    assert generation_pricing.has_no_synced_price(custom_relay, custom_relay.models[0]) is True

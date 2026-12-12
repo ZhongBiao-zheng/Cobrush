@@ -96,6 +96,32 @@ def _number(value: Any) -> float | None:
     return float(value)
 
 
+def _group_model_prices(
+    group_prices: dict[str, Any], ratios: dict[str, Any], ids: set[str], expressions: dict[str, str],
+) -> tuple[dict[str, float], dict[str, float]]:
+    """分组表里按次定价的 `model_price`（无 billing_expr 时生效，如 flux-3-image）。"""
+    prices_table = group_prices.get("model_price") or {}
+    sources = group_prices.get("pricing_source") or {}
+    effective = group_prices.get("effective_group") or {}
+    if not isinstance(prices_table, dict):
+        return {}, {}
+    prices: dict[str, float] = {}
+    multipliers: dict[str, float] = {}
+    for model_id in ids:
+        if model_id in expressions:
+            continue
+        amount = _number(prices_table.get(model_id))
+        if amount is None or amount <= 0:
+            continue
+        prices[model_id] = amount
+        if isinstance(sources, dict) and sources.get(model_id) == "global_fallback":
+            eff_group = effective.get(model_id) if isinstance(effective, dict) else None
+            ratio = _number(ratios.get(eff_group)) if eff_group else None
+            if ratio is not None and ratio > 0 and ratio != 1:
+                multipliers[model_id] = ratio
+    return prices, multipliers
+
+
 def _text_ratios(
     group_prices: dict[str, Any], rows: dict[str, dict], ratios: dict[str, Any], ids: set[str],
 ) -> dict[str, dict[str, Any]]:
@@ -169,6 +195,8 @@ def sync() -> dict[str, Any]:
                 }
         expressions = {}
         multipliers = {}
+        group_model_prices = {}
+        group_price_multipliers = {}
         text_ratios = {}
         from character_workflow.lib.tuzi_billing_expr import (
             UnsupportedBillingExpr, compile_expression,
@@ -186,6 +214,9 @@ def sync() -> dict[str, Any]:
                 if model_id in ids
             }
             multipliers[group] = _expression_multipliers(group_prices, ratios, expressions[group])
+            gmp, gmp_mult = _group_model_prices(group_prices, ratios, ids, expressions[group])
+            group_model_prices[group] = gmp
+            group_price_multipliers[group] = gmp_mult
             text_ratios[group] = _text_ratios(group_prices, rows_by_id, ratios, ids)
             for model_id, expression in expressions[group].items():
                 try:
@@ -200,6 +231,8 @@ def sync() -> dict[str, Any]:
             "group_ratio": {group: ratios[group] for group in configured if group in ratios},
             "billing_expr": expressions,
             "expr_multiplier": multipliers,
+            "group_model_price": group_model_prices,
+            "group_price_multiplier": group_price_multipliers,
             "text_ratio": text_ratios,
             "models": models,
         }

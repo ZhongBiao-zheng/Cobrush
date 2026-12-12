@@ -672,6 +672,25 @@ def _freeze_estimated_cost(job: Job, params: dict[str, Any]) -> None:
         from character_workflow.lib.tuzi_prices import sync_if_stale
 
         sync_if_stale()
+    from urllib.parse import urlsplit as _urlsplit
+
+    _host = (_urlsplit(key.base_url or "").hostname or "").lower()
+    if _host == "openai-hk.com" or _host.endswith(".openai-hk.com"):
+        from character_workflow.lib.openai_hk_prices import sync_if_stale as hk_sync_if_stale
+
+        hk_sync_if_stale()
+    elif _host == "seedance.nz" or _host.endswith(".seedance.nz"):
+        from character_workflow.lib.zhenzhen_prices import sync_if_stale as zz_sync_if_stale
+
+        zz_sync_if_stale()
+    elif key.provider == "evolink" or _host == "evolink.ai" or _host.endswith(".evolink.ai"):
+        from character_workflow.lib.evolink_prices import sync_if_stale as evo_sync_if_stale
+
+        evo_sync_if_stale()
+    elif key.provider == "openrouter" or _host == "openrouter.ai" or _host.endswith(".openrouter.ai"):
+        from character_workflow.lib.openrouter_prices import sync_if_stale as or_sync_if_stale
+
+        or_sync_if_stale()
     if params.get("estimated_cost_cny") is not None or params.get("actual_cost_cny") is not None:
         return
     model = next((m for m in key.models if m.id == job.model), None)

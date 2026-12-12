@@ -54,7 +54,13 @@ def isolated_data_root(tmp_path, monkeypatch):
         monkeypatch.setenv("GAME_ATELIER_COLLAB_DISCOVERY_PORT", str(probe.getsockname()[1]))
     # 服务启动会起价格同步线程：测试里关掉，绝不联外网。
     from character_workflow.lib import (
-        announcement_feed, openai_hk_prices, tokendance_prices, tuzi_prices,
+        announcement_feed,
+        evolink_prices,
+        openai_hk_prices,
+        openrouter_prices,
+        tokendance_prices,
+        tuzi_prices,
+        zhenzhen_prices,
     )
     monkeypatch.setattr(tokendance_prices, "start_background_sync", lambda: None)
     monkeypatch.setattr(tokendance_prices, "start_missing_sync", lambda: None)
@@ -64,9 +70,9 @@ def isolated_data_root(tmp_path, monkeypatch):
 
     monkeypatch.setattr(tokendance_prices, "_fetch_pricing", offline_pricing)
     monkeypatch.setattr(tokendance_prices, "_missing_attempts", {})
-    monkeypatch.setattr(tuzi_prices, "start_background_sync", lambda: None)
-    monkeypatch.setattr(tuzi_prices, "_next_stale_sync_at", float("inf"))
-    monkeypatch.setattr(openai_hk_prices, "start_background_sync", lambda: None)
+    for mod in (tuzi_prices, openai_hk_prices, zhenzhen_prices, evolink_prices, openrouter_prices):
+        monkeypatch.setattr(mod, "start_background_sync", lambda: None)
+        monkeypatch.setattr(mod, "_next_stale_sync_at", float("inf"))
     # 公告源同理：启动不拉 CNB / GitHub。
     monkeypatch.setattr(announcement_feed, "start_background_sync", lambda: None)
     yield root
@@ -81,7 +87,10 @@ def isolated_data_root(tmp_path, monkeypatch):
         assert not data_root_move.active(), "data root move still running when the test ended"
     from character_workflow.lib import history_index
     history_index.close()
-    for module in (announcement_feed, openai_hk_prices, tokendance_prices, tuzi_prices):
+    for module in (
+        announcement_feed, evolink_prices, openai_hk_prices, openrouter_prices,
+        tokendance_prices, tuzi_prices, zhenzhen_prices,
+    ):
         thread = module.stop_background_sync()
         if thread is not None:
             thread.join(10)

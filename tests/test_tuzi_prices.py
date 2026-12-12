@@ -181,3 +181,49 @@ def test_tuzi_nano_banana_3_prices_by_quality_tier(monkeypatch):
             model_id="gemini-nano-banana-3", provider="custom", base_url="https://api.tu-zi.com",
             billing_group="default", protocol=None, n=1, size="16:9", quality=None, resolution=res,
         ) == expected
+
+
+def test_tuzi_pricescale_and_group_model_price(monkeypatch):
+    from character_workflow.lib.tuzi_billing_expr import evaluate
+
+    val, _ = evaluate('v2:priceScale((tier("out", output_image_count * 0.31428571428571433)), 0.1)',
+                      params={}, variables={"output_image_count": 1})
+    assert round(val, 6) == 0.031429
+
+    bodies = {
+        "pricing": {
+            "success": True,
+            "data": [
+                {"model_name": "flux-3-image", "quota_type": 1, "model_price": 0, "enable_groups": ["default"]},
+                {"model_name": "doubao-seedream-5-0-lite-260128", "quota_type": 1, "model_price": 0,
+                 "enable_groups": ["default", "官方优惠"]},
+            ],
+            "group_ratio": {"default": 1, "官方优惠": 7},
+            "group_model_pricing": {"default": {
+                "billing_expr": {
+                    "doubao-seedream-5-0-lite-260128": (
+                        'v2:priceScale((output_image_count <= 0 ? tier("no_output", 0.0)'
+                        ' : tier("output_image", output_image_count * 0.31428571428571433)), 0.1)'
+                    ),
+                },
+                "model_price": {"flux-3-image": 0.214285714286},
+                "pricing_source": {
+                    "flux-3-image": "group_override",
+                    "doubao-seedream-5-0-lite-260128": "global_fallback",
+                },
+                "effective_group": {"doubao-seedream-5-0-lite-260128": "官方优惠"},
+            }},
+        },
+        "status": {"success": True, "data": {"usd_exchange_rate": 0.7}},
+    }
+    monkeypatch.setattr(
+        tuzi_prices, "_configured_models",
+        lambda: {"default": {"flux-3-image", "doubao-seedream-5-0-lite-260128"}},
+    )
+    monkeypatch.setattr(
+        tuzi_prices.requests, "get",
+        lambda url, timeout: _Response(bodies[url.rsplit("/", 1)[-1]]),
+    )
+    tuzi_prices.sync()
+    assert _estimate("flux-3-image", "1024x1024") == 0.15
+    assert _estimate("doubao-seedream-5-0-lite-260128", "2048x2048") == 0.154

@@ -1362,8 +1362,7 @@ def _reject_3d_models(models: list[keys.ModelSpec] | None) -> None:
 
 
 def _sync_new_model_prices(provider: str, base_url: str | None = None) -> None:
-    """新加的 TokenDance / Tuzi 模型（Tuzi 还有新填的计费分组）不等下一轮全量同步，后台补拉价格，
-    模型菜单与估价马上可用。"""
+    """新加的聚合商模型不等下一轮全量同步，后台补拉价格，模型菜单与估价马上可用。"""
     if provider == "tokendance":
         from character_workflow.lib.tokendance_prices import start_missing_sync
 
@@ -1373,6 +1372,22 @@ def _sync_new_model_prices(provider: str, base_url: str | None = None) -> None:
         from character_workflow.lib.tuzi_prices import start_stale_sync
 
         start_stale_sync()
+    if host == "openai-hk.com" or host.endswith(".openai-hk.com"):
+        from character_workflow.lib.openai_hk_prices import start_stale_sync as start_hk_stale
+
+        start_hk_stale()
+    if host == "seedance.nz" or host.endswith(".seedance.nz"):
+        from character_workflow.lib.zhenzhen_prices import start_stale_sync as start_zz_stale
+
+        start_zz_stale()
+    if provider == "evolink" or host == "evolink.ai" or host.endswith(".evolink.ai"):
+        from character_workflow.lib.evolink_prices import start_stale_sync as start_evo_stale
+
+        start_evo_stale()
+    if provider == "openrouter" or host == "openrouter.ai" or host.endswith(".openrouter.ai"):
+        from character_workflow.lib.openrouter_prices import start_stale_sync as start_or_stale
+
+        start_or_stale()
 
 
 @contextmanager

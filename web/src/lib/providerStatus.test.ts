@@ -60,6 +60,8 @@ describe('列格式', () => {
   });
   it('额度：积分、美元、人民币，查不到是 —', () => {
     expect(formatBalance({ value: 40, unit: 'credits', detail: null, at })).toBe('40 积分');
+    expect(formatBalance({ value: 1.9, unit: 'credits', detail: null, at })).toBe('1.9 积分');
+    expect(formatBalance({ value: 1095.3996, unit: 'credits', detail: null, at })).toBe('1095.4 积分');
     expect(formatBalance({ value: 12.4, unit: 'usd', detail: null, at })).toBe('$12.40');
     expect(formatBalance({ value: 50, unit: 'cny', detail: null, at })).toBe('¥50.00');
     expect(formatBalance(null)).toBe('—');

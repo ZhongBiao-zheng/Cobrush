@@ -9,7 +9,8 @@ import time
 import pytest
 
 from character_workflow.lib import (
-    announcement_feed, gateway_tasks, openai_hk_prices, tokendance_prices, tuzi_prices,
+    announcement_feed, evolink_prices, gateway_tasks, openai_hk_prices, openrouter_prices,
+    tokendance_prices, tuzi_prices, zhenzhen_prices,
 )
 from character_workflow.lib.timed_lock import TimedLock
 from viewer_server import gateway_app, loop_watch
@@ -225,7 +226,10 @@ def test_idle_background_threads_exit(monkeypatch):
 
 @pytest.mark.parametrize("module,start", [
     (module, module.start_background_sync)
-    for module in (announcement_feed, openai_hk_prices, tokendance_prices, tuzi_prices)
+    for module in (
+        announcement_feed, evolink_prices, openai_hk_prices, openrouter_prices,
+        tokendance_prices, tuzi_prices, zhenzhen_prices,
+    )
 ])
 def test_sync_worker_waits_and_can_restart(monkeypatch, module, start):
     import threading

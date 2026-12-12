@@ -83,6 +83,10 @@ def ark_audio_cost_cny(*, provider: str | None, base_url: str | None, model_id: 
                     rate = _rate(sku.get("rate"))
                     return None if rate is None else _priced(rate * duration_ms / 1000)
         return None
+    if _normalize(provider) == "evolink" or _domain(_hostname(base_url), "evolink.ai"):
+        from character_workflow.lib.evolink_prices import estimate_audio as evolink_audio
+
+        return evolink_audio(model_id=model_id, duration_ms=duration_ms)
     official = (_hostname(base_url) == "ark.cn-beijing.volces.com" if (base_url or "").strip()
                 else provider == "seedream")
     rates = _PRICES["ARK_SEED_AUDIO_YUAN_PER_MINUTE"].get(re.sub(r"-\d{6}$", "", model_id), {})
@@ -343,14 +347,28 @@ def estimate_cost_cny(
             if host != SMART_UPSCALE_HOST:
                 return None
             return _priced(p["JIMENG_SMART_UPSCALE_YUAN_PER_IMAGE"] * count)
-        if provider == "evolink":
-            if (host and host != "api.evolink.ai") or model_id != "mj-v8.2" or (
-                proto and proto != "evolink"
-            ):
+        if provider == "evolink" or _domain(host, "evolink.ai"):
+            if (host and not _domain(host, "evolink.ai")) or layer_decomposition:
                 return None
-            route = "imageEdit" if image_edit else "generation"
-            return _priced(p["EVOLINK_MIDJOURNEY_USD_PER_REQUEST"][route]
-                           * p["GENERATION_USD_TO_CNY"])
+            if provider == "evolink" and model_id == "mj-v8.2" and (not proto or proto == "evolink"):
+                route = "imageEdit" if image_edit else "generation"
+                return _priced(p["EVOLINK_MIDJOURNEY_USD_PER_REQUEST"][route]
+                               * p["GENERATION_USD_TO_CNY"])
+            from character_workflow.lib.evolink_prices import estimate_image as evolink_image
+
+            return evolink_image(
+                model_id=model_id, n=count, resolution=resolution, quality=quality,
+                size=size, reference_image_count=reference_image_count,
+            )
+        if provider == "openrouter" or _domain(host, "openrouter.ai"):
+            if layer_decomposition:
+                return None
+            from character_workflow.lib.openrouter_prices import estimate_image as openrouter_image
+
+            return openrouter_image(
+                model_id=model_id, n=count, size=size, resolution=resolution,
+                reference_image_count=reference_image_count,
+            )
         if _domain(host, "tu-zi.com"):
             from character_workflow.lib.tuzi_estimate import estimate
 
@@ -359,7 +377,13 @@ def estimate_cost_cny(
                             size=size, quality=quality, resolution=resolution,
                             reference_image_count=reference_image_count,
                             layer_decomposition=layer_decomposition)
-        if _domain(host, "openai-hk.com") and proto in ("", "openai"):
+        if _domain(host, "seedance.nz"):
+            if layer_decomposition:
+                return None
+            from character_workflow.lib.zhenzhen_prices import estimate_image as zhenzhen_image
+
+            return zhenzhen_image(model_id=model_id, n=count, size=size, resolution=resolution)
+        if _domain(host, "openai-hk.com") and proto in ("", "openai", "gemini-generate-content"):
             from character_workflow.lib.openai_hk_prices import estimate
 
             return None if layer_decomposition else estimate(
@@ -382,6 +406,27 @@ def estimate_cost_cny(
                            resolution=resolution, ratio=ratio,
                            has_reference_video=has_reference_video,
                            generate_audio=generate_audio)
+    if provider == "evolink" or _domain(host, "evolink.ai"):
+        from character_workflow.lib.evolink_prices import estimate_video as evolink_video
+
+        return evolink_video(
+            model_id=model_id, n=count, duration=duration, resolution=resolution,
+            generate_audio=generate_audio, has_reference_video=has_reference_video,
+        )
+    if provider == "openrouter" or _domain(host, "openrouter.ai"):
+        from character_workflow.lib.openrouter_prices import estimate_video as openrouter_video
+
+        return openrouter_video(
+            model_id=model_id, n=count, duration=duration, resolution=resolution, ratio=ratio,
+            generate_audio=generate_audio, has_reference_video=has_reference_video,
+        )
+    if _domain(host, "seedance.nz"):
+        from character_workflow.lib.zhenzhen_prices import estimate_video as zhenzhen_video
+
+        return zhenzhen_video(
+            model_id=model_id, n=count, duration=duration, resolution=resolution,
+            generate_audio=generate_audio,
+        )
     if ark and proto in ("", "seedance"):
         if has_reference_video:
             return None
@@ -475,6 +520,65 @@ def estimate_text_cost_cny(
     return _priced((input_tokens * rate_in + output_tokens * rate_out) / 1_000_000)
 
 
+def _rate_table_text_cost(rate: dict, input_tokens: int, output_tokens: int,
+                          cached_tokens: int, cache_write_tokens: int,
+                          *, multiplier: float = 1.0) -> float:
+    cached = min(max(0, cached_tokens), input_tokens)
+    write = min(max(0, cache_write_tokens), max(0, input_tokens - cached))
+    in_rate = float(rate["input"])
+    out_rate = float(rate["output"])
+    read_rate = float(rate.get("cache_read", in_rate))
+    write_rate = float(rate.get("cache_write", in_rate))
+    normal_in = max(0, input_tokens - cached - write)
+    total = (normal_in * in_rate + cached * read_rate + write * write_rate
+             + output_tokens * out_rate) / 1_000_000
+    return _priced(total * multiplier)
+
+
+def _official_text_cost(model_id: str, input_tokens: int, output_tokens: int, *,
+                        key: Any, cached_tokens: int, cache_write_tokens: int) -> float | None:
+    if key is None or input_tokens < 0 or output_tokens < 0:
+        return None
+    host = _hostname(getattr(key, "base_url", None))
+    provider = _normalize(getattr(key, "provider", None))
+    usd_to_cny = float(_PRICES["GENERATION_USD_TO_CNY"])
+
+    # 火山方舟直连（支持去掉 6 位日期后缀，并按输入长度分档）
+    if host == "ark.cn-beijing.volces.com" or (not host and provider == "seedream"):
+        bare = re.sub(r"-\d{6}$", "", model_id.strip().lower())
+        entry = (_PRICES.get("ARK_TEXT_YUAN_PER_MILLION_TOKENS") or {}).get(bare)
+        if isinstance(entry, list):
+            tier = next((row for upper, row in entry if input_tokens <= upper), entry[-1][1] if entry else None)
+            if isinstance(tier, dict):
+                return _rate_table_text_cost(tier, input_tokens, output_tokens, cached_tokens, cache_write_tokens)
+        elif isinstance(entry, dict):
+            return _rate_table_text_cost(entry, input_tokens, output_tokens, cached_tokens, cache_write_tokens)
+
+    # Google Gemini 直连（兼容 models/ 前缀）
+    if host == "generativelanguage.googleapis.com":
+        bare = model_id.strip().removeprefix("models/").lower()
+        rate = (_PRICES.get("GEMINI_TEXT_USD_PER_MILLION_TOKENS") or {}).get(bare)
+        if isinstance(rate, dict):
+            return _rate_table_text_cost(
+                rate, input_tokens, output_tokens, cached_tokens, cache_write_tokens,
+                multiplier=usd_to_cny,
+            )
+
+    # 其余官方直连按域名严格隔离（绝不套用到第三方中转站）
+    eff_host = host or ("api.openai.com" if provider == "openai" else "")
+    bare = model_id.strip().lower()
+    cny_table = (_PRICES.get("OFFICIAL_TEXT_YUAN_PER_MILLION_TOKENS") or {}).get(eff_host)
+    if isinstance(cny_table, dict) and isinstance(cny_table.get(bare), dict):
+        return _rate_table_text_cost(cny_table[bare], input_tokens, output_tokens, cached_tokens, cache_write_tokens)
+    usd_table = (_PRICES.get("OFFICIAL_TEXT_USD_PER_MILLION_TOKENS") or {}).get(eff_host)
+    if isinstance(usd_table, dict) and isinstance(usd_table.get(bare), dict):
+        return _rate_table_text_cost(
+            usd_table[bare], input_tokens, output_tokens, cached_tokens, cache_write_tokens,
+            multiplier=usd_to_cny,
+        )
+    return None
+
+
 def _synced_text_cost(model_id: str, input_tokens: int, output_tokens: int, *, key: Any,
                       cached_tokens: int, cache_write_tokens: int) -> float | None:
     if key is not None:
@@ -492,6 +596,29 @@ def _synced_text_cost(model_id: str, input_tokens: int, output_tokens: int, *, k
 
             return hk_text_cost(model_id=model_id, input_tokens=input_tokens,
                                 output_tokens=output_tokens, billing_group=key.billing_group)
+        if _domain(host, "seedance.nz"):
+            from character_workflow.lib.zhenzhen_prices import text_cost_cny as zz_text_cost
+
+            return zz_text_cost(model_id=model_id, input_tokens=input_tokens,
+                                output_tokens=output_tokens, cached_tokens=cached_tokens,
+                                cache_write_tokens=cache_write_tokens)
+        if key.provider == "evolink" or _domain(host, "evolink.ai"):
+            from character_workflow.lib.evolink_prices import text_cost_cny as evo_text_cost
+
+            return evo_text_cost(model_id=model_id, input_tokens=input_tokens,
+                                 output_tokens=output_tokens, cached_tokens=cached_tokens)
+        if key.provider == "openrouter" or _domain(host, "openrouter.ai"):
+            from character_workflow.lib.openrouter_prices import text_cost_cny as or_text_cost
+
+            return or_text_cost(model_id=model_id, input_tokens=input_tokens,
+                                output_tokens=output_tokens, cached_tokens=cached_tokens,
+                                cache_write_tokens=cache_write_tokens)
+        official = _official_text_cost(
+            model_id, input_tokens, output_tokens, key=key,
+            cached_tokens=cached_tokens, cache_write_tokens=cache_write_tokens,
+        )
+        if official is not None:
+            return official
     rate = _PRICES["text_yuan_per_million_tokens"].get(model_id)
     if rate is None:
         return None
@@ -545,12 +672,12 @@ _TEXT_PROBE_TOKENS = 1000
 
 
 def _image_probe_variants(key, model) -> list[dict]:
-    from character_workflow.lib.callers.openai_image import supports_layer_decomposition
-
-    variants = [{}, {"reference_images": ["probe.png"]},
-                {"image_edit": {"mode": "inpaint"}, "reference_images": ["probe.png"]}]
-    if supports_layer_decomposition(key, model.id):
-        variants.append({"layer_decomposition": True, "reference_images": ["probe.png"]})
+    # 用代表性默认比例探测，避免按像素分段计价的模型（如 Seedream 5.0 Pro / 5.5）因缺尺寸被误标未计价；
+    # 图层拆分因输出层数不定本就不做事前估价，不纳入「模型是否已计价」判定。
+    base = {"size_mode": "ratio", "ratio": "1:1"}
+    variants: list[dict] = [dict(base), {**base, "reference_images": ["probe.png"]}]
+    if key.provider != "chatgpt":
+        variants.append({**base, "image_edit": {"mode": "inpaint"}, "reference_images": ["probe.png"]})
     return variants
 
 
@@ -602,8 +729,8 @@ def has_no_synced_price(key, model) -> bool | None:
     from character_workflow.lib.keys import model_modality
 
     modality = model_modality(model, key)
-    # 局域网 Atelier 供应商的价格在主机那边，不给这个标记。
-    if key.provider == "atelier" or modality not in ("image", "video", "audio", "text"):
+    # 局域网 Atelier 供应商的价格在主机那边，即梦/小云雀 CLI 按积分实时报价，不给人民币未计价标记。
+    if key.provider in {"atelier", "jimeng_cli", "pippit_cli"} or modality not in ("image", "video", "audio", "text"):
         return None
     if modality == "video":
         return video_rate(key, model) is None

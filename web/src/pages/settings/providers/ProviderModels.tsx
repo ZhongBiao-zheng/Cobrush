@@ -179,13 +179,17 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
   }, [saver.models, sections, expanded, provider]);
   // 视频按秒出价（/api/pricing/video-rates），其余模态照旧按次估价。
   const isVideo = (choice: ModelPickerChoice) => modelModality(choice.model, choice.key) === 'video';
-  const { prices } = useModelPickerMetrics(choices.filter(choice => !isVideo(choice)), {});
+  const { prices } = useModelPickerMetrics(
+    choices.filter(choice => !isVideo(choice)),
+    { image: { size_mode: 'ratio', ratio: '1:1' } },
+  );
   const videoRates = useVideoRates(choices.filter(isVideo).map(choice => ({ alias, model_id: choice.model.id })));
 
   const priceOf = (id: string): ReactNode => {
     const entry = entryOf.get(id);
     const model = entry?.enabled;
     if (provider.provider === 'chatgpt') return <span className="text-muted-foreground">订阅</span>;
+    if (provider.provider === 'jimeng_cli' || provider.provider === 'pippit_cli') return <span className="text-muted-foreground">积分</span>;
     if (entry?.tab === 'text') {
       if (providerPresetId(provider) === 'ollama') return <span className="text-muted-foreground">本地</span>;
       if (model?.input_cny_per_m != null && model.output_cny_per_m != null) {

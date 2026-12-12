@@ -308,3 +308,43 @@ def test_no_broken_relative_markdown_links():
             if target_rel not in tracked and not target.exists():
                 broken.append(f"{rel}: 死链 {raw} (解析为 {target_rel})")
     assert not broken, "发现失效文档链接或未入库本地路径引用：\n" + "\n".join(broken)
+
+
+def test_executable_provider_presets_audited_for_balance_and_pricing():
+    """每个可执行预置供应商必须显式完成余额查询与计价核查并登记在 PROVIDER_BILLING_AUDIT。
+
+    新增供应商接入时，禁止跳过余额与计价检查；规则见 docs/agents/model-onboarding.md。
+    """
+    from character_workflow.lib.provider_balance import PROVIDER_BILLING_AUDIT
+
+    ts = _read("web/src/pages/settings/providerPresets.ts")
+    block = re.search(r"export const PROVIDER_PRESETS: ProviderPreset\[\] = \[(.*?)\n\];", ts, re.S)
+    assert block is not None, "providerPresets.ts 缺少 PROVIDER_PRESETS"
+    executable_ids: set[str] = set()
+    for line in block.group(1).splitlines():
+        m = re.match(r"  \{\s*id:\s*'([^']+)',\s*value:", line)
+        if not m:
+            continue
+        if "executable: false" in line:
+            continue
+        executable_ids.add(m.group(1))
+    assert executable_ids, "未能解析出可执行预置列表"
+
+    audited = set(PROVIDER_BILLING_AUDIT)
+    missing = sorted(executable_ids - audited)
+    extra = sorted(audited - executable_ids)
+    assert not missing, (
+        "以下可执行供应商尚未完成余额与计价核查登记（请按 docs/agents/model-onboarding.md "
+        f"接入余额探针/价目同步后登记到 provider_balance.PROVIDER_BILLING_AUDIT）：{missing}"
+    )
+    assert not extra, f"PROVIDER_BILLING_AUDIT 存在已移除或不可执行的预置条目：{extra}"
+
+    valid_balance = {"supported", "upstream_unsupported", "not_applicable"}
+    valid_pricing = {
+        "synced", "static_table", "local_free", "subscription_free",
+        "credit_quoted", "upstream_unsupported", "delegated",
+    }
+    for preset_id, meta in PROVIDER_BILLING_AUDIT.items():
+        assert meta.get("balance") in valid_balance, f"{preset_id}: 非法 balance 状态 {meta.get('balance')!r}"
+        assert meta.get("pricing") in valid_pricing, f"{preset_id}: 非法 pricing 状态 {meta.get('pricing')!r}"
+        assert isinstance(meta.get("note"), str) and meta["note"].strip(), f"{preset_id}: 缺少核查说明 note"

@@ -74,14 +74,20 @@ def estimate(*, model_id, provider, base_url, billing_group, protocol, n, size, 
             if image_family(model_id) == "nano-banana" and "output_image_count" not in expression:
                 amount *= max(1, int(n or 1))
         else:
-            amount = pricing.get("model_price")
-            ratio = snapshot.get("group_ratio", {}).get(group)
-            if pricing.get("quota_type") != 0 or any(
-                isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0
-                for value in (amount, ratio)
-            ):
-                return None
-            amount *= ratio
+            group_price = snapshot.get("group_model_price", {}).get(group, {}).get(model)
+            if (isinstance(group_price, (int, float)) and not isinstance(group_price, bool)
+                    and math.isfinite(group_price) and group_price > 0):
+                mult = snapshot.get("group_price_multiplier", {}).get(group, {}).get(model, 1)
+                amount = group_price * mult
+            else:
+                amount = pricing.get("model_price")
+                ratio = snapshot.get("group_ratio", {}).get(group)
+                if pricing.get("quota_type") != 0 or any(
+                    isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0
+                    for value in (amount, ratio)
+                ):
+                    return None
+                amount *= ratio
         result = amount * rate
         return math.floor(result * 1_000_000 + 0.5) / 1_000_000 if math.isfinite(result) else None
     except (UnsupportedBillingExpr, ValueError, TypeError, AttributeError, OverflowError):

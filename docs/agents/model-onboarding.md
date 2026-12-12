@@ -13,3 +13,15 @@
    - **切模型参数清理**：在 `canvas_runs._normalized_image_preference_params`、`web/src/lib/imageSizeMode.ts`（`normalizeImageSizeParams`）及复用/草稿链路中，切换到不支持该参数的模型时必须清除残留字段。
    - Studio 与 Canvas 控件与回显保持一致，切到旧模型/不支持模型时控件消失。
 4. **探针与计费**：免费探针只发缺必填参数的请求；真实计费测试前先获用户确认。
+
+## 新增供应商必检清单（余额查询 + 计价接入）
+
+> 本节对应 `tests/test_architecture_guards.py::test_executable_provider_presets_audited_for_balance_and_pricing` CI 硬门禁：每次在 `web/src/pages/settings/providerPresets.ts` 新增可执行供应商（`executable !== false`）时，必须同步完成以下两项核查，并在 `src/character_workflow/lib/provider_balance.py::PROVIDER_BILLING_AUDIT` 登记结论。
+
+1. **余额查询接入**：
+   - 先核查官方文档与免费接口，凡上游提供只读余额 / 积分查询 API（API Key、OAuth 或独立计费密钥）的，须在 `src/character_workflow/lib/provider_balance.py` 接入探针、避免向未识别站点泄露密钥，并在 `tests/test_provider_balance.py` 补充本地假上游单测。
+   - 若上游确实未对推理 Key 开放余额接口，须在 `PROVIDER_BILLING_AUDIT` 明确标注 `upstream_unsupported` 及核查原因。
+2. **模型计价接入（消灭「未计价」）**：
+   - 优先接入上游公开价目 API 做本机快照同步（后台定时同步 + 保存供应商时补拉 + 任务冻结前 `sync_if_stale`，同时在 `server_app.py`、`routes.py`、`job_runner.py`、`tests/conftest.py`、`tests/test_unlocked_reads.py`、`tests/test_loop_watch.py` 注册）。
+   - 官方直连且上游无公开价目 JSON 时，把已核实的官方单价写入 `src/character_workflow/data/generation_prices.json` 并按域名严格隔离（绝不把官方直连价套用到第三方中转站，绝不虚构未核实单价）。
+   - 若某模型按实际输出 token 浮动计费（无法事前确定单价），事前保持 `None` 并在 caller 终态从上游 `usage` 回写精确 `actual_cost_cny`。

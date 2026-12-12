@@ -19,9 +19,10 @@ class UnsupportedBillingExpr(ValueError):
 _TOKEN = re.compile(r'\s*("(?:[^"\\]|\\.)*"|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|'
                     r'[A-Za-z_][A-Za-z_0-9]*|\|\||&&|==|!=|<=|>=|[?:()+*/<>,\-])')
 _FUNCTIONS = {"param": 1, "upper": 1, "lower": 1, "has": 2, "max": 2,
+              "min": 2, "abs": 1, "ceil": 1, "floor": 1, "priceScale": 2,
               "tier": 2, "hour": 1, "minute": 1, "weekday": 1,
               "imagePixels": 1, "imageSizeTier": 1}
-_VARIABLES = {"output_image_count", "input_image_count", "output_image_type", "nil", "true"}
+_VARIABLES = {"output_image_count", "input_image_count", "output_image_type", "nil", "true", "false"}
 _LEVELS = [("||",), ("&&",), ("==", "!="), ("<", "<=", ">", ">="),
            ("+", "-"), ("*", "/")]
 
@@ -193,6 +194,8 @@ def evaluate(expression: str, *, params: dict, variables: dict,
                 return None
             if node[1] == "true":
                 return True
+            if node[1] == "false":
+                return False
             if node[1] not in variables:
                 raise UnsupportedBillingExpr(f"missing fact: {node[1]}")
             return variables[node[1]]
@@ -224,6 +227,16 @@ def evaluate(expression: str, *, params: dict, variables: dict,
         name, args = node[1], [run(arg) for arg in node[2]]
         if name == "max":
             return max(_number(args[0]), _number(args[1]))
+        if name == "min":
+            return min(_number(args[0]), _number(args[1]))
+        if name == "abs":
+            return abs(_number(args[0]))
+        if name == "ceil":
+            return float(math.ceil(_number(args[0])))
+        if name == "floor":
+            return float(math.floor(_number(args[0])))
+        if name == "priceScale":
+            return _number(args[0]) * _number(args[1])
         if name == "tier":
             if not isinstance(args[0], str):
                 raise UnsupportedBillingExpr("tier name must be string")

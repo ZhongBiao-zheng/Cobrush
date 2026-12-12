@@ -102,5 +102,6 @@ export function formatBalance(balance: KeyBalance | null | undefined): string {
   if (!balance || balance.value == null) return '—';
   if (balance.unit === 'usd') return `$${balance.value.toFixed(2)}`;
   if (balance.unit === 'cny') return `¥${balance.value.toFixed(2)}`;
-  return `${balance.value} 积分`;
+  const credits = Number.isInteger(balance.value) ? String(balance.value) : String(Number(balance.value.toFixed(2)));
+  return `${credits} 积分`;
 }

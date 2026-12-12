@@ -368,6 +368,9 @@ async def normal_lifespan(app: FastAPI):
     from character_workflow.lib.tokendance_prices import start_background_sync
     from character_workflow.lib.tuzi_prices import start_background_sync as start_tuzi_sync
     from character_workflow.lib.openai_hk_prices import start_background_sync as start_hk_sync
+    from character_workflow.lib.zhenzhen_prices import start_background_sync as start_zz_sync
+    from character_workflow.lib.evolink_prices import start_background_sync as start_evo_sync
+    from character_workflow.lib.openrouter_prices import start_background_sync as start_or_sync
 
     from character_workflow.lib.announcement_feed import (
         start_background_sync as start_announcement_sync,
@@ -376,6 +379,9 @@ async def normal_lifespan(app: FastAPI):
     start_background_sync()
     start_tuzi_sync()
     start_hk_sync()
+    start_zz_sync()
+    start_evo_sync()
+    start_or_sync()
     start_announcement_sync()
     from character_workflow.lib import gateway_cancel_outbox
 

@@ -24,9 +24,13 @@ def upstream():
         def log_message(self, *_args):
             pass
 
-        def do_GET(self):
+        def _handle(self, method: str):
+            length = int(self.headers.get("Content-Length") or 0)
+            body_raw = self.rfile.read(length).decode("utf-8") if length else None
             seen.append((self.path, self.headers.get("Authorization")))
-            entry = routes.get(self.path, (404, {"error": "not found"}))
+            entry = routes.get(f"{method} {self.path}") or routes.get(self.path) or (404, {"error": "not found"})
+            if callable(entry):
+                entry = entry(body_raw)
             status, body = entry[0], entry[1]
             extra_headers = entry[2] if len(entry) > 2 else {}
             data = body.encode() if isinstance(body, str) else json.dumps(body).encode()
@@ -37,6 +41,12 @@ def upstream():
                 self.send_header(header, value)
             self.end_headers()
             self.wfile.write(data)
+
+        def do_GET(self):
+            self._handle("GET")
+
+        def do_POST(self):
+            self._handle("POST")
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
@@ -410,3 +420,109 @@ def test_parse_tuzi_account_balance_variants(payload, expected):
     from character_workflow.lib.tuzi_mcp_auth import parse_account_balance
     value, unit, detail, _username = parse_account_balance(payload)
     assert (value, unit, detail) == expected
+
+
+def test_evolink_balance_reads_user_credits_and_optional_token_limit(upstream):
+    url, routes, seen = upstream
+    routes["/v1/credits"] = (
+        200,
+        {
+            "success": True,
+            "data": {
+                "token": {"remaining_credits": 99999.9999, "unlimited_credits": True, "used_credits": 8.1},
+                "user": {"remaining_credits": 1.9, "used_credits": 8.1},
+            },
+        },
+    )
+    res = provider_balance.get_balance(_key("evolink", url))
+    assert (res["value"], res["unit"], res["detail"]) == (1.9, "credits", None)
+    assert seen == [("/v1/credits", "Bearer sk-test-only")]
+
+    # 令牌设了低于账号余额的上限时，在 detail 里注明令牌剩余积分
+    routes["/v1/credits"] = (
+        200,
+        {
+            "success": True,
+            "data": {
+                "token": {"remaining_credits": 50.25, "unlimited_credits": False, "used_credits": 10},
+                "user": {"remaining_credits": 200.0, "used_credits": 10},
+            },
+        },
+    )
+    limited = provider_balance.get_balance(_key("evolink", url), refresh=True)
+    assert (limited["value"], limited["unit"], limited["detail"]) == (200.0, "credits", "当前令牌剩余 50.25 积分")
+
+
+def test_deepseek_kimi_siliconflow_runninghub_302ai_ppio_openai_hk_balances(upstream, monkeypatch):
+    url, routes, seen = upstream
+
+    # 1. DeepSeek (prefer CNY, fallback USD)
+    monkeypatch.setattr(provider_balance, "_host", lambda _u: "api.deepseek.com")
+    routes["/user/balance"] = (
+        200,
+        {"is_available": True, "balance_infos": [
+            {"currency": "USD", "total_balance": "5.00"},
+            {"currency": "CNY", "total_balance": "110.50"},
+        ]},
+    )
+    ds = provider_balance.get_balance(_key("custom", url), refresh=True)
+    assert (ds["value"], ds["unit"], ds["detail"]) == (110.5, "cny", None)
+
+    # 2. Kimi (.cn -> cny, .ai -> usd)
+    monkeypatch.setattr(provider_balance, "_host", lambda _u: "api.moonshot.cn")
+    routes["/v1/users/me/balance"] = (200, {"code": 0, "status": True, "data": {"available_balance": 49.58}})
+    kimi_cn = provider_balance.get_balance(_key("custom", url), refresh=True)
+    assert (kimi_cn["value"], kimi_cn["unit"]) == (49.58, "cny")
+    monkeypatch.setattr(provider_balance, "_host", lambda _u: "api.moonshot.ai")
+    kimi_ai = provider_balance.get_balance(_key("custom", url), refresh=True)
+    assert (kimi_ai["value"], kimi_ai["unit"]) == (49.58, "usd")
+
+    # 3. SiliconFlow (.cn -> cny, .com -> usd)
+    monkeypatch.setattr(provider_balance, "_host", lambda _u: "api.siliconflow.cn")
+    routes["/v1/user/info"] = (200, {"code": 20000, "data": {"totalBalance": "88.88", "balance": "0.88"}})
+    sf = provider_balance.get_balance(_key("custom", url), refresh=True)
+    assert (sf["value"], sf["unit"]) == (88.88, "cny")
+
+    # 4. RunningHub (POST /uc/openapi/accountStatus with apikey in JSON body)
+    monkeypatch.setattr(provider_balance, "_host", lambda _u: "www.runninghub.ai")
+    rh_bodies: list[dict] = []
+
+    def handle_rh(raw_body):
+        rh_bodies.append(json.loads(raw_body or "{}"))
+        return (200, {"code": 0, "msg": "success", "data": {"remainCoins": 320, "currentTaskCounts": 0}})
+
+    routes["POST /uc/openapi/accountStatus"] = handle_rh
+    rh = provider_balance.get_balance(_key("custom", url), refresh=True)
+    assert (rh["value"], rh["unit"], rh["detail"]) == (320.0, "credits", None)
+    assert rh_bodies == [{"apikey": "sk-test-only"}]
+
+    # 5. 302.AI (PTC == USD, 403 permission hint)
+    monkeypatch.setattr(provider_balance, "_host", lambda _u: "api.302.ai")
+    routes["/dashboard/balance"] = (200, {"data": {"balance": 15.75}})
+    ai302 = provider_balance.get_balance(_key("custom", url), refresh=True)
+    assert (ai302["value"], ai302["unit"]) == (15.75, "usd")
+    routes["/dashboard/balance"] = (403, {"error": "forbidden"})
+    ai302_denied = provider_balance.get_balance(_key("custom", url), refresh=True)
+    assert ai302_denied["value"] is None and "余额查询权限" in (ai302_denied["detail"] or "")
+
+    # 6. PPIO (1/10000 CNY)
+    monkeypatch.setattr(provider_balance, "_host", lambda _u: "api.ppio.com")
+    routes["/openapi/v1/billing/balance/detail"] = (200, {"availableBalance": "1255000"})
+    ppio = provider_balance.get_balance(_key("custom", url), refresh=True)
+    assert (ppio["value"], ppio["unit"]) == (125.5, "cny")
+
+    # 7. OpenAI-HK (error 113 -> gentle hint; enabled -> hard_limit_usd - usage/100)
+    monkeypatch.setattr(provider_balance, "_host", lambda _u: "api.openai-hk.com")
+    routes["/v1/dashboard/billing/subscription"] = (
+        200, {"data": None, "error": 113, "error_des": "为了账号安全，请联系管理员打开余额查询接口"},
+    )
+    hk_closed = provider_balance.get_balance(_key("custom", url), refresh=True)
+    assert hk_closed["value"] is None and "管理员开启余额查询" in (hk_closed["detail"] or "")
+
+    routes["/v1/dashboard/billing/subscription"] = (200, {"hard_limit_usd": 50.0})
+    routes["/v1/dashboard/billing/usage?start_date=2020-01-01&end_date=" + (
+        provider_balance.datetime.now(provider_balance.timezone.utc) + provider_balance.timedelta(days=1)
+    ).strftime("%Y-%m-%d")] = (200, {"total_usage": 1240.0})
+    hk_open = provider_balance.get_balance(_key("custom", url), refresh=True)
+    assert (round(hk_open["value"], 2), hk_open["unit"], hk_open["detail"]) == (37.6, "usd", None)
+    assert any(path == "/v1/dashboard/billing/subscription" for path, _ in seen)
