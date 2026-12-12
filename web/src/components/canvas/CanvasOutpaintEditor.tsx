@@ -5,7 +5,7 @@ import { selectionImageCaps } from '@/lib/modelRoutes';
 import { MJ_IMAGES_PER_TASK } from '@/lib/imageControlCaps';
 import { defaultResolution } from '@/lib/studioSize';
 import { EditGenerationControls } from './EditGenerationControls';
-import { editModelChoices, editSize, EXPAND_RATIOS, EXPAND_SCALES, presetFrame, presetScale,
+import { editModelChoices, editSize, EXPAND_RATIOS, EXPAND_SCALES, OUTPAINT_WORK_PIXELS, outpaintOutputSize, presetFrame, presetScale,
   type EditFrame, type ExpandRatio } from './imageEditGeometry';
 import { EditorComposer, ImageEditorShell, editorIconButton, useEditorViewport,
   type CanvasMaskEditSubmission, type ImageEditorProps } from './ImageEditorShell';
@@ -64,7 +64,9 @@ export function CanvasOutpaintEditor({ open, title, version, mediaUrl, keys, ini
   const [morph, setMorph] = useState(false);
   const morphTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(morphTimer.current), []);
-  const size = editSize(choice?.key, choice?.model ?? '', frame.width, frame.height);
+  const size = editSize(choice?.key, choice?.model ?? '', frame.width, frame.height, 'outpaint');
+  // 原生 MJ 按画框原尺寸提交；其它模型的工作画布由服务端等比缩到 1600 万像素内。
+  const output = mj ? { ...frame, scaled: false } : outpaintOutputSize(frame.width, frame.height);
   const contains = frame.x >= 0 && frame.y >= 0 && frame.x + source.width <= frame.width && frame.y + source.height <= frame.height;
   const expanded = frame.width > source.width || frame.height > source.height;
   const fingerprint = JSON.stringify({ frame, ratio, prompt, selected, count, quality, resolution });
@@ -80,7 +82,7 @@ export function CanvasOutpaintEditor({ open, title, version, mediaUrl, keys, ini
     window.clearTimeout(morphTimer.current);
     morphTimer.current = window.setTimeout(() => setMorph(false), MOTION_DURATION.base * 1000);
     setRatio(nextRatio); setScaleStep(nextScale);
-    setFrame(presetFrame(source.width, source.height, nextRatio, nextScale));
+    setFrame(presetFrame(source.width, source.height, nextRatio, nextScale, mj ? OUTPAINT_WORK_PIXELS : undefined));
   }
   function stepScale(direction: 1 | -1) {
     if (!ratio || scaleStep == null) return;
@@ -176,7 +178,7 @@ export function CanvasOutpaintEditor({ open, title, version, mediaUrl, keys, ini
           </Button>;
         })}
         <span aria-label="编辑输出尺寸" className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-md bg-background/85 px-2.5 py-0.5 tabular-nums text-xs">
-          {frame.width} × {frame.height}
+          {frame.width} × {frame.height}{output.scaled && ` · 输出 ${output.width} × ${output.height}`}
         </span>
       </div>
     </div>}

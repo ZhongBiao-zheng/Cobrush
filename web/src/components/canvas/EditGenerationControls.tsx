@@ -9,6 +9,7 @@ import { WorkflowParameters } from '@/components/studio/WorkflowParameters';
 import type { JobParams } from '@/schema/jobs';
 
 const TIERS = ['1K', '2K', '4K'];
+const NANO_QUALITY_TIERS: Record<string, string> = { low: '1K', medium: '2K', high: '4K' };
 const TIER_SUFFIX = /\s*[·\-–]?\s*[24]K$/i;
 
 /** `nano-banana-2-4k` → 基础型号 `nano-banana-2` + 档位 4K；没有后缀的是 1K。 */
@@ -69,6 +70,10 @@ export function EditGenerationControls({ choices, choice, onChoice, caps, resolu
   const showTiers = tiers.length > 1;
   const showResolution = Boolean(choice && !workflowInputs && !choice.mj && !showTiers && caps.showResolution && caps.resolutions.length > 0);
   const showQuality = Boolean(choice && !workflowInputs && !choice.mj && !showTiers && !showResolution && caps.qualities?.length);
+  // Nano Banana 的 quality 在服务端就是出图分辨率（low/medium/high → 1K/2K/4K），按分辨率称呼。
+  const nanoTier = caps.family === 'nano-banana';
+  const qualityLabel = (value: string) => (nanoTier ? NANO_QUALITY_TIERS[value] : undefined)
+    ?? QUALITY_LABELS[value as Quality] ?? value;
   return <>
     <div ref={element => { portalContainerRef.current = element?.closest<HTMLElement>('[role="dialog"]') ?? null; }}
       className="min-w-0 basis-56">
@@ -88,8 +93,8 @@ export function EditGenerationControls({ choices, choice, onChoice, caps, resolu
       portalContainerRef={portalContainerRef} />}
     {showResolution && resolution && <OptionChip label="分辨率" summary={resolution} values={caps.resolutions}
       selected={resolution} getLabel={value => value} onSelect={onResolution} portalContainerRef={portalContainerRef} />}
-    {showQuality && quality && <OptionChip label="质量" summary={QUALITY_LABELS[quality as Quality] ?? quality}
-      values={caps.qualities ?? []} selected={quality} getLabel={value => QUALITY_LABELS[value as Quality] ?? value}
+    {showQuality && quality && <OptionChip label={nanoTier ? '分辨率' : '质量'} summary={qualityLabel(quality)}
+      values={caps.qualities ?? []} selected={quality} getLabel={qualityLabel}
       onSelect={onQuality} portalContainerRef={portalContainerRef} />}
     {workflowInputs && workflowParams && onWorkflowPatch && <WorkflowParameters inputs={workflowInputs}
       params={workflowParams} onPatch={onWorkflowPatch} portalContainerRef={portalContainerRef} />}

@@ -46,6 +46,100 @@ def test_outpaint_freezes_geometry_and_keeps_source_untouched(isolated_data_root
         assert mask.getpixel((256, 0)) == 255
 
 
+def test_large_outpaint_persists_full_mask_and_sends_working_images_at_selected_resolution(monkeypatch):
+    import base64
+    from character_workflow.lib.callers import image_edit
+    from character_workflow.lib.canvas_projects import read_canvas_document
+    from character_workflow.lib.canvas_runs import run_canvas_job
+    from character_workflow.lib.keys import KeySpec, add_key
+    from tests.test_gemini_interactions import mock_interaction
+
+    monkeypatch.setattr(image_edit, "OUTPAINT_WORK_MAX_PIXELS", 32 * 18)
+    model = "nano-banana-3"
+    add_key(KeySpec(alias="Tuzi", provider="custom", base_url="https://api.tu-zi.com",
+                    access_key="test", created_at=NOW, models=[ModelSpec(name=model, id=model, modality="image")]))
+    pid = create_canvas_project("大图扩图").project_id
+    draft = {"mode": "image", "prompt": "扩图", "model": model, "alias": "Tuzi", "updated_at": NOW,
+             "params": {"resolution": "4K"}}
+    doc = _save_nodes(pid, [_media_node("source", draft)], [])
+    version, doc, _ = replace_canvas_node_media(
+        pid, "source", "red.png", ".png", png((255, 0, 0), (26, 36)), "image", doc.revision,
+    )
+    options = CanvasImageEditOptions(mode="outpaint", width=64, height=36, x=18, y=0)
+    new_image = Image.new
+
+    def check_allocation(mode, size, *args, **kwargs):
+        assert (mode, size) != ("RGBA", (64, 36)), "提交扩图只需要原尺寸的灰度蒙版"
+        return new_image(mode, size, *args, **kwargs)
+
+    with monkeypatch.context() as submission:
+        submission.setattr(Image, "new", check_allocation)
+        job, _ = submit_saved_edit(pid, "source", doc.revision, 1, b"", options)
+    snapshot = job.canvas_run.snapshot
+    assert (job.params.resolution, snapshot.normalized_params["resolution"]) == ("4K", "4K")
+    mask_version = read_canvas_document(pid).content_versions[snapshot.mask_version_id]
+    assert mask_version.origin.expanded_canvas and mask_version.origin.source_version_id == version.version_id
+    assert (mask_version.width, mask_version.height) == (64, 36)
+    with Image.open(job.params.mask_image) as mask:
+        assert mask.mode == "L" and mask.size == (64, 36) and mask.getbbox() == (18, 0, 44, 36)
+
+    generated = base64.b64encode(png((0, 0, 255), (64, 36))).decode()
+    post = mock_interaction(monkeypatch, {"candidates": [{"content": {"parts": [
+        {"inlineData": {"mimeType": "image/png", "data": generated}},
+    ]}}]})
+    done = run_canvas_job(job.job_id)
+    assert done.status == "done", done.error
+    post.assert_called_once()
+    body = post.call_args.kwargs["json"]
+    assert body["generationConfig"]["imageConfig"] == {"aspectRatio": "16:9", "imageSize": "4K"}
+    _, sent_source, sent_guide = body["contents"][0]["parts"]
+    for part in (sent_source, sent_guide):
+        with Image.open(io.BytesIO(base64.b64decode(part["inlineData"]["data"]))) as sent:
+            assert sent.size == (32, 18)
+            assert sent.getpixel((15, 0)) == (255, 0, 0, 255)
+    with Image.open(done.output_paths[0]) as result:
+        assert result.size == (32, 18)
+        assert result.getpixel((0, 9)) == (0, 0, 255, 255)
+        assert result.getpixel((15, 0)) == (255, 0, 0, 255)
+        assert 0 < result.getpixel((9, 9))[0] < 255
+
+
+@pytest.mark.parametrize("member,expected", [
+    ("nano-banana-3", "4K"), ("nano-banana-2", None), ("seedream-5.0-pro", None),
+])
+def test_gateway_outpaint_resolution_uses_member_capabilities(member, expected):
+    from character_workflow.lib.keys import KeySpec, ViaMember, add_key
+
+    via = ViaMember(alias="Tuzi", provider="custom", base_url="https://api.tu-zi.com", model_id=member, name=member)
+    model = ModelSpec(name="gateway", id="gateway-image", modality="image", via=[via])
+    add_key(KeySpec(alias="gateway", provider="atelier", base_url="http://127.0.0.1:5180",
+                    access_key="test", created_at=NOW, models=[model]))
+    pid = create_canvas_project("网关扩图").project_id
+    draft = {"mode": "image", "prompt": "扩图", "model": model.id, "alias": "gateway", "updated_at": NOW,
+             "params": {"size_mode": "ratio", "ratio": "1:1", "resolution": "4K"}}
+    doc = _save_nodes(pid, [_media_node("source", draft)], [])
+    _, doc, _ = replace_canvas_node_media(pid, "source", "s.png", ".png", png((255, 0, 0)), "image", doc.revision)
+    options = CanvasImageEditOptions(mode="outpaint", width=64, height=36, x=10, y=10)
+    job, _ = submit_saved_edit(pid, "source", doc.revision, 1, b"", options)
+    assert job.params.resolution == expected
+    frozen = job.canvas_run.snapshot.normalized_params
+    if expected is None:
+        assert "resolution" not in frozen
+    else:
+        assert frozen["resolution"] == expected
+
+
+def test_native_mj_outpaint_rejects_a_frame_over_the_work_limit():
+    from character_workflow.lib.jobs import list_jobs
+    from tests.test_canvas_edit_nodes import setup_mj_source
+
+    pid, _, doc = setup_mj_source()
+    options = CanvasImageEditOptions(mode="outpaint", width=8192, height=4096, x=1500, y=0)
+    with pytest.raises(ValueError, match="1600 万像素"):
+        submit_saved_edit(pid, "source", doc.revision, 1, b"", options)
+    assert list_jobs() == []
+
+
 def test_edit_rejects_stale_source_before_submit(isolated_data_root):
     pid, _version, doc = setup_source()
     with pytest.raises(ValueError, match="源图版本"):

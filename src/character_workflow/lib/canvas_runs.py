@@ -13,6 +13,8 @@ from types import SimpleNamespace
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
+from pydantic import ValidationError
+
 from character_workflow.lib.smart_upscale import NB3_UPSCALE_EVOLINK_MODEL_ID
 from character_workflow.lib import data_root
 from character_workflow.lib.collab_borrow import (
@@ -55,6 +57,7 @@ from character_workflow.lib.keys import KeySpec, ModelSpec, model_modality, read
 from character_workflow.lib.model_routes import NoSuchRouteError, resolve_auto
 from character_workflow.lib.prompt_variables import resolve_prompt_variables
 from character_workflow.lib.schemas import (
+    CANVAS_DRAFT_PARAM_FIELDS,
     CanvasActor,
     CanvasContentVersion,
     CanvasDocument,
@@ -1566,6 +1569,10 @@ def _nominal_video_dimensions(params: JobParams) -> tuple[int, int] | None:
 
 
 def _result_image_size(params: JobParams) -> CanvasSize:
+    return _result_image_size_for_width(params, 320)
+
+
+def _result_image_size_for_width(params: JobParams, width: float) -> CanvasSize:
     """Size the pending result card to the output aspect so it does not jump when the image lands.
 
     比例来源按 size（nano 比例串 / gpt 像素 WxH）→ ratio → custom_size 取第一个能解析的；
@@ -1577,7 +1584,6 @@ def _result_image_size(params: JobParams) -> CanvasSize:
         if match and int(match.group(1)) > 0 and int(match.group(2)) > 0:
             aspect = int(match.group(1)) / int(match.group(2))
             break
-    width = 320.0
     height = width / aspect
     if height < 150:
         height = 150.0
@@ -1672,6 +1678,38 @@ def _gateway_reattach(project_id: str, surface_id: str, alias: str) -> dict[str,
     return gateway_reattach_params(previous, alias)
 
 
+def _restore_surface_draft(
+    project_id: str, node: CanvasNode, version: CanvasContentVersion | None,
+    has_pending_run: bool, timestamp: str,
+) -> CanvasNode:
+    draft = _draft_for_node(node)
+    job_id = version.origin.job_id if version and version.origin.kind == "job_output" else None
+    if draft is None or (job_id is None and not has_pending_run):
+        return node
+    jobs = (job for job in list_jobs() if job.namespace == "canvas"
+            and job.canvas_project_id == project_id and job.canvas_run is not None)
+    if job_id is not None:
+        job = next((job for job in jobs if job.job_id == job_id), None)
+    else:
+        job = next((job for job in jobs if job.canvas_run.run_id == node.data.active_run_id), None)
+    if job is None:
+        return node
+    snapshot = job.canvas_run.snapshot
+    allowed = CANVAS_DRAFT_PARAM_FIELDS[snapshot.mode]
+    try:
+        restored = CanvasGenerationDraft(
+            mode=snapshot.mode, prompt=snapshot.draft_prompt or "", input_policy=draft.input_policy,
+            model=job.params.route_id or snapshot.model,
+            alias=None if job.params.route_id else snapshot.alias,
+            params=JobParams(**{k: v for k, v in snapshot.normalized_params.items() if k in allowed}),
+            updated_at=timestamp,
+        )
+    except ValidationError:
+        # Historical snapshots may contain values that a current draft cannot represent.
+        return node
+    return node.model_copy(update={"data": node.data.model_copy(update={"generation_draft": restored})})
+
+
 def _commit_frozen_run(
     project_id: str,
     current: CanvasDocument,
@@ -1709,12 +1747,16 @@ def _commit_frozen_run(
         reuse_audio_result = ("-output-" not in current_version.origin.candidate_id
                               and _caps is not None and len(_caps.tasks) > 1)
     # 改写的结果写回被改写的节点本身，不论它已有多少正文。
-    use_surface = group_run_id is not None or text_revision is not None or (
-        surface.type == "layer_stack" and job_params.layer_decomposition) or edits_layer or (
+    fixed_surface = group_run_id is not None or text_revision is not None or (
+        surface.type == "layer_stack" and job_params.layer_decomposition) or edits_layer
+    ordinary_submit = transaction_kind == "submit" and allow_surface_reuse and not fixed_surface
+    surface_pending = allow_surface_reuse and not fixed_surface and canvas_node_has_pending_run(current, surface)
+    use_surface = fixed_surface or (
         allow_surface_reuse
         and surface.type in {"text", "image", "video", "audio"}
         and surface.type == mode
         and (reuse_audio_result or not _surface_has_content(current, surface))
+        and not surface_pending
     )
     # Group execution updates the existing version only; it never settles a new result stack.
     if use_surface and mode == "image" and not group_run_id:
@@ -1795,11 +1837,17 @@ def _commit_frozen_run(
         provider=key.provider,
     )
 
-    nodes = [
-        _with_active_run(node, run_id)
-        if node.id == result_id or (surface.type == "image_edit" and node.id == surface.id) else node
-        for node in current.nodes
-    ]
+    nodes = []
+    for node in current.nodes:
+        if node.id == surface.id:
+            if use_surface or node.type == "image_edit":
+                node = _with_active_run(node, run_id)
+            if ordinary_submit and not use_surface:
+                node = _restore_surface_draft(project_id, node, current_version, surface_pending, timestamp)
+            elif ordinary_submit and node.type in {"image", "video"} and not node.data.display.free_resize:
+                width = node.size.width if node.size is not None else 320
+                node = node.model_copy(update={"size": _result_image_size_for_width(job_params, width)})
+        nodes.append(node)
     connections = list(current.connections)
     if result_id != surface.id:
         nodes.append(_new_result_node(
@@ -2471,11 +2519,12 @@ def submit_image_edit_run(
     """Freeze only a saved edit configuration into a fresh, recoverable result Run."""
     import io
     from PIL import Image
-    from character_workflow.lib.callers.image_edit import edit_transport_for_key, expanded_source
+    from character_workflow.lib.callers.image_edit import edit_transport_for_key, outpaint_geometry
     from character_workflow.lib.canvas_image_edits import edit_size_params
     from character_workflow.lib.canvas_masks import (
         normalize_canvas_mask, _source_display_size, NormalizedCanvasMask,
     )
+    from character_workflow.lib.image_size_catalog import image_size_options
 
     if requested_count < 1 or requested_count > 4:
         raise CanvasRunCommandError(
@@ -2537,6 +2586,14 @@ def submit_image_edit_run(
             edit = options.model_dump(exclude_none=True)
             if transport == "evolink" and surface.data.reference_version_id:
                 raise ValueError("EvoLink MJ 编辑只接受当前源图与选区，不支持额外参考素材")
+            size_key, size_model = size_channel(key, model)
+            use_resolution = options.mode == "outpaint" or (model.id == "gemini-nano-banana-3" and transport == "mask")
+            if use_resolution and draft.params.resolution:
+                resolutions = image_size_options(size_key.provider, size_key.base_url, size_model.id)["resolutions"]
+                resolution = draft.params.resolution.upper()
+                if resolution not in resolutions:
+                    resolution = None
+                draft = draft.model_copy(update={"params": draft.params.model_copy(update={"resolution": resolution})})
             normalized, job_params, effective_count = _normalized_params(
                 draft,
                 requested_count,
@@ -2608,25 +2665,23 @@ def submit_image_edit_run(
             else:
                 if options.width is None or options.height is None:
                     raise ValueError("扩图需要目标宽高")
+                geometry = outpaint_geometry(edit, (width, height), native_mj=transport == "evolink")
                 if transport == "evolink":
-                    # Reuse the canvas bounds validation; native MJ receives the unexpanded
-                    # source and source-sized mask, with placement in img_pos.
-                    expanded_source(source_path, edit)
+                    # Native MJ receives the unexpanded source and its source-sized mask.
                     mask = Image.new("L", (width, height), 255)
                 else:
-                    _base, mask = expanded_source(source_path, edit)
-                    width, height = mask.size
+                    mask = geometry.full_mask()
+                    width, height = geometry.work_size
                 buffer = io.BytesIO()
                 mask.save(buffer, format="PNG")
                 body = buffer.getvalue()
                 normalized_mask = NormalizedCanvasMask(
-                    body, width, height, hashlib.sha256(body).hexdigest(),
+                    body, mask.width, mask.height, hashlib.sha256(body).hexdigest(),
                 )
             edit.update(source_version_id=source.version_id)
             if transport not in {"evolink", "workflow"}:
-                size_params = edit_size_params(key, model.id, width, height)
-                if (model.id == "gemini-nano-banana-3" and transport == "mask"
-                        and job_params.resolution):
+                size_params = edit_size_params(size_key, size_model.id, width, height)
+                if use_resolution and job_params.resolution:
                     size_params["resolution"] = job_params.resolution
                 job_params = job_params.model_copy(update={
                     "ratio": None, "resolution": None, **size_params,

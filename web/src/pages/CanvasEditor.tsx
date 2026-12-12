@@ -1223,6 +1223,11 @@ function CanvasEditorInner({
         && node.id === context.snapshot.surface_node_id) {
         return { ...node, data: { ...node.data, active_run_id: remoteNode.data.active_run_id } };
       }
+      // 结果另建节点时，服务端把原节点的生成设置还原成产出它当前内容的那一次；本地编辑过的设置只留在新节点上。
+      if (node.id === context.snapshot.surface_node_id && !resultReusesSurface
+        && isContentNode(node) && remoteNode && isContentNode(remoteNode)) {
+        return { ...node, data: { ...node.data, generation_draft: remoteNode.data.generation_draft } } as CanvasContentNode;
+      }
       if (node.id !== context.result_node_id || !remoteResult) return node;
       if (node.type === 'layer_stack' && remoteResult.type === 'layer_stack') {
         return { ...node, data: remoteResult.data };
@@ -1230,6 +1235,8 @@ function CanvasEditorInner({
       if (!isContentNode(node) || !isContentNode(remoteResult)) return node;
       return {
         ...node,
+        // 原位出图时服务端按请求比例改了占位尺寸。
+        ...(resultReusesSurface && remoteResult.size ? { size: remoteResult.size } : {}),
         data: {
           ...node.data,
           active_run_id: remoteResult.data.active_run_id,

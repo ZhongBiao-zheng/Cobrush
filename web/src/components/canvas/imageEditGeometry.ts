@@ -36,7 +36,7 @@ export function savedImageEditError(node: CanvasImageEditNode, source: CanvasCon
     const { width = 0, height = 0, x = -1, y = -1 } = options;
     if (x < 0 || y < 0 || x + source.width > width || y + source.height > height
       || (width === source.width && height === source.height)) return '画框必须向外扩展并完整包含原图';
-    return editSize(key, draft.model, width, height).error;
+    return editSize(key, draft.model, width, height, 'outpaint').error;
   }
   return null;
 }
@@ -72,13 +72,19 @@ export function isEditModel(model: KeyView['models'][number], key: KeyView, mode
     && ['gpt-image', 'seedream', 'nano-banana'].includes(imageControlCaps(model.id, key.provider, key.base_url).family);
 }
 
-export function editSize(key: KeyView | undefined, model: string, width: number, height: number): { params: JobParams; error: string | null } {
+export function editSize(key: KeyView | undefined, model: string, width: number, height: number,
+  mode: 'inpaint' | 'outpaint' = 'inpaint'): { params: JobParams; error: string | null } {
   const fail = (error: string) => ({ params: {}, error });
   if (!key || !model) return fail('请选择编辑模型');
-  if (width < 1 || height < 1 || Math.max(width, height) > 16384 || width * height > 16_777_216) return fail('画框不能超过 16384px 或 1600 万像素');
   const spec = key.models.find(item => item.id === model);
-  if (spec?.workflow_inputs != null) return { params: {}, error: null };
   const channel = spec ? routeChannel(key, spec) : { key, model: { id: model } };
+  // 扩图的工作画布由服务端等比缩到 1600 万像素内，画框本身可到 6400 万；原生 MJ 不缩放，局部修改按原图尺寸生成。
+  const scalable = mode === 'outpaint' && !isEvolinkMidjourney(channel.model.id, (channel.key ?? key).provider);
+  const maxPixels = scalable ? MAX_FRAME_PIXELS : OUTPAINT_WORK_PIXELS;
+  if (width < 1 || height < 1 || Math.max(width, height) > 16384 || width * height > maxPixels) {
+    return fail(scalable ? '画框不能超过 16384px 或 6400 万像素' : '画框不能超过 16384px 或 1600 万像素');
+  }
+  if (spec?.workflow_inputs != null) return { params: {}, error: null };
   key = channel.key ?? key;
   model = channel.model.id;
   // 原图与目标画框按实际像素提交，EvoLink 由 img_pos 定义位置，不使用生图尺寸参数。
@@ -155,7 +161,21 @@ export const EXPAND_RATIOS = ['original', '1:1', '4:3', '3:4', '16:9', '9:16'] a
 export type ExpandRatio = typeof EXPAND_RATIOS[number];
 export const EXPAND_SCALES = [1, 1.25, 1.5, 2, 2.5, 3] as const;
 const MAX_FRAME_SIDE = 16000;
-const MAX_FRAME_PIXELS = 16_777_216;
+/** 画框按原图像素给，上限与服务端提交校验一致；真正送去生成、合成的工作画布另按 OUTPAINT_WORK_PIXELS 等比缩小。 */
+const MAX_FRAME_PIXELS = 64_000_000;
+export const OUTPAINT_WORK_PIXELS = 16_777_216;
+
+/** 扩图最终产物尺寸：画框超过工作上限时整体等比缩小（原图跟着缩），与服务端同一公式。 */
+export function outpaintOutputSize(width: number, height: number) {
+  const scale = Math.min(1, Math.sqrt(OUTPAINT_WORK_PIXELS / (width * height)));
+  let outWidth = Math.max(1, Math.round(width * scale));
+  let outHeight = Math.max(1, Math.round(height * scale));
+  // 取整可能让面积回到上限之上，长边逐像素收回（与服务端 outpaint_work_size 一致）。
+  while (outWidth * outHeight > OUTPAINT_WORK_PIXELS) {
+    if (outWidth >= outHeight) outWidth -= 1; else outHeight -= 1;
+  }
+  return { width: outWidth, height: outHeight, scaled: scale < 1 };
+}
 
 function ratioValue(ratio: ExpandRatio, width: number, height: number) {
   if (ratio === 'original') return width / height;
@@ -164,13 +184,14 @@ function ratioValue(ratio: ExpandRatio, width: number, height: number) {
 }
 
 /** 能完整装下原图的最小比例画框 × 倍数，原图居中；超过尺寸上限时整体缩回上限内。 */
-export function presetFrame(width: number, height: number, ratio: ExpandRatio, scale: number): EditFrame {
+export function presetFrame(width: number, height: number, ratio: ExpandRatio, scale: number,
+  maxPixels: number = MAX_FRAME_PIXELS): EditFrame {
   const value = ratioValue(ratio, width, height);
   let frameWidth = Math.max(width, height * value);
   let frameHeight = frameWidth / value;
   if (frameHeight < height) { frameHeight = height; frameWidth = height * value; }
   frameWidth *= scale; frameHeight *= scale;
-  const limit = Math.min(1, MAX_FRAME_SIDE / Math.max(frameWidth, frameHeight), Math.sqrt(MAX_FRAME_PIXELS / (frameWidth * frameHeight)));
+  const limit = Math.min(1, MAX_FRAME_SIDE / Math.max(frameWidth, frameHeight), Math.sqrt(maxPixels / (frameWidth * frameHeight)));
   const finalWidth = Math.max(width, Math.round(frameWidth * limit));
   const finalHeight = Math.max(height, Math.round(frameHeight * limit));
   return { width: finalWidth, height: finalHeight,

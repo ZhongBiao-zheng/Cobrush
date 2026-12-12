@@ -112,6 +112,28 @@ it('collapses a long prompt to a summary and expands it on click, Escape, or out
   expect(screen.getByRole('button', { name: '展开提示词' })).toBeInTheDocument();
 });
 
+it('keeps the focused editor open when typing crosses the long-prompt threshold', () => {
+  // 打字途中越过阈值曾把编辑器收成摘要：焦点掉到 body，后续输入丢失。
+  const { rerender } = render(<CanvasGenerationComposer node={imageResultNode} draft={{ ...draft, prompt: '短句' }} context={nodeContext()} />);
+  fireEvent.focus(screen.getByRole('combobox', { name: '提示词' }));
+  rerender(<CanvasGenerationComposer node={imageResultNode} draft={{ ...draft, prompt: '长'.repeat(130) }} context={nodeContext()} />);
+  expect(screen.getByRole('combobox', { name: '提示词' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '展开提示词' })).not.toBeInTheDocument();
+});
+
+it('offers generate instead of stop while the node is still running', () => {
+  const key = {
+    alias: 'main', provider: 'openai', base_url: null, access_key: '***', secret_key: null,
+    capabilities: [], notes: '', created_at: '2026-09-09T00:00:00Z',
+    models: [{ id: 'gpt-image-2', name: 'GPT Image 2', modality: 'image' as const, protocol: 'openai' }],
+  };
+  const context = nodeContext({ keys: [key], jobsByRunId: new Map([['run-batch', { ...batchJob(), status: 'pending' as const }]]) });
+  render(<CanvasGenerationComposer node={imageResultNode} draft={{ ...draft, model: 'gpt-image-2', alias: 'main', prompt: '再来一张' }} context={context} />);
+  expect(screen.queryByRole('button', { name: '停止' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '生成' }));
+  expect(context.submitRun).toHaveBeenCalledWith(imageResultNode.id);
+});
+
 it('shows the editor directly while the prompt is empty or short', () => {
   const { rerender } = render(<CanvasGenerationComposer node={imageResultNode} draft={draft} context={nodeContext()} />);
   expect(screen.getByRole('combobox', { name: '提示词' })).toBeInTheDocument();

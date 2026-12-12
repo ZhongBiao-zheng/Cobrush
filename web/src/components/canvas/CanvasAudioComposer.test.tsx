@@ -107,7 +107,7 @@ describe('CanvasGenerationComposer 音频任务', () => {
     );
 
     expect(screen.getByText('翻配不需要提示词')).toBeInTheDocument();
-    expect(screen.getByText('4¥/分钟')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '生成' })).toHaveAttribute('data-estimate', '4¥/分钟');
 
     fireEvent.click(screen.getByRole('button', { name: '生成' }));
     expect(reportError).not.toHaveBeenCalled();
@@ -146,6 +146,6 @@ describe('CanvasGenerationComposer 音频任务', () => {
       />,
     );
 
-    expect(screen.getByText('6¥/分钟')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '生成' })).toHaveAttribute('data-estimate', '6¥/分钟');
   });
 });

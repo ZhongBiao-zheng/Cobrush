@@ -160,6 +160,8 @@ vi.mock('@xyflow/react', () => {
               type="button"
               key={node.id}
               aria-label={`flow-node-${node.id}`}
+              data-width={node.style?.width}
+              data-height={node.style?.height}
               data-hidden={node.hidden ? 'true' : undefined}
               onClick={event => {
                 // 复刻 xyflow 的真实顺序：handleNodeClick 先按 multiSelectionKeyCode 更新选择集，
@@ -1372,6 +1374,49 @@ it('submits one canvas run for the selected image node at the current server rev
   fireEvent.click(await screen.findByRole('button', { name: '生成' }));
 
   await waitFor(() => expect(submitCanvasRun).toHaveBeenCalledWith('canvas-one', 'image-one', 7, 2));
+});
+
+function submittedRun(resultNodeId: string, document: CanvasDocument) {
+  return {
+    job: {
+      job_id: 'job-one', character_id: 'main', prompt: '新提示词',
+      submitted_at: '2026-08-26T00:00:00Z', model: 'gpt-image-2', params: { n: 1 },
+      output_paths: [], status: 'pending' as const, error: null, kind: 'image' as const, namespace: 'canvas' as const,
+      canvas_project_id: 'canvas-one', alias: 'main', provider: 'openai',
+      canvas_run: { run_id: 'run-one', result_node_id: resultNodeId, candidates: [],
+        snapshot: { snapshot_version: 1, surface_node_id: 'image-one', result_node_id: resultNodeId, mode: 'image',
+          final_prompt: '新提示词', input_policy: 'all_connected', model: 'gpt-image-2', provider: 'openai', alias: 'main',
+          normalized_params: { n: 1 }, inputs: [], mask_version_id: null, submitted_at: '2026-08-26T00:00:00Z',
+          submitted_by: { kind: 'user', actor_id: null }, request_fingerprint: 'a'.repeat(64) } } as unknown as Job['canvas_run'],
+    },
+    document,
+  };
+}
+
+it('takes the server-sized placeholder when a run lands in the empty surface node', async () => {
+  // 空节点原位出图：服务端按请求比例改了占位尺寸，本地副本不能把它盖回默认横版。
+  const draft = { ...imageDraft, prompt: '竖版人像', params: { ...imageDraft.params, ratio: '3:4' } };
+  vi.mocked(getCanvasDocument).mockResolvedValue(documentWith({ nodes: [imageNode('image-one', '图片', draft)] }));
+  const sized = { ...imageNode('image-one', '图片', draft), size: { width: 320, height: 427 } };
+  vi.mocked(submitCanvasRun).mockResolvedValue(submittedRun('image-one', documentWith({ nodes: [sized], revision: 8 })));
+  render(<CanvasEditor projectId="canvas-one" onBack={vi.fn()} onSwitchProject={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'flow-node-image-one' }));
+  fireEvent.click(await screen.findByRole('button', { name: '生成' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'flow-node-image-one' })).toHaveAttribute('data-height', '427'));
+});
+
+it('restores the original node settings from the server when the run gets a new result node', async () => {
+  // 改了参数再生成：新参数只跟着新节点走，原节点回到产出它当前内容的设置。
+  const edited = { ...imageDraft, prompt: '新提示词' };
+  const original = { ...imageDraft, prompt: '旧提示词' };
+  vi.mocked(getCanvasDocument).mockResolvedValue(documentWith({ nodes: [imageNode('image-one', '图片', edited)] }));
+  vi.mocked(submitCanvasRun).mockResolvedValue(submittedRun('image-two', documentWith({
+    nodes: [imageNode('image-one', '图片', original), imageNode('image-two', '图片', edited)], revision: 8,
+  })));
+  render(<CanvasEditor projectId="canvas-one" onBack={vi.fn()} onSwitchProject={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'flow-node-image-one' }));
+  fireEvent.click(await screen.findByRole('button', { name: '生成' }));
+  await waitFor(() => expect(screen.getByRole('combobox', { name: '提示词' })).toHaveTextContent('旧提示词'));
 });
 
 it('creates and persists a directional input connection between canvas nodes', async () => {

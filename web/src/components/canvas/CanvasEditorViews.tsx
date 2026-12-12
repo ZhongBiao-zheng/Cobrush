@@ -37,7 +37,7 @@ import {
   type OnResizeEnd,
 } from '@xyflow/react';
 import type { GroupRun } from '@/api/canvasGroupRuns';
-import { AddIcon, AddImageIcon, AiIcon, AudioFileIcon, AutoSizeIcon, BrushIcon, ChatIcon, CheckIcon, ChevronRightIcon, CloseIcon, CompareIcon, DeleteIcon, DownloadIcon, EditIcon, ExchangeIcon, ExpandIcon, ExportFileIcon, ExternalLinkIcon, HelpIcon, HideIcon, ImageFileIcon, LayersIcon, LoadingIcon, LockIcon, MoreIcon, MuteIcon, OutpaintIcon, ParamsIcon, PauseIcon, PlayIcon, ReplaceFileIcon, SaveAssetIcon, ShareIcon, ShowIcon, StopIcon, TextIcon, ToolsIcon, UnlockIcon, VideoFileIcon, VolumeIcon } from '@/components/ui/icons';
+import { AddIcon, AddImageIcon, AiIcon, ArrowUpIcon, AudioFileIcon, AutoSizeIcon, BrushIcon, ChatIcon, CheckIcon, ChevronRightIcon, CloseIcon, CompareIcon, DeleteIcon, DownloadIcon, EditIcon, ExchangeIcon, ExpandIcon, ExportFileIcon, ExternalLinkIcon, HelpIcon, HideIcon, ImageFileIcon, LayersIcon, LoadingIcon, LockIcon, MoreIcon, MuteIcon, OutpaintIcon, ParamsIcon, PauseIcon, PlayIcon, ReplaceFileIcon, SaveAssetIcon, ShareIcon, ShowIcon, StopIcon, TextIcon, ToolsIcon, UnlockIcon, VideoFileIcon, VolumeIcon } from '@/components/ui/icons';
 import { isToolMounted } from '@/tools/handoff';
 import {
   createContext, forwardRef, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo,
@@ -2681,13 +2681,9 @@ export function CanvasGenerationComposer({
   const videoFrames = context.videoFrameNodeIdsByNodeId?.get(node.id)
     ?? EMPTY_VIDEO_FRAME_NODE_IDS;
   const nodeRunState = canvasNodeRunState(node, context.jobsByRunId, context.jobsByResultNodeId);
-  const activeJob = nodeRunState.job;
   const submitting = context.submittingNodeIds.has(node.id);
   const running = nodeRunState.status === 'loading';
   const queued = Boolean(context.queuedNodeIds?.has(node.id));
-  const generationButtonState = running
-    ? activeJob?.cancel_requested_at ? 'stopping' : 'running'
-    : queued ? 'queued' : submitting ? 'submitting' : 'idle';
   const submitButtonRef = useRef<HTMLButtonElement>(null);
   const modeLabel = CANVAS_GENERATION_MODE_LABELS[draft.mode];
   const panelLabel = `${modeLabel}设置`;
@@ -2708,6 +2704,12 @@ export function CanvasGenerationComposer({
         hasReferenceVideo: audioHasVideoReference,
       })
     : null;
+  const priceLabel = comfyStopped ? null
+    : channelProtocol === 'workbuddy-chat' ? '订阅'
+      : channelProtocol?.startsWith('modelscope-') ? '免费额度'
+        : isRunningHubMedia(selectedModel?.protocol) ? runningHubBilling
+          : estimate != null ? (estimate === 0 && draft.model?.startsWith('agnes-') ? '免费' : `约 ${formatGenerationCost(estimate)}`)
+            : audioUnitPrice;
   // 提示词摘要态 / 展开态（飙哥 2026-09-14）：已有内容时默认只露 3 行，点提示词或「展开」进编辑态；
   // 面板外点一下或 Esc 收回。收起由明确动作触发，不挂 blur——切窗口 / 输入法候选框夺焦都会误收。
   const panelRef = useRef<HTMLElement>(null);
@@ -2985,8 +2987,12 @@ export function CanvasGenerationComposer({
         subjectModel={draft.model} subjectMode={draft.mode} subjectFrameMode={usesVideoFrameSlots ? 'firstlast' : undefined}
         disabledMentionHint={usesVideoFrameSlots ? '首尾帧模式不使用 @' : undefined}
         className="max-h-[50vh]"
-        onSubmit={running || submitting || queued ? undefined : submitGeneration}
-        onFocus={context.recordHistory}
+        onSubmit={submitting || queued ? undefined : submitGeneration}
+        // 聚焦即进入编辑态：打字途中越过长提示词阈值不能把正在输入的编辑器收成摘要（会夺焦丢字）。
+        onFocus={() => {
+          context.recordHistory();
+          setPromptExpanded(true);
+        }}
         // 用独立 key：node.id 那把在合并任务结果时还兼作「正文有本地未存改动」的判据，
         // 结果节点自己就带生成面板，改下一轮提示词不能让刚出的图被当成本地正文挡在外面。
         onEditingChange={editing => context.setTextEditing?.(`prompt:${node.id}`, editing)}
@@ -3029,7 +3035,7 @@ export function CanvasGenerationComposer({
           submitting={submitting}
         />
       )}
-      {!running && modelInputProblem && <p role="status" className="mt-2 text-xs text-muted-foreground">{modelInputProblem}</p>}
+      {modelInputProblem && <p role="status" className="mt-2 text-xs text-muted-foreground">{modelInputProblem}</p>}
       <div className="mt-2 flex items-end gap-1.5 rounded-xl border border-border/70 bg-card/55 p-1.5">
         <div className={cn('flex min-w-0 flex-1 items-center gap-1.5', draft.mode === 'video' ? 'flex-nowrap' : 'flex-wrap')}>
           <CanvasModelPicker
@@ -3241,7 +3247,7 @@ export function CanvasGenerationComposer({
           />
         )}
         </div>
-        {!running && !workflowReferenceProblem && comfyStopped ? (
+        {!workflowReferenceProblem && comfyStopped && (
           <Hint label="点击重新检查连接">
             <Button
               variant="ghost"
@@ -3255,40 +3261,26 @@ export function CanvasGenerationComposer({
               ComfyUI 未启动
             </Button>
           </Hint>
-        ) : !running && channelProtocol === 'workbuddy-chat' ? (
-          <span className="shrink-0 text-xs text-muted-foreground">订阅</span>
-        ) : !running && channelProtocol?.startsWith('modelscope-') ? (
-          <span className="shrink-0 text-xs text-muted-foreground">免费额度</span>
-        ) : !running && isRunningHubMedia(selectedModel?.protocol) ? (
-          <span className="text-xs text-muted-foreground">{runningHubBilling}</span>
-        ) : !running && estimate != null ? (
-          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{estimate === 0 && draft.model?.startsWith('agnes-') ? '免费' : `约 ${formatGenerationCost(estimate)}`}</span>
-        ) : !running && audioUnitPrice && (
-          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{audioUnitPrice}</span>
         )}
-        {/* 开始 ↔ 停止同一个按钮壳：底色随状态过渡，图标原位换态，不整块换一个按钮。 */}
-        {running && !activeJob ? null : (
-          <Button
+        {/* 与创作台同一颗提交按钮：圆形主色、估价收进悬停提示。生成中照样可以用当前参数再出（另建节点），
+            停止在节点工具条上。 */}
+        <Hint label={modelInputProblem ?? (priceLabel ? `${priceLabel} · ⌘↵ 生成` : '生成 ⌘↵')}>
+          <Button variant="solid" size="icon"
             ref={submitButtonRef}
             type="button"
-            size="sm"
-            variant={running ? 'outline' : 'default'}
-            className="shrink-0 transition-colors"
-            disabled={running ? Boolean(activeJob?.cancel_requested_at) : submitting || queued || Boolean(modelInputProblem)}
-            onClick={running ? () => void context.cancelRun(activeJob!.canvas_run!.run_id) : submitGeneration}
+            aria-label={submitting ? '提交中' : queued ? '排队中' : '生成'}
+            data-estimate={priceLabel ?? undefined}
+            disabled={submitting || queued || Boolean(modelInputProblem)}
+            onClick={submitGeneration}
+            className="shrink-0 rounded-full"
           >
-            <SwapIcon swapKey={generationButtonState}>
-              {generationButtonState === 'stopping' || generationButtonState === 'submitting' || generationButtonState === 'queued'
+            <SwapIcon swapKey={submitting || queued ? 'busy' : 'idle'}>
+              {submitting || queued
                 ? <LoadingIcon className="animate-spin" aria-hidden="true" />
-                : generationButtonState === 'running' ? <StopIcon aria-hidden="true" /> : <AiIcon aria-hidden="true" />}
+                : <ArrowUpIcon aria-hidden="true" />}
             </SwapIcon>
-            {generationButtonState === 'stopping' ? '停止中…'
-              : generationButtonState === 'running' ? '停止'
-                : generationButtonState === 'queued' ? '排队中…'
-                  : generationButtonState === 'submitting' ? '提交中…'
-                    : '生成'}
           </Button>
-        )}
+        </Hint>
       </div>
     </section>
   );
@@ -4652,7 +4644,7 @@ function EmptyMediaSurface({
   const label = node.type === 'image' ? '图片' : node.type === 'video' ? '视频' : '音频';
   const Icon = node.type === 'image' ? ImageFileIcon : node.type === 'video' ? VideoFileIcon : AudioFileIcon;
   return (
-    <div className="grid min-h-44 place-items-center p-4 text-center text-muted-foreground">
+    <div className="grid h-full min-h-44 place-items-center p-4 text-center text-muted-foreground">
       <div className="flex flex-col items-center gap-3">
         <span className="grid size-12 place-items-center rounded-lg bg-secondary/60">
           <Icon size="xl" className="opacity-50" aria-hidden="true" />

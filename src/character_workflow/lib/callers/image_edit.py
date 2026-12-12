@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import io
+import math
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -59,23 +61,85 @@ def edit_transport_for_key(key, model: str, mode: str = "inpaint") -> str | None
     return edit_transport(key.provider, model, _effective_image_protocol(key, model))
 
 
-def expanded_source(source: Path, options: dict) -> tuple[Image.Image, Image.Image]:
+OUTPAINT_FRAME_MAX_PIXELS = 64_000_000
+OUTPAINT_WORK_MAX_PIXELS = 16_777_216
+
+
+@dataclass(frozen=True)
+class OutpaintGeometry:
+    frame_size: tuple[int, int]
+    source_box: tuple[int, int, int, int]
+    work_size: tuple[int, int]
+    work_source_size: tuple[int, int]
+    work_position: tuple[int, int]
+
+    def full_mask(self) -> Image.Image:
+        from PIL import Image
+        mask = Image.new("L", self.frame_size, 0)
+        mask.paste(255, self.source_box)
+        return mask
+
+
+def _check_outpaint_frame(width: int, height: int, *, native_mj: bool) -> None:
+    limit = OUTPAINT_WORK_MAX_PIXELS if native_mj else OUTPAINT_FRAME_MAX_PIXELS
+    if min(width, height) < 1 or max(width, height) > 16384 or width * height > limit:
+        maximum = "1600" if native_mj else "6400"
+        raise ValueError(f"扩图边界必须完整包含原图，且不能超过 16384px 或 {maximum} 万像素")
+
+
+def outpaint_work_size(width: int, height: int) -> tuple[int, int]:
+    """Scale the frame into the work limit; rounding never pushes the area back over it."""
+    scale = min(1.0, math.sqrt(OUTPAINT_WORK_MAX_PIXELS / (width * height)))
+    work_w, work_h = max(1, round(width * scale)), max(1, round(height * scale))
+    while work_w * work_h > OUTPAINT_WORK_MAX_PIXELS:
+        if work_w >= work_h:
+            work_w -= 1
+        else:
+            work_h -= 1
+    return work_w, work_h
+
+
+def outpaint_geometry(
+    options: dict, source_size: tuple[int, int], *, native_mj: bool = False,
+) -> OutpaintGeometry:
+    """Validate source-pixel coordinates, then map them onto the model's working canvas."""
+    width, height = int(options["width"]), int(options["height"])
+    _check_outpaint_frame(width, height, native_mj=native_mj)
+    x, y = int(options["x"]), int(options["y"])
+    sw, sh = source_size
+    if min(x, y) < 0 or x + sw > width or y + sh > height:
+        raise ValueError("扩图边界必须完整包含原图")
+    if (width, height) == source_size:
+        raise ValueError("请向外扩大画框")
+    scale = min(1.0, math.sqrt(OUTPAINT_WORK_MAX_PIXELS / (width * height)))
+    work_w, work_h = outpaint_work_size(width, height)
+    source_w = min(work_w, max(1, round(sw * scale)))
+    source_h = min(work_h, max(1, round(sh * scale)))
+    return OutpaintGeometry(
+        frame_size=(width, height), source_box=(x, y, x + sw, y + sh),
+        work_size=(work_w, work_h), work_source_size=(source_w, source_h),
+        work_position=(min(round(x * scale), work_w - source_w), min(round(y * scale), work_h - source_h)),
+    )
+
+
+def _edit_base(source: Path, outpaint: dict | None) -> tuple[Image.Image, OutpaintGeometry | None]:
     from PIL import Image, ImageOps
     with Image.open(source) as opened:
         original = ImageOps.exif_transpose(opened).convert("RGBA")
-    width, height = int(options["width"]), int(options["height"])
-    x, y = int(options["x"]), int(options["y"])
-    if (min(width, height) < 1 or max(width, height) > 16384
-            or width * height > 16_777_216 or min(x, y) < 0
-            or x + original.width > width or y + original.height > height):
-        raise ValueError("扩图边界必须完整包含原图，且不能超过 16384px 或 1600 万像素")
-    if (width, height) == original.size:
-        raise ValueError("请向外扩大画框")
-    base = Image.new("RGBA", (width, height))
-    base.paste(original, (x, y))
-    mask = Image.new("L", base.size, 0)
-    mask.paste(255, (x, y, x + original.width, y + original.height))
-    return base, mask
+    if outpaint is None:
+        return original, None
+    geometry = outpaint_geometry(outpaint, original.size)
+    if original.size != geometry.work_source_size:
+        original = original.resize(geometry.work_source_size, Image.Resampling.LANCZOS)
+    base = Image.new("RGBA", geometry.work_size)
+    base.paste(original, geometry.work_position)
+    return base, geometry
+
+
+def expanded_source(source: Path, options: dict) -> tuple[Image.Image, Image.Image]:
+    """Return the working source and the full-resolution keep mask used by the canvas document."""
+    base, geometry = _edit_base(source, options)
+    return base, geometry.full_mask()
 
 
 # Seam band as a share of the source's short side: wide enough that a model's global tone
@@ -86,13 +150,17 @@ OUTPAINT_SEAM_MAX = 64
 
 def outpaint_seam_mask(options: dict, source_size: tuple[int, int]) -> Image.Image:
     """Keep the source, ramping into generated pixels only along edges that were extended."""
+    return _seam_mask(outpaint_geometry(options, source_size))
+
+
+def _seam_mask(geometry: OutpaintGeometry) -> Image.Image:
     from PIL import Image, ImageChops
-    width, height = int(options["width"]), int(options["height"])
-    x, y = int(options["x"]), int(options["y"])
-    w, h = source_size
+    width, height = geometry.work_size
+    x, y = geometry.work_position
+    w, h = geometry.work_source_size
     band = min(OUTPAINT_SEAM_MAX, max(1, round(min(w, h) * OUTPAINT_SEAM_RATIO)))
     ramp = [min(255, round(255 * (i + 1) / (band + 1))) for i in range(max(w, h))]
-    alpha = Image.new("L", source_size, 255)
+    alpha = Image.new("L", (w, h), 255)
     for extended, length, vertical, reverse in [
         (x > 0, w, False, False), (x + w < width, w, False, True),
         (y > 0, h, True, False), (y + h < height, h, True, True),
@@ -102,32 +170,35 @@ def outpaint_seam_mask(options: dict, source_size: tuple[int, int]) -> Image.Ima
         values = ramp[:length][::-1] if reverse else ramp[:length]
         strip = Image.new("L", (1, length) if vertical else (length, 1))
         strip.putdata(values)
-        alpha = ImageChops.multiply(alpha, strip.resize(source_size, Image.Resampling.NEAREST))
+        alpha = ImageChops.multiply(alpha, strip.resize((w, h), Image.Resampling.NEAREST))
     mask = Image.new("L", (width, height), 0)
     mask.paste(alpha, (x, y))
     return mask
 
 
-def composite_result(source: Path, mask_path: Path, result: Path, options: dict) -> Path:
-    from PIL import Image, ImageFilter, ImageOps
-    if options.get("mode") == "outpaint":
-        base, _ = expanded_source(source, options)
-    else:
-        with Image.open(source) as opened:
-            base = ImageOps.exif_transpose(opened).convert("RGBA")
+def _working_mask(mask_path: Path, frame_size: tuple[int, int], work_size: tuple[int, int]) -> Image.Image:
+    from PIL import Image
     with Image.open(mask_path) as opened:
-        mask = opened.convert("L")
-    if mask.size != base.size:
-        raise ValueError("蒙版尺寸与编辑画框不一致")
+        if opened.size != frame_size:
+            raise ValueError("蒙版尺寸与编辑画框不一致")
+        if opened.size != work_size:
+            return opened.resize(work_size, Image.Resampling.NEAREST).convert("L")
+        return opened.convert("L")
+
+
+def composite_result(source: Path, mask_path: Path, result: Path, options: dict) -> Path:
+    from PIL import Image, ImageChops, ImageFilter, ImageOps
+    base, geometry = _edit_base(source, options if options.get("mode") == "outpaint" else None)
+    mask = _working_mask(mask_path, geometry.frame_size if geometry else base.size, base.size)
     with Image.open(result) as opened:
         generated = ImageOps.exif_transpose(opened).convert("RGBA")
     if abs((generated.width / generated.height) / (base.width / base.height) - 1) > .02:
         raise ValueError("模型返回图片比例与编辑画框不一致，请调整尺寸后重试；原图未修改")
     if generated.size != base.size:
         generated = generated.resize(base.size, Image.Resampling.LANCZOS)
-    if options.get("mode") == "outpaint":
-        with Image.open(source) as opened:
-            mask = outpaint_seam_mask(options, ImageOps.exif_transpose(opened).size)
+    if geometry is not None:
+        seam = _seam_mask(geometry)
+        mask = seam if geometry.work_size == geometry.frame_size else ImageChops.multiply(mask, seam)
     elif options.get("mode") == "inpaint":
         # Average inward erosions: a short transition wholly inside the selection.
         # Unlike Gaussian blur this cannot leak generated pixels into protected RGBA.
@@ -190,6 +261,10 @@ def render(*, prompt: str, model: str, alias: str, output_dir: Path,
         from .evolink import render as render_evolink
         if params.get("reference_images") and params.get("mask_image"):
             content, size = _edit_source(str(params["reference_images"][0]))
+            if options["mode"] == "outpaint":
+                _check_outpaint_frame(
+                    int(options.get("width", size[0])), int(options.get("height", size[1])), native_mj=True,
+                )
             mask = mask_data_uri(params["mask_image"], size).split(",", 1)[1]
             _record_inputs(params, output_dir / "edit-inputs", prompt.strip(),
                            [("source", content), ("mask", base64.b64decode(mask))])
@@ -198,17 +273,18 @@ def render(*, prompt: str, model: str, alias: str, output_dir: Path,
     if not transport or not params.get("mask_image") or not params.get("reference_images"):
         raise ValueError("图片编辑缺少有效源图、蒙版或兼容模型")
     source = Path(params["reference_images"][0])
-    mask_path = Path(params["mask_image"])
+    saved_mask = Path(params["mask_image"])
+    mask_path = saved_mask
     work = output_dir / "edit-inputs"
     work.mkdir(parents=True, exist_ok=True)
     request = dict(params)
     request.pop("image_edit", None)
     refs = list(params["reference_images"])
-    if options["mode"] == "outpaint":
-        base, _ = expanded_source(source, options)
-    else:
-        with Image.open(source) as opened:
-            base = ImageOps.exif_transpose(opened).convert("RGBA")
+    base, geometry = _edit_base(source, options if options["mode"] == "outpaint" else None)
+    if geometry and geometry.work_size != geometry.frame_size:
+        mask_path = work / "working-mask.png"
+        _working_mask(saved_mask, geometry.frame_size, geometry.work_size).save(mask_path)
+        request["mask_image"] = str(mask_path)
     input_path = work / "source.png"
     base.save(input_path)
     refs[0] = str(input_path)
@@ -232,7 +308,7 @@ def render(*, prompt: str, model: str, alias: str, output_dir: Path,
             for path in paths:
                 with Image.open(path) as opened:
                     validate_result(ImageOps.exif_transpose(opened).convert("RGBA"))
-        return [str(composite_result(source, mask_path, Path(path), options)) for path in paths]
+        return [str(composite_result(source, saved_mask, Path(path), options)) for path in paths]
     instruction = (
         "Extend only the new canvas area, continuing the scene naturally. "
         if options["mode"] == "outpaint" else "Edit only the selected region. "
@@ -304,7 +380,7 @@ def render(*, prompt: str, model: str, alias: str, output_dir: Path,
         for path in paths:
             with Image.open(path) as opened:
                 validate_result(ImageOps.exif_transpose(opened).convert("RGBA"))
-    outputs = [str(composite_result(source, mask_path, Path(path), options)) for path in paths]
+    outputs = [str(composite_result(source, saved_mask, Path(path), options)) for path in paths]
     if partial is not None:
         raise PartialImageBatch(outputs, str(partial)) from partial
     return outputs

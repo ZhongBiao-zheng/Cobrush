@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react';
 import { expect, it } from 'vitest';
 import type { CanvasImageEditNode, CanvasMediaVersion } from '@/schema/canvas';
 import { CanvasImageEditSurface } from './CanvasImageEditSurface';
-import { initialEditFrame, savedImageEditError } from './imageEditGeometry';
+import { editSize, initialEditFrame, outpaintOutputSize, savedImageEditError } from './imageEditGeometry';
 import type { KeyView } from '@/api/keys';
 
 const source: CanvasMediaVersion = { version_id: 'fixed', kind: 'image', path: 'source.png', mime_type: 'image/png',
@@ -28,6 +28,20 @@ it('preserves large source frames and limits their initial expansion', () => {
   expect(initialEditFrame(16384, 1024, 'outpaint')).toEqual({ width: 16384, height: 1024, x: 0, y: 0 });
   expect(initialEditFrame(20000, 1000, 'inpaint')).toEqual({ width: 20000, height: 1000, x: 0, y: 0 });
   expect(initialEditFrame(20000, 1000, 'outpaint')).toEqual({ width: 20000, height: 1000, x: 0, y: 0 });
+});
+
+it('allows large outpaint frames and reports the scaled output size', () => {
+  const gpt = { alias: 'oa', provider: 'openai', base_url: null,
+    models: [{ id: 'gpt-image-2.5', protocol: 'openai', modality: 'image' }] } as unknown as KeyView;
+  // 3504×4672 的原图按 16:9 扩：画框 8306×4672 超过 1600 万像素，但工作画布等比缩回上限内。
+  expect(editSize(gpt, 'gpt-image-2.5', 8306, 4672, 'outpaint').error ?? '').not.toMatch(/画框不能超过/);
+  expect(editSize(gpt, 'gpt-image-2.5', 8306, 4672).error).toMatch(/1600 万/);
+  expect(editSize(key, 'mj-v8.2', 8306, 4672, 'outpaint').error).toMatch(/1600 万/);
+  const output = outpaintOutputSize(8306, 4672);
+  expect(output.scaled).toBe(true);
+  expect(output.width * output.height).toBeLessThanOrEqual(16_777_216);
+  expect([output.width, output.height]).toEqual([5461, 3072]);
+  expect(outpaintOutputSize(16384, 3906)).toMatchObject({ width: 8388, height: 2000 });
 });
 
 it('previews single-point brush and eraser strokes against the fixed original', () => {

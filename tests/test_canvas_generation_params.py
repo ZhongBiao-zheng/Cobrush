@@ -1,8 +1,16 @@
 import pytest
 
-from character_workflow.lib.canvas_runs import _normalized_image_preference_params, _normalized_params
-from character_workflow.lib.keys import KeySpec, ModelSpec
+from character_workflow.lib import canvas_runs
+from character_workflow.lib.canvas_projects import (
+    canvas_project_lock_path, create_canvas_project, read_canvas_document,
+    replace_canvas_node_media, save_canvas_document,
+)
+from character_workflow.lib.canvas_runs import _normalized_image_preference_params, _normalized_params, submit_canvas_run
+from character_workflow.lib.file_lock import file_lock
+from character_workflow.lib.jobs import job_lock, list_jobs
+from character_workflow.lib.keys import KeySpec, ModelSpec, add_key
 from character_workflow.lib.schemas import CanvasGenerationDraft, JobParams
+from tests.test_generation_recipe import _complete_run, _media_node, _save_nodes, png
 
 
 def _key(provider: str, model: ModelSpec) -> KeySpec:
@@ -208,3 +216,141 @@ def test_canvas_server_rejects_unimplemented_text_and_audio_protocols():
         _normalized_params(_draft("text", text.id, n=1), 1, _key("custom", text), text)
     with pytest.raises(ValueError, match="音频模型没有可用"):
         _normalized_params(_draft("audio", audio.id), 1, _key("custom", audio), audio)
+
+
+def _generation_surface(mode="image", *, size=(320, 176), free_resize=False, auto=False):
+    model = ModelSpec(name="test", id="google/gemini-nano-banana-3" if mode == "image" else "video",
+                      modality=mode, protocol="openrouter")
+    add_key(_key("openrouter", model))
+    draft = _draft(mode, model.id, size_mode="ratio", ratio="3:4", size="3:4")
+    draft.prompt = "猫"
+    if auto:
+        draft.model = model.id.rsplit("/", 1)[-1]
+        draft.alias = None
+    node = _media_node("surface", draft.model_dump(), node_type=mode)
+    node["data"]["display"]["free_resize"] = free_resize
+    if size is not None:
+        node["size"] = {"width": size[0], "height": size[1]}
+    project_id = create_canvas_project("提交生成").project_id
+    return _save_nodes(project_id, [node], [])
+
+
+def _edit_surface_draft(doc):
+    draft = doc.nodes[0].data.generation_draft
+    draft.prompt = "狗"
+    draft.params = JobParams(size_mode="ratio", ratio="16:9", size="16:9")
+    return save_canvas_document(doc.project_id, doc, doc.revision)
+
+
+@pytest.mark.parametrize("mode,size,free_resize,expected", [
+    ("image", (320, 176), False, (320, 427)),
+    ("image", None, False, (320, 427)),
+    ("image", (320, 176), True, (320, 176)),
+    ("video", (480, 240), False, (480, 640)),
+])
+def test_in_place_submit_sizes_pending_surface(mode, size, free_resize, expected):
+    doc = _generation_surface(mode, size=size, free_resize=free_resize)
+    job, submitted = submit_canvas_run(doc.project_id, "surface", doc.revision)
+    surface, = submitted.nodes
+    assert (surface.size.width, surface.size.height) == expected
+    assert surface.data.active_run_id == job.canvas_run.run_id
+
+
+def test_resubmit_pending_surface_keeps_both_jobs_and_restores_first_draft():
+    doc = _generation_surface()
+    pid = doc.project_id
+    first, doc = submit_canvas_run(pid, "surface", doc.revision)
+    doc = _edit_surface_draft(doc)
+    second, submitted = submit_canvas_run(pid, "surface", doc.revision)
+    original, new = submitted.nodes
+    assert original.id == first.canvas_run.result_node_id == "surface"
+    assert new.id == second.canvas_run.result_node_id != original.id
+    assert (original.data.active_run_id, new.data.active_run_id) == (first.canvas_run.run_id, second.canvas_run.run_id)
+    assert (original.data.generation_draft.prompt, original.data.generation_draft.params.ratio) == ("猫", "3:4")
+    assert (new.data.generation_draft.prompt, new.data.generation_draft.params.ratio) == ("狗", "16:9")
+    assert {job.job_id for job in list_jobs()} == {first.job_id, second.job_id}
+    _complete_run(pid, second, png((0, 0, 255)))
+    _, done = _complete_run(pid, first, png((255, 0, 0)))
+    assert [done.content_versions[n.data.current_version_id].origin.job_id for n in done.nodes] == [
+        first.job_id, second.job_id,
+    ]
+
+
+@pytest.mark.parametrize("auto", [False, True])
+def test_new_result_restores_current_version_draft_and_model_selection(auto):
+    doc = _generation_surface(auto=auto)
+    pid = doc.project_id
+    surface = doc.nodes[0]
+    original_draft = surface.data.generation_draft
+    with file_lock(canvas_project_lock_path(pid)):
+        prepared = canvas_runs.prepare_canvas_generation(pid, doc, surface)
+        first, submitted = canvas_runs.commit_canvas_generation_under_lock(
+            pid, doc, surface, prepared, group_run_id="first-group",
+        )
+    assert submitted.nodes[0].size == surface.size
+    assert "group_run" in first.canvas_run.snapshot.normalized_params
+    _, done = _complete_run(pid, first, png((255, 0, 0)))
+    original_version = done.nodes[0].data.current_version_id
+    edited = _edit_surface_draft(done)
+    second, submitted = submit_canvas_run(pid, "surface", edited.revision)
+    original, new = read_canvas_document(pid).nodes
+    assert original.size == edited.nodes[0].size
+    assert original.data.current_version_id == original_version
+    restored = original.data.generation_draft
+    assert (restored.alias, restored.model) == (original_draft.alias, original_draft.model)
+    assert (restored.prompt, restored.updated_at) == ("猫", submitted.updated_at)
+    assert restored.params.model_dump(exclude_none=True) == {"n": 1, "size_mode": "ratio", "size": "3:4", "ratio": "3:4"}
+    assert new.id == second.canvas_run.result_node_id
+    assert new.data.generation_draft == edited.nodes[0].data.generation_draft
+
+
+def test_new_result_keeps_uploaded_surface_draft_and_size():
+    doc = _generation_surface()
+    pid = doc.project_id
+    version, doc, _ = replace_canvas_node_media(
+        pid, "surface", "cat.png", ".png", png((255, 0, 0)), "image", doc.revision,
+    )
+    edited = _edit_surface_draft(doc)
+    _, submitted = submit_canvas_run(pid, "surface", edited.revision)
+    original, new = submitted.nodes
+    assert original.data.current_version_id == version.version_id
+    assert original.size == edited.nodes[0].size
+    assert original.data.generation_draft == new.data.generation_draft == edited.nodes[0].data.generation_draft
+
+
+def test_new_result_keeps_edited_draft_if_source_job_was_removed(isolated_data_root):
+    doc = _generation_surface()
+    pid = doc.project_id
+    first, _ = submit_canvas_run(pid, "surface", doc.revision)
+    _, done = _complete_run(pid, first, png((255, 0, 0)))
+    edited = _edit_surface_draft(done)
+    with job_lock(first.job_id):
+        (isolated_data_root / ".runtime" / "jobs" / f"{first.job_id}.json").unlink()
+    _, submitted = submit_canvas_run(pid, "surface", edited.revision)
+    original, new = submitted.nodes
+    assert original.data.current_version_id == edited.nodes[0].data.current_version_id
+    assert original.data.generation_draft == new.data.generation_draft == edited.nodes[0].data.generation_draft
+
+
+def test_pending_multi_task_audio_result_gets_a_new_node():
+    from tests.test_ark_audio import MODEL, WAV
+
+    key = _key("seedream", ModelSpec(name="Seed Audio", id=MODEL, modality="audio", protocol="ark-audio"))
+    add_key(key)
+    pid = create_canvas_project("音频重复提交").project_id
+    draft = _draft("audio", MODEL)
+    doc = _save_nodes(pid, [{"id": "audio", "title": "audio", "type": "audio", "position": {"x": 0, "y": 0},
+                             "data": {"generation_draft": draft.model_dump()}}], [])
+    first, _ = submit_canvas_run(pid, "audio", doc.revision)
+    _, done = _complete_run(pid, first, WAV, suffix=".wav")
+    done.nodes[0].data.generation_draft.prompt = "第二次"
+    done = save_canvas_document(pid, done, done.revision)
+    pending, doc = submit_canvas_run(pid, "audio", done.revision)
+    assert pending.canvas_run.result_node_id == "audio"
+    doc.nodes[0].data.generation_draft.prompt = "第三次"
+    doc = save_canvas_document(pid, doc, doc.revision)
+    second, doc = submit_canvas_run(pid, "audio", doc.revision)
+    original, new = doc.nodes
+    assert original.data.active_run_id == pending.canvas_run.run_id
+    assert new.id == second.canvas_run.result_node_id != original.id
+    assert (original.data.generation_draft.prompt, new.data.generation_draft.prompt) == (draft.prompt, "第三次")
