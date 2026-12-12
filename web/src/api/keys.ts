@@ -91,6 +91,8 @@ export interface KeyModel {
   output_cny_per_m?: number | null;
   /** 视频没有可展示的每秒价，或其他模态缺少同步价时为 true。 */
   unpriced?: boolean;
+  /** 服务端算出的只读标记：当前使用参考估算价（标 ≈），可由手填单价或上游精确同步价覆盖。 */
+  price_approximate?: boolean;
   /** 服务端算出的只读标记：文本模型的协议调不了（ADR-0044）。只在为 true 时出现；前端不另抄协议表。 */
   text_unsupported?: boolean;
   /** 服务端给的只读标记：经中转站走 Gemini 格式、工具调用未经验证，不进 Agent（判据在后端 detect 一处）。 */

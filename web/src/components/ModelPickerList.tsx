@@ -256,6 +256,7 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
             : group.kind !== 'audio'
               ? ''
               : audioPriceUnitLabel(audioCapsOf(channelModel.id, channel.provider, channelModel.protocol));
+          const approximate = Boolean(channelModel.price_approximate || choice.model.price_approximate);
           const isPrimaryOption = selected === id || (!flat.some(item => `${item.key.alias}:${item.model.id}` === selected) && flat[0] === choice);
           const option = <Button variant="bare" key={id} type="button" role="option" aria-selected={selected === id}
             aria-label={name} aria-disabled={vipOnly || undefined}
@@ -270,7 +271,7 @@ export function ModelPickerList({ choices, selected, initialKind, sections = fal
               {entry && !subscription && <span className={cn('mt-1 block line-clamp-2 text-xs text-muted-foreground', dim)}>{entry.description}</span>}
               {(seconds != null || cost != null || jimeng || subscription || local || modelscope || channel.provider === 'web_account') && <span className="mt-2 flex justify-between gap-2 text-xs tabular-nums text-muted-foreground">
                 {seconds != null && <MetaTag className={dim}>{formatModelDuration(seconds)}</MetaTag>}
-                {channel.provider === 'web_account' ? <MetaTag className="ml-auto">{channelModel.price_label || '网页额度'}</MetaTag> : jimeng ? <MetaTag className="ml-auto">{vipOnly ? '需会员' : channel.cli_edition === 'intl' ? 'Dreamina 积分' : '即梦积分'}</MetaTag> : channelModel.protocol === 'pippit_cli' ? <MetaTag className="ml-auto">积分</MetaTag> : isRunningHubMedia(channelModel.protocol) ? <MetaTag className="ml-auto">实际扣费</MetaTag> : local ? <MetaTag className="ml-auto">本机</MetaTag> : subscription ? <MetaTag className="ml-auto">订阅</MetaTag> : modelscope ? <MetaTag className="ml-auto">免费额度</MetaTag> : cost != null && <MetaTag className="ml-auto">{cost === 0 && choice.model.protocol?.startsWith('agnes-') ? '免费' : `${formatGenerationCost(cost)}${costUnit}`}</MetaTag>}
+                {channel.provider === 'web_account' ? <MetaTag className="ml-auto">{channelModel.price_label || '网页额度'}</MetaTag> : jimeng ? <MetaTag className="ml-auto">{vipOnly ? '需会员' : channel.cli_edition === 'intl' ? 'Dreamina 积分' : '即梦积分'}</MetaTag> : channelModel.protocol === 'pippit_cli' ? <MetaTag className="ml-auto">积分</MetaTag> : isRunningHubMedia(channelModel.protocol) ? <MetaTag className="ml-auto">实际扣费</MetaTag> : local ? <MetaTag className="ml-auto">本机</MetaTag> : subscription ? <MetaTag className="ml-auto">订阅</MetaTag> : modelscope ? <MetaTag className="ml-auto">免费额度</MetaTag> : cost != null && <MetaTag className="ml-auto">{cost === 0 && choice.model.protocol?.startsWith('agnes-') ? '免费' : `${approximate ? '≈' : ''}${formatGenerationCost(cost)}${costUnit}`}</MetaTag>}
               </span>}
             </span>
           </Button>;

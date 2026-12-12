@@ -31,9 +31,9 @@ export function derivedModalities(models: readonly KeyModel[]) {
   return Array.from(new Set(models.map(model => (model.modality === 'text' ? 'llm' : model.modality ?? 'image'))));
 }
 
-/** 只读标记不写回：服务端算出的 unpriced / agent_unverified 等。 */
+/** 只读标记不写回：服务端算出的 unpriced / price_approximate / agent_unverified 等。 */
 function writable(model: KeyModel): KeyModel {
-  const { unpriced: _unpriced, text_unsupported: _textUnsupported, agent_unverified: _agentUnverified, members: _members, ...rest } = model;
+  const { unpriced: _unpriced, price_approximate: _priceApproximate, text_unsupported: _textUnsupported, agent_unverified: _agentUnverified, members: _members, ...rest } = model;
   return rest;
 }
 

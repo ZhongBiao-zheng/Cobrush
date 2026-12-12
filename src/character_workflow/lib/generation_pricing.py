@@ -12,7 +12,7 @@ from importlib.resources import files
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from typing_extensions import TypedDict
+from typing_extensions import NotRequired, TypedDict
 
 _PRICES = json.loads(
     files("character_workflow").joinpath("data/generation_prices.json").read_text(encoding="utf-8")
@@ -366,7 +366,7 @@ def estimate_cost_cny(
             from character_workflow.lib.openrouter_prices import estimate_image as openrouter_image
 
             return openrouter_image(
-                model_id=model_id, n=count, size=size, resolution=resolution,
+                model_id=model_id, n=count, size=size, resolution=resolution, quality=quality,
                 reference_image_count=reference_image_count,
             )
         if _domain(host, "tu-zi.com"):
@@ -693,6 +693,57 @@ class VideoRate(TypedDict):
     per_second_sound: bool
     by_resolution: list[ResolutionRate]
     source: Literal["manual", "synced"]
+    approximate: NotRequired[bool]
+
+
+def _is_synced_price_approximate(channel, member, *, kind: str) -> bool:
+    host = _hostname(getattr(channel, "base_url", None))
+    provider = _normalize(getattr(channel, "provider", None))
+    if kind == "image":
+        if _domain(host, "tu-zi.com"):
+            from character_workflow.lib.tuzi_estimate import is_approximate as tuzi_approx
+
+            return tuzi_approx(
+                model_id=member.id, billing_group=getattr(channel, "billing_group", None),
+                protocol=getattr(member, "protocol", None),
+            )
+        if provider == "openrouter" or _domain(host, "openrouter.ai"):
+            from character_workflow.lib.openrouter_prices import is_approximate_image
+
+            return is_approximate_image(member.id)
+        if provider == "evolink" or _domain(host, "evolink.ai"):
+            if host and not _domain(host, "evolink.ai"):
+                return False
+            from character_workflow.lib.evolink_prices import is_approximate_image as evolink_approx
+
+            return evolink_approx(member.id)
+        return False
+    if kind == "video":
+        if provider == "openrouter" or _domain(host, "openrouter.ai"):
+            from character_workflow.lib.openrouter_prices import is_approximate_video
+
+            return is_approximate_video(member.id)
+    return False
+
+
+def is_price_approximate(key, model) -> bool:
+    """该模型当前展示/预估的价是否来自参考估算（标 ≈）；用户手填修正或上游转精确价后返回 False。"""
+    from character_workflow.lib.keys import model_modality, size_channel
+
+    if model.uses_retired_interface or key.provider in {"atelier", "jimeng_cli", "pippit_cli"}:
+        return False
+    modality = model_modality(model, key)
+    if modality == "video" and getattr(model, "per_second_cny", None) is not None:
+        return False
+    if modality in ("image", "audio") and getattr(model, "per_call_cny", None) is not None:
+        return False
+    if modality == "text" and (
+        getattr(model, "input_cny_per_m", None) is not None
+        and getattr(model, "output_cny_per_m", None) is not None
+    ):
+        return False
+    channel, member = size_channel(key, model)
+    return _is_synced_price_approximate(channel, member, kind=modality)
 
 
 def video_rate(key, model) -> VideoRate | None:
@@ -701,6 +752,11 @@ def video_rate(key, model) -> VideoRate | None:
     if model.uses_retired_interface or model_modality(model, key) != "video":
         return None
     channel, member = size_channel(key, model)
+    approx = _is_synced_price_approximate(channel, member, kind="video")
+    if approx and model.per_second_cny is not None:
+        return {"default_resolution": "720p", "per_second": model.per_second_cny,
+                "per_second_sound": False, "source": "manual", "by_resolution": [
+                    {"resolution": "720p", "silent": model.per_second_cny, "sound": None}]}
     rows: list[ResolutionRate] = []
     for resolution in _VIDEO_RESOLUTIONS:
         silent, sound = (estimate_cost_cny(
@@ -720,8 +776,11 @@ def video_rate(key, model) -> VideoRate | None:
     sound_only = default["silent"] is None
     price = default["sound"] if sound_only else default["silent"]
     assert price is not None
-    return {"default_resolution": default["resolution"], "per_second_sound": sound_only,
-            "per_second": price, "by_resolution": rows, "source": "synced"}
+    result: VideoRate = {"default_resolution": default["resolution"], "per_second_sound": sound_only,
+                         "per_second": price, "by_resolution": rows, "source": "synced"}
+    if approx:
+        result["approximate"] = True
+    return result
 
 
 def has_no_synced_price(key, model) -> bool | None:
@@ -766,6 +825,12 @@ def estimate_submission(key, model_id: str, kind: str, params: dict, *,
         values = normalize_image_size_params(key, model_id, params) if kind == "image" else params
     except ValueError:
         return None
+    approx = _is_synced_price_approximate(key, model, kind=kind)
+    if manual and approx and not values.get("layer_decomposition"):
+        override = with_manual_price(None, priced_model, kind=kind,
+                                     duration=values.get("duration"), n=values.get("n") or 1)
+        if override is not None:
+            return override
     synced = estimate_cost_cny(
         kind=kind, provider=key.provider, base_url=key.base_url, billing_group=key.billing_group,
         model_id=model_id, protocol=model.protocol, n=values.get("n") or 1,

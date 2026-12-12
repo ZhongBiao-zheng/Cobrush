@@ -54,8 +54,9 @@ vi.mock('@/api/toolKeys', async original => ({
   ...await original<typeof import('@/api/toolKeys')>(),
   getJimengKeyStatus: vi.fn().mockResolvedValue({ configured: false, access_key_id_hint: null }),
 }));
-// 单价接口另有测试；这里只看开关与分段。
-vi.mock('@/lib/useModelPickerMetrics', () => ({ useModelPickerMetrics: () => ({ prices: {}, durations: {} }) }));
+// 单价接口另有测试；这里按用例给估价结果。
+const pickerMetrics = vi.hoisted(() => ({ prices: {} as Record<string, number | null> }));
+vi.mock('@/lib/useModelPickerMetrics', () => ({ useModelPickerMetrics: () => ({ prices: pickerMetrics.prices, durations: {} }) }));
 // 视频每秒价：用例里直接给接口结果。
 const videoRates = vi.hoisted(() => ({ values: {} as Record<string, unknown> }));
 vi.mock('@/lib/videoRates', async original => ({
@@ -100,7 +101,7 @@ beforeEach(() => {
   vi.mocked(keys.previewModels).mockResolvedValue({ models: UPSTREAM, total: UPSTREAM.length, excluded: 3 });
   vi.mocked(keys.patchKey).mockResolvedValue(undefined as never);
 });
-afterEach(() => { vi.clearAllMocks(); videoRates.values = {}; });
+afterEach(() => { vi.clearAllMocks(); pickerMetrics.prices = {}; videoRates.values = {}; });
 
 it('开关一个变体立即保存一次，models 多了这个 id', async () => {
   renderDetail(tuzi());
@@ -641,6 +642,35 @@ it('?model=<视频 id> 聚焦「元/秒」，保存写 per_second_cny；已存�
     { id: 'kling-3.0', name: 'kling-3.0', modality: 'video', protocol: null, input_modalities: [],
       per_call_cny: 2, per_second_cny: 0.5 },
   ]);
+});
+
+it('参考估算价带 ≈ 前缀，精确同步价不带；手填单价保存后不写回只读标记', async () => {
+  vi.mocked(keys.previewModels).mockResolvedValue({
+    models: [remote('mj_imagine', 'image', 'image'), remote('kling-3.0', 'video', 'video')],
+    total: 2, excluded: 0,
+  });
+  pickerMetrics.prices = { 'tuzi:mj_imagine': 0.35 };
+  videoRates.values = { 'tuzi:kling-3.0': { ...rate('720p', 0.588, 0.882), approximate: true } };
+  renderDetail(tuzi({
+    models: [
+      { id: 'mj_imagine', name: 'Midjourney', modality: 'image', protocol: null, input_modalities: [], price_approximate: true },
+      videoModel('kling-3.0'),
+    ],
+  }));
+  const area = await models();
+  expect(await within(area).findByText('≈0.35¥/张')).toBeVisible();
+  fireEvent.click(within(area).getByRole('button', { name: '编辑 mj_imagine' }));
+  const dialog = await screen.findByRole('dialog', { name: '编辑模型' });
+  fireEvent.change(within(dialog).getByLabelText('单价'), { target: { value: '0.45' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '保存' }));
+  await waitFor(() => expect(keys.patchKey).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(keys.patchKey).mock.calls[0][1].models?.[0]).toEqual({
+    id: 'mj_imagine', name: 'Midjourney', modality: 'image', protocol: null, input_modalities: [], per_call_cny: 0.45,
+  });
+  expect(await within(area).findByText('0.35¥/张')).toBeVisible();
+  expect(within(area).queryByText('≈0.35¥/张')).not.toBeInTheDocument();
+  fireEvent.mouseDown(within(area).getByRole('tab', { name: /视频/ }));
+  expect(await within(area).findByText('≈0.59¥/秒')).toBeVisible();
 });
 
 it('家族里的系列显示去掉家族名的短名，去完为空叫「标准」；搜索仍按完整系列名匹配', async () => {

@@ -126,6 +126,7 @@ def test_evolink_sync_and_estimates_nb3_video_audio_text(monkeypatch):
         access_key="sk-test", created_at="2026-12-12T00:00:00Z",
         models=[
             ModelSpec(id="gemini-nano-banana-3", name="NB3", modality="image", protocol="evolink"),
+            ModelSpec(id="gpt-image-2", name="GPT Image 2", modality="image", protocol="evolink"),
             ModelSpec(id="mj-v8.2", name="MJ", modality="image", protocol="evolink"),
             ModelSpec(id="magi-2-text-to-video", name="MAGI-2", modality="video", protocol="evolink"),
             ModelSpec(id="seed-audio-1.5", name="Seed Audio", modality="audio", protocol="ark-audio"),
@@ -178,6 +179,14 @@ def test_evolink_sync_and_estimates_nb3_video_audio_text(monkeypatch):
                      "billing_unit_size": 1000, "billing_rule": "per_token", "rate": {"cny": "0.05"}},
                 ],
             },
+            {
+                "model_id": "gpt-image-2", "modality": "image", "pricing_status": "available",
+                "components": [
+                    {"id": "image_output", "role": "output_image", "dimension": "output_token",
+                     "unit": "1k_tokens", "billing_unit_size": 1000, "billing_rule": "per_1k_tokens",
+                     "rate": {"cny": "0.21"}},
+                ],
+            },
         ],
     }
     monkeypatch.setattr(evolink_prices.requests, "get", lambda _u, timeout: _Resp(payload))
@@ -196,6 +205,10 @@ def test_evolink_sync_and_estimates_nb3_video_audio_text(monkeypatch):
     assert gp.ark_audio_cost_cny(provider="evolink", base_url="https://api.evolink.ai/v1",
                                  model_id="seed-audio-1.5", task="generate", duration_ms=60000) == 0.4794
     assert gp.estimate_text_cost_cny("claude-fable-5", 1000, 1000, key=evo_key) == 0.06
+    assert gp.estimate_cost_cny(kind="image", provider="evolink", base_url="https://api.evolink.ai/v1",
+                                model_id="gpt-image-2", protocol="evolink") == 0.2415
+    assert gp.is_price_approximate(evo_key, evo_key.models[1]) is True
+    assert gp.is_price_approximate(evo_key, evo_key.models[0]) is False
     for m in evo_key.models:
         assert gp.has_no_synced_price(evo_key, m) is False, m.id
 
@@ -212,6 +225,8 @@ def test_openrouter_sync_and_estimates_image_video_text(monkeypatch):
             ModelSpec(id="openai/gpt-image-2", name="GPT Image 2", modality="image"),
             ModelSpec(id="google/veo-3.1", name="Veo 3.1", modality="video", protocol="openrouter"),
             ModelSpec(id="bytedance/seedance-2.0", name="Seedance 2.0", modality="video", protocol="openrouter"),
+            ModelSpec(id="openai/sora-2-pro", name="Sora 2 Pro", modality="video", protocol="openrouter"),
+            ModelSpec(id="kwaivgi/kling-v3.0-std", name="Kling 3.0", modality="video", protocol="openrouter"),
             ModelSpec(id="anthropic/claude-sonnet-5.5", name="Sonnet 5.5", modality="text", protocol="openai-chat"),
         ],
     )
@@ -267,10 +282,14 @@ def test_openrouter_sync_and_estimates_image_video_text(monkeypatch):
                                 model_id="black-forest-labs/flux.2-pro", size="1024x1024") == 0.21
     assert gp.estimate_cost_cny(kind="image", provider="openrouter", base_url="https://openrouter.ai/api/v1",
                                 model_id="google/gemini-nano-banana-3", resolution="1K") == 0.2352
-    # OpenAI GPT Image 2 系输出 token 随图浮动，事前保持 None，由上游 usage.cost 实付回写
+    # OpenAI GPT Image 2 系按质量档典型输出 token 基准作参考估算（标 ≈），完成后由 usage.cost 回写实付
     assert gp.estimate_cost_cny(kind="image", provider="openrouter", base_url="https://openrouter.ai/api/v1",
-                                model_id="openai/gpt-image-2") is None
-    # 视频：Veo 3.1 按秒，Seedance 2.0 按视频 token
+                                model_id="openai/gpt-image-2") == 0.2415
+    assert gp.estimate_cost_cny(kind="image", provider="openrouter", base_url="https://openrouter.ai/api/v1",
+                                model_id="openai/gpt-image-2", quality="low") == 0.084
+    assert gp.estimate_cost_cny(kind="image", provider="openrouter", base_url="https://openrouter.ai/api/v1",
+                                model_id="openai/gpt-image-2", quality="high") == 0.8736
+    # 视频：Veo 3.1 按秒，Seedance 2.0 按视频 token；暂缺实时 SKU 的存量视频用官方参考价（标 ≈）
     assert gp.estimate_cost_cny(kind="video", provider="openrouter", base_url="https://openrouter.ai/api/v1",
                                 model_id="google/veo-3.1", duration=5, resolution="1080p",
                                 generate_audio=False) == 7.0
@@ -280,12 +299,66 @@ def test_openrouter_sync_and_estimates_image_video_text(monkeypatch):
     assert gp.estimate_cost_cny(kind="video", provider="openrouter", base_url="https://openrouter.ai/api/v1",
                                 model_id="bytedance/seedance-2.0", duration=5, resolution="720p",
                                 ratio="16:9") is not None
+    sora_rate = gp.video_rate(or_key, or_key.models[7])
+    assert sora_rate == {
+        "default_resolution": "720p", "per_second": 2.1, "per_second_sound": False,
+        "source": "synced", "approximate": True,
+        "by_resolution": [
+            {"resolution": "720p", "silent": 2.1, "sound": 2.1},
+            {"resolution": "1080p", "silent": 4.9, "sound": 4.9},
+        ],
+    }
+    kling_rate = gp.video_rate(or_key, or_key.models[8])
+    assert kling_rate == {
+        "default_resolution": "720p", "per_second": 0.588, "per_second_sound": False,
+        "source": "synced", "approximate": True,
+        "by_resolution": [{"resolution": "720p", "silent": 0.588, "sound": 0.882}],
+    }
     # 文本：美元每 token × 7
     assert gp.estimate_text_cost_cny("anthropic/claude-sonnet-5.5", 1000, 1000, key=or_key) == 0.084
-    assert gp.has_no_synced_price(or_key, or_key.models[0]) is False
-    assert gp.has_no_synced_price(or_key, or_key.models[3]) is False
-    assert gp.has_no_synced_price(or_key, or_key.models[5]) is False
-    assert gp.has_no_synced_price(or_key, or_key.models[7]) is False
+    for m in or_key.models:
+        assert gp.has_no_synced_price(or_key, m) is False, m.id
+    api_models = {row["id"]: row for row in keys.keys_for_api()[0]["models"]}
+    assert api_models["openai/gpt-image-2"].get("price_approximate") is True
+    assert api_models["openai/sora-2-pro"].get("price_approximate") is True
+    assert api_models["kwaivgi/kling-v3.0-std"].get("price_approximate") is True
+    assert "price_approximate" not in api_models["google/gemini-nano-banana-3"]
+    assert "price_approximate" not in api_models["google/veo-3.1"]
+
+    # 用户手填单价后立即覆盖 ≈ 估算价并去掉 approximate 标记；精确同步价仍不受手填影响
+    patched = [
+        {**m.model_dump(), "per_call_cny": 0.33} if m.id == "openai/gpt-image-2" else
+        {**m.model_dump(), "per_call_cny": 9.9} if m.id == "bytedance-seed/seedream-4.5" else
+        {**m.model_dump(), "per_second_cny": 0.75} if m.id == "kwaivgi/kling-v3.0-std" else
+        m.model_dump()
+        for m in or_key.models
+    ]
+    keys.patch_key("OpenRouter", {"models": patched})
+    updated = keys.find_by_alias("OpenRouter")
+    assert gp.estimate_submission(updated, "openai/gpt-image-2", "image", {}) == 0.33
+    assert gp.estimate_submission(updated, "bytedance-seed/seedream-4.5", "image", {}) == 0.28
+    assert gp.estimate_submission(updated, "kwaivgi/kling-v3.0-std", "video", {"duration": 4, "resolution": "720p"}) == 3.0
+    kling_manual = gp.video_rate(updated, next(m for m in updated.models if m.id == "kwaivgi/kling-v3.0-std"))
+    assert kling_manual == {
+        "default_resolution": "720p", "per_second": 0.75, "per_second_sound": False,
+        "source": "manual", "by_resolution": [{"resolution": "720p", "silent": 0.75, "sound": None}],
+    }
+    api_after = {row["id"]: row for row in keys.keys_for_api()[0]["models"]}
+    assert "price_approximate" not in api_after["openai/gpt-image-2"]
+    assert "price_approximate" not in api_after["kwaivgi/kling-v3.0-std"]
+
+    # 上游恢复实时视频 SKU 后自动切换为精确同步价并去掉 ≈（精确同步价优先于手填）
+    endpoints_map["/api/v1/videos/models"]["data"].append({
+        "id": "kwaivgi/kling-v3.0-std", "supported_resolutions": ["720p"],
+        "pricing_skus": {"duration_seconds_720p": "0.10"},
+    })
+    openrouter_prices.sync()
+    kling_live = gp.video_rate(updated, next(m for m in updated.models if m.id == "kwaivgi/kling-v3.0-std"))
+    assert kling_live == {
+        "default_resolution": "720p", "per_second": 0.7, "per_second_sound": False,
+        "source": "synced", "by_resolution": [{"resolution": "720p", "silent": 0.7, "sound": 0.7}],
+    }
+    assert gp.is_price_approximate(updated, next(m for m in updated.models if m.id == "kwaivgi/kling-v3.0-std")) is False
 
 
 def test_openai_hk_prices_all_synced_per_call_models_including_nb2_and_nb3():

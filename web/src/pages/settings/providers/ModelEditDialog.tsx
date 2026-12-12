@@ -64,7 +64,10 @@ export function ModelEditDialog({ target, open, fixedPrice = false, existingIds,
     if (!nextId) { setError('填写模型 ID'); return; }
     if (nextId !== model?.id && existingIds.has(nextId)) { setError(`模型「${nextId}」已存在`); return; }
     if ([price, perSecond, priceIn, priceOut].some(invalid)) { setError('单价请填 0 到 10000 之间的数字'); return; }
-    const { per_call_cny: call, per_second_cny: _second, input_cny_per_m: _in, output_cny_per_m: _out, ...rest } = model ?? { name: '', id: '' };
+    const { per_call_cny: call, per_second_cny: _second, input_cny_per_m: _in, output_cny_per_m: _out, price_approximate: wasApprox, ...rest } = model ?? { name: '', id: '' };
+    const manualFixed = (video && parsePrice(perSecond) != null)
+      || (!text && !video && parsePrice(price) != null)
+      || (text && parsePrice(priceIn) != null && parsePrice(priceOut) != null);
     const next: KeyModel = {
       ...rest,
       id: nextId,
@@ -73,6 +76,7 @@ export function ModelEditDialog({ target, open, fixedPrice = false, existingIds,
       modality,
       protocol: model && model.modality === modality ? model.protocol ?? null : null,
       input_modalities: withTextInput(modality, model?.modality === modality ? model.input_modalities : []),
+      ...(wasApprox && !manualFixed ? { price_approximate: true } : {}),
       ...(video && call != null && model?.modality === 'video' ? { per_call_cny: call } : {}),
       ...(video && parsePrice(perSecond) != null ? { per_second_cny: parsePrice(perSecond) } : {}),
       ...(!text && !video && parsePrice(price) != null ? { per_call_cny: parsePrice(price) } : {}),

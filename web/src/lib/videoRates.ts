@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { requestJson } from '@/api/http';
+import { KEYS_CHANGED_EVENT } from './announcements';
 import { formatGenerationCost } from './generationCost';
 
 /** `POST /api/pricing/video-rates` 的一项（docs/api-contract.md）：16:9、1 秒、1 条、无参考视频的每秒价。 */
@@ -10,6 +11,8 @@ export interface VideoRate {
   per_second_sound: boolean;
   by_resolution: { resolution: string; silent: number | null; sound: number | null }[];
   source: 'synced' | 'manual';
+  /** 来自参考估算价时为 true；手填单价或上游恢复实时 SKU 后不再出现。 */
+  approximate?: boolean;
 }
 /** 键是 `<alias>:<model_id>`；值为 null 表示没有可用价格（未计价）。还没取到的键不出现。 */
 export type VideoRates = Record<string, VideoRate | null>;
@@ -33,20 +36,27 @@ function load(request: string): Promise<VideoRates> {
 export function useVideoRates(items: readonly VideoRateItem[]): VideoRates {
   const request = items.length ? JSON.stringify({ items: items.slice(0, 200) }) : '';
   const [rates, setRates] = useState<{ request: string; values: VideoRates }>({ request: '', values: {} });
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const onKeysChanged = () => { cache.clear(); setRevision(value => value + 1); };
+    window.addEventListener(KEYS_CHANGED_EVENT, onKeysChanged);
+    return () => window.removeEventListener(KEYS_CHANGED_EVENT, onKeysChanged);
+  }, []);
   useEffect(() => {
     if (!request) return;
     let active = true;
     void load(request).then(values => { if (active) setRates({ request, values }); }).catch(() => {});
     return () => { active = false; };
-  }, [request]);
+  }, [request, revision]);
   return rates.values;
 }
 
 const resolutionLabel = (resolution: string) => resolution.toUpperCase();
 
-/** 价格列文字：`0.48¥/秒`；默认档不是 720p 时带分辨率，只有有声价时带「含声」。 */
+/** 价格列文字：`0.48¥/秒`（参考估算价带 `≈`）；默认档不是 720p 时带分辨率，只有有声价时带「含声」。 */
 export function videoRateLabel(rate: VideoRate): string {
-  return [`${formatGenerationCost(rate.per_second)}/秒`,
+  const prefix = rate.approximate ? '≈' : '';
+  return [`${prefix}${formatGenerationCost(rate.per_second)}/秒`,
     ...(rate.default_resolution.toLowerCase() !== '720p' ? [resolutionLabel(rate.default_resolution)] : []),
     ...(rate.per_second_sound ? ['含声'] : []),
   ].join(' · ');

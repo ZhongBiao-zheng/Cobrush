@@ -90,13 +90,13 @@ const withRowIds = (rows: EditableModel[]) => rows.some(row => row._rowId == nul
   ? rows.map(row => (row._rowId == null ? { ...row, _rowId: ++nextRowId } : row))
   : rows;
 
-export const PRICE_HELP = '没有同步价时按此价估算，并计入团队网关额度；留空为未计价';
+export const PRICE_HELP = '无精确同步价时生效（可覆盖 ≈ 参考价），并计入团队网关额度';
 // 输入中的文本优先（允许「0.」这类中间态），否则回显已存的单价。
 // 视频按秒手设（per_second_cny），其余非对话模型按次（per_call_cny）。
 const isVideoModel = (model: EditableModel) => (model.modality ?? 'image') === 'video';
 const storedPrice = (model: EditableModel) => (isVideoModel(model) ? model.per_second_cny : model.per_call_cny);
 const priceText = (model: EditableModel) => model._price ?? (storedPrice(model) != null ? String(storedPrice(model)) : '');
-export const TEXT_PRICE_HELP = '没有同步价时按此价估算，并计入团队网关额度；输入、输出都填才生效，留空为未计价';
+export const TEXT_PRICE_HELP = '无精确同步价时生效（可覆盖 ≈ 参考价），并计入团队网关额度；输入、输出都填才生效';
 const priceInText = (model: EditableModel) => model._priceIn ?? (model.input_cny_per_m != null ? String(model.input_cny_per_m) : '');
 const priceOutText = (model: EditableModel) => model._priceOut ?? (model.output_cny_per_m != null ? String(model.output_cny_per_m) : '');
 export function parsePrice(text: string): number | null | undefined {
@@ -1147,7 +1147,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
                             ))}
                           </div>
                         )}
-                        {model.unpriced && (model.modality ?? 'image') === 'text' && (
+                        {(model.unpriced || model.price_approximate) && (model.modality ?? 'image') === 'text' && (
                           <div className="flex items-center gap-1.5">
                             <Input
                               aria-label={`输入单价 ${index + 1}`}
@@ -1171,7 +1171,7 @@ export function KeyForm({ open = true, initial, presetId, onCreated, onCancel, s
                             <Hint label={TEXT_PRICE_HELP}><span tabIndex={0} aria-label="单价说明" className="text-muted-foreground"><HelpIcon size="sm" /></span></Hint>
                           </div>
                         )}
-                        {model.unpriced && (model.modality ?? 'image') !== 'text' && (
+                        {(model.unpriced || model.price_approximate) && (model.modality ?? 'image') !== 'text' && (
                           <div className="flex items-center gap-1.5">
                             <Input
                               aria-label={`单价 ${index + 1}`}

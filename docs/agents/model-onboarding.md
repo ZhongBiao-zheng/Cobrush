@@ -24,4 +24,4 @@
 2. **模型计价接入（消灭「未计价」）**：
    - 优先接入上游公开价目 API 做本机快照同步（后台定时同步 + 保存供应商时补拉 + 任务冻结前 `sync_if_stale`，同时在 `server_app.py`、`routes.py`、`job_runner.py`、`tests/conftest.py`、`tests/test_unlocked_reads.py`、`tests/test_loop_watch.py` 注册）。
    - 官方直连且上游无公开价目 JSON 时，把已核实的官方单价写入 `src/character_workflow/data/generation_prices.json` 并按域名严格隔离（绝不把官方直连价套用到第三方中转站，绝不虚构未核实单价）。
-   - 若某模型按实际输出 token 浮动计费（无法事前确定单价），事前保持 `None` 并在 caller 终态从上游 `usage` 回写精确 `actual_cost_cny`。
+   - 若某模型按输出 token 浮动计费或暂缺上游精确价目明细、但存在可靠参考基准（如官方公开单价或上游 `model_price`），可启用带 `≈` 标记的参考估算价（`is_price_approximate` / `VideoRate.approximate`），支持用户手动填写单价立即覆盖，并在 caller 终态由上游 `usage.cost` 回写实付，或在上游上线精确价目后自动切换为精确同步价并去掉 `≈`。

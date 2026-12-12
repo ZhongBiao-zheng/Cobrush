@@ -5,8 +5,9 @@
 - `GET {origin}/api/v1/videos/models`：视频模型的 `pricing_skus` 与 `supported_resolutions`；
 - `GET {origin}/api/v1/images/models/{model_id}/endpoints`：仅拉取已配置图片模型的首端点 `pricing`。
 
-美元单价按打包汇率 `GENERATION_USD_TO_CNY` 折算为人民币；按实际输出 token 浮动计费且无固定
-token 表的模型（如 OpenAI GPT Image 2 系）事前保持 None，由上游 `usage.cost` 实付回写。
+美元单价按打包汇率 `GENERATION_USD_TO_CNY` 折算为人民币；按实际输出 token 浮动计费的模型
+（如 OpenAI GPT Image 2 系）及暂缺实时视频 SKU 的存量模型使用参考估算价（标 `≈`），完成后由
+上游 `usage.cost` 实付回写，或待价格明确后由同步价 / 手动单价覆盖。
 """
 from __future__ import annotations
 
@@ -54,6 +55,29 @@ _GEMINI_IMAGE_OUTPUT_TOKENS: dict[str, dict[str, int]] = {
     "google/gemini-3.1-flash-lite-image": {"1k": 1120},
     "google/gemini-3-pro-image": {"1k": 1120, "2k": 1120, "4k": 2000},
     "google/gemini-2.5-flash-image": {"1k": 1290},
+}
+
+# OpenAI GPT Image 2 系按输出图片 token 浮动计费，按质量档采用典型输出 token 基准作参考估算（标 ≈）；
+# 完成后仍由 OpenRouter `usage.cost` 回写实付。
+_GPT_IMAGE_OUTPUT_TOKENS: dict[str, int] = {
+    "low": 400,
+    "medium": 1150,
+    "auto": 1150,
+    "high": 4160,
+    "xhigh": 4160,
+    "max": 4160,
+}
+
+# OpenRouter `/api/v1/videos/models` 暂未返回公开 SKU 的存量视频模型，按上游官方公开单价（美元/秒）作参考估算（标 ≈）；
+# 一旦快照里拉到实时 `pricing_skus`，自动切换为精确同步价并去掉 ≈。
+_APPROXIMATE_VIDEO_USD_PER_SECOND: dict[str, dict[str, dict[str, float]]] = {
+    "openai/sora-2-pro": {
+        "720p": {"silent": 0.30, "sound": 0.30},
+        "1080p": {"silent": 0.70, "sound": 0.70},
+    },
+    "kwaivgi/kling-v3.0-std": {
+        "720p": {"silent": 0.084, "sound": 0.126},
+    },
 }
 
 _SEEDANCE_DIMENSIONS = {
@@ -323,8 +347,34 @@ def _megapixels(size: str | None, resolution: str | None) -> float:
     return 1.0
 
 
+def _is_gpt_image_model(model_id: str) -> bool:
+    return model_id.strip().lower().startswith("openai/gpt-image-")
+
+
+def is_approximate_image(model_id: str) -> bool:
+    """图片模型走按输出 token 浮动估算分支时返回 True；同步到精确按张/按像素价后自动转 False。"""
+    pricing = (load_snapshot().get("images") or {}).get(model_id)
+    if not isinstance(pricing, list) or not pricing:
+        return False
+    outputs = [row for row in pricing if row.get("billable") == "output_image"]
+    if any(row.get("unit") in ("image", "megapixel") for row in outputs):
+        return False
+    if not any(row.get("unit") == "token" for row in outputs):
+        return False
+    lowered = model_id.strip().lower()
+    return lowered not in _GEMINI_IMAGE_OUTPUT_TOKENS and _is_gpt_image_model(lowered)
+
+
+def is_approximate_video(model_id: str) -> bool:
+    """视频模型未在实时快照返回 SKU、回退官方参考价时返回 True；拉到实时 SKU 后自动转 False。"""
+    entry = (load_snapshot().get("videos") or {}).get(model_id)
+    if isinstance(entry, dict) and isinstance(entry.get("pricing_skus"), dict) and entry["pricing_skus"]:
+        return False
+    return model_id.strip().lower() in _APPROXIMATE_VIDEO_USD_PER_SECOND
+
+
 def estimate_image(*, model_id: str, n: int = 1, size: str | None = None,
-                   resolution: str | None = None,
+                   resolution: str | None = None, quality: str | None = None,
                    reference_image_count: int = 0) -> float | None:
     pricing = (load_snapshot().get("images") or {}).get(model_id)
     if not isinstance(pricing, list) or not pricing:
@@ -365,18 +415,23 @@ def estimate_image(*, model_id: str, n: int = 1, size: str | None = None,
         mp = _megapixels(size, resolution)
         return _priced(float(per_mp["cost_usd"]) * mp * count * _USD_TO_CNY)
 
-    # 3. 按输出图片 token 计费：仅对官方有固定分辨率 token 表的模型（Google Gemini Image 系）事前估价；
-    # OpenAI GPT Image 2 系输出 token 随图浮动，保持 None，完成后由 OpenRouter usage.cost 回写实付。
+    # 3. 按输出图片 token 计费：Google Gemini Image 系用固定分辨率 token 表（精确）；
+    # OpenAI GPT Image 2 系按质量档典型输出 token 基准作参考估算（标 ≈），完成后由 usage.cost 回写实付。
     per_tok = next((row for row in outputs if row.get("unit") == "token"), None)
     if per_tok is not None:
-        tok_table = _GEMINI_IMAGE_OUTPUT_TOKENS.get(model_id.lower())
-        if tok_table is None:
-            return None
-        hint = _image_res_hint(resolution, size) or "1k"
-        tokens = tok_table.get(hint) or tok_table.get("1k")
-        if tokens is None:
-            return None
-        return _priced(float(per_tok["cost_usd"]) * tokens * count * _USD_TO_CNY)
+        lowered = model_id.strip().lower()
+        tok_table = _GEMINI_IMAGE_OUTPUT_TOKENS.get(lowered)
+        if tok_table is not None:
+            hint = _image_res_hint(resolution, size) or "1k"
+            tokens = tok_table.get(hint) or tok_table.get("1k")
+            if tokens is None:
+                return None
+            return _priced(float(per_tok["cost_usd"]) * tokens * count * _USD_TO_CNY)
+        if _is_gpt_image_model(lowered):
+            q = (quality or "medium").strip().lower()
+            tokens = _GPT_IMAGE_OUTPUT_TOKENS.get(q, _GPT_IMAGE_OUTPUT_TOKENS["medium"])
+            return _priced(float(per_tok["cost_usd"]) * tokens * count * _USD_TO_CNY)
+        return None
 
     return None
 
@@ -386,12 +441,19 @@ def estimate_video(*, model_id: str, n: int = 1, duration: float | None = None,
                    generate_audio: bool = False, has_reference_video: bool = False) -> float | None:
     if duration is None or not math.isfinite(duration) or duration <= 0:
         return None
+    count = max(1, int(n or 1))
     entry = (load_snapshot().get("videos") or {}).get(model_id)
-    if not isinstance(entry, dict):
-        return None
-    skus = entry.get("pricing_skus")
+    skus = entry.get("pricing_skus") if isinstance(entry, dict) else None
     if not isinstance(skus, dict) or not skus:
-        return None
+        fallback = _APPROXIMATE_VIDEO_USD_PER_SECOND.get(model_id.strip().lower())
+        if fallback is None or has_reference_video:
+            return None
+        res_key = (resolution or "").strip().lower() or "720p"
+        tier = fallback.get(res_key)
+        if tier is None:
+            return None
+        rate_usd = tier.get("sound" if generate_audio else "silent")
+        return None if rate_usd is None else _priced(rate_usd * duration * count * _USD_TO_CNY)
     supported = entry.get("supported_resolutions") or []
     res = (resolution or "").strip().lower()
     if supported and res and res not in supported:
@@ -400,7 +462,6 @@ def estimate_video(*, model_id: str, n: int = 1, duration: float | None = None,
         k.startswith("input_video_seconds") or "with_video_input" in k for k in skus
     ):
         return None
-    count = max(1, int(n or 1))
 
     # 1. 有声/无声按秒美元（Veo 3.1 / Gemini Omni 等）
     audio_prefix = "duration_seconds_with_audio" if generate_audio else "duration_seconds_without_audio"

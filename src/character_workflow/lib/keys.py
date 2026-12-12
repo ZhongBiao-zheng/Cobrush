@@ -826,6 +826,8 @@ def keys_for_api(db: KeysDB | None = None) -> list[dict]:
                 row["agent_unverified"] = True  # 只在不进 Agent 时出现：表单据此提示，判据只在 detect 一处
             if generation_pricing.has_no_synced_price(k, spec):
                 row["unpriced"] = True  # 只在未定价时出现：供应商页据此显示「单价」框
+            elif generation_pricing.is_price_approximate(k, spec):
+                row["price_approximate"] = True  # 参考估算价：前端带 ≈ 展示，明确后可由同步价或手动单价覆盖
         d["access_key"] = ("••••••••" if k.access_key else "") if k.provider == "workbuddy" else _mask(k.access_key)
         d["secret_key"] = None
         d.pop("billing_access_key", None)

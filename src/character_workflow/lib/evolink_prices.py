@@ -215,6 +215,47 @@ def _image_tier_hint(resolution: str | None, quality: str | None, size: str | No
     return None
 
 
+_GPT_IMAGE_OUTPUT_TOKENS: dict[str, int] = {
+    "low": 400,
+    "medium": 1150,
+    "auto": 1150,
+    "high": 4160,
+    "xhigh": 4160,
+    "max": 4160,
+}
+
+
+def _image_output_components(comps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        c for c in comps
+        if c.get("billing_rule") in ("per_image", "per_call")
+        and (c.get("role") in ("output_image", "image_output", "request")
+             or c.get("dimension") in ("image_output", "request"))
+    ]
+
+
+def _gpt_image_token_component(model_id: str, comps: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if "gpt-image-" not in model_id.strip().lower():
+        return None
+    for c in comps:
+        if c.get("billing_rule") not in ("per_token", "per_1k_tokens", "per_1k"):
+            continue
+        if (c.get("dimension") == "output_token"
+                or c.get("role") in ("output_image", "image_output")
+                or "image_output" in str(c.get("id") or "").lower()):
+            return c
+    return None
+
+
+def is_approximate_image(model_id: str) -> bool:
+    """EvoLink 图片模型走按输出 token 浮动估算分支时返回 True。"""
+    entry = load_snapshot().get("models", {}).get(model_id)
+    if not isinstance(entry, dict):
+        return False
+    comps = entry.get("components") or []
+    return not _image_output_components(comps) and _gpt_image_token_component(model_id, comps) is not None
+
+
 def estimate_image(*, model_id: str, n: int = 1, resolution: str | None = None,
                    quality: str | None = None, size: str | None = None,
                    reference_image_count: int = 0) -> float | None:
@@ -222,15 +263,18 @@ def estimate_image(*, model_id: str, n: int = 1, resolution: str | None = None,
     if not isinstance(entry, dict):
         return None
     comps = entry.get("components") or []
-    out_comps = [
-        c for c in comps
-        if c.get("billing_rule") in ("per_image", "per_call")
-        and (c.get("role") in ("output_image", "image_output", "request")
-             or c.get("dimension") in ("image_output", "request"))
-    ]
-    if not out_comps:
-        return None
     count = max(1, int(n or 1))
+    out_comps = _image_output_components(comps)
+    if not out_comps:
+        tok_comp = _gpt_image_token_component(model_id, comps)
+        if tok_comp is None:
+            return None
+        unit_size = max(1, int(tok_comp.get("billing_unit_size") or (
+            1000 if tok_comp.get("billing_rule") in ("per_1k_tokens", "per_1k") else 1
+        )))
+        q = (quality or "medium").strip().lower()
+        tokens = _GPT_IMAGE_OUTPUT_TOKENS.get(q, _GPT_IMAGE_OUTPUT_TOKENS["medium"])
+        return _priced(float(tok_comp["cny"]) * tokens / unit_size * count)
     tier_map = {tag: c for c in out_comps if (tag := _tier_tag(c)) is not None}
     chosen: dict[str, Any] | None = None
     if tier_map:

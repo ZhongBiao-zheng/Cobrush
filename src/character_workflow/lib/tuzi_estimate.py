@@ -42,13 +42,52 @@ def request_fields(*, model_id, provider, base_url, billing_group, n, size, qual
     return payload
 
 
+_ALLOWED_PROTOCOLS = {None, "openai", "ark", "gemini-generate-content"}
+_MIDJOURNEY_PROTOCOLS = _ALLOWED_PROTOCOLS | {"midjourney", "midjourney-v1"}
+
+
+def _fixed_price_amount(snapshot: dict, group: str, model: str, pricing: dict) -> float | None:
+    group_price = snapshot.get("group_model_price", {}).get(group, {}).get(model)
+    if (isinstance(group_price, (int, float)) and not isinstance(group_price, bool)
+            and math.isfinite(group_price) and group_price > 0):
+        mult = snapshot.get("group_price_multiplier", {}).get(group, {}).get(model, 1)
+        return group_price * mult
+    amount = pricing.get("model_price")
+    ratio = snapshot.get("group_ratio", {}).get(group)
+    if pricing.get("quota_type") != 0 or any(
+        isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0
+        for value in (amount, ratio)
+    ):
+        return None
+    return amount * ratio
+
+
+def is_approximate(*, model_id, billing_group, protocol=None) -> bool:
+    """Midjourney 无计费表达式时按 Tuzi 按次模型价作参考估算（标 ≈）；有表达式时切回精确价。"""
+    if image_family(model_id) != "midjourney":
+        return False
+    group = (billing_group or "").strip()
+    if not group or protocol not in _MIDJOURNEY_PROTOCOLS:
+        return False
+    snapshot = load_snapshot()
+    rate = snapshot.get("usd_exchange_rate")
+    if isinstance(rate, bool) or not isinstance(rate, (int, float)) or rate <= 0:
+        return False
+    model = tuzi_outbound_image_model(model_id)
+    pricing = snapshot.get("models", {}).get(model, {})
+    if group not in pricing.get("enable_groups", []):
+        return False
+    if snapshot.get("billing_expr", {}).get(group, {}).get(model) is not None:
+        return False
+    return _fixed_price_amount(snapshot, group, model, pricing) is not None
+
+
 def estimate(*, model_id, provider, base_url, billing_group, protocol, n, size, quality,
              resolution=None, reference_image_count=0, layer_decomposition=False):
     group = (billing_group or "").strip()
-    if not group or protocol not in {None, "openai", "ark", "gemini-generate-content"} or layer_decomposition:
+    allowed = _MIDJOURNEY_PROTOCOLS if image_family(model_id) == "midjourney" else _ALLOWED_PROTOCOLS
+    if not group or protocol not in allowed or layer_decomposition:
         return None
-    if image_family(model_id) == "midjourney":
-        return None  # Explicit user decision: MJ remains unpriced pending billing evidence.
     snapshot = load_snapshot()
     try:
         rate = snapshot.get("usd_exchange_rate")
@@ -74,20 +113,9 @@ def estimate(*, model_id, provider, base_url, billing_group, protocol, n, size, 
             if image_family(model_id) == "nano-banana" and "output_image_count" not in expression:
                 amount *= max(1, int(n or 1))
         else:
-            group_price = snapshot.get("group_model_price", {}).get(group, {}).get(model)
-            if (isinstance(group_price, (int, float)) and not isinstance(group_price, bool)
-                    and math.isfinite(group_price) and group_price > 0):
-                mult = snapshot.get("group_price_multiplier", {}).get(group, {}).get(model, 1)
-                amount = group_price * mult
-            else:
-                amount = pricing.get("model_price")
-                ratio = snapshot.get("group_ratio", {}).get(group)
-                if pricing.get("quota_type") != 0 or any(
-                    isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0
-                    for value in (amount, ratio)
-                ):
-                    return None
-                amount *= ratio
+            amount = _fixed_price_amount(snapshot, group, model, pricing)
+            if amount is None:
+                return None
         result = amount * rate
         return math.floor(result * 1_000_000 + 0.5) / 1_000_000 if math.isfinite(result) else None
     except (UnsupportedBillingExpr, ValueError, TypeError, AttributeError, OverflowError):

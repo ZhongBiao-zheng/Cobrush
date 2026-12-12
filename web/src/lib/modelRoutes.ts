@@ -47,7 +47,12 @@ export function withAutoProvider(keys: KeyView[], routes: ModelRoute[]): KeyView
   if (auto) auto.models = auto.models.map(model => {
     const member = model.members?.[0];
     const source = available.find(key => key.alias === member?.alias)?.models.find(item => item.id === member?.model_id);
-    return source?.workflow_inputs != null ? { ...model, workflow_inputs: source.workflow_inputs } : model;
+    if (!source) return model;
+    return {
+      ...model,
+      ...(source.workflow_inputs != null ? { workflow_inputs: source.workflow_inputs } : {}),
+      ...(source.price_approximate ? { price_approximate: true } : {}),
+    };
   });
   return auto ? [auto, ...available] : available;
 }
@@ -193,6 +198,7 @@ function memberChoice(auto: KeyView, model: KeyModel, member: ModelRouteMember) 
     key: { ...auto, alias: member.alias, provider: member.provider, base_url: member.base_url, billing_group: member.billing_group, models: [] },
     model: { id: member.model_id, name: member.name, modality: model.modality, protocol: member.protocol,
       ...(member.text_unsupported ? { text_unsupported: true } : {}),
+      ...(model.price_approximate ? { price_approximate: true } : {}),
       ...(model.workflow_inputs != null ? { workflow_inputs: model.workflow_inputs } : {}) },
   };
 }

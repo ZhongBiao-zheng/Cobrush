@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { requestJson } from '@/api/http';
 import { modelModality, type KeyModel, type KeyView } from '@/api/keys';
+import { KEYS_CHANGED_EVENT } from './announcements';
 import { videoEstimateDuration } from './generationCost';
 import type { JobParams } from '@/schema/jobs';
 
@@ -62,6 +63,12 @@ export function useModelPickerMetrics(choices: ModelPickerChoice[], params: Para
   const previousRequest = useRef(request);
   const [durations, setDurations] = useState<Metrics>(() => durationCache?.values ?? {});
   const [prices, setPrices] = useState(() => ({ request, values: priceCache.get(request)?.values ?? {} }));
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const onKeysChanged = () => { priceCache.clear(); setRevision(value => value + 1); };
+    window.addEventListener(KEYS_CHANGED_EVENT, onKeysChanged);
+    return () => window.removeEventListener(KEYS_CHANGED_EVENT, onKeysChanged);
+  }, []);
   useEffect(() => {
     let active = true;
     // 请求由预取和所有菜单共用；单个菜单关闭不能取消其他订阅者的请求。
@@ -80,6 +87,6 @@ export function useModelPickerMetrics(choices: ModelPickerChoice[], params: Para
     const timer = changed && !priceCache.has(request) ? window.setTimeout(load, 300) : undefined;
     if (timer === undefined) load();
     return () => { active = false; window.clearTimeout(timer); };
-  }, [request]);
+  }, [request, revision]);
   return { durations, prices: priceCache.get(request)?.values ?? (prices.request === request ? prices.values : {}) };
 }

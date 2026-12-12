@@ -12,6 +12,8 @@ describe('videoRateLabel', () => {
     [rate({ default_resolution: '768p', per_second: 0.425 }), '0.43¥/秒 · 768P'],
     [rate({ per_second: 0.72, per_second_sound: true }), '0.72¥/秒 · 含声'],
     [rate({ default_resolution: '2k', per_second: 1.2, per_second_sound: true }), '1.2¥/秒 · 2K · 含声'],
+    [rate({ per_second: 0.588, approximate: true }), '≈0.59¥/秒'],
+    [rate({ default_resolution: '1080p', per_second: 4.9, approximate: true }), '≈4.9¥/秒 · 1080P'],
   ])('%j → %s', (value, label) => {
     expect(videoRateLabel(value)).toBe(label);
   });

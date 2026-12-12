@@ -227,3 +227,55 @@ def test_tuzi_pricescale_and_group_model_price(monkeypatch):
     tuzi_prices.sync()
     assert _estimate("flux-3-image", "1024x1024") == 0.15
     assert _estimate("doubao-seedream-5-0-lite-260128", "2048x2048") == 0.154
+
+
+def test_tuzi_midjourney_approximate_and_manual_override(monkeypatch):
+    from character_workflow.lib import generation_pricing as gp, keys
+    from character_workflow.lib.keys import KeySpec, ModelSpec
+
+    bodies = {
+        "pricing": {
+            "success": True,
+            "data": [
+                {"model_name": "mj_imagine", "quota_type": 0, "model_price": 0.5,
+                 "enable_groups": ["mj", "default"]},
+            ],
+            "group_ratio": {"default": 1, "mj": 1},
+            "group_model_pricing": {"default": {"model_price": {"mj_imagine": 0.5}}},
+        },
+        "status": {"success": True, "data": {"usd_exchange_rate": 0.7}},
+    }
+    monkeypatch.setattr(tuzi_prices, "_configured_models", lambda: {"default": {"mj_imagine"}})
+    monkeypatch.setattr(tuzi_prices.requests, "get", lambda url, timeout: _Response(bodies[url.rsplit("/", 1)[-1]]))
+    tuzi_prices.sync()
+
+    # Midjourney 无 billing_expr 时按 model_price * rate 估算（不乘 n）并标 ≈
+    assert estimate(model_id="mj_imagine", provider="custom", base_url="https://api.tu-zi.com",
+                    billing_group="default", protocol=None, n=4, size="1:1", quality=None) == 0.35
+    assert tuzi_estimate.is_approximate(model_id="mj_imagine", billing_group="default") is True
+
+    tz = KeySpec(
+        alias="Tuzi", provider="custom", base_url="https://api.tu-zi.com", billing_group="default",
+        access_key="sk-test", created_at="2026-12-12T00:00:00Z",
+        models=[ModelSpec(id="mj_imagine", name="Midjourney", modality="image")],
+    )
+    keys.add_key(tz)
+    assert gp.has_no_synced_price(tz, tz.models[0]) is False
+    assert gp.is_price_approximate(tz, tz.models[0]) is True
+    assert keys.keys_for_api()[0]["models"][0].get("price_approximate") is True
+
+    # 手填单价覆盖 ≈ 估算价并去掉标记
+    keys.patch_key("Tuzi", {"models": [{**tz.models[0].model_dump(), "per_call_cny": 0.45}]})
+    updated = keys.find_by_alias("Tuzi")
+    assert gp.estimate_submission(updated, "mj_imagine", "image", {"n": 4}) == 0.45
+    assert gp.is_price_approximate(updated, updated.models[0]) is False
+    assert "price_approximate" not in keys.keys_for_api()[0]["models"][0]
+
+    # 上游补充 billing_expr 后切回精确同步价（精确同步价优先于手填）
+    bodies["pricing"]["group_model_pricing"]["default"]["billing_expr"] = {
+        "mj_imagine": 'v2:tier("flat", 0.6)',
+    }
+    bodies["pricing"]["group_model_pricing"]["default"]["pricing_source"] = {"mj_imagine": "group_override"}
+    tuzi_prices.sync()
+    assert tuzi_estimate.is_approximate(model_id="mj_imagine", billing_group="default") is False
+    assert gp.estimate_submission(updated, "mj_imagine", "image", {}) == 0.42

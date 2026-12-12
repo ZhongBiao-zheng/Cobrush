@@ -68,10 +68,14 @@ describe('CanvasModelPicker', () => {
 
   it('loads metrics only while open, prices one result, and omits missing metadata', async () => {
     const first = key('主力', 'openai', 'gpt-image-2');
-    first.models.push({ id: 'nano-banana', name: 'Banana' }, { id: 'unknown', name: 'Unknown' });
+    first.models.push(
+      { id: 'nano-banana', name: 'Banana' },
+      { id: 'mj_imagine', name: 'Midjourney', price_approximate: true },
+      { id: 'unknown', name: 'Unknown' },
+    );
     const request = vi.spyOn(http, 'requestJson').mockImplementation(async (url) => {
       if (url === '/api/models/durations') return { '主力:gpt-image-2': 120 } as never;
-      return { '主力:gpt-image-2': 0.24, '主力:nano-banana': 0.1, '主力:unknown': null } as never;
+      return { '主力:gpt-image-2': 0.24, '主力:nano-banana': 0.1, '主力:mj_imagine': 0.35, '主力:unknown': null } as never;
     });
     try {
       render(<CanvasModelPicker choices={first.models.map(model => ({ key: first, model }))}
@@ -82,6 +86,7 @@ describe('CanvasModelPicker', () => {
       expect(screen.getByRole('option', { name: 'GPT Image 2' })).toHaveTextContent('120s');
       expect(screen.getByRole('option', { name: 'Banana' })).toHaveTextContent('0.1¥');
       expect(screen.getByRole('option', { name: 'Banana' })).not.toHaveTextContent('≈');
+      expect(screen.getByRole('option', { name: 'Midjourney' })).toHaveTextContent('≈0.35¥');
       expect(screen.getByRole('option', { name: 'Unknown' })).toHaveTextContent(/^Unknown$/);
       const batch = request.mock.calls.find(([url]) => url === '/api/pricing/estimate-batch')!;
       expect(JSON.parse(String(batch[2]?.body))).toMatchObject({ kind: 'image', params: { n: 1, quality: 'high' } });

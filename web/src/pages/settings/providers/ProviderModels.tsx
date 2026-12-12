@@ -86,12 +86,17 @@ function Unpriced() {
   return <span className="text-[color:var(--status-running)]">未计价</span>;
 }
 
+const APPROXIMATE_PRICE_HINT = '参考估算价，可编辑手动修正';
+
 function VideoRateTable({ rate }: { rate: VideoRate }) {
-  return <div className="grid grid-cols-[auto_auto_auto] gap-x-3 gap-y-0.5 text-xs tabular-nums">
-    <span /><span>无声</span><span>有声</span>
-    {videoRateRows(rate).map(row => <div key={row.resolution} className="contents">
-      <span>{row.resolution}</span><span>{row.silent}</span><span>{row.sound}</span>
-    </div>)}
+  return <div className="space-y-1">
+    <div className="grid grid-cols-[auto_auto_auto] gap-x-3 gap-y-0.5 text-xs tabular-nums">
+      <span /><span>无声</span><span>有声</span>
+      {videoRateRows(rate).map(row => <div key={row.resolution} className="contents">
+        <span>{row.resolution}</span><span>{row.silent}</span><span>{row.sound}</span>
+      </div>)}
+    </div>
+    {rate.approximate && <p className="text-xs text-muted-foreground">{APPROXIMATE_PRICE_HINT}</p>}
   </div>;
 }
 
@@ -207,7 +212,9 @@ function EditableModels({ provider, focusModel, previewTick, onModelsChange }: P
     if (price != null) {
       const unit = entry?.tab === 'image' ? '/张' : entry?.tab === 'audio'
         ? audioPriceUnitLabel(audioCapsOf(id, provider.provider, model?.protocol ?? entry.remote?.protocol)) : '/次';
-      return <span className="text-muted-foreground">{formatGenerationCost(price)}{unit}</span>;
+      const approximate = Boolean(model?.price_approximate);
+      const label = <span className="text-muted-foreground">{approximate ? '≈' : ''}{formatGenerationCost(price)}{unit}</span>;
+      return approximate ? <Hint label={APPROXIMATE_PRICE_HINT}>{label}</Hint> : label;
     }
     return model && (model.unpriced || price === null) ? <Unpriced /> : null;
   };
