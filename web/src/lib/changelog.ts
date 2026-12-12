@@ -26,6 +26,12 @@ export interface ChangelogEntry {
 
 /** 新版在前，最新日志必须覆盖插件当前版本。 */
 export const CHANGELOG: ChangelogEntry[] = [
+  { version: '5.157.1', date: '2026-12-12', headline: '补齐多供应商余额查询与实时计价，未明确价格启用 ≈ 估算并支持手填覆盖，修复画布比例、重复生成与大图扩图', changes: [
+    { kind: 'feat', text: '新增 11 家供应商余额查询：接入词元跳动、贞贞工坊（真实钱包）、火山引擎（支持绑定费用中心密钥或一键复用即梦密钥）、EvoLink、DeepSeek、Kimi、硅基流动、RunningHub、302.AI、派欧云与 OpenAI-HK，小数积分精确展示。' },
+    { kind: 'feat', text: '新增贞贞工坊、EvoLink 与 OpenRouter 公开价目自动同步，补齐 Tuzi、OpenAI-HK 与官方直连文本单价表；对按输出 token 浮动或暂缺明细的模型启用带 ≈ 的参考估算价（支持手填单价即时覆盖，完成后按实际账单回写或随上游精确价自动去掉 ≈），大幅消除「未计价」。' },
+    { kind: 'fix', text: '修复画布节点多项体验问题：空图片节点图标居中且按所选比例更新占位尺寸；生成面板改为圆形发送按钮且运行中可再次提交另建结果节点（不串改原节点参数）；长提示词输入不再折叠丢字；扩图放宽至 6400 万像素并保留所选分辨率。' },
+    { kind: 'fix', text: '优化首页、创作台与画布页面加载速度：按路由预取资源与预览密度适配，启用大文本响应压缩与字体长期缓存，加快工具工作区与切页响应。' },
+  ] },
   { version: '5.157.0', date: '2026-12-11', headline: '内置 PhotoCraft 与工具工作区，上线 HappyWan / MAGI-2 / Seed Audio 1.5，重构图层拆分编辑窗并全面提速画布视频与冷启动', changes: [
     { kind: 'feat', text: '新增一级「工具」工作区并深度内置 PhotoCraft 图像编辑器：进入后自动切入专注侧边全屏布局，配备 40px 原生统一顶栏、实时深/浅与主题色同步、圆角界面、跨端快捷键与轻量化空画布入口，支持画布、资产库与创作台无损 PSD / PNG 双向互传。' },
     { kind: 'feat', text: '接入 HappyWan / HappyWan Prime（最长 45 秒、音画同出、最多 50 张参考图、支持编辑视频与延长视频及单独尾帧；覆盖词元跳动、阿里百炼、兔子、OpenRouter、EvoLink、贞贞工坊）、MAGI-2（1080p 音画同出、4–30 秒与全模态参考；覆盖词元、兔子、贞贞、EvoLink）及 Seed Audio 1.5 全渠道（新增词元、EvoLink、贞贞工坊、OpenRouter，支持生成、配音与音轨拆分）。' },
