@@ -317,9 +317,12 @@
     notifyIfStopped();
   }
 
-  var readyPoll = window.setInterval(function () {
-    if (!document.getElementById('photocraft_loading')) {
-      window.clearInterval(readyPoll);
+  // The bridge runs in <head>. Wait for the loading node to be parsed before watching its removal.
+  function watchReady() {
+    var observer = new MutationObserver(notifyIfReady);
+    function notifyIfReady() {
+      if (document.getElementById('photocraft_loading')) return;
+      observer.disconnect();
       isReady = true;
       watchStopped();
       postToHost({ type: 'photocraft:ready' });
@@ -333,7 +336,14 @@
         }, 250);
       }
     }
-  }, 150);
+    observer.observe(document.body, { childList: true, subtree: true });
+    notifyIfReady();
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', watchReady, { once: true });
+  } else {
+    watchReady();
+  }
 
   // 5. Tier B Web shortcut guard: prevent browser-default actions (Save Page, Open File,
   //    Bookmark, Find Next, Downloads, Reload, Browser Zoom, Print) on editor chords without

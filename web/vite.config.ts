@@ -31,14 +31,16 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
-    // 固定产物文件名（去掉内容哈希）：viewer-server 本机直服，不需要 CDN 缓存失效。
+    // 脚本与样式保持固定文件名。字体只在依赖升级时变更，用内容哈希避免每次启动逐片验证。
     // 哈希名每次构建都变，git 当成「删旧 + 加新」churn、历史堆冗余 blob；固定名让
     // git 看到同路径 modify，delta 压得动，diff 也干净。
     rollupOptions: {
       output: {
         entryFileNames: 'assets/[name].js',
         chunkFileNames: 'assets/[name].js',
-        assetFileNames: 'assets/[name][extname]',
+        assetFileNames: asset => asset.name?.endsWith('.woff2')
+          ? 'assets/[name]-[hash:12][extname]'
+          : 'assets/[name][extname]',
         experimentalMinChunkSize: 20_000,
       },
     },

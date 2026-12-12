@@ -90,6 +90,7 @@ describe('App onboarding gate', () => {
     await act(async () => { render(<App />); });
     expect(screen.getByText('启动中…')).toBeInTheDocument();
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    await act(async () => { await vi.dynamicImportSettled(); });
     expect(screen.getByLabelText('作品集首页')).toBeInTheDocument();
   });
   it('shows a release link for bundle updates', async () => {

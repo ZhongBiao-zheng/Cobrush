@@ -178,12 +178,12 @@ class ConnectionMiddleware:
             await connection_error(error)(scope, receive, send)
             return
 
-        keep_cache_header = is_media_route(path) or path.startswith("/builtin-tools/")
+        keep_cache_header = is_media_route(path) or path.startswith(("/builtin-tools/", "/assets/"))
 
         async def private_send(message: dict) -> None:
             if message["type"] == "http.response.start":
                 raw_headers = message.get("headers", [])
-                # 媒体路由（缩略图 / 原图）按 URL 维度不可变，路由自己给的 Cache-Control 是契约的一部分。
+                # 媒体、工具与前端分包由资源路由按文件版本决定缓存策略。
                 has_cache = keep_cache_header and any(k.lower() == b"cache-control" for k, _ in raw_headers)
                 dropped = {b"referrer-policy"} | (set() if has_cache else {b"cache-control"})
                 headers = [(key, value) for key, value in raw_headers if key.lower() not in dropped]

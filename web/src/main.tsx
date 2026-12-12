@@ -5,6 +5,7 @@ import { MotionConfig } from 'motion/react';
 import { createRoot } from 'react-dom/client';
 import './styles/tokens.css';
 import { App } from './App';
+import { preloadPage } from './components/workspacePages';
 import { TooltipProvider } from './components/ui/tooltip';
 import { applyTheme, loadTheme, startThemeSync } from './lib/theme';
 import { startAccentSync } from './lib/accentTheme';
@@ -16,6 +17,7 @@ startThemeSync();
 // 本机缓存只管首帧；连上本机服务后以服务端为准。
 startAccentSync();
 startFocusModality();
+preloadPage(window.location.pathname);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

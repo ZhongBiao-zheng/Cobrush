@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { recordOnboardingEvent } from '@/api/onboarding';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { useRetained } from '@/components/ui/retained';
 import { OPEN_ONBOARDING_EVENT, type GuideSource } from '@/lib/onboardingGuide';
-import { OnboardingGuide } from '@/pages/onboarding/OnboardingGuide';
+
+const OnboardingGuide = lazy(() => import('@/pages/onboarding/OnboardingGuide').then(m => ({ default: m.OnboardingGuide })));
 
 /** 首启之后「还没有可用模型」时的引导弹窗；由 openOnboarding() 打开。 */
 export function OnboardingHost() {
@@ -27,7 +28,7 @@ export function OnboardingHost() {
     }}>
       <DialogContent aria-describedby={undefined} className="flex max-h-[90dvh] max-w-2xl flex-col gap-6 overflow-y-auto p-6">
         <DialogTitle className="font-display text-display font-normal">连接一个模型</DialogTitle>
-        <OnboardingGuide source={shown} onDone={() => setSource(null)} />
+        <Suspense fallback={null}><OnboardingGuide source={shown} onDone={() => setSource(null)} /></Suspense>
       </DialogContent>
     </Dialog>
   );

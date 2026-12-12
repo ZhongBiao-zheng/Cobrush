@@ -4,12 +4,15 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from character_workflow.lib import host_lifecycle
@@ -412,20 +415,47 @@ async def normal_lifespan(app: FastAPI):
         stop_watchers()
 
 
-# 发布产物用固定文件名（去哈希，见 web/vite.config.ts），所以必须显式要求浏览器每次验证。
+# 脚本与样式用固定文件名（见 web/vite.config.ts），所以必须显式要求浏览器每次验证。
 # 缺了 Cache-Control 时浏览器按 RFC 9111 的启发式新鲜期缓存，约 (now - last-modified) 的 10%：
 # dist 构建于一周前 → 约 17 小时内一个请求都不发，画师 git pull 完打开还是旧 UI（2026-08-27
 # Windows 实测：更新到 5.31.1 后顶栏仍显示 5.30.3、没有画布，只有 Ctrl+F5 能穿透）。
 # no-cache 不是禁用缓存，是「用之前必须条件请求」；etag 命中照样回 304，本机往返可忽略。
 _STATIC_CACHE_CONTROL = "no-cache"
+_VERSIONED_FONT = re.compile(r"-[\w-]{12}\.woff2$")
+
+# 只处理大块文本。流式事件、媒体、下载和凭证接口沿用各自的传输方式。
+_COMPRESSIBLE = re.compile(
+    r"/assets/[^/]+\.(?:js|css)|/favicon\.svg|/builtin-tools/photocraft/.*\.(?:js|css)"
+    r"|/api/(?:gallery/recent|jobs|canvas/projects/[^/]+/(?:document|jobs)|studio/agent/sessions/[^/]+/jobs)"
+)
+
+
+class ResourceCompression:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+        self.compressed = GZipMiddleware(app, minimum_size=4096, compresslevel=1)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope.get("method") == "GET" and _COMPRESSIBLE.fullmatch(scope["path"]):
+            headers = Headers(scope=scope)
+            # Starlette 用子串判断 gzip；显式禁用和分段请求均交回原响应。
+            if "range" not in headers and "gzip" in {
+                item.strip() for item in headers.get("accept-encoding", "").split(",")
+            }:
+                await self.compressed(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
 
 
 class RevalidatedStaticFiles(StaticFiles):
-    """固定文件名的发布产物：可以缓存，但每次使用前必须回服务端验证。"""
+    """仅文件名带内容指纹的字体分片可以直接复用。"""
 
-    def file_response(self, *args, **kwargs) -> Response:
-        response = super().file_response(*args, **kwargs)
-        response.headers["Cache-Control"] = _STATIC_CACHE_CONTROL
+    def file_response(self, full_path, *args, **kwargs) -> Response:
+        response = super().file_response(full_path, *args, **kwargs)
+        response.headers["Cache-Control"] = (
+            "public, max-age=31536000, immutable" if _VERSIONED_FONT.search(str(full_path))
+            else _STATIC_CACHE_CONTROL
+        )
         return response
 
 
@@ -476,6 +506,7 @@ def build_app(dist_dir: Path | None = None, *, instance_id: str | None = None) -
         response.headers["X-Content-Type-Options"] = "nosniff"
         return connection_status
 
+    app.add_middleware(ResourceCompression)
     app.add_middleware(CanvasDocumentBodyLimitMiddleware)
     app.add_middleware(UpdateAdmissionMiddleware)
     app.add_middleware(

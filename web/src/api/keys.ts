@@ -130,7 +130,17 @@ export function generationKeys(keys: KeyView[]): KeyView[] {
       ? { ...key, models: key.models.filter(model => !model.retired_interface) } : key));
 }
 
-export async function listKeys(): Promise<{ keys: KeyView[] }> {
+// 控制台导航、网关状态和正文同时挂载。只合并同一轮同步读取，写入或重连后的刷新必须重新请求。
+let keysRequest: Promise<{ keys: KeyView[] }> | null = null;
+export function listKeys(): Promise<{ keys: KeyView[] }> {
+  if (!keysRequest) {
+    keysRequest = fetchKeys();
+    queueMicrotask(() => { keysRequest = null; });
+  }
+  return keysRequest;
+}
+
+async function fetchKeys(): Promise<{ keys: KeyView[] }> {
   const data = await requestJson<{ keys: KeyView[] }>('/api/keys', '读取供应商列表');
   rememberJimengModels(data.keys);
   return data;

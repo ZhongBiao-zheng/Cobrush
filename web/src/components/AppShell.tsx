@@ -19,11 +19,9 @@ import { DesktopDownloadNotice } from '@/components/DesktopDownloadNotice';
 import { Toaster } from '@/components/ui/sonner';
 import { useSSE } from '@/hooks/useSSE';
 import { HISTORY_JOB_FINISHED, HISTORY_RECONNECTED } from '@/api/history';
-import { invalidateCanvasProjectsCache, invalidateGalleryRecentCache, invalidateStudioJobsCache, schedulePrimaryTabPrefetch } from '@/api/pageCache';
+import { canvasProjects, galleryRecent, invalidateStudioJobsCache } from '@/api/pageCache';
 import { publishGatewayTask, publishGatewayConnected } from '@/api/gatewayEvents';
-import { Home } from '@/pages/Home';
-import { Studio } from '@/pages/Studio';
-import { DEFAULT_STUDIO_SESSION_ID } from '@/pages/studioDraft';
+import { loadCanvasEditor, loadCanvasProjectIndex, loadConsoleLayout, loadHome, loadStudio, loadToolsWorkspaceHost, navigationPrefetch } from './workspacePages';
 import { remoteCanvasTransport } from '@/pages/canvas/canvasTransport';
 import { rememberCreativeLocation } from '@/pages/settings/creativeLocation';
 import { setTheme, useTheme, type Theme } from '@/lib/theme';
@@ -35,12 +33,10 @@ import { Button } from '@/components/ui/button';
 import { Hint } from '@/components/ui/tooltip';
 import { DESKTOP_NAVIGATE_EVENT, desktopNavigatePath } from '@/lib/desktopShell';
 
-const loadCanvasProjectIndex = () => import('@/pages/CanvasProjectIndex').then(m => ({ default: m.CanvasProjectIndex }));
-const loadCanvasEditor = () => import('@/pages/CanvasEditor').then(m => ({ default: m.CanvasEditor }));
-const loadConsoleLayout = () => import('@/pages/settings/ConsoleLayout').then(m => ({ default: m.ConsoleLayout }));
-const loadToolsWorkspaceHost = () => import('@/tools/ToolsWorkspaceHost').then(m => ({ default: m.ToolsWorkspaceHost }));
 const loadAssetPanel = () => import('@/components/assets/AssetPanel').then(m => ({ default: m.AssetPanel }));
 
+const Home = lazy(loadHome);
+const Studio = lazy(loadStudio);
 const CanvasProjectIndex = lazy(loadCanvasProjectIndex);
 const CanvasEditor = lazy(loadCanvasEditor);
 const ConsoleLayout = lazy(loadConsoleLayout);
@@ -103,6 +99,7 @@ function NavTab({ to, label, isActive, fromNone, noneActive, icon: Icon, badge =
   return (
     <Link
       href={to}
+      {...navigationPrefetch(to)}
       aria-current={isActive ? 'page' : undefined}
       aria-label={badge > 0 ? `${label}，${badge} 个待批准` : undefined}
       className={[
@@ -211,26 +208,9 @@ function AppShellContent() {
       return { home, studio, canvas, tools };
     });
   }, [onHome, onStudio, onCanvasIndex, onTools]);
-  // 首屏挂载后空闲预热其余顶层标签数据与懒加载分包，使首次点击「创作台 / 画布」几乎瞬时呈现。
-  useEffect(() => {
-    schedulePrimaryTabPrefetch(loc, DEFAULT_STUDIO_SESSION_ID);
-    if (import.meta.env.MODE === 'test') return;
-    const warmChunks = () => {
-      void loadCanvasProjectIndex();
-      void import('@/components/studio/RoundList');
-    };
-    if (typeof window.requestIdleCallback === 'function') {
-      const id = window.requestIdleCallback(warmChunks, { timeout: 2500 });
-      return () => window.cancelIdleCallback(id);
-    }
-    const timer = window.setTimeout(warmChunks, 1500);
-    return () => window.clearTimeout(timer);
-    // 仅首屏安排一次空闲预热。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   const handleOpenCanvasProject = useCallback(
     (projectId: string) => {
-      invalidateCanvasProjectsCache();
+      canvasProjects.invalidate();
       setLocation(`/canvas/${encodeURIComponent(projectId)}`);
     },
     [setLocation],
@@ -298,7 +278,7 @@ function AppShellContent() {
     // 生成历史开着时，画布或创作台刚出的结果要直接出现在顶部。
     onJobChanged: ({ status }) => {
       if (status === 'done' || status === 'partial') {
-        invalidateGalleryRecentCache();
+        galleryRecent.invalidate();
         invalidateStudioJobsCache();
         window.dispatchEvent(new Event(HISTORY_JOB_FINISHED));
       }
@@ -309,7 +289,7 @@ function AppShellContent() {
       publishGatewayConnected();
       // 断线期间完成的任务收不到事件：重连后让历史面板整表重载。
       if (reconnected) {
-        invalidateGalleryRecentCache();
+        galleryRecent.invalidate();
         invalidateStudioJobsCache();
         window.dispatchEvent(new Event(HISTORY_RECONNECTED));
       }
@@ -389,7 +369,7 @@ function AppShellContent() {
                 animate={{ opacity: 1, x: 0 }}
                 transition={{ delay: animatedShell && justChangedNavMode ? 0.08 : 0, duration: MOTION_DURATION.base, ease: MOTION_EASE.out }}
               >
-                <Link href="/" className="flex shrink-0 items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm">
+                <Link href="/" {...navigationPrefetch('/')} className="flex shrink-0 items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm">
                   <AtelierMark />
                   <span className="brand-wordmark font-display text-2xl">Cobrush</span>
                 </Link>
@@ -427,6 +407,7 @@ function AppShellContent() {
               <ThemeToggle />
               <Hint label="设置"><Link
                 href="/settings/providers"
+                {...navigationPrefetch('/settings/providers')}
                 aria-label="设置"
                 className={[
                   'relative inline-flex h-10 w-10 items-center justify-center rounded-full bg-glass backdrop-blur-glass transition-[color,background-color,box-shadow] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary',
@@ -468,7 +449,7 @@ function AppShellContent() {
                   </span>
                 </Hint>
               </motion.span>
-              <Link href="/" className="flex shrink-0 items-center gap-1.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+              <Link href="/" {...navigationPrefetch('/')} className="flex shrink-0 items-center gap-1.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
                 <AtelierMark size="sm" />
                 <span className="font-display text-base">Cobrush</span>
               </Link>
@@ -549,7 +530,7 @@ function AppShellContent() {
               <Redirect to="/" replace />
             </Route>
           </Switch>
-          {visitedTabs.home && (
+          {(onHome || visitedTabs.home) && (
             <div
               ref={homePaneRef}
               aria-hidden={!onHome}
@@ -557,10 +538,10 @@ function AppShellContent() {
                 ? 'stable-scroll relative h-full w-full overflow-y-auto'
                 : 'pointer-events-none invisible absolute inset-0 -z-10 overflow-hidden'}
             >
-              <Home active={onHome} />
+              <Suspense fallback={null}><Home active={onHome} /></Suspense>
             </div>
           )}
-          {visitedTabs.studio && (
+          {(onStudio || visitedTabs.studio) && (
             <div
               ref={studioPaneRef}
               aria-hidden={!onStudio}
@@ -568,10 +549,10 @@ function AppShellContent() {
                 ? 'relative h-full w-full overflow-hidden'
                 : 'pointer-events-none invisible absolute inset-0 -z-10 overflow-hidden'}
             >
-              <Studio active={onStudio} />
+              <Suspense fallback={null}><Studio active={onStudio} /></Suspense>
             </div>
           )}
-          {visitedTabs.canvas && (
+          {(onCanvasIndex || visitedTabs.canvas) && (
             <div
               ref={canvasPaneRef}
               aria-hidden={!onCanvasIndex}
@@ -587,7 +568,7 @@ function AppShellContent() {
               </Suspense>
             </div>
           )}
-          {visitedTabs.tools && (
+          {(onTools || visitedTabs.tools) && (
             <Suspense fallback={null}>
               <ToolsWorkspaceHost location={loc} />
             </Suspense>
@@ -596,7 +577,8 @@ function AppShellContent() {
       </div>
       {/* 全局资产库侧边栏：首页、画布列表、设置页由 AppShell 托管；创作台与沉浸式画布使用带上下文回填的实例。 */}
       <AnimatePresence>
-        {!immersiveCanvas && !onStudio && assetPanel?.open && (
+        {/* 首页分包还没注册参考图接收器时，保留打开意图，避免「用作参考」落到空处理器。 */}
+        {!immersiveCanvas && !onStudio && assetPanel?.open && (!onHome || assetPanel.bridge) && (
           <SidePanelMotion key="global-assets">
             <Suspense fallback={null}>
               <AssetPanel

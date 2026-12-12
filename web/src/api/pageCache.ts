@@ -1,115 +1,73 @@
-/**
- * 顶层页面轻量内存预热缓存：
- * - 首屏空闲时预拉画布列表、默认创作台任务与首页隐藏清单，消除首次切页 API 等待；
- * - 所有写入点与 SSE 任务完成事件主动失效，仅做秒级 SWR 首帧渲染，绝不阻断后台刷新。
- */
 import { listCanvasProjects, listStudioAgentJobs } from '@/api/canvas';
-import { fetchGalleryRecent, fetchHiddenCanvasProjects, type GalleryItem } from '@/api/gallery';
-import type { CanvasProjectSummary } from '@/schema/canvas';
+import { fetchGalleryRecent, fetchHiddenCanvasProjects } from '@/api/gallery';
 import type { Job } from '@/schema/jobs';
 
 const CACHE_TTL_MS = 15_000;
-let cacheEnabled = import.meta.env.MODE !== 'test';
 
-export function setPageCacheEnabledForTest(enabled: boolean): void {
-  cacheEnabled = enabled;
-}
-
-interface CacheBox<T> {
-  value: T;
-  at: number;
-}
-
-let galleryCache: CacheBox<GalleryItem[]> | null = null;
-let canvasProjectsCache: CacheBox<{ projects: CanvasProjectSummary[]; hiddenIds: string[] }> | null = null;
-const studioJobsCache = new Map<string, CacheBox<Job[]>>();
-let prefetchScheduled = false;
-
-function isFresh<T>(box: CacheBox<T> | null | undefined): box is CacheBox<T> {
-  return Boolean(cacheEnabled && box && Date.now() - box.at <= CACHE_TTL_MS);
-}
-
-export function readCachedGalleryRecent(): GalleryItem[] | null {
-  return isFresh(galleryCache) ? galleryCache.value : null;
-}
-
-export function writeCachedGalleryRecent(items: GalleryItem[]): void {
-  galleryCache = { value: items, at: Date.now() };
-}
-
-export function invalidateGalleryRecentCache(): void {
-  galleryCache = null;
-}
-
-export function readCachedCanvasProjects(): { projects: CanvasProjectSummary[]; hiddenIds: string[] } | null {
-  return isFresh(canvasProjectsCache) ? canvasProjectsCache.value : null;
-}
-
-export function writeCachedCanvasProjects(projects: CanvasProjectSummary[], hiddenIds: string[]): void {
-  canvasProjectsCache = { value: { projects, hiddenIds }, at: Date.now() };
-}
-
-export function invalidateCanvasProjectsCache(): void {
-  canvasProjectsCache = null;
-}
-
-export function readCachedStudioJobs(sessionId: string): Job[] | null {
-  const box = studioJobsCache.get(sessionId);
-  return isFresh(box) ? box.value : null;
-}
-
-export function writeCachedStudioJobs(sessionId: string, jobs: Job[]): void {
-  studioJobsCache.set(sessionId, { value: jobs, at: Date.now() });
-}
-
-export function invalidateStudioJobsCache(sessionId?: string): void {
-  if (sessionId) studioJobsCache.delete(sessionId);
-  else studioJobsCache.clear();
-}
-
-export function clearPrimaryPageCaches(): void {
-  galleryCache = null;
-  canvasProjectsCache = null;
-  studioJobsCache.clear();
-  prefetchScheduled = false;
-}
-
-/**
- * 浏览器真实运行时在首屏绘制完成后的空闲窗口预热相邻顶层标签数据；
- * 单元测试（Vitest MODE=test）下不发后台预热请求，避免干扰单测 fetch mock 断言。
- */
-export function schedulePrimaryTabPrefetch(
-  currentPath: string,
-  defaultStudioSessionId: string,
-): void {
-  if (prefetchScheduled || typeof window === 'undefined' || import.meta.env.MODE === 'test') {
-    return;
+/** 首次打开时复用导航预取；已有快照仅供首帧显示，挂载后仍校验。失效前发出的请求不能写回缓存。 */
+function pageResource<T>(fetchData: () => Promise<T>) {
+  let snapshot: { value: T; at: number } | null = null;
+  let prefetched: Promise<T> | null = null;
+  let generation = 0;
+  let opened = false;
+  const read = () => snapshot && Date.now() - snapshot.at <= CACHE_TTL_MS ? snapshot.value : null;
+  async function refresh() {
+    const request = ++generation;
+    const value = await fetchData();
+    if (request === generation && import.meta.env.MODE !== 'test') snapshot = { value, at: Date.now() };
+    return value;
   }
-  prefetchScheduled = true;
-  const run = () => {
-    if (currentPath !== '/' && !isFresh(galleryCache)) {
-      void fetchGalleryRecent().then(writeCachedGalleryRecent).catch(() => undefined);
-    }
-    if (currentPath !== '/canvas' && !isFresh(canvasProjectsCache)) {
-      void Promise.all([
-        listCanvasProjects(),
-        fetchHiddenCanvasProjects().catch(() => [] as string[]),
-      ])
-        .then(([projects, hiddenIds]) => writeCachedCanvasProjects(projects, hiddenIds))
-        .catch(() => undefined);
-    }
-    if (currentPath !== '/studio' && !isFresh(studioJobsCache.get(defaultStudioSessionId))) {
-      void listStudioAgentJobs(defaultStudioSessionId)
-        .then(({ jobs }) => writeCachedStudioJobs(defaultStudioSessionId, jobs))
-        .catch(() => undefined);
-    }
+  return {
+    read,
+    load() {
+      opened = true;
+      // 只复用尚在途的预取。提交、导入、重连触发的主动刷新不能拿到写入前的响应。
+      const pending = prefetched;
+      prefetched = null;
+      return pending ?? refresh();
+    },
+    prefetch() {
+      // 保活页自己判断回到前台时是否要刷新，预取不能替它把旧页面标为最新。
+      if (opened || prefetched || read()) return;
+      const request = refresh();
+      prefetched = request;
+      void request.catch(() => undefined).finally(() => {
+        if (prefetched === request) prefetched = null;
+      });
+    },
+    invalidate() {
+      generation++;
+      snapshot = null;
+      prefetched = null;
+    },
   };
-  const win = window as Window & {
-    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-  };
-  if (typeof win.requestIdleCallback === 'function') {
-    win.requestIdleCallback(run, { timeout: 600 });
-  } else {
-    window.setTimeout(run, 180);
+}
+
+export const galleryRecent = pageResource(fetchGalleryRecent);
+export const canvasProjects = pageResource(async () => {
+  const [projects, hiddenIds] = await Promise.all([
+    listCanvasProjects(),
+    fetchHiddenCanvasProjects().catch(() => [] as string[]),
+  ]);
+  return { projects, hiddenIds };
+});
+
+const studioSessions = new Map<string, ReturnType<typeof pageResource<Job[]>>>();
+export function studioJobs(sessionId: string) {
+  let resource = studioSessions.get(sessionId);
+  if (!resource) {
+    resource = pageResource(async () => (await listStudioAgentJobs(sessionId)).jobs);
+    studioSessions.set(sessionId, resource);
   }
+  return resource;
+}
+
+export function invalidateStudioJobsCache() {
+  studioSessions.forEach(resource => resource.invalidate());
+}
+
+export function prefetchPrimaryTab(path: string, sessionId: string | null) {
+  if (path === '/') galleryRecent.prefetch();
+  if (path === '/canvas') canvasProjects.prefetch();
+  if (path === '/studio' && sessionId) studioJobs(sessionId).prefetch();
 }

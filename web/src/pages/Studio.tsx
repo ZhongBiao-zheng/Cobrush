@@ -10,7 +10,7 @@ import { ScrollBottomIcon } from '@/components/ui/icons';
 
 import { addStudioResultToCanvas, createStudioJob, deleteStudioRound, findStudioJobByRequest, getStudioJob, newStudioRequestId, requeryStudioJob, resolveImageReferencePaths, submissionRejected, uploadReferenceImage } from '@/api/studio';
 import { HISTORY_CHANGED } from '@/api/history';
-import { invalidateStudioJobsCache, readCachedStudioJobs, writeCachedStudioJobs } from '@/api/pageCache';
+import { invalidateStudioJobsCache, studioJobs } from '@/api/pageCache';
 import { restoreTrash } from '@/api/trash';
 import { agentSessionPath } from '@/api/canvas';
 import { notify, clipName, UNDO_DURATION_MS } from '@/lib/notify';
@@ -28,7 +28,6 @@ import { generationKeys, listKeys, modelModality, type KeyView } from '@/api/key
 import { loadTokenDancePrices } from '@/api/usage';
 import { listModelRoutes, type ModelRoute } from '@/api/models';
 import { useSSE, type JobChangedPayload } from '@/hooks/useSSE';
-import { listStudioAgentJobs } from '@/api/canvas';
 import { StudioSessionControls } from '@/components/studio/StudioSessionControls';
 import { StudioComposer, useStudioComposer } from '@/components/studio/StudioComposer';
 import type { InputFlashRequest } from '@/components/studio/PromptInput';
@@ -246,7 +245,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
   const { favorites, toggleFavorite } = useGalleryFavorites();
   const { hiddenPaths, toggleHidden } = useGalleryHidden();
   const [persistedJobs, setPersistedJobs] = useState<Job[]>(() => (
-    scopedId ? (readCachedStudioJobs(scopedId) ?? []) : []
+    scopedId ? (studioJobs(scopedId).read() ?? []) : []
   ));
   const [pending, setPending] = useState(false);
   // 提交（含参考上传）失败的次数：每多一次，提交按钮水平微抖一下，失败原因落在记录里的失败卡上。
@@ -898,8 +897,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
     const request = ++snapshotRequest.current;
     if (!scopedId) return;
     const atStart = new Map(latestJobs.current.map(job => [job.job_id, job]));
-    const { jobs } = await listStudioAgentJobs(scopedId);
-    writeCachedStudioJobs(scopedId, jobs);
+    const jobs = await studioJobs(scopedId).load();
     if (scopeRef.current !== scopedId || request !== snapshotRequest.current) return;
     setAgentJobsLoadedFor(scopedId);
     setPersistedJobs(current => {
@@ -930,7 +928,7 @@ function StudioFull({ active = true }: { active?: boolean }) {
   useEffect(() => {
     const becameActive = active && !wasActiveRef.current;
     wasActiveRef.current = active;
-    if (becameActive && (dirtyWhileHiddenRef.current || (scopedId && !readCachedStudioJobs(scopedId)))) {
+    if (becameActive && (dirtyWhileHiddenRef.current || (scopedId && !studioJobs(scopedId).read()))) {
       dirtyWhileHiddenRef.current = false;
       void refreshPersistedJobs().catch(() => undefined);
     }

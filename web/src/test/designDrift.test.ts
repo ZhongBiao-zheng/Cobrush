@@ -33,7 +33,7 @@ const RAW_TS_SOURCES = import.meta.glob(['../**/*.ts', '../**/*.tsx'], {
 }) as Record<string, string>;
 
 // 棘轮基线（2026-12-09 消融反复失败模式转守卫）：只减不增
-const DUPLICATE_IMPORT_BASELINE = 9;
+const DUPLICATE_IMPORT_BASELINE = 8;
 const PROCESS_ZHENGZAI_BASELINE = 11;
 
 interface AllowEntry {

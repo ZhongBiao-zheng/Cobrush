@@ -120,8 +120,12 @@ export function ChangelogRow() {
   );
 }
 
+export function AboutLinks() {
+  return <><ChangelogRow /><GitHubRow /></>;
+}
+
 /** 「关于」里的项目仓库入口。 */
-export function GitHubRow() {
+function GitHubRow() {
   return (
     <div className="flex items-center justify-between gap-3 px-4.5 py-3.5">
       <span className="text-sm">GitHub</span>

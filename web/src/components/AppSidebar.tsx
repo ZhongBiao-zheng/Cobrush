@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type PointerEvent } from 'react';
 import { animate, motion, useMotionValue, useTransform } from 'motion/react';
 import { Link } from 'wouter';
+import { navigationPrefetch } from './workspacePages';
 import {
   CloseIcon,
   DarkModeIcon,
@@ -333,6 +334,7 @@ export function AppSidebar({
             <motion.div style={labelStyle} className={cn('ml-1 flex min-w-0 flex-1', !expanded && 'pointer-events-none')}>
               <Link
                 href="/"
+                {...navigationPrefetch('/')}
                 tabIndex={expanded ? 0 : -1}
                 onClick={collapseWithLock}
                 className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap rounded-md px-1.5 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
@@ -353,6 +355,7 @@ export function AppSidebar({
               <Link
                 key={item.to}
                 href={item.to}
+                {...navigationPrefetch(item.to)}
                 aria-current={isActive ? 'page' : undefined}
                 aria-label={badge > 0 ? `${item.label}，${badge} 个待批准` : item.label}
                 onClick={collapseWithLock}
@@ -561,6 +564,7 @@ export function AppSidebar({
           </Button>
           <Link
             href={settingsHref}
+            {...navigationPrefetch(settingsHref)}
             aria-label={settingsLabel}
             onClick={collapseWithLock}
             className={cn(

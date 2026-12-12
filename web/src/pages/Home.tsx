@@ -4,16 +4,16 @@ import { Collapse } from '@/components/ui/collapse';
 import { RevealImage } from '@/components/ui/reveal-image';
 import { SwapIcon } from '@/components/ui/swap-icon';
 
-import { fetchGalleryRecent, galleryFullUrl, galleryThumbUrl, setGalleryHidden, type GalleryItem } from '@/api/gallery';
+import { galleryFullUrl, galleryThumbUrl, setGalleryHidden, type GalleryItem } from '@/api/gallery';
 import { HISTORY_CHANGED, HISTORY_JOB_FINISHED } from '@/api/history';
-import { invalidateGalleryRecentCache, readCachedGalleryRecent, writeCachedGalleryRecent } from '@/api/pageCache';
+import { galleryRecent } from '@/api/pageCache';
 import type { GalleryViewerAction } from '@/components/GalleryViewer';
 import { displaySubjectPrompt } from '@/components/assets/SubjectMentions';
 import { errorText } from '@/lib/errorText';
 import { notify } from '@/lib/notify';
 import { useGalleryFavorites } from '@/hooks/useGalleryFavorites';
 import { HomeDottedBackground } from '@/components/HomeDottedBackground';
-import { Studio } from './Studio';
+import { StudioCompact } from './StudioCompact';
 import { Hint } from '@/components/ui/tooltip';
 import { Button } from '@/components/ui/button';
 import { MOTION_DURATION, SKELETON_DELAY_MS } from '@/lib/motion';
@@ -27,7 +27,7 @@ type State =
 
 export const Home = memo(function Home({ active = true }: { active?: boolean } = {}) {
   const [state, setState] = useState<State>(() => {
-    const cached = readCachedGalleryRecent();
+    const cached = galleryRecent.read();
     return cached ? { kind: 'success', items: cached } : { kind: 'loading' };
   });
   const { toggleFavorite, isFavorited } = useGalleryFavorites();
@@ -48,10 +48,9 @@ export const Home = memo(function Home({ active = true }: { active?: boolean } =
 
   useEffect(() => {
     let cancel = false;
-    fetchGalleryRecent()
+    galleryRecent.load()
       .then((items) => {
         if (cancel) return;
-        writeCachedGalleryRecent(items);
         setState({ kind: 'success', items });
       })
       .catch(() => {
@@ -66,7 +65,7 @@ export const Home = memo(function Home({ active = true }: { active?: boolean } =
   // 后台保活期间有新图生成或隐藏清单变化：回到首页时静默刷新，不闪骨架。
   useEffect(() => {
     const markDirty = () => {
-      invalidateGalleryRecentCache();
+      galleryRecent.invalidate();
       if (activeRef.current) setAttempt(n => n + 1);
       else dirtyWhileHiddenRef.current = true;
     };
@@ -200,7 +199,7 @@ export const Home = memo(function Home({ active = true }: { active?: boolean } =
       {/* ========== Studio 区域 ========== */}
       <section className="relative min-h-[520px] flex items-center justify-center">
         <div className="relative z-10 w-full">
-          <Studio compact active={active} />
+          <StudioCompact active={active} />
         </div>
       </section>
 

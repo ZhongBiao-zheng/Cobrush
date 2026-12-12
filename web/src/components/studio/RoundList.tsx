@@ -996,9 +996,14 @@ function imageSrc(path: string) {
   return `/api/gallery/image?path=${encodeURIComponent(path)}`;
 }
 
-/** 创作台卡片内联预览走 1024px WebP 缩略图，点开大图与下载仍走原分辨率 imageSrc。 */
-function imageThumbSrc(path: string) {
-  return `/api/gallery/image?path=${encodeURIComponent(path)}&w=1024`;
+/** 固定卡片在 2× 屏只需 504px。高密度屏和更宽的网格保留 1024 档，大图与下载仍取原件。 */
+function imagePreview(path: string, grid: boolean) {
+  const url = imageSrc(path);
+  return {
+    src: `${url}&w=1024`,
+    srcSet: `${url}&w=512 512w, ${url}&w=1024 1024w`,
+    sizes: grid ? 'auto, 512px' : '252px',
+  };
 }
 
 // 视频复用与图片相同的字节端点（output_paths 白名单内）。
@@ -1476,7 +1481,7 @@ function MentionChip({ label, kind, path, jobId, onHover, mediaActive }: {
       onMouseLeave={() => onHover(null)}
     >
       {thumb ? (
-        <img src={thumb} alt="" draggable={false} className="pointer-events-none h-[18px] w-[18px] select-none rounded-sm object-cover" />
+        <img src={thumb} loading="lazy" alt="" draggable={false} className="pointer-events-none h-[18px] w-[18px] select-none rounded-sm object-cover" />
       ) : kind !== 'image' ? (
         <span className="grid h-[18px] w-[18px] select-none place-items-center rounded-sm bg-secondary text-muted-foreground">
           {kind === 'video' ? <VideoIcon size="sm" aria-hidden /> : <AudioIcon size="sm" aria-hidden />}
@@ -1497,7 +1502,7 @@ function RefThumb({ src, jobId, mediaActive }: { src: string; jobId?: string; me
   );
   const thumb = isImage ? refThumbSrc(src, jobId) : frame;
   if (thumb) {
-    return <img src={thumb} alt="参考素材" className="h-full w-full object-cover" draggable={false} />;
+    return <img src={thumb} loading="lazy" alt="参考素材" className="h-full w-full object-cover" draggable={false} />;
   }
   return (
     <span className="flex h-full w-full items-center justify-center bg-card text-muted-foreground">
@@ -1918,7 +1923,7 @@ function DoneBatch({
                   onClick={() => onLightbox?.(imageSrc(path))}
                   media={({ onSize, onReady }) => (
                     <RevealImage
-                      src={imageThumbSrc(path)}
+                      {...imagePreview(path, isGrid)}
                       alt={`生成结果 ${index + 1}`}
                       draggable={Boolean(onEditAsReference)}
                       onDragStart={event => {

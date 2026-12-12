@@ -7,12 +7,8 @@ import { Segmented, SegmentedItem } from '@/components/ui/segmented';
 import { stopCollabShare } from '@/api/collab';
 import type { CollabCard } from '@/schema/collab';
 import { AddIcon, DeleteIcon, DownloadIcon, EditIcon, HideIcon, MoreIcon, RetryIcon, SearchIcon, ShowIcon, ShareIcon, UploadIcon } from '@/components/ui/icons';
-import { fetchHiddenCanvasProjects, setCanvasProjectGalleryHidden } from '@/api/gallery';
-import {
-  invalidateCanvasProjectsCache,
-  readCachedCanvasProjects,
-  writeCachedCanvasProjects,
-} from '@/api/pageCache';
+import { setCanvasProjectGalleryHidden } from '@/api/gallery';
+import { canvasProjects } from '@/api/pageCache';
 
 import {
   canvasMediaUrl,
@@ -22,7 +18,6 @@ import {
   exportCanvasProjects,
   getCanvasDocument,
   inspectCanvasPackage,
-  listCanvasProjects,
   renameCanvasProject,
 } from '@/api/canvas';
 import { restoreTrash } from '@/api/trash';
@@ -75,7 +70,7 @@ export const CanvasProjectIndex = memo(function CanvasProjectIndex({
   const ownShares = peers.cards.filter(card => card.is_self);
   const [settings, setSettings] = useState<CanvasProjectSummary | null>(null);
   const shownSettings = useRetainedSession(settings);
-  const initialCache = useRef(readCachedCanvasProjects());
+  const initialCache = useRef(canvasProjects.read());
   const [projects, setProjects] = useState<CanvasProjectSummary[]>(() => initialCache.current?.projects ?? []);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(() => initialCache.current === null);
@@ -119,11 +114,7 @@ export const CanvasProjectIndex = memo(function CanvasProjectIndex({
     if (!silent) setLoading(true);
     setLoadError(null);
     try {
-      const [list, hiddenIds] = await Promise.all([
-        listCanvasProjects(),
-        fetchHiddenCanvasProjects().catch(() => [] as string[]),
-      ]);
-      writeCachedCanvasProjects(list, hiddenIds);
+      const { projects: list, hiddenIds } = await canvasProjects.load();
       setProjects(list);
       setHiddenOnHomeIds(new Set(hiddenIds));
     } catch (error) {
@@ -141,7 +132,7 @@ export const CanvasProjectIndex = memo(function CanvasProjectIndex({
   useEffect(() => {
     const becameActive = active && !wasActiveRef.current;
     wasActiveRef.current = active;
-    if (becameActive && !readCachedCanvasProjects()) {
+    if (becameActive && !canvasProjects.read()) {
       void load({ silent: true });
     }
   }, [active, load]);
@@ -149,7 +140,7 @@ export const CanvasProjectIndex = memo(function CanvasProjectIndex({
   useEffect(() => {
     const drop = (event: Event) => {
       const projectId = (event as CustomEvent<string>).detail;
-      invalidateCanvasProjectsCache();
+      canvasProjects.invalidate();
       setProjects(current => current.filter(item => item.project_id !== projectId));
     };
     window.addEventListener(CANVAS_PROJECT_DISCARDED_EVENT, drop);

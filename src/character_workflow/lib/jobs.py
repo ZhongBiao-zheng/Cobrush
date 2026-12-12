@@ -10,6 +10,7 @@ import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterator, get_args
 
@@ -232,21 +233,32 @@ def list_jobs(*, strict: bool = False) -> list[Job]:
     return jobs
 
 
+@lru_cache(maxsize=_JOB_CACHE_MAX)
+def _submission(path: Path, _signature: tuple[int, int, int]) -> tuple[str, datetime, str] | None:
+    # 旧任务即使缺少其他字段，也能用于「最近使用」。只缓存排序所需的字段，不保留提示词。
+    raw = json.loads(read_text_with_retry(path))
+    alias, submitted = raw.get("alias"), raw.get("submitted_at")
+    if not isinstance(alias, str) or not alias or not submitted:
+        return None
+    at = datetime.fromisoformat(submitted)
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    return alias, at, submitted
+
+
 def last_used_by_alias() -> dict[str, str]:
     """每把 KEY 最近一次提交生成的时间。只读 alias / submitted_at 两个字段，不做整条校验。"""
     jobs_dir = _runtime_dir() / "jobs"
     latest: dict[str, tuple[datetime, str]] = {}
-    for p in jobs_dir.glob("*.json") if jobs_dir.exists() else []:
+    for p in jobs_dir.glob("*.json"):
         try:
-            raw = json.loads(read_text_with_retry(p))
-            alias, submitted = raw.get("alias"), raw.get("submitted_at")
-            if not alias or not submitted:
+            st = p.stat()
+            row = _submission(p, (st.st_mtime_ns, st.st_size, st.st_ino))
+            if row is None:
                 continue
-            at = datetime.fromisoformat(submitted)
+            alias, at, submitted = row
         except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError):
             continue
-        if at.tzinfo is None:
-            at = at.replace(tzinfo=timezone.utc)
         if alias not in latest or at > latest[alias][0]:
             latest[alias] = (at, submitted)
     return {alias: submitted for alias, (_, submitted) in latest.items()}

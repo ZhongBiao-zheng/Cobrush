@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'wouter';
 import { AnimatePresence, motion } from 'motion/react';
@@ -11,10 +11,10 @@ import { Hint } from '@/components/ui/tooltip';
 import { useRetained } from '@/components/ui/retained';
 import { useScrollFade } from '@/components/ui/scroll-fade';
 import { SwapLabel } from '@/components/ui/swap-label';
-import { CHANGE_KIND_LABEL, CURRENT_VERSION, type ChangeKind } from '@/lib/changelog';
-import { ChangelogRow, GitHubRow } from '@/components/Changelog';
+import { CHANGE_KIND_LABEL, CURRENT_VERSION, type ChangeKind } from '@/lib/changelogVersion';
 import { MOTION_DURATION, MOTION_EASE, motionAvailable } from '@/lib/motion';
 
+const AboutLinks = lazy(() => import('./Changelog').then(m => ({ default: m.AboutLinks })));
 const reason = (error: unknown) => error instanceof ApiError ? error.reason ?? error.message : error instanceof Error ? error.message : '更新失败，请重试';
 const STALE_RATE_SECONDS = 3.5;
 
@@ -484,8 +484,7 @@ export function AboutSection() {
             : <Button variant="outline" size="sm" disabled={checking || busy || state?.maintenance} onClick={() => void bundle.check()}>检查</Button>)}
         </div>
       </div>
-      <ChangelogRow />
-      <GitHubRow />
+      <Suspense fallback={null}><AboutLinks /></Suspense>
     </div>
   </section>;
 }

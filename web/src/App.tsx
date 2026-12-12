@@ -3,6 +3,7 @@ import { fetchOnboardingStatus, type OnboardingState } from './api/onboarding';
 import { AppShell } from '@/components/AppShell';
 import { LocalConnectionGate } from '@/components/LocalConnectionGate';
 import { StartupScreen } from '@/components/StartupScreen';
+import { DiagnosticsExport } from './pages/settings/DiagnosticsExport';
 import { Button } from '@/components/ui/button';
 import { ApiError } from '@/api/http';
 import { errorText } from '@/lib/errorText';
@@ -12,7 +13,6 @@ import { probeUpdateInstance, readPendingUpdate, savePendingUpdate, updateNaviga
 
 const DataRootPage = lazy(() => import('./pages/onboarding/DataRoot').then(m => ({ default: m.DataRootPage })));
 const FirstRunGuide = lazy(() => import('./pages/onboarding/FirstRunGuide').then(m => ({ default: m.FirstRunGuide })));
-const DiagnosticsExport = lazy(() => import('./pages/settings/DiagnosticsExport').then(m => ({ default: m.DiagnosticsExport })));
 
 /** 首屏状态读取失败先静默重试几次（服务刚起、磁盘慢时常见），仍失败才露错误。 */
 const STATUS_RETRY_DELAYS_MS = [1000, 3000];
@@ -101,7 +101,7 @@ function StartupError({ message, canExport, onRetry }: { message: string; canExp
     <p role="alert" className="break-words text-sm text-pretty text-muted-foreground">{message}</p>
     <div className="flex flex-wrap items-center justify-center gap-2">
       {openLog && <Button variant="outline" onClick={openLog}>查看日志</Button>}
-      {canExport && <Suspense fallback={null}><DiagnosticsExport /></Suspense>}
+      {canExport && <DiagnosticsExport />}
       <Button onClick={onRetry}>重试</Button>
     </div>
   </StartupScreen>;

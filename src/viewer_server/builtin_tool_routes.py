@@ -14,6 +14,7 @@ api_router = APIRouter(prefix="/api/tools")
 static_router = APIRouter()
 
 _HASHED_ASSET_RE = re.compile(r"-[0-9a-f]{12,}(?:_[a-z0-9]+)?(?:\.[a-z0-9-]+)?$", re.IGNORECASE)
+_PART_RE = re.compile(r"photocraft-web-[0-9a-f]{12,}\.part-[a-z]{2}")
 _BRIDGE_TAG = '<script src="./cobrush-bridge.js"></script>'
 _THEME_CSS_TAG = '<link rel="stylesheet" href="./cobrush-theme.css">'
 _COMMON_HEADERS = {
@@ -34,8 +35,29 @@ def _photocraft_root() -> Path:
     return root
 
 
-def _inject_bridge(html: str) -> str:
+class _ToolFileResponse(FileResponse):
+    # 一个运行时分片约 20 MiB，默认的 64 KiB 会为它往返线程池 320 次。
+    chunk_size = 512 * 1024
+
+
+def _part_preloads(root: Path) -> str:
+    # 上游引导器串行取分片。仅在进入工具的 iframe 后预取前两片，不改变上游组装与校验顺序。
+    try:
+        parts = (root / "app" / "parts.txt").read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return ""
+    if not parts or parts[0] != "photocraft-parts 1":
+        return ""
+    return "".join(
+        f'<link rel="preload" as="fetch" href="./app/{name}" crossorigin>'
+        for name in parts[1:3] if _PART_RE.fullmatch(name)
+    )
+
+
+def _inject_bridge(html: str, root: Path) -> str:
     out = html
+    if "<head>" in out:
+        out = out.replace("<head>", f"<head>{_part_preloads(root)}", 1)
     if _BRIDGE_TAG not in out:
         if "<head>" in out:
             out = out.replace("<head>", f"<head>\n  {_BRIDGE_TAG}", 1)
@@ -60,7 +82,7 @@ def serve_photocraft_index() -> HTMLResponse:
     root = _photocraft_root()
     html = (root / "index.html").read_text(encoding="utf-8")
     return HTMLResponse(
-        _inject_bridge(html),
+        _inject_bridge(html, root),
         headers={**_COMMON_HEADERS, "Cache-Control": "no-cache"},
     )
 
@@ -103,7 +125,7 @@ def serve_system_font(font_id: str) -> FileResponse:
     entry = builtin_tools.discover_system_cjk_fonts().get(font_id)
     if entry is None or not entry.path.is_file():
         raise HTTPException(404, detail="找不到该系统字体")
-    return FileResponse(
+    return _ToolFileResponse(
         entry.path,
         media_type=entry.media_type,
         headers={**_COMMON_HEADERS, "Cache-Control": "public, max-age=86400"},
@@ -155,7 +177,7 @@ def serve_photocraft_asset(file_path: str) -> FileResponse:
                 raise HTTPException(404)
         else:
             raise HTTPException(404)
-    return FileResponse(
+    return _ToolFileResponse(
         candidate,
         media_type=_media_type_for(candidate),
         headers={**_COMMON_HEADERS, "Cache-Control": _cache_control_for(file_path, candidate.name)},

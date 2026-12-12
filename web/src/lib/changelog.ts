@@ -7,11 +7,8 @@
  * 的 version 保持一致，changelog.test.ts 检查最新日志覆盖当前版本。
  * 文案写给画师看：说这版能做什么，不是 commit message。
  */
-import { CURRENT_VERSION, PROJECT_GITHUB_URL, hasUnreadChangelog } from './changelogVersion';
-
-export { CURRENT_VERSION, PROJECT_GITHUB_URL, hasUnreadChangelog };
-
-export type ChangeKind = 'feat' | 'fix';
+import type { ChangeKind } from './changelogVersion';
+export { CURRENT_VERSION, PROJECT_GITHUB_URL, hasUnreadChangelog, CHANGE_KIND_LABEL, type ChangeKind } from './changelogVersion';
 
 export interface ChangelogChange {
   kind: ChangeKind;
@@ -26,11 +23,6 @@ export interface ChangelogEntry {
   headline: string;
   changes: ChangelogChange[];
 }
-
-export const CHANGE_KIND_LABEL: Record<ChangeKind, string> = {
-  feat: '新增',
-  fix: '修复',
-};
 
 /** 新版在前，最新日志必须覆盖插件当前版本。 */
 export const CHANGELOG: ChangelogEntry[] = [
